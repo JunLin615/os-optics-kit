@@ -7,7 +7,7 @@ import pytest
 
 from os_optics_kit import study_tool, workflow_common as wc
 from os_optics_kit.study import execute_study, plan_study, store, study_budget
-from tests.test_study import FAKE, fake_requests, header
+from tests.test_study import FAKE, INTERRUPTING, fake_requests, header
 from tests.workflow_fixtures import expander, invoke, requires_engine
 
 
@@ -224,3 +224,115 @@ def test_legacy_record_fallback_and_missing_costs_are_explicit(tmp_path):
     with pytest.raises(wc.WorkflowError) as error:
         study_budget(tmp_path)
     assert error.value.code == "BUDGET_INVALID"
+
+
+@pytest.mark.parametrize("journal", [(), (3,), (1, 3), (1,)])
+def test_missing_worker_retries_do_not_erase_unknown_costs_or_the_surviving_measurement(tmp_path, journal):
+    plan_study(tmp_path, header(), fake_requests([1]))
+    execute_study(tmp_path, evaluator=FAKE)
+    path = store.sample_path(tmp_path, "s0001")
+    record = wc.read_json(path)
+    wc.write_json(path, {**record, "attempts": 3, "timing": {"run_s": 90}})
+    (tmp_path / store.JOURNAL_FILE).write_text("", encoding="utf-8")
+    for attempt in journal:
+        store.append_journal(tmp_path, "started", "s0001", attempt=attempt)
+        if attempt == 1:
+            store.append_journal(tmp_path, "failed", "s0001", state="FAILED", worker_s=30)
+        else:
+            store.append_journal(tmp_path, "finished", "s0001", state="COMPLETED")
+    report = study_budget(tmp_path)
+    assert report["status"] == "INCOMPLETE"
+    worker = report["worker"]
+    assert worker["attempts"] == 3
+    assert worker["legacy_run_times"] == 1
+    assert worker["unmetered"] == (1 if 1 in journal else 2)
+    assert worker["core_min"] == (2 if 1 in journal else 1.5)
+
+
+def test_missing_journal_preserves_failure_without_billing_a_placeholder_duration(tmp_path):
+    plan_study(tmp_path, header(), fake_requests([1, 2], fail=("s0001",), refuse=("s0002",)))
+    execute_study(tmp_path, evaluator=FAKE)
+    (tmp_path / store.JOURNAL_FILE).write_text("", encoding="utf-8")
+    report = study_budget(tmp_path)
+    assert report["status"] == "INCOMPLETE"
+    worker = report["worker"]
+    assert worker["attempts"] == worker["unmetered"] == 1 and worker["core_min"] == 0
+    assert worker["failed"]["shown"] == [{"sample_id": "s0001", "attempt": 1, "code": "WORKER_EXCEPTION"}]
+
+
+@pytest.mark.parametrize("state,event", [("KEPT", "kept"), ("FAILED", "kept_run_failed")])
+def test_legacy_kept_run_only_recovers_the_latest_measurement(tmp_path, state, event):
+    plan_study(tmp_path, header(), fake_requests([1]), evaluator="session")
+    request = store.read_request(tmp_path, "s0001")
+    record = {"sample_id": "s0001", "state": "COMPLETED", "outcome": "PASS", "attempts": 1,
+              "request_hash": request["request_hash"], "worker": "pid-123", "timing": {"run_s": 90},
+              "kept_run": {"state": state, "seconds": 60}}
+    wc.write_json(store.sample_path(tmp_path, "s0001"), record)
+    store.append_journal(tmp_path, "started", "s0001", attempt=1)
+    store.append_journal(tmp_path, "finished", "s0001", state="COMPLETED")
+    store.append_journal(tmp_path, "kept_run_failed", "s0001")
+    store.append_journal(tmp_path, event, "s0001")
+    if state == "KEPT":
+        store.append_journal(tmp_path, "kept_run_reused", "s0001")
+    report = study_budget(tmp_path)
+    assert report["status"] == "INCOMPLETE"
+    worker = report["worker"]
+    assert worker["attempts"] == 3 and worker["unmetered"] == 1
+    assert worker["legacy_run_times"] == 2 and worker["core_min"] == 2.5
+    assert worker["failed"]["total"] == (2 if state == "FAILED" else 1)
+
+
+def test_kept_runs_of_two_evaluations_are_distinct_when_the_journal_loses_its_tail(tmp_path):
+    request = fake_requests([1])[0]
+    plan_study(tmp_path, header(), [request], evaluator="session")
+    store.append_journal(tmp_path, "started", "s0001", attempt=1)
+    store.append_journal(tmp_path, "finished", "s0001", state="COMPLETED", worker_s=60)
+    store.append_journal(tmp_path, "kept", "s0001", worker_s=60)
+    record = {"sample_id": "s0001", "state": "COMPLETED", "outcome": "PASS", "attempts": 2,
+              "request_hash": request["request_hash"], "worker": "pid-123", "timing": {"worker_s": 60},
+              "kept_run": {"state": "KEPT", "seconds": 60}}
+    wc.write_json(store.sample_path(tmp_path, "s0001"), record)
+    worker = study_budget(tmp_path)["worker"]
+    assert worker["attempts"] == 4 and worker["core_min"] == 4
+    assert worker["unmetered"] == 0 and worker["legacy_run_times"] == 1
+
+
+@pytest.mark.parametrize("first,second", [("a", "b"), ("b", "a")])
+def test_rounded_native_timestamps_at_an_interval_boundary_are_independent_of_job_names(first, second):
+    # The monotonic wall clock measures a short job even when both timestamps round to the same second.
+    short = _job(first, end="2025-01-01T10:00:00Z", wall_s=0.2)
+    later = _job(second, start="2025-01-01T11:00:00+01:00", end="2025-01-01T10:00:01Z", wall_s=0.8)
+    for receipts in ([short, later], [later, short]):
+        assert study_budget(receipts=receipts)["exclusive"]["booked_min"] == pytest.approx(1 / 60)
+    # A positive occupation strictly inside another interval still conflicts.
+    with pytest.raises(wc.WorkflowError) as error:
+        study_budget(receipts=[short, dict(later, start="2025-01-01T09:59:59Z")])
+    assert error.value.code == "BUDGET_OVERLAP"
+
+
+def test_contradictory_terminal_snapshots_are_not_identical_retries():
+    failed = _job(exit=124, status="FAILED")
+    with pytest.raises(wc.WorkflowError) as error:
+        study_budget(receipts=[failed, _job(exit=124), dict(failed, status="TIMED_OUT")])
+    assert error.value.code == "BUDGET_INVALID"
+
+
+def test_cancel_resume_and_replan_only_charge_started_work(tmp_path):
+    plan_study(tmp_path, header(), fake_requests([1, 2], extra={"s0001": {"interrupt": True}}))
+    execute_study(tmp_path, evaluator=INTERRUPTING)
+    first = study_budget(tmp_path)["worker"]
+    assert first["cancelled"] == first["attempts"] == 1 and first["unmetered"] == 0
+    execute_study(tmp_path, resume=True, evaluator=INTERRUPTING)
+    plan_study(tmp_path, header(), fake_requests([3, 2]), resume=True)
+    execute_study(tmp_path, resume=True, evaluator=INTERRUPTING)
+    final = study_budget(tmp_path)["worker"]
+    assert final["attempts"] == 4 and final["unmetered"] == 0 and final["cancelled"] == 1
+    assert final["core_min"] == pytest.approx(sum(e.get("worker_s", 0) for e in store.read_journal(tmp_path)) / 60)
+
+
+def test_quota_rounding_does_not_hide_a_nonzero_charge_against_zero():
+    post = _job(category="workflow", cpu_s=6)
+    report = study_budget(receipts=[post], reserve_core_min=0.2, quota_core_min=0.3)
+    assert report["status"] == "DESCRIBED" and report["core"]["remaining_min"] == 0
+    report = study_budget(receipts=[_job()], reserve_core_min=1e-13, quota_core_min=0)
+    assert report["status"] == "OVER_BUDGET" and report["core"]["remaining_min"] == -1e-13

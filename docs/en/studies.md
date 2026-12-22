@@ -145,8 +145,9 @@ The first command reads a stopped study. Each attempt contributes the worker's e
 divided by 60 as core-minute equivalents. This includes inner compensation trials once and excludes queueing
 and worker startup. It measures occupancy, which can differ from CPU time on a multithreaded worker.
 The journal preserves costs of failed attempts, retries and extra full runs under `--keep-runs`. Reusing a
-result adds no cost. For older journals, `worker.legacy_run_times` counts surviving sample times used instead.
-An attempt without a measurement stays in `worker.unmetered`.
+result adds no cost. For older journals, `worker.legacy_run_times` counts durations recovered from the
+surviving sample and its latest kept run. Gaps in attempt numbers count toward `worker.unmetered`.
+Only measured attempts contribute minutes, so a third attempt alone leaves two unknown costs.
 
 The second command reads a serial CSV. For example, save this as `serial.csv`.
 

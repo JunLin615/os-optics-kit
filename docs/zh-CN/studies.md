@@ -126,7 +126,8 @@ os-optics-kit study budget --receipt serial.csv --quota-exclusive-min 10
 第一条命令读取当前没有执行任务的研究目录。每次尝试按工作进程实际占用的评估秒数除以 60 折算核分钟。
 补偿求解中的试算只计一次，排队和启动进程的时间不计。多线程评估的进程占用时间与 CPU 时间可能有差别。
 日志保留失败、重试及 `--keep-runs` 额外完整运行的成本，复用结果不再计费。旧日志缺少计时时，工具从仍保存的
-样本中读取运行时间，`worker.legacy_run_times` 给出采用该方式的次数。没有可用计时的尝试列入 `worker.unmetered`。
+样本及其最近一次附加完整运行中读取耗时，`worker.legacy_run_times` 给出采用该方式的次数。缺失的尝试编号
+计入 `worker.unmetered`。例如，只保留第 3 次尝试的计时时，仅计入本次耗时，前两次列为未计量。
 
 第二条命令读取串行作业 CSV。可将以下内容保存为 `serial.csv`。
 

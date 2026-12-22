@@ -126,7 +126,7 @@ def _read(source):
 def _collect(receipts):
     """One charge per (job, attempt). A later snapshot may close a previously queued or running attempt."""
     jobs = {}
-    identities = {}
+    identities, outcomes = {}, {}
     links, digests = {}, {}
     duplicates = 0
     for source in receipts:
@@ -136,8 +136,13 @@ def _collect(receipts):
             if identities.setdefault(job.code, identity) != identity:
                 raise wc.WorkflowError("STUDY_IDENTITY_CHANGED", f"{job.code}: category or request_hash changed")
             key = (job.code, job.attempt)
-            if job.end and digest:
-                digests.setdefault(key, set()).add(digest)
+            if job.end:
+                status = row.get("status")
+                if status and outcomes.setdefault(key, status) != status:
+                    raise wc.WorkflowError("BUDGET_INVALID", f"{job.code}: conflicting terminal states for attempt "
+                                           f"{job.attempt}")
+                if digest:
+                    digests.setdefault(key, set()).add(digest)
             if row.get("previous_record_sha256") not in (None, ""):
                 previous = _digest(row["previous_record_sha256"], "previous_record_sha256")
                 parent = (job.code, job.attempt - 1)
@@ -185,7 +190,10 @@ def external_usage(receipts, check_resume=None):
     jobs, duplicates, unchecked = _collect(receipts)
     native = [j for j in jobs if j.category == "native" and j.start]
     # Failure to acquire the lock can produce a zero-length interval inside the owner's run.
-    occupied = sorted((j for j in native if j.end != j.start or j.wall_s), key=lambda j: j.start)
+    # A short, metered job can round to a single timestamp. At a shared boundary it can precede the
+    # longer interval, regardless of job code. Inside the longer interval it still overlaps.
+    occupied = sorted((j for j in native if j.end != j.start or j.wall_s),
+                      key=lambda j: (j.start, j.end != j.start))
     for before, after in zip(occupied, occupied[1:]):
         if before.end is None or before.end > after.start:
             raise wc.WorkflowError("BUDGET_OVERLAP", f"exclusive jobs {before.code} and {after.code} overlap")
