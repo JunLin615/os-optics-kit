@@ -210,6 +210,23 @@ def test_run_pairing_requires_verified_matching_input_in_order(tmp_path):
         _report(tmp_path, _archive(key="b"), runs=[run])
 
 
+def test_embedded_run_is_retained_and_disambiguates_matching_requests(tmp_path):
+    doc = _archive()
+    identity = {"input_hash": doc["request_hash"], "engine_input_hash": doc["request_hash"], "result_hash": "b" * 64,
+                "project_hash": "c" * 64, "engine_build_id": "build-id", "catalog_version": None}
+    doc["run"] = identity
+    assert _report(tmp_path, doc)["profiles"][0]["run"] == identity
+    run = {"identity": identity, "label": "reference", "integrity": {"checked": True, "consistent": True}}
+    assert _report(tmp_path, doc, runs=[run])["profiles"][0]["run"] == identity
+    for key in ("result_hash", "project_hash", "engine_build_id", "catalog_version"):
+        other = {**run, "identity": {**identity, key: "d" * 64}}
+        with pytest.raises(wc.WorkflowError, match="verified run"):
+            _report(tmp_path, doc, runs=[other])
+    doc["run"]["input_hash"] = "e" * 64
+    with pytest.raises(wc.WorkflowError, match="request_hash"):
+        _report(tmp_path, doc)
+
+
 def test_report_cli_archives_inputs_and_writes_markdown_without_an_engine(tmp_path):
     a = wc.write_json(tmp_path / "a.json", _archive())
     b = wc.write_json(tmp_path / "b.json", _archive((0.8, 0.5, 0.52), key="b"))

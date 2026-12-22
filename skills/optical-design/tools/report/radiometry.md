@@ -2,16 +2,22 @@
 
 Use `report --radiometry FILE --disk-radius-mm R` for a circular image region. Repeat
 `--radiometry` in design order, reference first. With run directories give one file per run in the
-same order. Each request hash must match a verified run. Without runs the report retains the
-request hashes and file digests, with no claim about the current Project. Reading the files needs
-no trace.
+same order. The request hash and any embedded run identity must match the verified run.
+Standalone reports retain the request hashes and file digests. Reading the files needs no trace.
 
 ## Make a small archive
 
 Use an [Engine checkout](https://github.com/JunLin615/os-optics) with
-`os_optics.results.radiometry`. For a saved run, use `load_run("run").request` from
-`os_optics.results` and the observation ID. This self-contained example uses a circular stop
-2 mm in radius, 3 mm from the image plane.
+`os_optics.results.radiometry`. For a saved run with monitor `image_plane`, put
+`{"radii_mm":[0,1,2],"spectrum":[[546,1]]}` in `profile.json`. The Engine also saves
+unavailable samples with their reasons and exits 2 when any sample is unavailable.
+
+```bash
+os-optics results radiometry run --monitor image_plane --request profile.json --out acceptance.json
+os-optics-kit report run --radiometry acceptance.json --disk-radius-mm 2 --out light
+```
+
+For a self-contained example use a circular stop 2 mm in radius, 3 mm from the image plane.
 
 ```python
 import json

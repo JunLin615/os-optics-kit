@@ -29,7 +29,13 @@ def _number(value, name, *, positive=False):
 def _validate(document):
     _require(document["model"] == "direct_incoherent_radiometry" and document["method"] == "reverse_chords",
              "expected a reverse_chords direct_incoherent_radiometry result")
-    _require(re.fullmatch("[0-9a-f]{64}", document["request_hash"]), "invalid request_hash")
+    digest = document["request_hash"]
+    _require(re.fullmatch("[0-9a-f]{64}", digest), "invalid request_hash")
+    if "run" in document:
+        run = document["run"]
+        _require(isinstance(run, dict) and run.get("input_hash") == digest and
+                 run.get("engine_input_hash", digest) == digest, "saved run does not match request_hash")
+        _require(re.fullmatch("[0-9a-f]{64}", run["result_hash"]), "invalid saved result_hash")
     _require(isinstance(document["observation_id"], str) and document["observation_id"].strip(),
              "missing observation_id")
     c = document["conditions"]
@@ -187,10 +193,16 @@ def light_report(radiometry, disk_radius_mm, *, runs=None):
             run = runs[i]
             label = run["label"]
             integrity = run.get("integrity") or {}
+            identity = run.get("identity") or {}
+            archived = doc.get("run", {})
+            fields = ("project_hash", "result_hash", "engine_build_id", "engine_version", "catalog_version")
             if not (integrity.get("checked") is True and integrity.get("consistent") is True
-                    and (run.get("identity") or {}).get("input_hash") == doc["request_hash"]):
+                    and identity.get("input_hash") == doc["request_hash"]
+                    and all(identity.get(k) == archived[k] for k in fields if k in archived)):
                 raise wc.WorkflowError("RADIOMETRY_RUN_MISMATCH", f"{path}: no matching verified run for {label}")
         profile = {"label": label, "request_hash": doc["request_hash"], "samples": rows, "disk": disk, "warnings": []}
+        if "run" in doc:
+            profile["run"] = doc["run"]
         if disk["status"] == "UNAVAILABLE":
             profile["warnings"].append("RADIOMETRY_DISK_UNAVAILABLE")
         if any(s["relative_illumination"] is None for s in rows):
