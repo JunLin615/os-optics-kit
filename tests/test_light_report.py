@@ -22,7 +22,7 @@ def _archive(values=(1, 0.9, 0.5), radii=(0, 0.4, 2), key="a"):
     for radius, sr in zip(radii, values, strict=True):
         samples.append({"radius_mm": radius, "acceptance": _quantity(sr),
                         "relative_illumination": _quantity(sr / values[0] if values[0] else 0, "1"),
-                        "diagnostics": {"converged": True, "refinement_delta_sr": 0.001,
+                        "diagnostics": {"converged": True, "refinement_delta_sr": 0.001 if sr else 0.0,
                                         "split_chords": 0, "missed_nodes": 0}})
     return {"model": "direct_incoherent_radiometry", "method": "reverse_chords", "request_hash": key * 64,
             "observation_id": "image", "conditions": {
@@ -116,7 +116,7 @@ def test_do_not_bridge_unusable_points_or_compare_unavailable_integrals(tmp_path
     elif fault == "unconverged":
         mid["diagnostics"]["converged"] = False
     else:
-        mid["acceptance"]["value_basis"] = {"validity": [{"within": False}]}
+        mid["acceptance"]["value_basis"] = {"kind": "ESTIMATE", "validity": [{"within": False}]}
     profile = _report(tmp_path, _archive(), doc)["profiles"][1]
     assert profile["samples"][1]["acceptance_sr"] is None
     assert profile["samples"][1]["relative_illumination"] is None
@@ -188,6 +188,42 @@ def test_refuse_invalid_or_out_of_scope_data(tmp_path, field):
     with pytest.raises(wc.WorkflowError) as exc:
         _report(tmp_path, doc)
     assert exc.value.code == "RADIOMETRY_INVALID"
+
+
+def test_converged_refinement_difference_must_fit_relative_tolerance(tmp_path):
+    doc = _archive()
+    mid = doc["samples"][1]
+    limit = doc["sampling"]["relative_tolerance"] * mid["acceptance"]["value"]
+    mid["diagnostics"]["refinement_delta_sr"] = math.nextafter(limit, math.inf)
+    assert _report(tmp_path, doc)["profiles"][0]["disk"]["status"] == "MODELED"
+    mid["diagnostics"]["refinement_delta_sr"] = 0.2
+    with pytest.raises(wc.WorkflowError, match="refinement_delta_sr") as exc:
+        _report(tmp_path, doc)
+    assert exc.value.code == "RADIOMETRY_INVALID"
+    # The same difference is legitimate evidence of a failed check. Retain the other samples.
+    mid["diagnostics"]["converged"] = False
+    profile = _report(tmp_path, doc)["profiles"][0]
+    assert profile["disk"]["status"] == "UNAVAILABLE"
+    assert profile["samples"][1]["diagnostics"]["refinement_delta_sr"] == 0.2
+    assert profile["samples"][2]["acceptance_sr"] == 0.5
+
+
+@pytest.mark.parametrize("basis", [{"kind": "UNKNOWN"}, {}, {"kind": None}])
+def test_refuse_unrecognized_quantity_basis(tmp_path, basis):
+    doc = _archive()
+    doc["samples"][1]["acceptance"]["value_basis"] = basis
+    with pytest.raises(wc.WorkflowError, match="value_basis.kind") as exc:
+        _report(tmp_path, doc)
+    assert exc.value.code == "RADIOMETRY_INVALID"
+
+
+@pytest.mark.parametrize("kind", ["MODEL", "LOWER_BOUND", "UPPER_BOUND", "ESTIMATE"])
+def test_only_model_basis_can_contribute_to_disk(tmp_path, kind):
+    doc = _archive()
+    doc["samples"][1]["acceptance"]["value_basis"] = {
+        "kind": kind, "validity": [{"parameter": "angle", "within": True}]}
+    profile = _report(tmp_path, doc)["profiles"][0]
+    assert (profile["disk"]["status"] == "MODELED") == (kind == "MODEL")
 
 
 def test_diagnostics_count_affected_designs_and_retain_run_warnings(tmp_path):

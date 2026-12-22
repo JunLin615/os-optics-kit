@@ -58,6 +58,9 @@ The CLI summary counts affected designs in `diagnostics.warnings` under
 Use the same observation, angular domain, hood, spectrum, pupil settings and radii for each
 design. Only rotationally symmetric direct reverse-chord samples apply. The last radius must equal
 R. The disk needs the axis, an interior point and the edge. Any missing or unconverged acceptance
-prevents a total. The radial grid difference uses alternate points with both endpoints retained.
+prevents a total. A converged acceptance with a refinement difference above its relative
+tolerance or an unknown value basis kind invalidates the archive.
+
+The radial grid difference uses alternate points with both endpoints retained.
 The pupil difference integrates absolute refinement differences when available. Both are sampling
 checks. Neither bounds unresolved features. Refine both grids before interpreting small changes.

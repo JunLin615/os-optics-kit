@@ -72,7 +72,11 @@ def _scalar(quantity, unit, converged):
     value = _number(quantity["value"], f"value in {unit}")
     if not converged:
         return None, "NOT_CONVERGED"
-    kind = quantity_kind("KNOWN", value, *basis_facts(quantity.get("value_basis")), converged)
+    basis = quantity.get("value_basis")
+    if basis is not None:
+        _require(isinstance(basis, dict) and basis.get("kind") in ("MODEL", "LOWER_BOUND", "UPPER_BOUND", "ESTIMATE"),
+                 "invalid value_basis.kind")
+    kind = quantity_kind("KNOWN", value, *basis_facts(basis), converged)
     return (value, None) if kind == "EXACT" else (None, kind)
 
 
@@ -90,9 +94,15 @@ def _samples(document, radius):
             _require(type(d[name]) is int and d[name] >= 0, f"invalid {name}")
         _require(not d["converged"] or not (d["missed_nodes"] or d.get("failed_intersections")
                                             or d.get("unknown_interfaces")), "contradictory convergence diagnostics")
-        if d["refinement_delta_sr"] is not None:
-            _number(d["refinement_delta_sr"], "refinement_delta_sr")
         sr, sr_reason = _scalar(s["acceptance"], "sr", d["converged"])
+        delta = d["refinement_delta_sr"]
+        if delta is not None:
+            _number(delta, "refinement_delta_sr")
+            if sr is not None:
+                # The Engine checks each line. Positive weights imply the same limit on the weighted difference.
+                limit = document["sampling"]["relative_tolerance"] * sr
+                _require(delta <= limit or math.isclose(delta, limit, rel_tol=1e-12),
+                         f"converged refinement_delta_sr exceeds relative_tolerance at {r} mm")
         if not rows:
             if r != 0 or sr is None:
                 axis, axis_reason = None, sr_reason or "NO_AXIS_SAMPLE"
