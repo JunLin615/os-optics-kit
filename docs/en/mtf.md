@@ -3,7 +3,7 @@
 [os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/mtf.md)
 
 `os-optics-kit mtf` turns the engine's imaging analysis into an MTF table, a JSON
-document and one figure per spectral line. The numbers are the engine's
+document and one figure per spectral line or requested spectral sum. The numbers are the engine's
 (`os-optics results imaging`, `RunResults.imaging`): the tool reads them, states
 their status and draws them; it computes no MTF of its own.
 
@@ -52,13 +52,69 @@ decide whether the table is what you expect:
 A fast lens needs a dense `launch_grid`: below it the engine declines the
 diffraction MTF (`PUPIL_UNDERSAMPLED`) and the table says so.
 
+## Polychromatic transfer
+
+Check `os-optics schema imaging-request` for `polychromatic` before running a new analysis.
+If it is absent, use an [Engine checkout](https://github.com/JunLin615/os-optics)
+with that option installed in the Kit environment. The published 0.18.0 engine can still
+run the default single-line analysis. Reading a saved analysis with `--imaging` and
+`--no-figures` needs only Kit.
+
+From the Kit repository root, save this request as `color.json` for the achromatic lens.
+The three weights follow the order of `wavelengths_nm`. Omit `spectral_weights` to use
+the relative source powers.
+
+```json
+{
+  "fields": ["SRC"],
+  "polychromatic": true,
+  "wavelengths_nm": [486.1327, 587.5618, 656.2725],
+  "spectral_weights": [1, 2, 1],
+  "frequencies_cyc_per_mm": [0, 10, 20, 40],
+  "launch_grid": 40,
+  "psf_samples": 128,
+  "psf_half_width_um": 80
+}
+```
+
+```bash
+os-optics project run cases/achromatic-imaging/project.json --out-dir run-color
+os-optics-kit mtf run-color --monitor image --request color.json --out color --no-figures
+os-optics-kit mtf --imaging color/imaging.json --out color-replay --no-figures
+```
+
+Use `SRC#poly` explicitly to read the sum. The original `SRC#0`, `SRC#1` and `SRC#2`
+keep their own frequency axes and normalizations. The sum has no single wavelength.
+Its CSV rows leave that cell empty and give `ABSENT` for the geometric and diffraction-limit
+curves. The `mtf.json` entry includes the spectrum, reference line, signed `otf` pairs
+`[real, imaginary]`, `sampling` for each launch grid and `absolute_difference` at each
+frequency when both grids are resolved. The optional `mtf-SRC-poly.png` uses dashed
+lines for the coarser grid. The lower panel shows the absolute differences between
+the two grids at each frequency. Inspect the status returned with each sample.
+
+```python
+from os_optics_kit import imaging_results as ir
+
+doc = ir.load("color/imaging.json")
+mtf = ir.curve(doc, "SRC#poly", "mtf", "tangential")
+otf = ir.curve(doc, "SRC#poly", "otf", "tangential")
+print(ir.value_at(mtf, 40), ir.otf_at(otf, 40))
+print(ir.spectral_sampling(doc, "SRC#poly")["absolute_difference"])
+```
+
+A missing requested sum is `POLYCHROMATIC_MISSING`. A declined sum without an axis
+appears under `not_analysed` with the Engine reason and grid diagnostics. For example,
+`COATING_OUT_OF_RANGE` identifies samples outside the coating data or its published
+range. A null sample exceeds the shared Nyquist frequency. Kit never reconstructs a
+missing sum from single-line magnitudes.
+
 ## Read the results
 
 `mtf.csv` has one row per line × direction × frequency of that line's axis:
 
 | Column | Meaning |
 | --- | --- |
-| `field` | the line, `<source>#<spectral index>` (`SRC#0`) |
+| `field` | a spectral line such as `SRC#0` or a spectral sum such as `SRC#poly` |
 | `source_id`, `wavelength_nm` | the source and the line's vacuum wavelength |
 | `direction` | `tangential` or `sagittal` |
 | `frequency_cyc_per_mm` | the engine's frequency, cycles/mm |
@@ -69,10 +125,11 @@ diffraction MTF (`PUPIL_UNDERSAMPLED`) and the table says so.
 | Status | Value | Meaning |
 | --- | --- | --- |
 | `KNOWN` | yes | the engine's value |
-| `NOT_CONVERGED` | yes | the convergence pass (launch grid doubled) differs by more than 0.03 |
+| `NOT_CONVERGED` | yes | the grid comparison exceeded its tolerance or the coarse grid was unresolved |
 | `BEYOND_NYQUIST` | empty | above the PSF map's Nyquist frequency |
 | `OUT_OF_MODEL_SCOPE`, `UNKNOWN`, `NOT_COMPUTED` | empty | the engine declines the curve; `mtf.json` has its reason |
 | `ABSENT` | empty | the analysis states no such curve |
+| `NO_CURVE` | empty | the array or frequency axis is missing, invalid or assigned to the wrong spectral sum |
 
 A declined curve is never written, even when the engine's JSON keeps an array
 for it (a geometric MTF outside its regime, the curves of a stand-in pupil).
@@ -97,7 +154,7 @@ for it (a geometric MTF outside its regime, the curves of a stand-in pupil).
   (`OUTSIDE_ACTIVE_AREA`);
 - `counts` and `files`.
 
-Each figure `mtf-<source>-<index>.png` shows tangential and sagittal MTF (solid)
+Each single-line figure `mtf-<source>-<index>.png` shows tangential and sagittal MTF (solid)
 and their diffraction limits (dashed). A curve without values is not drawn and
 is named in the figure; an unconverged curve is labelled.
 
@@ -110,11 +167,12 @@ written). Refusals exit 4 with a JSON error on stderr: `BAD_ARGUMENT`,
 
 ## Conventions
 
-- One curve per spectral line. The engine has no polychromatic or weighted
-  MTF, and a weighted sum of these magnitudes would not be one (it drops the
-  OTF phase and each line's own centring).
-- MTF(0) is the share of the light inside the PSF window, not 1; the curves are
-  not renormalized.
+- The engine uses the configured source wavefront. A finite-distance geometric
+  aperture analysis does not change that wavefront.
+- Single-line MTF(0) equals the light share inside the PSF window. For `#poly`
+  the engine normalizes each line to unit DC, retains its phase on the shared
+  image plane, adds the weighted complex OTFs and then takes the magnitude.
+  This preserves lateral colour. Both results exclude pixel response.
 - The PSF and MTF lie on the plane normal to the line's image-space axis through
   its reference point, not on a tilted detector. Tangential is the image
   plane's normal projected on that plane; on axis it is the plane's u axis.

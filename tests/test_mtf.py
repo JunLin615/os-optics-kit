@@ -311,6 +311,38 @@ class EngineTests(unittest.TestCase):
                                   self.root / "t", "--no-figures")
         self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "IMAGING_RUN_MISMATCH"))
 
+    def test_spectral_request_is_replayed_exactly_or_refused_by_an_older_engine(self):
+        from os_optics.contracts.imaging import ImagingRequestV1
+
+        request = {**self.REQUEST, "polychromatic": True, "wavelengths_nm": [486.1327, 587.5618, 656.2725],
+                   "spectral_weights": [1, 2, 1]}
+        path, out = self.root / "poly-request.json", self.root / "poly"
+        path.write_text(json.dumps(request), encoding="utf-8")
+        code, summary, err = run_mtf(self.run_dir, "--monitor", "image", "--request", path, "--out", out, "--no-figures")
+        if "polychromatic" not in ImagingRequestV1.model_fields:
+            error = json.loads(err)["error"]
+            self.assertEqual((code, error["code"], error["engine_code"]), (4, "ANALYSIS_REFUSED", "IMAGING_INVALID"))
+            self.assertFalse((out / "mtf.csv").exists())
+            return
+        self.assertEqual(code, 0, err)
+        self.assertEqual([line["line"] for line in summary["lines"]], ["SRC#0", "SRC#1", "SRC#2", "SRC#poly"])
+        saved = ir.load(out / "imaging.json")
+        report = read(out / "mtf.json")
+        poly = report["lines"][-1]
+        self.assertEqual([entry["weight"] for entry in poly["spectrum"]["lines"]], [0.25, 0.5, 0.25])
+        self.assertEqual(poly["absolute_difference"], saved["arrays"]["SRC#poly.absolute_difference"])
+        self.assertEqual(poly["sampling"], saved["arrays"]["SRC#poly.sampling"])
+        for index, direction in enumerate(ir.DIRECTIONS):
+            for kind, key in (("curves", "mtf_" + direction), ("otf", "otf_" + direction)):
+                self.assertEqual(poly[kind][index]["values"], saved["arrays"]["SRC#poly." + key])
+                for level, source in zip(poly["sampling"], saved["arrays"]["SRC#poly.sampling"]):
+                    self.assertEqual(level[key], source[key])
+        replay = self.root / "replay-poly"
+        code, _, err = run_mtf("--imaging", out / "imaging.json", "--run", self.run_dir, "--out", replay, "--no-figures")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(read(replay / "mtf.json")["lines"], report["lines"])
+        self.assertEqual((replay / "mtf.csv").read_bytes(), (out / "mtf.csv").read_bytes())
+
     def test_default_fields_name_the_line_the_plane_clips(self):
         out = self.root / "clipped"
         request = {k: v for k, v in self.REQUEST.items() if k != "fields"}

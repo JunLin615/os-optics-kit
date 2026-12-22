@@ -6,6 +6,10 @@ one line per source and spectral line, ``<source>#<spectral index>`` (``SRC#0``,
 curves ``mtf_<direction>``, ``diffraction_limited_mtf_<direction>`` and ``geometric_mtf_<direction>`` with
 ``direction`` ``tangential`` or ``sagittal``, on that line's own frequency axis ``<line>.frequencies_cyc_per_mm``.
 
+A requested polychromatic result is a separate entry ``<source>#poly`` with its own axis and spectrum.
+Read its complex transfer using :func:`curve` with ``kind="otf"`` and :func:`otf_at`.
+No sum is inferred from the individual MTFs.
+
 Nothing is computed here: the numbers are the Engine's, read as stored. What this module adds is the rule for when a
 stored array is a curve:
 
@@ -33,7 +37,7 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Sequence, TypeGuard
 
 SCHEMA = "opensci.analysis_result"
 ANALYSIS = "IMAGING"
@@ -150,6 +154,8 @@ def _quantities(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _split(line_id: str) -> tuple[str, int | None]:
     source, _, index = line_id.rpartition("#")
+    if index == "poly":
+        return source, None
     try:
         return source, int(index)
     except ValueError:
@@ -162,12 +168,13 @@ def lines(document: dict[str, Any]) -> list[dict[str, Any]]:
     ``<line>.rays`` record or ``None``) and ``field_state`` / ``field_reason`` for a line the Engine reports without
     an arrival (``<line>.field``, ``NO_ARRIVAL``).
 
-    A requested source that is not a beam source (``<source>.field``, ``NOT_APPLICABLE``) is not a line: see
+    A requested spectral sum follows the source's indexed lines, with a ``spectrum`` record and
+    no single wavelength or spectral index. A requested source that is not a beam source (``<source>.field``, ``NOT_APPLICABLE``) is not a line: see
     :func:`unanalysed_fields`."""
     arrays = document.get("arrays") or {}
     found: dict[str, dict[str, Any]] = {}
     for qid, q in _quantities(document).items():
-        prefix, _, name = qid.partition(".")
+        prefix, _, name = qid.rpartition(".")
         if "#" not in prefix:
             continue
         scope = q.get("scope") or {}
@@ -189,7 +196,11 @@ def lines(document: dict[str, Any]) -> list[dict[str, Any]]:
                     "frequencies_cyc_per_mm": list(frequencies) if isinstance(frequencies, list) else None,
                     "rays": rays if isinstance(rays, dict) else None,
                     "field_state": entry.get("field_state"), "field_reason": entry.get("field_reason")})
-    out.sort(key=lambda e: (str(e["source_id"]), -1 if e["spectral_index"] is None else e["spectral_index"]))
+        if line_id.endswith("#poly"):
+            # A spectral sum has no single wavelength. Do not infer one from the reference line.
+            spectrum = arrays.get(line_id + ".spectrum")
+            out[-1].update(source_id=source, wavelength_nm=None, spectrum=spectrum if isinstance(spectrum, dict) else None)
+    out.sort(key=lambda e: (str(e["source_id"]), e["spectral_index"] is None, e["spectral_index"]))
     return out
 
 
@@ -206,11 +217,21 @@ def unanalysed_fields(document: dict[str, Any]) -> list[dict[str, Any]]:
     ``NOT_APPLICABLE`` / ``FIELD_NOT_A_BEAM_SOURCE``), with their state, reason and message."""
     out = []
     for qid, q in _quantities(document).items():
-        prefix, _, name = qid.partition(".")
+        prefix, _, name = qid.rpartition(".")
         if name == "field" and "#" not in prefix:
             out.append({"source_id": prefix, "state": q.get("state"), "reason": q.get("reason"),
                         "message": q.get("message")})
     return sorted(out, key=lambda e: e["source_id"])
+
+
+def _pair(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 2 and all(_finite(part) for part in value)
+
+
+def _samples(raw: Any, size: int, *, pairs: bool) -> TypeGuard[list[Any]]:
+    check = _pair if pairs else _finite
+    return (isinstance(raw, list) and len(raw) == size and any(v is not None for v in raw)
+            and all(v is None or check(v) for v in raw))
 
 
 def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: str = "tangential", *,
@@ -221,9 +242,10 @@ def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: 
     ``frequencies_cyc_per_mm`` and ``values``.
 
     ``values`` is the Engine's array (``None`` entries beyond the Nyquist frequency) when the curve is usable, else
-    ``None``; ``status`` is ``KNOWN``, ``NOT_CONVERGED``, ``ABSENT`` (no such quantity) or the Engine's state."""
-    if kind not in CURVE_KINDS:
-        raise ValueError(f"kind must be one of {', '.join(CURVE_KINDS)}")
+    ``None``. A complex OTF stores [real, imaginary] pairs. Status is ``KNOWN``, ``NOT_CONVERGED``,
+    ``ABSENT`` (no such quantity), ``NO_CURVE`` (invalid array or binding) or the Engine's state."""
+    if kind not in (*CURVE_KINDS, "otf"):
+        raise ValueError(f"kind must be one of {', '.join(CURVE_KINDS)}, otf")
     if direction not in DIRECTIONS:
         raise ValueError(f"direction must be one of {', '.join(DIRECTIONS)}")
     arrays = document.get("arrays") or {}
@@ -250,17 +272,25 @@ def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: 
                   unit=q.get("unit"), state=state, reason=q.get("reason"), message=q.get("message"),
                   model_basis=q.get("basis"), value_basis=q.get("value_basis"),
                   converged=convergence.get("converged"), convergence_difference=convergence.get("difference"))
-    raw = arrays.get(q.get("values_ref") or qid)
-    usable = state in USABLE_STATES and isinstance(raw, list) and isinstance(frequencies, list) \
-        and len(raw) == len(frequencies)
+    ref = q.get("values_ref")
+    raw = arrays.get(ref or qid) if ref is None or isinstance(ref, str) else None
+    # A spectral sum is always bound to its own line, quantity and axis. Never take the
+    # reference wavelength's stored curve or a stale unreferenced diagnostic array.
+    poly = line_id.endswith("#poly")
+    bound = not poly or (ref == qid and scope.get("source_id") == source and scope.get("wavelength_nm") is None)
+    aligned = (bound and isinstance(frequencies, list) and all(_finite(f) and f >= 0 for f in frequencies)
+               and _samples(raw, len(frequencies), pairs=kind == "otf"))
+    usable = state in USABLE_STATES and aligned
     basis_kind, basis_failed = basis_facts(q.get("value_basis"))
-    probe = next((v for v in raw if _finite(v)), None) if isinstance(raw, list) else None
+    probe = None
+    if aligned and isinstance(raw, list):
+        probe = next((v[0] if kind == "otf" else v for v in raw if v is not None), None)
     record["value_kind"] = quantity_kind(state, probe, basis_kind, basis_failed, record["converged"])
     if not usable:
-        record["status"] = state
+        record["status"] = "NO_CURVE" if state in USABLE_STATES else state
         if state in USABLE_STATES and record["reason"] is None:
             record["reason"] = "NO_CURVE"
-            record["message"] = f"{qid} is {state} but the analysis holds no curve of the frequency axis's length"
+            record["message"] = f"{qid} has no valid array for this quantity and frequency axis"
         return record
     assert isinstance(raw, list)
     record.update(usable=True, values=list(raw), status=NOT_CONVERGED if record["converged"] is False else KNOWN)
@@ -276,10 +306,61 @@ def curves(document: dict[str, Any], *, kinds: Sequence[str] = CURVE_KINDS,
             for line_id in chosen for kind in kinds for direction in directions]
 
 
+def spectral_sampling(document: dict[str, Any], line_id: str) -> dict[str, Any]:
+    """Stored grids and absolute differences for a named spectral sum.
+
+    Keep only quantities with usable primary records. A spectral contribution is
+    available only for a resolved grid of the corresponding combined complex OTF.
+    """
+
+    if not line_id.endswith("#poly"):
+        raise ValueError("spectral_sampling needs a <source>#poly line")
+    arrays = document["arrays"]
+    raw = arrays.get(line_id + ".sampling")
+    levels = raw if isinstance(raw, list) and all(isinstance(row, dict) for row in raw) else []
+    differences = arrays.get(line_id + ".absolute_difference")
+    sampling = []
+    curve_keys = {f"{kind}_{direction}" for kind in ("mtf", "otf") for direction in DIRECTIONS}
+    for level in levels:
+        evidence = [{k: v for k, v in entry.items() if k not in curve_keys}
+                    for entry in level.get("lines") or () if isinstance(entry, dict)]
+        sampling.append({"launch_grid": level.get("launch_grid"), "lines": evidence})
+    delta = {}
+    for record in curves(document, line_ids=[line_id], kinds=("mtf", "otf")):
+        if not record["usable"] or not levels:
+            continue
+        key = f"{record['kind']}_{record['direction']}"
+        primary = record["values"]
+        if levels[-1].get(key) != primary:
+            continue
+        mask = [v is None for v in primary]
+
+        def matches(values: Any, *, pairs: bool) -> TypeGuard[list[Any]]:
+            return _samples(values, len(primary), pairs=pairs) and [v is None for v in values] == mask
+
+        for level, row in zip(levels, sampling):
+            samples = level.get(key)
+            if not matches(samples, pairs=record["kind"] == "otf"):
+                continue
+            row[key] = list(samples)
+            if record["kind"] == "otf":
+                contributions = [item for item in level.get("lines") or () if isinstance(item, dict)]
+                for item, line in zip(contributions, row["lines"]):
+                    if matches(item.get(key), pairs=True):
+                        line[key] = list(item[key])
+        if len(sampling) == 2 and key in sampling[0] and isinstance(differences, dict):
+            values = differences.get(key)
+            if matches(values, pairs=False):
+                delta[key] = list(values)
+    return {"sampling": sampling, "absolute_difference": delta or None}
+
+
 def value_status(record: dict[str, Any], index: int) -> tuple[float | None, str]:
     """``(value, status)`` of a curve at one index of its frequency axis: the value when the curve is usable and the
     entry is finite (status ``KNOWN`` or ``NOT_CONVERGED``), else ``None`` with ``BEYOND_NYQUIST`` (a null entry of a
     usable curve) or the curve's status."""
+    if record.get("kind") == "otf":
+        raise ValueError("use otf_at for a complex OTF")
     values = record.get("values")
     if not record.get("usable") or values is None:
         return None, str(record.get("status"))
@@ -308,6 +389,22 @@ def value_at(record: dict[str, Any], frequency: float) -> tuple[float | None, st
     return value_status(record, index)
 
 
+def otf_at(record: dict[str, Any], frequency: float) -> tuple[complex | None, str]:
+    """Read a signed OTF at an exact frequency, preserving the quantity and sampling status."""
+
+    if record.get("kind") != "otf":
+        raise ValueError("otf_at needs a curve with kind='otf'")
+    if not record.get("usable"):
+        return None, str(record["status"])
+    index = frequency_index(record.get("frequencies_cyc_per_mm"), frequency)
+    if index is None:
+        return None, "FREQUENCY_NOT_SAMPLED"
+    pair = record["values"][index]
+    if pair is None:
+        return None, BEYOND_NYQUIST
+    return complex(*pair), str(record["status"])
+
+
 def scalar(document: dict[str, Any], line_id: str, name: str) -> dict[str, Any]:
     """A scalar quantity of a line (``strehl_ratio``, ``geometric_spot_rms_radius``, ``image_space_na``, ...):
     ``quantity_id``, ``value`` (``None`` unless the state is usable), ``unit``, ``state``, ``reason``, ``message``,
@@ -328,5 +425,5 @@ def scalar(document: dict[str, Any], line_id: str, name: str) -> dict[str, Any]:
 
 __all__ = ["ABSENT", "ANALYSIS", "BEYOND_NYQUIST", "CURVE_KINDS", "DIRECTIONS", "FREQUENCY_MATCH", "ImagingDocumentError",
            "KNOWN", "NOT_CONVERGED", "SCHEMA", "USABLE_STATES", "basis_facts", "curve", "curves", "file_sha256",
-           "frequency_index", "identity", "line_of_path", "lines", "load", "quantity_kind", "scalar", "unanalysed_fields", "value_at",
-           "value_status"]
+           "frequency_index", "identity", "line_of_path", "lines", "load", "otf_at", "quantity_kind", "scalar",
+           "spectral_sampling", "unanalysed_fields", "value_at", "value_status"]

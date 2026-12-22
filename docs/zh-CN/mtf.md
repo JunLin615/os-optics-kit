@@ -2,7 +2,7 @@
 
 [os-optics-kit](../../README.zh-CN.md) · [English](../en/mtf.md) · 简体中文
 
-`os-optics-kit mtf` 把引擎的成像分析整理成一张 MTF 表、一个 JSON 文档和每条谱线一张图。
+`os-optics-kit mtf` 把引擎的成像分析整理成一张 MTF 表和一个 JSON 文档，并为各条谱线和请求的多色合成结果分别绘图。
 数值全部来自引擎（`os-optics results imaging`、`RunResults.imaging`）：本工具只读取、标明状态并绘图，
 自己不计算任何 MTF。
 
@@ -44,13 +44,64 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 
 快速镜头需要较密的 `launch_grid`：太稀时引擎拒绝给出衍射 MTF（`PUPIL_UNDERSAMPLED`），表中会写明。
 
+## 多色传递函数
+
+运行前先用 `os-optics schema imaging-request` 确认引擎支持 `polychromatic`。
+若缺少该选项，请在 Kit 环境中安装包含这一功能的[引擎源码](https://github.com/JunLin615/os-optics)。
+已发布的 0.18.0 引擎仍可按默认设置分析单色谱线。用 `--imaging` 和 `--no-figures`
+读取已保存的分析文件时，只需安装 Kit。
+
+在 Kit 仓库根目录把下面的消色差镜头请求保存为 `color.json`。三个权重按 `wavelengths_nm`
+给出的顺序排列。省略 `spectral_weights` 时采用光源各谱线的相对功率。
+
+```json
+{
+  "fields": ["SRC"],
+  "polychromatic": true,
+  "wavelengths_nm": [486.1327, 587.5618, 656.2725],
+  "spectral_weights": [1, 2, 1],
+  "frequencies_cyc_per_mm": [0, 10, 20, 40],
+  "launch_grid": 40,
+  "psf_samples": 128,
+  "psf_half_width_um": 80
+}
+```
+
+```bash
+os-optics project run cases/achromatic-imaging/project.json --out-dir run-color
+os-optics-kit mtf run-color --monitor image --request color.json --out color --no-figures
+os-optics-kit mtf --imaging color/imaging.json --out color-replay --no-figures
+```
+
+读取合成结果时请明确选取 `SRC#poly`。`SRC#0`、`SRC#1`、`SRC#2` 仍沿用各自的频率轴
+和归一方式。多色结果没有单一波长，CSV 中该列留空，几何与衍射极限曲线的状态均为 `ABSENT`。
+`mtf.json` 中的多色条目保存光谱、参考谱线、带符号的 `otf` 数对 `[实部, 虚部]` 以及
+各档网格的 `sampling`。两档均可用时，`absolute_difference` 记录逐频绝对差。
+启用绘图后，`mtf-SRC-poly.png` 中的虚线表示粗网格结果，下图给出各频率处两档网格的绝对差。
+读取样本时请同时查看返回的状态。
+
+```python
+from os_optics_kit import imaging_results as ir
+
+doc = ir.load("color/imaging.json")
+mtf = ir.curve(doc, "SRC#poly", "mtf", "tangential")
+otf = ir.curve(doc, "SRC#poly", "otf", "tangential")
+print(ir.value_at(mtf, 40), ir.otf_at(otf, 40))
+print(ir.spectral_sampling(doc, "SRC#poly")["absolute_difference"])
+```
+
+请求了多色合成却找不到对应条目时，状态原因是 `POLYCHROMATIC_MISSING`。
+合成被拒绝且没有频率轴时，可在 `not_analysed` 查看引擎给出的原因与网格诊断。
+例如，`COATING_OUT_OF_RANGE` 表示光瞳样本超出镀膜数据或声明的有效范围。
+超过共同奈奎斯特频率的样本为 `null`。Kit 不会用单色幅值补算缺失的多色结果。
+
 ## 读取结果
 
 `mtf.csv` 中每条谱线 × 方向 × 该谱线频率轴上的每个频率占一行：
 
 | 列 | 含义 |
 | --- | --- |
-| `field` | 谱线，`<source>#<spectral index>`（`SRC#0`） |
+| `field` | 单色谱线（如 `SRC#0`）或多色结果（如 `SRC#poly`） |
 | `source_id`、`wavelength_nm` | 光源和该谱线的真空波长 |
 | `direction` | `tangential`（子午）或 `sagittal`（弧矢） |
 | `frequency_cyc_per_mm` | 引擎的频率，cycles/mm |
@@ -61,10 +112,11 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 | 状态 | 有值 | 含义 |
 | --- | --- | --- |
 | `KNOWN` | 是 | 引擎的数值 |
-| `NOT_CONVERGED` | 是 | 收敛检验（发射网格加倍）差异超过 0.03 |
+| `NOT_CONVERGED` | 是 | 网格加密后差异超出容差，或粗网格无法解析 |
 | `BEYOND_NYQUIST` | 空 | 高于 PSF 图的奈奎斯特频率 |
 | `OUT_OF_MODEL_SCOPE`、`UNKNOWN`、`NOT_COMPUTED` | 空 | 引擎拒绝给出该曲线；原因见 `mtf.json` |
 | `ABSENT` | 空 | 分析中没有这条曲线 |
+| `NO_CURVE` | 空 | 数组或频率轴缺失、无效，或多色曲线引用了错误的数组 |
 
 被拒绝的曲线一律不写出，即使引擎的 JSON 为它保留了数组（例如超出适用范围的几何 MTF，或替代光瞳下的曲线）。
 `os_optics_kit.mtf.read_csv(path)` 读回的记录与写出的完全相同。
@@ -83,7 +135,7 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
   （`OUTSIDE_ACTIVE_AREA`）；
 - `counts` 和 `files`。
 
-每张图 `mtf-<source>-<index>.png` 画出子午和弧矢 MTF（实线）及其衍射极限（虚线）。没有数值的曲线不画，
+每张单色图 `mtf-<source>-<index>.png` 画出子午和弧矢 MTF（实线）及其衍射极限（虚线）。没有数值的曲线不画，
 并在图中注明；未收敛的曲线会加标注。
 
 当每条谱线的子午和弧矢 MTF 都是 `KNOWN` 且没有遗漏时，状态为 `COMPLETED`（退出码 0），否则为
@@ -94,9 +146,10 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 
 ## 约定
 
-- 每条谱线一条曲线。引擎没有多色或加权 MTF，把这些幅值加权求和也得不到它（会丢掉 OTF 相位和
-  各谱线各自的中心位置）。
-- MTF(0) 是 PSF 窗口内的光能占比，不是 1；曲线没有重新归一化。
+- 成像分析沿用光源设定的波前。几何孔径分析中的有限物距不会自动改变该波前。
+- 单色 MTF(0) 等于 PSF 窗口内的光能占比。计算 `#poly` 时，引擎逐色按零频归一，
+  在同一像面上保留每条谱线的相位，加权合成复 OTF 后再取模，因此保留横向色差。
+  两种结果都不包含像素响应。
 - PSF 和 MTF 位于过参考点、垂直于该谱线像方轴的平面上，而不是倾斜的探测器平面。子午方向是像面法线
   在该平面上的投影；在轴上即像面的 u 轴。
 
