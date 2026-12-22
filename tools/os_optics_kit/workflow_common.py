@@ -45,6 +45,7 @@ from pathlib import Path
 import platform
 import sys
 import time
+from typing import Any
 import uuid
 
 from .result_summary import ArgumentParser  # noqa: F401 - the tools' parser (usage errors exit 4)
@@ -649,24 +650,53 @@ VALUE_KINDS = ("EXACT", "BOUNDED", "QUANTITY_UNKNOWN", "OUTSIDE_MODEL", "UNDECID
 VALUE_USES = ("exact", "reported")
 
 
+def _basis_field(item: Any, key: str) -> Any:
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def basis_facts(entry: Any) -> tuple[str | None, bool]:
+    """``(kind, a validity check failed)`` of a value-basis entry (``(None, False)`` without one)."""
+    if entry is None:
+        return None, False
+    kind = _basis_field(entry, "kind")
+    kind = None if kind is None else str(getattr(kind, "value", kind))
+    failed = any(_basis_field(check, "within") is False for check in _basis_field(entry, "validity") or ())
+    return kind, failed
+
+
+def target_basis_state(value_basis: Any, validity: Any) -> str | None:
+    """Qualification of the target's own ``value``, from Engine objects or saved JSON. Other fields are independent."""
+    entry = value_basis
+    if isinstance(value_basis, dict) and "kind" not in value_basis:
+        entry = value_basis.get("value") or value_basis.get("*")
+    kind, failed = basis_facts(entry)
+    if failed or any(_basis_field(check, "within") is False for check in validity or ()):
+        return "OUT_OF_MODEL_SCOPE"
+    if kind in ("LOWER_BOUND", "UPPER_BOUND"):
+        return "BOUNDED"
+    if entry is not None and kind != "MODEL":
+        return "UNKNOWN"
+    return None
+
+
 def target_value_use(target):
     """``{usable, kind, codes}`` of a target row's value as a study operand under the default ``exact`` rule.
 
     ``kind``: ``NO_VALUE`` (no finite number), ``OUTSIDE_MODEL`` (model-applicability codes or status / quantity
-    state ``OUT_OF_MODEL_SCOPE``), ``BOUNDED`` or ``QUANTITY_UNKNOWN`` (the quantity state), ``UNDECIDED`` (the
-    target's status is not PASS / WARNING / FAIL: the metric could not be graded) or ``EXACT``. ``codes``: the
-    target's applicability and issue codes. Bounds and applicability stay in the record whatever the kind."""
+    state ``OUT_OF_MODEL_SCOPE`` or failed validity), ``BOUNDED`` or ``QUANTITY_UNKNOWN`` (the quantity state or
+    the basis of the target's value), ``UNDECIDED`` (the target's status is not PASS / WARNING / FAIL) or ``EXACT``.
+    ``codes`` lists the target's applicability and issue codes. Bounds and applicability stay in the record."""
     value = target.get("value")
     codes = sorted({*(target.get("applicability_issue_codes") or []), *(target.get("issue_codes") or [])})
+    states = (target.get("quantity_state"), target_basis_state(target.get("value_basis"), target.get("validity")))
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         kind = "NO_VALUE"
-    elif target.get("applicability_issue_codes") or "OUT_OF_MODEL_SCOPE" in (target.get("status"),
-                                                                             target.get("quantity_state")):
+    elif target.get("applicability_issue_codes") or "OUT_OF_MODEL_SCOPE" in (target.get("status"), *states):
         kind = "OUTSIDE_MODEL"
-    elif target.get("quantity_state") == "BOUNDED":
-        kind = "BOUNDED"
-    elif target.get("quantity_state") == "UNKNOWN":
+    elif "UNKNOWN" in states:
         kind = "QUANTITY_UNKNOWN"
+    elif "BOUNDED" in states:
+        kind = "BOUNDED"
     elif target.get("status") not in ("PASS", "WARNING", "FAIL"):
         kind = "UNDECIDED"
     else:
@@ -821,6 +851,9 @@ def sample_from_summary(summary, selected=None):
         kept = {key: row.get(key) for key in ("id", "metric", "value", "unit", "status", "bounds", "observation_id",
                                                          "assessment", "quantity_state", "observation_power_state", "power_complete", "power_upper_bound_W",
                                                          "applicability_issue_codes")}
+        for key in ("value_basis", "validity"):
+            if row.get(key):
+                kept[key] = row[key]
         if row.get("issue_codes"):
             kept["issue_codes"] = list(row["issue_codes"])
         targets.append(kept)
@@ -921,8 +954,8 @@ def sample_from_evaluation(evaluation, selected=None, *, outputs=(), extended=()
 #: Record fields two evaluators of one request must agree on (``evaluator_differences``).
 COMPARED_FIELDS = ("outcome", "status", "in_model_scope", "requirements", "model_scope_issues", "out_of_model_issues",
                    "warnings")
-COMPARED_TARGET_KEYS = ("value", "unit", "status", "assessment", "quantity_state", "applicability_issue_codes",
-                        "issue_codes")
+COMPARED_TARGET_KEYS = ("value", "unit", "status", "assessment", "quantity_state", "value_basis", "validity",
+                        "applicability_issue_codes", "issue_codes")
 COMPARED_IDENTITY = ("project_hash", "input_hash", "engine_build_id", "catalog_version")
 
 
@@ -943,8 +976,8 @@ def evaluator_differences(a, b, *, not_computed=()):
 
     Compared (equality, no tolerance): ``outcome``, ``status``, ``in_model_scope``, ``requirements``,
     ``model_scope_issues``, ``out_of_model_issues``, ``warnings``, the error code, ``execution.outcome``, the
-    exhausted budgets, per target ``value``, ``unit``, ``status``, ``assessment``, ``quantity_state``,
-    ``applicability_issue_codes`` and ``issue_codes``, and the identity's ``project_hash``, ``input_hash``,
+    exhausted budgets, per target ``value``, ``unit``, ``status``, ``assessment``, ``quantity_state``, ``value_basis``,
+    ``validity``, ``applicability_issue_codes`` and ``issue_codes``, and the identity's ``project_hash``, ``input_hash``,
     ``engine_build_id`` and ``catalog_version``. Not compared, because they depend on the evaluator: the result
     hash, run directory, timing, the issues that are not warnings, the targets' plane power facts
     (``observation_power_state``, ``power_complete``, ``power_upper_bound_W``) and ``execution.budgets`` beyond

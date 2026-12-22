@@ -41,6 +41,7 @@ from typing import Any, Iterable, Sequence, TypeGuard
 
 from . import workflow_common as wc
 from .ray_fans import imaging_run_check
+from .workflow_common import basis_facts
 
 SCHEMA = "opensci.analysis_result"
 ANALYSIS = "IMAGING"
@@ -70,22 +71,8 @@ class ImagingDocumentError(ValueError):
         return {"code": self.code, "message": str(self)}
 
 
-def _get(item: Any, key: str) -> Any:
-    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
-
-
 def _finite(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def basis_facts(entry: Any) -> tuple[str | None, bool]:
-    """``(kind, a validity check failed)`` of a value-basis entry (``(None, False)`` without one)."""
-    if entry is None:
-        return None, False
-    kind = _get(entry, "kind")
-    kind = None if kind is None else str(getattr(kind, "value", kind))
-    failed = any(_get(check, "within") is False for check in _get(entry, "validity") or ())
-    return kind, failed
 
 
 def quantity_kind(state: str, value: Any, basis_kind: str | None, basis_failed: bool, converged: bool | None) -> str:

@@ -79,6 +79,11 @@ limit or an upper limit minus the value. The solver maximizes the smallest focus
 `scale` (default 1 in that unit). Only exact readings enter the solve and grading. A zero margin violates a
 strict limit. A qualified measurement retains its value and kind for inspection.
 
+A detector SNR lower bound can satisfy the project's minimum and still leave a separate upper limit
+`UNKNOWN`. The study keeps the target's `value_basis` and `validity` when present. A bound on the same
+plane's power alone leaves an exact geometric reading usable. Older samples without those fields
+still use their recorded states and codes. Read the original run to recover any omitted qualifications.
+
 To read a spectral line, use a unique component name and the [MTF](mtf.md) selector. For example, the
 [achromatic imaging Project](../../cases/achromatic-imaging) supports this component.
 

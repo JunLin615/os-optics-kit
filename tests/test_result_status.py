@@ -107,6 +107,34 @@ def test_study_keeps_completed_refusal_and_unsaved_success_distinct(tmp_path):
     assert json.loads(rows[2]["observation_power_states"]) == {"a": "KNOWN", "b": "KNOWN"}
 
 
+def test_study_operands_use_each_targets_own_basis():
+    base = {"status": "PASS", "assessment": "MET", "value": 12, "observation_id": "image",
+            "observation_power_state": "BOUNDED", "unit": "1"}
+    rows = [
+        {"id": "dc", "metric": "detector_snr", "value_basis": {"value": {"kind": "LOWER_BOUND"}}},
+        {"id": "upper", "value_basis": {"*": {"kind": "UPPER_BOUND"}}},
+        {"id": "lock", "metric": "lock_in_snr", "value_basis": {"value": {"kind": "ESTIMATE"}}},
+        {"id": "outside", "value_basis": {"value": {"kind": "ESTIMATE", "validity": [{"within": False}]}}},
+        {"id": "failed", "validity": [{"within": False}]},
+        {"id": "angle", "metric": "aoi_deg", "unit": "deg"},
+        {"id": "modeled", "value_basis": {"value": {"kind": "MODEL"}}},
+        {"id": "other", "value_basis": {"error": {"kind": "ESTIMATE"}}},
+    ]
+    summary = {"status": "PASS", "targets": [{**base, **row} for row in rows]}
+    sample = wc.sample_from_summary(summary)
+    table = aggregate.row_from_record("s1", {}, [], sample, None)
+    assert sample["outcome"] == "PASS"  # the Engine graded its own requirements
+    kinds = ["BOUNDED", "BOUNDED", "QUANTITY_UNKNOWN", "OUTSIDE_MODEL", "OUTSIDE_MODEL", "EXACT", "EXACT", "EXACT"]
+    for source, target, kind in zip(summary["targets"], sample["targets"], kinds):
+        for key in ("value_basis", "validity"):
+            assert (key in target) == (key in source) and target.get(key) == source.get(key)
+        assert wc.target_value_use(source)["kind"] == table[f"target:{target['id']}:value_kind"] == kind
+        assert table[f"target:{target['id']}:exact"] == (kind == "EXACT")
+    altered = {**sample, "targets": [dict(t) for t in sample["targets"]]}
+    del altered["targets"][0]["value_basis"], altered["targets"][4]["validity"]
+    assert wc.evaluator_differences(sample, altered) == ["targets.dc.value_basis", "targets.failed.validity"]
+
+
 @requires_engine
 def test_met_geometry_does_not_validate_power(monkeypatch):
     from os_optics.contracts import TargetResult

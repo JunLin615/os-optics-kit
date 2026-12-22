@@ -88,6 +88,21 @@ def test_cardinals_select_once_per_condition_and_diagnostics_do_not_change_the_l
     assert moved["conditions"][0]["focus_mm"] != block["conditions"][0]["focus_mm"]
 
 
+def test_a_met_snr_minimum_does_not_prove_an_upper_limit_at_fixed_focus(measure):
+    def run(request, folder, limits):
+        target = {"id": "a0", "metric": "detector_snr", "value": 12, "unit": "1", "status": "PASS",
+                  "assessment": "MET", "bounds": {"minimum": 10}, "value_basis": {"value": {"kind": "LOWER_BOUND"}}}
+        return wc.sample_from_summary({"status": "PASS", "targets": [target]})
+
+    plan = _plan([{"target": "a0", "use": "focus", "operator": "<=", "threshold": 13}])
+    block = locked_focus.evaluate(REQUEST, None, plan, run=run, fixed_focus_mm={"near": 0.1, "far": -0.1})
+    result = aggregate.joint_acceptance(_record(block), plan)
+    assert result["optical"] == "UNKNOWN" and result["unknown_components"] == 2
+    for condition in result["conditions"]:
+        component = condition["components"][0]
+        assert component["value"] == 12 and component["value_kind"] == "BOUNDED"
+
+
 def test_fixed_commands_missing_duplicate_and_wrong_piece_are_not_zero_or_a_pass(measure):
     run, calls = measure
     plan = _plan()

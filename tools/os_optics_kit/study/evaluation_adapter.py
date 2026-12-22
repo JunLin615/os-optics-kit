@@ -136,7 +136,7 @@ if TYPE_CHECKING:
     from ..constraint_policy import Policy
 
 from ..imaging_results import basis_facts as _basis_facts, quantity_kind as _quantity_kind
-from ..workflow_common import VALUE_USES, target_value_use, value_usable
+from ..workflow_common import VALUE_USES, target_basis_state, target_value_use, value_usable
 
 AGGREGATIONS = ("sum_squares", "sum_abs", "max_abs")
 REASON_CODES = ("OUT_OF_BOUNDS", "UNKNOWN_VARIABLE", "MISSING_VARIABLE", "EDIT_REFUSED", "PROJECT_REFUSED",
@@ -1132,15 +1132,8 @@ def _target_reading(t: Any, findings: list[tuple[str, tuple[str, ...]]]) -> dict
     """A target's reading with the kind of its value (``workflow_common.target_value_use`` on the Engine's facts)."""
     applicability = sorted({code for code, ids in findings if t.target_id in ids})
     failed_checks = [c for c in getattr(t, "validity", None) or () if _get(c, "within") is False]
-    entry = _basis_entry(t.value_basis)
-    kind, basis_failed = _basis_facts(entry)
-    quantity_state = None
-    if failed_checks or (kind == "ESTIMATE" and basis_failed):
-        quantity_state = "OUT_OF_MODEL_SCOPE"
-    elif kind in ("LOWER_BOUND", "UPPER_BOUND"):
-        quantity_state = "BOUNDED"
-    elif kind == "ESTIMATE":
-        quantity_state = "UNKNOWN"
+    basis = getattr(t, "value_basis", None)
+    quantity_state = target_basis_state(basis, failed_checks)
     status = str(t.status.value)
     assessment = getattr(t, "assessment", None)
     use = target_value_use({"value": t.value, "status": status, "quantity_state": quantity_state,
@@ -1148,7 +1141,7 @@ def _target_reading(t: Any, findings: list[tuple[str, tuple[str, ...]]]) -> dict
     return {"value": t.value, "unit": t.unit, "metric": t.metric, "status": status,
             "assessment": None if assessment is None else str(getattr(assessment, "value", assessment)),
             "value_kind": use["kind"], "codes": use["codes"], "quantity_state": quantity_state,
-            "value_basis": None if t.value_basis is None else _jsonable(t.value_basis),
+            "value_basis": _jsonable(basis),
             "validity_failed": [_jsonable(c) for c in failed_checks], "issue_codes": list(t.issue_codes),
             "message": t.message}
 
@@ -1165,13 +1158,6 @@ def _scope_findings(issues: Any) -> list[tuple[str, tuple[str, ...]]]:
 
 def _get(item: Any, key: str) -> Any:
     return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
-
-
-def _basis_entry(basis: Any) -> Any:
-    """The value basis entry of a record's ``value`` (a target's ``value_basis`` is keyed by field)."""
-    if isinstance(basis, dict) and "kind" not in basis:
-        return basis.get("value") or basis.get("*")
-    return basis
 
 
 def _apply_ops(document: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:
