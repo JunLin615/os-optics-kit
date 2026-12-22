@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path
 
+from . import farema
 from . import workflow_common as wc
 
 AUTONOMOUS = "autonomous"
@@ -152,6 +153,12 @@ def describe(state: dict | None = None) -> dict:
     mode = state["mode"]
     report = {"status": "COMPLETED", "mode": mode, "label": LABELS[mode], "source": state["source"],
               "settings": state["path"], "interaction": INTERACTION[mode], "guidance": GUIDANCE[mode]}
+    trial = farema.resolve()
+    if trial.active:
+        report.update(trial.metadata())
+        if mode == AUTONOMOUS:
+            report["interaction"] = "unattended" if trial.policy.unattended else "interactive"
+            report["guidance"] = trial.policy.guidance() + " " + PROVENANCE
     if state["source"] == "env":
         report["note"] = f"{ENV_MODE} overrides the saved setting for this session"
     if state["warnings"]:
@@ -204,6 +211,7 @@ def save(mode: str) -> dict:
     written when the file already holds that mode, nor for the default when nothing is saved (the default already
     applies then: no ``saved``, a ``note`` says so). While ``OS_OPTICS_DESIGN_MODE`` decides the mode, a ``note`` says
     that the saved mode applies once it is unset."""
+    farema.resolve()  # reject invalid trials before changing the settings file
     chosen = normalize(mode)
     if chosen is None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"design mode {mode!r}: one of {', '.join(MODES)} "
@@ -224,6 +232,7 @@ def clear() -> dict:
     when the file exists but cannot be read. While ``OS_OPTICS_DESIGN_MODE`` decides the mode, a ``note`` says that
     the default applies once it is unset."""
     document, warning = _read(settings_path())
+    farema.resolve()
     if warning or (document is not None and KEY in document):
         _write(lambda stored: stored.pop(KEY, None))
     return _after_override(describe(), f"the default ({DEFAULT})")

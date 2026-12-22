@@ -14,7 +14,7 @@ import re
 from typing import Any, Iterable
 
 from .. import _frontmatter as fm
-from .. import design_mode
+from .. import design_mode, farema
 from .. import design_scope
 from .. import workflow_common as wc
 from . import evidence as review_evidence
@@ -428,7 +428,7 @@ def init(*, brief: str | Path | None = None, text: str | None = None, source: st
                                "text": body if len(body) <= 600 else body[:600] + " ...", "file": archived,
                                "source": _text(source, "source", limit=300), "origin": "user"})
     return {"status": "COMPLETED", "id": record["id"], "seq": record["seq"], "file": archived["path"],
-            "workspace": store.workspace.as_posix()}
+            "workspace": store.workspace.as_posix(), **store.trial.metadata()}
 
 
 def _next_id(state: dict, prefix: str) -> str:
@@ -531,6 +531,7 @@ def ledger_list(kinds: list[str] | None = None, *, all: bool = False, workspace=
     state = fold(store.events())
     rows = [state["ledger"][i] for i in state["order"]
             if (all or state["ledger"][i]["superseded_by"] is None)
+            and (store.trial.policy.method_inheritance or state["ledger"][i]["kind"] != "method")
             and (not kinds or state["ledger"][i]["kind"] in kinds)]
     return {"status": "COMPLETED", "entries": [{k: v for k, v in row.items() if v is not None} for row in rows]}
 
@@ -588,6 +589,7 @@ def task_open(name: str, *, mandate: str, role: str = "tactical-commander", by: 
     _name(name, "task")
     _choice(role, ROLES[1:], "role")
     store = _store(workspace)
+    farema.require(store.trial.policy.allows(role), role)
     with store.locked():
         state = fold(store.events())
         if name in state["tasks"]:
@@ -616,8 +618,9 @@ def task_mandate(name: str, mandate: str, *, by: str | None = None, workspace=No
 
 
 def task_handoff(name: str, file: str | Path, *, instance: str | None = None, workspace=None) -> dict:
-    body = _read_text(None, file, "handoff note", limit=60_000)
     store = _store(workspace)
+    farema.require(store.trial.policy.secretary_handoff, "secretary_handoff")
+    body = _read_text(None, file, "handoff note", limit=60_000)
     with store.locked():
         _open_task(fold(store.events()), name)
         archived = store.archive(body + "\n")
@@ -630,7 +633,9 @@ def task_instance(name: str, label: str, *, phase: str, reason: str | None = Non
     _choice(phase, ("start", "end"), "phase")
     store = _store(workspace)
     with store.locked():
-        _open_task(fold(store.events()), name)
+        task = _open_task(fold(store.events()), name)
+        if phase == "start" and task["instances"]:
+            farema.require(store.trial.policy.task_persistence, "task_persistence")
         record = store.append({"type": "task", "action": "instance", "name": name,
                                "label": _text(label, "instance label", limit=80), "phase": phase,
                                **({"reason": _text(reason, "reason", limit=500)} if reason else {})})
@@ -653,14 +658,35 @@ def _roles_dir():
 
 def role_card(name: str) -> tuple[dict, str]:
     _choice(name, ROLES, "role")
+    policy = farema.resolve().policy
+    farema.require(policy.allows(name), name)
     text = _roles_dir().joinpath(f"{name}.md").read_text(encoding="utf-8")
     fields, body = fm.split(text)
+    # Keep the duties shared across conditions. Suppress default instructions that would undo an ablation.
+    sections = {"secretary": policy.secretary_handoff, "direct": not policy.secretary_handoff,
+                "persistent": policy.task_persistence,
+                "handoff": policy.secretary_handoff and policy.task_persistence,
+                "reviews": policy.optical_review and policy.mission_review == "staged",
+                "methods": policy.method_inheritance, "staged": policy.mission_review == "staged",
+                "full_history": policy.mission_review == "full_history"}
+    body = re.sub(r"<!-- farema:(\w+) -->\n(.*?)<!-- end -->(?:\n|$)", lambda m: m[2] if sections[m[1]] else "",
+                  body, flags=re.DOTALL)
+    if name == "mission-staff" and sections["full_history"]:
+        fields["description"] = "Mission staff with the project's history available before the first judgement."
+    if name == "lead" and not sections["reviews"]:
+        kinds = [kind for kind, role in REVIEW_ROLE.items() if policy.allows(role)]
+        if kinds:
+            for kind in kinds:
+                body += f"- Commission a fresh {kind} review using `os-optics-kit team review start {kind}`.\n"
     return fields, body.strip() + "\n"
 
 
 def role_list() -> dict:
     rows = []
+    policy = farema.resolve().policy
     for name in ROLES:
+        if not policy.allows(name):
+            continue
         fields, body = role_card(name)
         rows.append({"name": name, "description": fields["description"], "tokens": fm.token_estimate(body)})
     return {"status": "COMPLETED", "roles": rows}
@@ -796,6 +822,8 @@ def _lead_mode_section() -> str:
     routing the user's choices to the user in user-directed mode."""
     if design_mode.current() != design_mode.AUTONOMOUS:
         return LEAD_USER_DIRECTED
+    if not farema.resolve().policy.unattended:
+        return "## Interactive lead\n\nYou may consult the user for decisions that need their input.\n"
     return ("## Working unattended (design mode autonomous)\n\n" + design_mode.UNATTENDED + " Record each "
             "assumption with `os-optics-kit team ledger add assumption TEXT`.\n")
 
@@ -838,21 +866,26 @@ INSPECT = ("Raw material you may read yourself: `os-optics-kit node log --all`, 
 def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus: str | None,
            stage: str | None, scoped: bool = False) -> tuple[str, dict]:
     _, card = role_card(role)
-    tree = {} if scoped and stage == "initial" else _tree(store)
+    policy = store.trial.policy
+    # Share the history renderer with stage two. Full access changes timing only, never the number
+    # of submissions, the reviewer or the evidence checks.
+    early = stage == "initial" and policy.early_history(role)
+    history = early or stage == "history"
+    tree = {} if scoped and stage == "initial" and not early else _tree(store)
     parts = [card.rstrip(), _mission_inputs(store, state).rstrip()]
     withheld: dict = {}
-    if focus and not (role == "mission-staff" and stage == "initial"):
+    if focus and not (role == "mission-staff" and stage == "initial" and not early):
         parts.append("## Focus from the lead\n\n" + _text(focus, "focus", limit=2000))
-    if scoped and stage == "initial":
+    if scoped and stage == "initial" and not early:
         withheld = WITHHELD["mission-initial" if role == "mission-staff" else "optical-initial"]
         parts.append("## Review inputs\n\nUse only the files supplied under `inputs/` with this brief. "
                      "State any missing evidence in your judgement. The host supplies the second view after you submit.")
-    elif role == "mission-staff" and stage == "initial":
+    elif role == "mission-staff" and stage == "initial" and not early:
         withheld = WITHHELD["mission-initial"]
         parts.append("## Design state (raw)\n\nThe newest node of each solution, without the team's metrics, rankings "
                      "or commit messages:\n\n" + _bullets(_branch_lines(tree, metrics=False, messages=False)) + "\n\n" +
                      INSPECT_MISSION + _no_team_files(store))
-    elif role == "optical-staff" and stage == "initial":
+    elif role == "optical-staff" and stage == "initial" and not early:
         withheld = WITHHELD["optical-initial"]
         parts.append("## Design state\n\nRoutes (status and intent only; intents and commit messages are the team's "
                      "plans, shown so you can judge the routes: test them against the raw results):\n\n" +
@@ -866,7 +899,10 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
             raise wc.WorkflowError("ARGUMENTS_INVALID", "a tactical-commander brief needs --task NAME "
                                    "(open one with 'team task open NAME --mandate TEXT')")
         record = _open_task(state, task)
-        last = record["handoffs"][-1] if record["handoffs"] else None
+        if any(i["phase"] == "end" for i in record["instances"]):
+            farema.require(policy.task_persistence, "task_persistence")
+        inherit = policy.secretary_handoff and policy.task_persistence
+        last = record["handoffs"][-1] if inherit and record["handoffs"] else None
         parts.append(f"## Your task: {task}\n\n{MANDATE_LABEL}\n\n" +
                      _bullets([m["text"] for m in record["mandates"]]) +
                      f"\n\nCurrent criteria and assumptions ({TEAM_VIEWS}):\n\n" +
@@ -877,13 +913,16 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                          store.read_archived(last["note"]).rstrip())
     else:
         internal = _current(state, INTERNAL_KINDS)
-        knowledge = _current(state, ("fact", "view", "method"))
-        parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True, every=stage == "history")) +
+        if early and scoped:
+            parts.append("## Review inputs\n\nUse the record in this brief and the files under `inputs/` only. "
+                         "State any missing evidence in your judgement.")
+        parts.append("## Team state\n\nRoutes:\n\n" + _bullets(_route_lines(state, notes=True, every=history)) +
                      f"\n\nCriteria, assumptions and strategies in force ({TEAM_VIEWS}):\n\n" +
                      _bullets([_entry_line(e) for e in internal]) + "\n\nThe newest node of each solution:\n\n" +
                      _bullets(_branch_lines(tree, metrics=True)))
+        inherit = policy.secretary_handoff and policy.task_persistence
         tasks = [f"`{t['name']}` ({t['role']}): {t['mandates'][-1]['text']}"
-                 + (f" (latest handoff `{t['handoffs'][-1]['note']['path']}`)" if t["handoffs"] else "")
+                 + (f" (latest handoff `{t['handoffs'][-1]['note']['path']}`)" if inherit and t["handoffs"] else "")
                  for t in state["tasks"].values() if t["status"] == "open"]
         parts.append("## Open tasks\n\nEach with its latest mandate (the lead's, revisable; not the user's "
                      "requirements):\n\n" + _bullets(tasks))
@@ -891,13 +930,16 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
                                                    f"initial `{r['dir']}/initial.md`" if r["initial"] else "pending")
                    for r in state["reviews"].values()]
         parts.append("## Reviews\n\n" + _bullets(reviews[-5:]))
-        if stage == "history":
-            parts.append("## Records for your second stage\n\nEvery ledger entry, superseded ones included (criteria "
-                         "versions and their origins):\n\n" +
+        if history:
+            title = "Records available at the start" if early else "Records for your second stage"
+            subject = "Every ledger entry" if policy.method_inheritance else "Ledger excluding private methods"
+            parts.append(f"## {title}\n\n{subject}, superseded ones included (criteria versions and their origins):\n\n" +
                          _bullets([_entry_line(state["ledger"][i]) +
                                    (f" (superseded by {state['ledger'][i]['superseded_by']})"
-                                    if state["ledger"][i]["superseded_by"] else "") for i in state["order"]]))
+                                    if state["ledger"][i]["superseded_by"] else "") for i in state["order"]
+                                   if policy.method_inheritance or state["ledger"][i]["kind"] != "method"]))
         else:
+            knowledge = _current(state, KNOWLEDGE_KINDS if policy.method_inheritance else ("fact", "view"))
             parts.append("## Learned\n\n" + _bullets([_entry_line(e) for e in knowledge][-20:]))
     # the second-stage review material (stage "history") is the lead's view of the record, read by a reviewer who
     # already has the helper section from stage one: it gets neither section
@@ -910,6 +952,10 @@ def brief(role: str, *, task: str | None = None, focus: str | None = None, out: 
           workspace=None) -> dict:
     """Write the starting brief for a fresh instance of ``role``; pass the new instance only the returned ``prompt``."""
     _choice(role, ROLES, "role")
+    policy = farema.resolve().policy
+    farema.require(policy.allows(role), role)
+    if role == "mission-staff" and policy.mission_review == "full_history":
+        raise wc.WorkflowError("USE_REVIEW_START", "use 'os-optics-kit team review start mission'", role=role)
     if role == "mission-staff":
         raise wc.WorkflowError("USE_REVIEW_START", "a mission review starts near-blank from 'os-optics-kit team review "
                                "start mission', which records it and holds the team's records until its first "
@@ -947,6 +993,8 @@ def _brief_result(store: TeamStore, path: Path, text: str, withheld: dict, role:
 
 def _review_prompt(store: TeamStore, path: Path, text: str, withheld: dict, kind: str, packet: dict | None) -> dict:
     result = _brief_result(store, path, text, withheld, REVIEW_ROLE[kind])
+    if store.trial.active:
+        result.update(store.trial.metadata(), history_at_start=store.trial.policy.early_history(REVIEW_ROLE[kind]))
     if packet and packet["view"]:
         result.update(visible=review_evidence.visible(packet), prompt=f"Read {path.name} in the supplied view.",
                       review_dir=path.parent.parent.as_posix())
@@ -956,6 +1004,9 @@ def _review_prompt(store: TeamStore, path: Path, text: str, withheld: dict, kind
 def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | None = None, workspace=None) -> dict:
     """Open an independent review (``optical`` or ``mission``) and write its stage-one brief."""
     _choice(kind, REVIEW_KINDS, "review kind")
+    policy = farema.resolve().policy
+    farema.require(policy.allows(REVIEW_ROLE[kind]), f"{kind}_review")
+    early = policy.early_history(REVIEW_ROLE[kind])
     if focus is not None:
         focus = _text(focus, "focus", limit=2000)
     store = _store(workspace)
@@ -988,7 +1039,7 @@ def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | No
                         else store.workspace / review["dir"] / "brief-initial.md")
                 if path.is_file():
                     text = path.read_text(encoding="utf-8")
-                    withheld = WITHHELD["mission-initial" if kind == "mission" else "optical-initial"]
+                    withheld = {} if early else WITHHELD[f"{kind}-initial"]
                     out = _review_prompt(store, path, text, withheld, kind, initial)
                     out.update(id=review["id"], kind=kind, seq=review["started_seq"], reused=True, basis=basis)
                     return out
@@ -996,7 +1047,7 @@ def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | No
         folder = store.root / "reviews" / rid
         text, withheld = _build(store, state, REVIEW_ROLE[kind], task=None, focus=focus, stage="initial",
                                 scoped=source is not None)
-        if kind == "mission" and focus:
+        if kind == "mission" and focus and not early:
             text += ("\n## The lead's focus\n\nThe lead gave this review a focus. It is held until your second stage, so "
                      "your first judgement starts from the mission inputs alone.\n")
         text += ("\n## Submitting\n\nWrite your first independent judgement to a file and run `os-optics-kit team "
@@ -1004,6 +1055,9 @@ def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | No
                  "the team's records (the final judgement is refused until you have read them), compare, and submit "
                  "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
         packet = review_evidence.freeze(store, folder, "initial", text, source, scoped=source is not None)
+        if store.trial.active:
+            packet["farema_sha256"] = store.trial.receipt()["sha256"]
+            packet["history_at_start"] = early
         if selection is not None:
             packet["selection"] = selection
         record = store.append({"type": "review", "action": "start", "id": rid, "kind": kind, "dir": store.rel(folder),
@@ -1070,6 +1124,9 @@ def review_history(rid: str, *, inputs: str | Path | None = None, workspace=None
         scoped = bool(initial and initial["view"])
         if design_scope.REVIEW_DIR_ENV in os.environ and (inputs is not None or not packet):
             raise wc.WorkflowError("REVIEW_ACCESS_DENIED", "the host must release this review's history first")
+        if inputs is not None and initial and initial.get("history_at_start"):
+            raise wc.WorkflowError("REVIEW_INPUT_INVALID", "include all review inputs at the start of a "
+                                   "full-history review")
         if inputs is not None and not scoped:
             raise wc.WorkflowError("REVIEW_INPUT_INVALID", "start a new review with --inputs to freeze both stages")
         if packet:
@@ -1109,6 +1166,7 @@ def review_audit(rid: str, *, compare: str | Path | None = None, workspace=None)
     review = _review(state, rid)
     result: dict = {"status": "COMPLETED", "id": rid, "basis": review["basis"], "stages": review["packets"],
                     "judgements": {stage: review[stage] for stage in ("initial", "final")}}
+    result.update(store.trial.metadata())
     if review["packets"]:
         result.update(review_evidence.check(store, review, compare=True))
     else:
@@ -1176,6 +1234,8 @@ def status(*, workspace=None) -> dict:
     notes = []
     for facts in observations["reviews"]:
         review = state["reviews"][facts["id"]]
+        if store.trial.active:
+            facts["history_at_start"] = review["packets"].get("initial", {}).get("history_at_start")
         if review["packets"]:
             audit = review_evidence.check(store, review, compare=True)
             facts["input_state"] = audit["input_state"]
@@ -1188,7 +1248,7 @@ def status(*, workspace=None) -> dict:
     notes += mode["warnings"]
     return {"status": "COMPLETED", "workspace": store.workspace.as_posix(), "design": store.design,
             "unscoped": {"exists": store.unscoped_exists()}, "design_mode": mode["mode"],
-            "observations": observations, "notes": notes}
+            "observations": observations, "notes": notes, **store.trial.metadata()}
 
 
 def _mandate_changes(state: dict, after_seq: int) -> list[str]:
@@ -1334,6 +1394,7 @@ def skill_root(scope: str, workspace=None) -> Path:
     """Folder of private skills at ``scope``: task (this design team), project (the workspace, read by the OS Optics
     harness) or user (``OS_OPTICS_USER_SKILLS``, else ``~/.os-optics/skills``; reusable across projects and hosts)."""
     design_scope.guard_review()
+    farema.require(farema.resolve().policy.method_inheritance, "method_inheritance")
     _choice(scope, SKILL_SCOPES, "scope")
     if scope == "user":
         env = os.environ.get("OS_OPTICS_USER_SKILLS")

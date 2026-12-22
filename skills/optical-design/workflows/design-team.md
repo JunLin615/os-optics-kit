@@ -1,13 +1,16 @@
 ---
 name: design-team
-description: Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning.
-version: 0.4.0
+description: Lead a long optical design with a team, independent reviews, continued exploration and private learning.
+version: 0.5.0
 command: os-optics-kit team
 requires: none
 kind: workflow
 ---
 
 # design-team
+
+Apply `farema.effective` from `os-optics-kit mode` when present. Skip this protocol for `off` (solo) or
+`conventional_ma` (ordinary helpers). Never restore disabled components.
 
 ## When to use
 
@@ -25,8 +28,7 @@ kind: workflow
 changes as `ledger add user-change TEXT --source WHERE`. Your criteria, assumptions and strategies are yours to
 revise (`ledger add criterion ... --supersedes ID`); the user's words are never rewritten.
 
-**Strategy is intelligence.** Decide the routes (`team route open`), why each exists, and when to pause or stop
-investing. Each route works on its own solution (`node solution start NAME`). While a requirement of the user
+**Plan routes** (`team route open`) and when to pause them. Give each a solution (`node solution start NAME`). While a requirement of the user
 is unmet and they have not stopped or redirected the task, keep trying new starts and structures; vary the
 effort. Your own criteria do not hold up delivery (`workflows/delivery-depth.md`). A stopped route is not an
 infeasible one.
@@ -35,9 +37,9 @@ infeasible one.
 then `team brief tactical-commander --task NAME` and start a fresh helper with only the returned `prompt`. The
 commander chooses its own methods and helpers; do not script its steps. It leaves `team task handoff` notes.
 
-**Keep your own eyes.** Read `node status` and raw results; `team status` lists changes.
+Read `node status` and raw results; `team status` lists changes.
 
-**Ask for independent judgement** at moments you judge useful (a plateau, a new route, before delivery):
+**Seek independent judgement** when useful.
 `team review start optical` (`workflows/optical-review.md`) or `team review start mission`
 (`workflows/mission-review.md`). Give a fresh helper only the `prompt`; read its final.md; you decide.
 Decide again as the work grows.
@@ -73,4 +75,4 @@ os-optics-kit team review start optical --focus "is galilean worth more effort?"
 
 ## Version
 
-0.4.0: delivery depth. 0.3.0: solutions. 0.2.0: decide again; independent review. 0.1.0: first version.
+0.5.0 adds experiment precedence. 0.4.0: delivery depth. 0.3.0: solutions. 0.2.0: decide again; independent review. 0.1.0: first version.

@@ -1,0 +1,11 @@
+{
+  "unattended": true,
+  "team_arch": "farema",
+  "role_isolation": true,
+  "secretary_handoff": true,
+  "task_persistence": true,
+  "optical_review": true,
+  "mission_review": "full_history",
+  "host_guard": true,
+  "method_inheritance": true
+}
