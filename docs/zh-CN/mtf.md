@@ -20,8 +20,9 @@ os-optics project run project.json --out-dir run
 os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf
 ```
 
-分析结果保存为 `mtf/imaging.json`。从已保存的分析出发（完全不运行引擎分析；`--run` 按
-`engine_input_hash` 和 `run_result_hash` 检查该文档是否来自这次运行）：
+分析结果保存为 `mtf/imaging.json`。读取已保存的分析时，无需重新运行引擎。指定 `--run` 时，
+分析文档必须同时给出 `engine_input_hash` 和 `run_result_hash`，且两项都与运行一致。
+如果旧文档的运行标识不完整，省略 `--run` 即可单独查看。
 
 ```bash
 os-optics results imaging run --monitor image_plane --request imaging-request.json > imaging.json

@@ -154,15 +154,21 @@ def identity(document: dict[str, Any]) -> dict[str, Any]:
 def check_run(document: dict[str, Any], identity: dict[str, Any]) -> dict[str, Any]:
     """Whether an imaging document was computed from the run of ``identity`` (``RunResults.identity()``): its
     ``identity.physical`` ``engine_input_hash`` and ``run_result_hash`` against the run's. Returns ``{status MATCHED,
-    document, run}``; anything else raises ``IMAGING_RUN_MISMATCH`` (a document that states no run cannot be shown
-    to belong to it)."""
+    document, run}`` only when both hashes are present and match. Otherwise raises ``IMAGING_RUN_MISMATCH``."""
 
     hashes = {"engine_input_hash": identity.get("engine_input_hash"), "run_result_hash": identity.get("result_hash")}
     check = imaging_run_check(document, {key: value for key, value in hashes.items() if isinstance(value, str)})
+    # The fan comparison checks only stated hashes. Binding an analysis to a run needs both:
+    # two different inputs can produce the same stored result.
+    if not all(check["document"].get(key, "").strip() for key in hashes):
+        check["status"] = "NOT_STATED"
+    elif not all(check["run"].get(key, "").strip() for key in hashes):
+        check["status"] = "NOT_VERIFIED"
     if check["status"] != "MATCHED":
         reason = {"MISMATCHED": "its engine_input_hash / run_result_hash differ from the run's",
-                  "NOT_STATED": "it states no engine_input_hash or run_result_hash",
-                  "NOT_VERIFIED": "the run states no input or result hash"}.get(check["status"], check["status"])
+                  "NOT_STATED": "the analysis must state both engine_input_hash and run_result_hash",
+                  "NOT_VERIFIED": "the run must state both engine_input_hash and result_hash"}.get(
+                      check["status"], check["status"])
         raise wc.WorkflowError("IMAGING_RUN_MISMATCH", f"the imaging analysis is not shown to be of this run: {reason}",
                                check=check)
     return check

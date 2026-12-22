@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from os_optics_kit import imaging_results as ir
 from os_optics_kit import mtf
+from os_optics_kit.workflow_common import WorkflowError
 from tests.test_cli import run_blocked
 from tests.workflow_fixtures import ROOT, TempDir, invoke, quiet_environment, requires_engine, requires_matplotlib
 
@@ -87,6 +88,24 @@ class TableTests(unittest.TestCase):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_binding_to_a_run_requires_both_hashes_even_when_the_stored_result_is_identical(self):
+        document = ir.load(SONNAR)
+        physical = document["identity"]["physical"]
+        run = {"engine_input_hash": physical["engine_input_hash"], "result_hash": physical["run_result_hash"]}
+        self.assertEqual(ir.check_run(document, run)["status"], "MATCHED")
+        for archived, current in (("engine_input_hash", "engine_input_hash"), ("run_result_hash", "result_hash")):
+            partial = copy.deepcopy(document)
+            del partial["identity"]["physical"][archived]
+            self.assertEqual(mtf.build(partial, source={})["status"], "COMPLETED")  # standalone replay
+            blank = copy.deepcopy(document)
+            blank["identity"]["physical"][archived] = ""
+            for analysis, identity in ((partial, run), (document, {**run, current: None}),
+                                       (partial, {**run, current: "b" * 64}), (blank, {**run, current: ""})):
+                with self.assertRaises(WorkflowError) as caught:
+                    ir.check_run(analysis, identity)
+                self.assertEqual(caught.exception.code, "IMAGING_RUN_MISMATCH")
+                self.assertNotEqual(caught.exception.as_dict()["check"]["status"], "MATCHED")
+
     def test_json_shape_of_a_complete_analysis(self):
         with TempDir() as tmp:
             code, summary, err = run_mtf("--imaging", SONNAR, "--out", tmp / "out", "--no-figures")

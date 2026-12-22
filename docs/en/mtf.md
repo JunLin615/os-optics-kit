@@ -22,9 +22,10 @@ os-optics project run project.json --out-dir run
 os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf
 ```
 
-The analysis is kept as `mtf/imaging.json`. From a saved analysis (no engine
-analysis at all; `--run` checks that the document is of that run by its
-`engine_input_hash` and `run_result_hash`):
+The analysis is kept as `mtf/imaging.json`. You can read a saved analysis without
+rerunning the Engine. With `--run`, the analysis must state both `engine_input_hash`
+and `run_result_hash`, and both must match the run. Omit `--run` to inspect an
+older document with incomplete run identity on its own.
 
 ```bash
 os-optics results imaging run --monitor image_plane --request imaging-request.json > imaging.json
