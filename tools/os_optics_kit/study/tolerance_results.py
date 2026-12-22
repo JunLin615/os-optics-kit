@@ -222,6 +222,48 @@ def _piece(path, entry, draw, row, study, base, index, keep_details):
     return piece, replay
 
 
+def _check_totals(study, summary, rows, nominal_row):
+    normalized = study["normalized"]
+    counts = aggregate.counts(rows)
+    _require(all(summary["counts"][k] == counts[k] for k in ("requested", "by_outcome", "by_execution")) and
+             all(summary["counts"][label][k] == counts[label][k] for label in
+                 ("pass_fraction", "pass_fraction_among_evaluable") for k in ("numerator", "denominator", "value")),
+             "as-built counts")
+    plan = normalized.get("compensation")
+    saved = summary.get("compensation")
+    rebuilt = None
+    if plan:
+        # The suggested recovery command can refer to the original location of a copied study.
+        command = ((saved or {}).get("not_evaluated") or {}).get("next")
+        rebuilt = compensation.summarize(rows, plan, normalized["targets"], study["analysis"]["target_units"],
+                                         nominal_row, next_command=command)
+    _require(wc.canonical_json(saved) == wc.canonical_json(rebuilt), "compensation summary differs from the samples")
+
+
+def check_grouped_summary(study, summary):
+    """Check internal consistency for ordinary reports. Only read_results verifies the underlying evidence."""
+    normalized = study.get("normalized")
+    if not isinstance(normalized, dict) or not normalized.get("physical_groups"):
+        return  # older independent summaries can lack per-sample decisions
+    try:
+        by_id = {row["sample_id"]: row for row in summary["rows"]}
+        _require(len(by_id) == len(summary["rows"]) == normalized["samples"], "summary sample IDs")
+        rows = [by_id[f"s{i:04d}"] for i in range(1, len(by_id) + 1)]
+        plan = normalized.get("compensation")
+        if plan and not plan.get("conditions"):
+            for row in rows:
+                state, outcome = row["compensation:state"], row.get("compensated:outcome")
+                _require((state == compensation.SOLVED and outcome in wc.OUTCOMES) or
+                         (state in (compensation.FAILED, compensation.NOT_EVALUATED) and outcome is None),
+                         f"{row['sample_id']} compensation state or decision")
+        nominal = summary["nominal"]
+        nominal_row = {"outcome": nominal["outcome"],
+                       **{f"target:{t['id']}": t.get("value") for t in nominal["targets"]}}
+        _check_totals(study, summary, rows, nominal_row)
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+        raise wc.WorkflowError("STUDY_INVALID", f"invalid grouped tolerance summary: {exc}") from exc
+
+
 def read_results(path, *, summary=None, keep_details=False):
     """Validate the full ID set and replay saved decisions. No redraw, project edit or Engine call."""
     try:
@@ -276,21 +318,8 @@ def _read_results(path, summary, keep_details):
         pieces[sid], rows[sid] = _piece(path, planned[sid], draw, rows[sid], study, base["project"], index, keep_details)
     # Reduce only fields reconstructed from bound records, in draw order even if summary rows were reordered.
     verified = [rows[sid] for sid in draws]
-    counts = aggregate.counts(verified)
-    _require(all(summary["counts"][k] == counts[k] for k in ("requested", "by_outcome", "by_execution")) and
-             all(summary["counts"][label][k] == counts[label][k] for label in
-                 ("pass_fraction", "pass_fraction_among_evaluable") for k in ("numerator", "denominator", "value")),
-             "as-built counts")
+    _check_totals(study, summary, verified, aggregate.row_from_record("s0000", {}, (), record, path))
     plan = normalized.get("compensation")
-    saved = summary.get("compensation")
-    rebuilt = None
-    if plan:
-        nominal_row = aggregate.row_from_record("s0000", {}, (), record, path)
-        # The suggested recovery command can refer to the original location of a copied study.
-        command = ((saved or {}).get("not_evaluated") or {}).get("next")
-        rebuilt = compensation.summarize(verified, plan, normalized["targets"], study["analysis"]["target_units"],
-                                         nominal_row, next_command=command)
-    _require(wc.canonical_json(saved) == wc.canonical_json(rebuilt), "compensation summary differs from the samples")
     criteria = decision_criteria(base["project"], normalized["targets"], plan, normalized.get("value_use", "exact"))
     return {"physical": physical, "project_sha256": digest, "spec": study["spec"], "criteria": criteria,
             "started": study["started"], "evaluator": mode, "engine": study["identity"]["engine"], "catalog": study["identity"]["catalog"],

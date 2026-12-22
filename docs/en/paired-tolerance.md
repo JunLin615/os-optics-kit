@@ -77,8 +77,9 @@ decision, leaving unsolved pairs unresolved. Without compensation the comparison
 
 The tolerance report also shows a classic yield over all requested samples. It uses the compensated
 decision for solved samples and the as-built decision for the rest. In `pieces.csv`, an unsolved sample
-has an empty `compensated` field. Paired comparison and `--pieces` check both stage counts and the
-fallback total against the individual records. A mismatch stops the operation before files are written.
+has an empty `compensated` field. For grouped studies the ordinary report checks both stage counts and
+the fallback total against the sample rows in the summary. Paired comparison and `--pieces` recompute
+them from the individual records. A mismatch stops the operation before files are written.
 
 For a selective review, copy only reviewed rows from `compare.csv`. Preserve the physical and record digests.
 Fill one or both review columns with PASS, FAIL or UNKNOWN. Add `--recheck review.csv` and change the output

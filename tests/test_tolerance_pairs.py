@@ -399,6 +399,8 @@ def test_classic_summary_and_fallback_must_match_each_sample(tmp_path, solved):
     assert code == 0, err
     assert wc.read_json(out / result["files"]["report_json"])["yield"]["compensated"]["passes"] == 1
     assert _csv(out / "pieces.csv")[0]["compensated"] == ("PASS" if solved else "")
+    ordinary = ["tolerance-report", "--tolerance", str(path), "--out", str(tmp_path / "ordinary")]
+    assert invoke(export_tool.main, ordinary)[0] == 0
     original = (out / "pieces.csv").read_bytes()
     for key in ("compensated_or_as_built", "compensated", "states", "requested"):
         changed = wc.json_safe(summary)
@@ -414,6 +416,29 @@ def test_classic_summary_and_fallback_must_match_each_sample(tmp_path, solved):
             compare_paired(path, path)
         code, _, err = invoke(export_tool.main, [*command, "--overwrite"])
         assert code == 4 and "STUDY_INVALID" in err and (out / "pieces.csv").read_bytes() == original
+        code, _, err = invoke(export_tool.main, [*ordinary, "--overwrite"])
+        assert code == 4 and "STUDY_INVALID" in err
+
+
+@requires_engine
+def test_ordinary_grouped_report_counts_unexecuted_samples_and_rejects_stale_decisions(tmp_path):
+    path, out = tmp_path / "partial", tmp_path / "report"
+    spec = _classic_spec()
+    spec["compensation"]["max_evaluations"] = 1
+    tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, samples=2, evaluator="session",
+                                  plots=False, report=False)
+    store.sample_path(path, "s0002").unlink()  # a partial execution
+    summary = tolerance_study.aggregate_tolerance(path, plots=False, report=False)
+    assert summary["rows"][1]["compensation:state"] == "NOT_EVALUATED"
+    command = ["tolerance-report", "--tolerance", str(path), "--out", str(out)]
+    code, result, err = invoke(export_tool.main, command)
+    assert code == 0, err
+    counts = wc.read_json(out / result["files"]["report_json"])["yield"]["compensated"]
+    assert (counts["passes"], counts["samples"]) == (1, 2)
+    summary["rows"][1]["compensated:outcome"] = "PASS"
+    wc.write_json(path / "summary.json", summary)
+    code, _, err = invoke(export_tool.main, [*command, "--overwrite"])
+    assert code == 4 and "STUDY_INVALID" in err
 
 
 @requires_engine

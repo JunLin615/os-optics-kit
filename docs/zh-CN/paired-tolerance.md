@@ -44,7 +44,7 @@ os-optics-kit export tolerance-report --tolerance A --pieces --commitment seal.j
 
 在 `compare.json` 查看 `primary` 和 `criteria.decision`。锁焦时若要求装配或策略检查，则采用联合判定。仅要求光学检查时采用光学判定。常规补偿采用补偿后的结果，未求解的件保留为未决。没有补偿时采用原始装配状态的判定。
 
-常规补偿报告还列出以全部请求件数为分母的通过率。求解成功的件按补偿后判定，其余件按原始装配状态判定。未求解件在 `pieces.csv` 中的 `compensated` 一栏留空。配对比较和 `--pieces` 会根据逐件记录核对各阶段计数和回退后的总数。若有不符，工具会在写文件前停止。
+常规补偿报告还列出以全部请求件数为分母的通过率。求解成功的件按补偿后判定，其余件按原始装配状态判定。未求解件在 `pieces.csv` 中的 `compensated` 一栏留空。分组研究的常规报告会对照汇总文件中的逐件数据核对各阶段计数和回退后的总数。配对比较和 `--pieces` 会根据原始逐件记录重新计算。若有不符，工具会在写文件前停止。
 
 单独复核临界件时，从 `compare.csv` 只复制已复核的行，保留原物理向量和两侧记录的摘要。在一侧或两侧的复核列填入 PASS、FAIL 或 UNKNOWN。为比较命令追加 `--recheck review.csv` 并更换输出目录。`diagnostic.mixed_counts` 展示局部替换后全批次的统计，`primary` 保留原值。工具核对原始记录身份，复核者须确认复测依据和补偿令。
 

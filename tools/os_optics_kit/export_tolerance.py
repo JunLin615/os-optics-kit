@@ -848,6 +848,7 @@ def build_report(tolerance, sensitivity, project, project_input, share):
 
 def export_tolerance_report(args):
     from . import export_tool, export_tolerance_pieces as pieces
+    from .study.tolerance_results import check_grouped_summary
 
     out_dir = Path(args.out).absolute()
     tolerance_dir = Path(args.tolerance).absolute()
@@ -864,6 +865,8 @@ def export_tolerance_report(args):
     wc.check_output(out_dir, args.overwrite, produced, keep=keep)
     tolerance = _study(tolerance_dir, TOLERANCE_KIND, "--tolerance")
     _counts(tolerance)  # the yield's counts are input: invalid ones exit 4 before anything is written
+    if not args.pieces:  # --pieces checks totals against bound records, including the nominal, in pieces.tables
+        check_grouped_summary(tolerance["study"], tolerance["summary"])
     sensitivity = None if sensitivity_dir is None else _study(sensitivity_dir, SENSITIVITY_KIND, "--sensitivity")
     project, project_input = _project(args.project, tolerance)
     report, entries = build_report(tolerance, sensitivity, project, project_input, args.share)
