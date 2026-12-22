@@ -327,6 +327,7 @@ class ResolveTests(StoreCase):
         cases = {
             "uppercase": self.c.upper() + "\n",
             "no newline": self.c,
+            "CRLF": self.c + "\r\n",
             "short": self.c[:63] + "\n",
             "spaces": self.c + " \n",
         }
