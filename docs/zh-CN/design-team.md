@@ -56,11 +56,38 @@ os-optics-kit mode clear                # 恢复默认
 
 ## 启动简报
 
-`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。读取历史会记入日志；提交者本人读取历史之前，最终判断会被拒绝（`HISTORY_NOT_READ`）。再次启动同一评审（类型和关注点相同、由同一对话启动、尚无判断）会返回原评审并标明 `reused: true`，重试不会产生重复评审。
+`team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。读取历史会记入日志；提交者本人读取历史之前，最终判断会被拒绝（`HISTORY_NOT_READ`）。再次启动同一评审（类型、关注点、对话、设计版本、要求和输入相同，尚无判断）会返回原评审并标明 `reused: true`，重试不会产生重复评审。
+
+### 冻结评审输入
+
+在已初始化的工作区内，将匿名文件放在 `blind/`，第二阶段材料放在 `reveal/`。
+这两个专用目录只存普通文件。调用方负责挑选和脱敏，Kit 会复制每个文件，保留原文件名及文件内部的元数据。
+链接和工作区记录目录会被拒绝。
+
+1. 主导者执行 `os-optics-kit team review start mission --inputs blind`。
+   返回的 `visible.directory` 内含简报和输入副本，`visible.files` 列出相对路径和 SHA-256。
+   只把提示词和此目录的只读权限交给评审人。初判简报不含设计树和团队历史。
+2. 评审人提交初判后，主导者可用 `os-optics-kit team review history R1 --inputs reveal` 揭示补充材料。
+   将 R1 换成实际编号。评审人须以本人身份请求 `team review history R1` 再提交终判。
+   所有读者拿到同一份第二阶段材料，重读不会追加文件。
+3. `os-optics-kit team review audit R1 --compare delivery` 核对两阶段副本、简报和判词。
+   `changes` 列出原目录中新增、缺失或改动的文件。可选的 `--compare` 将相对路径和字节未同时匹配任一阶段输入的
+   交付文件列入 `outside_scope`。后到的终表需要另行评审。原有 `final_scope_sha256` 仍绑定当时的输入范围和初判。
+
+`team status` 和审计输出将 `input_state` 与评审独立性、设计变更分开报告。`pending` 表示尚未终判，
+`unchanged` 表示冻结输入集合仍与原目录一致，`changed` 表示原目录有变化，`invalid` 表示证据受损。
+简报缺失或被替换会阻止提交。未使用 `--inputs` 的新评审只冻结简报和判词（`briefs-only`）。
+旧版评审标为 `untracked`。
+
+**宿主职责。** 只挂载当前允许的目录，禁止评审人访问原工作区，由宿主代理执行两条评审命令。
+代理将 `OS_OPTICS_REVIEW_DIR` 设为返回的绝对路径 `review_dir` 后，评审人只能请求该评审已揭示的历史，
+以及提交宿主事先放入该目录下的 `inbox/initial.md` 或 `inbox/final.md`。团队记录和常规节点命令会被拒绝。
+主导者在此绑定之外执行揭示操作。宿主还须限制其他工具、文件访问和环境变量变更。
+这些检查不能替代操作系统权限控制，也不能证明评审人实际读过哪些内容。
 
 ## 谁做了什么
 
-当智能体宿主在每条命令的环境中证明写入者身份（`DSH_SESSION_ID`，以及可选的 `DSH_OSO_ROOT_SESSION_ID`、`DSH_OSO_PARENT_SESSION_ID`、`DSH_OSO_PRESET`、`DSH_OSO_AGENT_NAME` 和 `DSH_OSO_CONTEXT` = `root`、`fresh` 或 `fork`）时，每条日志事件都会记录为 `actor`。任何宿主都可以设置这些变量；OS Optics Agent 会设置。`team status` 随后在 `observations.reviews` 中逐条报告评审由谁启动、由谁提交、各步骤的顺序以及是否独立，并列出发现的问题：`self-review`（自我评审）、`inherited-context`（继承了主导者对话的子智能体）、`reviewer-changed`（中途更换评审者）、`history-not-read`（未读历史）、`not-staff-reviewer`（写入者的预设不是 `os-optics-staff`）、`other-conversation`（写入者不是启动者所在对话的助手）、`context-not-fresh`（不是新启动的助手）、`reviewer-not-fresh`（写入者在评审之前或期间在记录中做过其他工作，例如另一项评审）；在 `independent: null` 时为 `unattested`（宿主未提供身份）或 `attestation-incomplete`（缺少预设、上下文或对话）。每项评审还报告 `commits_since_start` 和 `mandate_changes_since_start`（账本编号见 `mandate_changes`）：评审启动后新记录或被取代的需求、用户变更、约束或评价标准，意味着该评审不再覆盖当前目标。这些是供主导者和交付物使用的事实，而不是关卡：有问题的评审仍保留在记录中，只是不算独立评审。
+当智能体宿主在每条命令的环境中证明写入者身份（`DSH_SESSION_ID`，以及可选的 `DSH_OSO_ROOT_SESSION_ID`、`DSH_OSO_PARENT_SESSION_ID`、`DSH_OSO_PRESET`、`DSH_OSO_AGENT_NAME` 和 `DSH_OSO_CONTEXT` = `root`、`fresh` 或 `fork`）时，每条日志事件都会记录为 `actor`。任何宿主都可以设置这些变量；OS Optics Agent 会设置。`team status` 随后在 `observations.reviews` 中逐条报告评审由谁启动、由谁提交、各步骤的顺序以及是否独立，并列出发现的问题：`self-review`（自我评审）、`inherited-context`（继承了主导者对话的子智能体）、`reviewer-changed`（中途更换评审者）、`history-not-read`（未读历史）、`not-staff-reviewer`（写入者的预设不是 `os-optics-staff`）、`other-conversation`（写入者不是启动者所在对话的助手）、`context-not-fresh`（不是新启动的助手）、`reviewer-not-fresh`（写入者在评审之前或期间在记录中做过其他工作，例如另一项评审）；在 `independent: null` 时为 `unattested`（宿主未提供身份）或 `attestation-incomplete`（缺少预设、上下文或对话）。每项评审还报告 `commits_since_start` 和 `mandate_changes_since_start`（账本编号见 `mandate_changes`）：评审启动后新记录或被取代的需求、用户变更、约束或评价标准，意味着该评审不再覆盖当前目标。`project_changes_since_start` 统计此后 Project 哈希与所评审版本（`basis.project_hash`）不同的提交数：当它为 0（为 null 时要求 `commits_since_start` 为 0）且 `mandate_changes_since_start` 为 0 时，评审覆盖当前设计。这些是供主导者和交付物使用的事实，而不是关卡：有问题的评审仍保留在记录中，只是不算独立评审。
 
 ## 一次会话
 
@@ -88,6 +115,9 @@ os-optics-kit node status                                       # 方案、里�
 OS Optics Agent 提供 OS Optics lead（主导者）预设和各角色的子智能体预设（`os-optics-staff`、`os-optics-commander`、`os-optics-secretary`），简报会交给已经配好工具的子智能体。Kit 本身无法强制隔离。
 
 ## 私有 skill
+
+登记方法时，`--node REF` 在团队设计树中核对并固定证据节点，`--rule VERSION` 记录仅供回放的历史评价规则。
+生成的私有 skill 会保留这两项以及适用条件、证据强度和反例。复用方法不会改变设计的物理亲缘或目标。
 
 团队学到的东西属于用户。`team ledger add method` 记录一条经验及其条件、证据强度和反例；`team skill new NAME --scope task|project|user` 把经验整理成带来源的 skill，`team skill promote` 扩大其范围：
 

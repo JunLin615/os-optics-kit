@@ -1,6 +1,6 @@
 # Case format
 
-A case is a design that anyone can rerun with the released engine and compare with its recorded outcome. Cases live
+A case is a design that anyone can rerun with the matching Engine and compare with its recorded outcome. Cases live
 in `cases/<name>/` (kebab-case) and ship inside the `os-optics-kit` wheel, so `os-optics-kit cases list`,
 `vocabulary`, `show`, `copy` and `verify` work without a clone. The vocabulary is explained for readers in
 [the case library](en/case-library.md) ([简体中文](zh-CN/case-library.md)).

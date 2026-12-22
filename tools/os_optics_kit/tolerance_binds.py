@@ -295,12 +295,18 @@ def _in_element(direction, frame_q, element_id, project, why):
     return _rotate(_conjugate(q), _rotate(frame_q, direction))
 
 
-def _transform(op, project):
+def _transform_element(op):
     selector = op.get("selector")
     ids = selector.get("ids") if isinstance(selector, dict) and set(selector) == {"ids"} else None
     if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str):
+        return None
+    return ids[0]
+
+
+def _transform(op, project):
+    element_id = _transform_element(op)
+    if element_id is None:
         raise _Unbound("the transform does not select one element by id")
-    element_id = ids[0]
     translation, rotation = op.get("translation_mm"), op.get("rotation")
     if has_placeholder(translation) and has_placeholder(rotation):
         raise _Unbound("the transform carries the placeholder in both its translation and its rotation")
@@ -395,3 +401,150 @@ def binding(parameter, project=None, *, code="BINDS_INVALID"):
     if inferred["binds"] is None:
         return {"binds": None, "source": None, "rule": None, "reason": inferred["reason"]}
     return {"binds": inferred["binds"], "source": "inferred", "rule": inferred["rule"], "reason": None}
+
+
+_POSE_VECTORS = ("position_mm", "quaternion_wxyz")
+
+
+def _pose_assignments(op):
+    """Absolute writes as (element, vector, optional index, value), including constant coordinates."""
+    action = op.get("op")
+    if action == "set_component_pose":
+        element, pose = op.get("instance_id"), op
+    elif action == "set_observation_pose":
+        element, pose = op.get("observation_id"), op
+    elif action == "set_observation" and isinstance(op.get("changes"), dict) and "pose" in op["changes"]:
+        element, pose = op.get("observation_id"), op["changes"]["pose"]
+    elif action == "set_value" and isinstance(op.get("address"), str):
+        parts = op["address"].lstrip("/").split("/")
+        if len(parts) < 3 or (parts[0], parts[2]) not in (("components", "nominal_pose"), ("observations", "pose")):
+            return
+        element, pose = parts[1], op.get("value")
+        if len(parts) > 3:
+            if parts[3] in _POSE_VECTORS:
+                yield element, parts[3], parts[4] if len(parts) == 5 else None, pose
+            return
+    else:
+        return
+    # Replacing the whole pose also discards an omitted quaternion.
+    for key in _POSE_VECTORS:
+        if action in ("set_observation", "set_value") or key in pose:
+            yield element, key, None, pose.get(key) if isinstance(pose, dict) else None
+
+
+def _position_indices(op, member):
+    """Design coordinates a single-axis translation changes, for indexed set_value writes."""
+    if op.get("frame") in (None, "design"):
+        return [str(i) for i, item in enumerate(op["translation_mm"]) if has_placeholder(item)]
+    pose, bind = member["pose"], member["binds"]
+    if not pose or not bind or bind["field"] not in TRANSLATION_FIELDS:
+        return [None]  # no Project at spec-only normalization; a whole-vector write still conflicts
+    axis = [0.0, 0.0, 0.0]
+    axis[TRANSLATION_FIELDS.index(bind["field"])] = 1.0
+    direction = _rotate(pose["quaternion_wxyz"], axis)
+    return [str(i) for i, component in enumerate(direction) if abs(component) > AXIS_TOLERANCE]
+
+
+def check_pose_writes(parameters, members, *, code):
+    """Track sampled vectors in edit order. A later absolute write replaces even axes without a placeholder."""
+    sampled = {}
+    for parameter in parameters:
+        name = parameter["name"]
+        for op in parameter["ops"]:
+            if not isinstance(op, dict):
+                continue
+            if op.get("op") == "transform":
+                element = _transform_element(op)
+                if element is None:
+                    raise wc.WorkflowError(code, f"parameter {name!r}: a physical transform must select one element "
+                                           "by id; put separate elements in the same channel")
+                if has_placeholder(op.get("translation_mm")):
+                    owners = sampled.setdefault((element, "position_mm"), {})
+                    owners.update({i: name for i in _position_indices(op, members[name])})
+                if has_placeholder(op.get("rotation")):
+                    sampled[element, "quaternion_wxyz"] = {None: name}
+                continue
+            for element, key, index, value in _pose_assignments(op):
+                if not isinstance(element, str):
+                    continue
+                owners = sampled.setdefault((element, key), {})
+                whole = index is None or key == "quaternion_wxyz"
+                previous = next(iter(owners.values()), None) if whole else owners.get(index)
+                if previous is not None:
+                    raise wc.WorkflowError(code, f"parameter {name!r}: {op['op']} overwrites {key} of {element!r} "
+                                           f"sampled by {previous!r}; use a relative transform")
+                if index is None and isinstance(value, list):
+                    owners.update({str(i): name for i, item in enumerate(value) if has_placeholder(item)})
+                elif has_placeholder(value):
+                    owners[index] = name
+
+
+def _check_physical_ops(parameter, project):
+    """A declared field cannot disguise a second edit or an amplified rigid motion."""
+    name, ops = parameter.get("name"), parameter.get("ops") or []
+    rigid = [op for op in ops if isinstance(op, dict) and op.get("op") in ("transform", "set_component_pose")]
+    inferred = infer(ops, project)
+    if parameter.get("binds") and inferred["binds"] and parameter["binds"] != inferred["binds"]:
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: binds conflicts with the edited field",
+                               stated=parameter["binds"], inferred=inferred["binds"])
+    if not rigid:
+        return
+    if len(ops) != 1:
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: use one rigid edit per physical parameter "
+                               "and put separate elements in the same channel")
+    op = rigid[0]
+    if op["op"] == "set_component_pose" and (parameter.get("distribution") or {}).get("group_kind") == "radial":
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: set_component_pose overwrites the other "
+                               "radial component; use one relative transform per axis")
+    vector = op.get("translation_mm", op.get("position_mm")) or []
+    angle = (op.get("rotation") or {}).get("angle_deg") if isinstance(op.get("rotation"), dict) else None
+    values = [v for v in [*(vector if isinstance(vector, list) else []), angle] if is_placeholder(v)]
+    if len(values) != 1 or (project is not None and not inferred["binds"]):
+        raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: a physical rigid edit must move one "
+                               "element along or about one of its local axes", reason=inferred.get("reason"))
+    if isinstance(values[0], dict):
+        scale = (values[0][PLACEHOLDER] or {}).get("scale", 1)
+        if isinstance(scale, bool) or scale != 1:
+            raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: a physical rigid edit needs scale +1 "
+                                   "to preserve the signed channel offset")
+
+
+def physical_mapping(parameter, project=None):
+    """Frame and edit identity of a physical error. Preserve the actual op, including its axis sign and pivot.
+
+    A body-local error is the same perturbation even if a design moves the whole body. A design-frame or
+    other-frame edit depends on the placement as well. Record that dependence explicitly for comparisons.
+    """
+    _check_physical_ops(parameter, project)
+    result = binding(parameter, project, code="SPEC_INVALID")
+    binds = result["binds"]
+    ops = parameter.get("ops") or []
+    pose = None
+    if binds and project is not None:
+        element = _elements(project).get(binds["element"])
+        position = _pose(element)
+        if position is not None:
+            pose = {"position_mm": position[0], "quaternion_wxyz": position[1]}
+            if binds["surface"] is not None:
+                surfaces = (model_of(project, element) or {}).get("surfaces") or []
+                for index, surface in enumerate(surfaces):
+                    if surface_label(surfaces, index) == binds["surface"] and isinstance(surface, dict):
+                        pose["surface_vertex_z_mm"] = surface.get("vertex_z_mm")
+                        break
+    external = any(op.get("op") == "set_component_pose" or (
+        op.get("op") == "transform" and (
+            not binds or op.get("frame") != {"component": binds["element"]} or
+            op.get("pivot", "frame_origin") not in (None, "frame_origin", "selection_centroid",
+                                                     {"component": binds["element"]})))
+        for op in ops if isinstance(op, dict))
+    mapping = {"binds": binds, "ops_sha256": wc.canonical_digest(ops), "pose": pose, "external_frame": external}
+    if external:
+        # A rotation in another element's frame also depends on that frame's pose.
+        frames = [op.get(key) for op in ops if isinstance(op, dict) for key in ("frame", "pivot")]
+        elements = _elements(project)
+        ids = {f["component"] for f in frames if isinstance(f, dict) and isinstance(f.get("component"), str)}
+        for op in ops:
+            if isinstance(op, dict) and isinstance(op.get("selector"), dict):
+                ids.update(i for i in (op["selector"].get("ids") or []) if isinstance(i, str))
+        mapping["reference_poses"] = {i: wc.json_safe(_pose(elements.get(i))) for i in sorted(ids)}
+    return mapping

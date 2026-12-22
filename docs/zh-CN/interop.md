@@ -17,6 +17,9 @@ OpenSci 计算光路、高斯光束、偏振、功率以及设计的线性光学
 
 给自己 Agent 的提示词：[English](../en/interop-prompts.md) · [简体中文](interop-prompts.md)。
 
+[顺序处方导入](prescription-import.md)可核对材料、机械边缘与焦位。
+[OpticStudio 对照](zos.md)支持离线读表和可选的独立测量。
+
 ## 准备工作
 
 外部工具环境需要 Python 3.12 或更高，因为固定版本的 numpy 2.5.4 和 scipy 1.18.1 要求如此：量子专题为 3.12 至 3.14，单独的 Diffractio 环境为 3.12。案例在 Python 3.14.7 上验证（Diffractio 为 3.12.14）；套件本身在 Python 3.11 或更高版本上运行。每个专题使用一个新的虚拟环境，复制案例后在案例目录中运行：
@@ -28,7 +31,7 @@ python -m venv .venv
 .venv/bin/python -m pip install -r requirements-optimization.txt
 ```
 
-Windows 上使用 `.venv\Scripts\python`。依赖文件要求 `os-optics>=0.17,<0.18` 和 `os-optics-kit>=0.8,<0.9`，并固定第三方软件包的已验证版本；这些软件包都不是 `os-optics` 或 `os-optics-kit` 的依赖。
+Windows 上使用 `.venv\Scripts\python`。依赖文件要求 `os-optics>=0.18,<0.19` 和 `os-optics-kit>=0.9,<0.10`，并固定第三方软件包的已验证版本；这些软件包都不是 `os-optics` 或 `os-optics-kit` 的依赖。
 
 每个脚本在 stdout 输出一个 JSON 摘要。其中的 `outcome` 是 OpenSci 与外部工具或独立参考的比较结果，不是 OpenSci 运行状态：所有比较都在给定容差内时为 `WITHIN_TOLERANCE`（退出码 0），有比较超出容差时为 `OUT_OF_TOLERANCE`（退出码 1），只生成数据的步骤为 `COMPLETED`（退出码 0），出错时退出码为 4（stderr 上给出 JSON 错误）。OpenSci 自身的状态（`PASS`、`WARNING`、`OUT_OF_MODEL_SCOPE` 等）单独列在 `engine_status` 中。
 

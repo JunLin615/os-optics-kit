@@ -1,4 +1,4 @@
-"""Optical MTF of an os-optics imaging analysis: one table, one JSON document and one figure per spectral line.
+"""Optical MTF of an os-optics imaging analysis: one table, one JSON document and one figure per line or spectral sum.
 
 Usage:
   os-optics-kit mtf RUN --monitor PLANE --out DIR [--request FILE] [--configuration ID] [--no-figures]
@@ -8,8 +8,8 @@ Usage:
 
 Optical MTF only: no pixel aperture, no sampling, no slanted-edge SFR (measured SFR: os-optics-kit sfr; design-side
 SFR: JunLin615/os-optics#42). The Engine's tangential and sagittal MTF, its diffraction limit and the geometric MTF
-where its regime holds, read as the Engine states them; one curve per spectral line (no polychromatic weighting);
-no PASS/FAIL and no targets (MTF constraints belong to os-optics-kit optimize and the evaluation adapter).
+where its regime holds. A request with polychromatic=true also reads the Engine's <source>#poly curves.
+The report gives no PASS/FAIL and no targets (MTF constraints belong to os-optics-kit optimize and the evaluation adapter).
 
 RUN mode runs exactly one Engine imaging analysis, RunResults.imaging(PLANE, request) with the request of --request
 (the JSON of 'os-optics schema imaging-request'; default: the Engine's), and writes it to DIR/imaging.json, so a
@@ -21,8 +21,8 @@ run_result_hash), and only the run's identity is read.
 Lines are <source>#<spectral index> (SRC#0); each has its own frequency axis. A curve has values only when the Engine
 states it KNOWN (or KNOWN_ZERO); a declined curve (OUT_OF_MODEL_SCOPE, UNKNOWN, NOT_COMPUTED) is reported with its
 reason and never drawn; a curve whose convergence check failed keeps its values with status NOT_CONVERGED; a value
-beyond the PSF map's Nyquist frequency is empty with BEYOND_NYQUIST. MTF(0) is the PSF window's light share (not
-renormalized to 1).
+beyond the PSF map's Nyquist frequency is empty with BEYOND_NYQUIST. A single line keeps its PSF window light
+share at zero frequency. A spectral sum uses per-line DC normalization and retains complex phase before weighting.
 
 Writes (DIR new or empty, else OUTPUT_EXISTS unless --overwrite):
   mtf.csv    one row per line x direction x frequency: field, source_id, wavelength_nm, direction,
@@ -30,9 +30,9 @@ Writes (DIR new or empty, else OUTPUT_EXISTS unless --overwrite):
              geometric_mtf, geometric_mtf_status, unit (1: a modulation ratio). An empty value cell has a status
              saying why. Read it back with os_optics_kit.mtf.read_csv.
   mtf.json   schema os-optics-kit.mtf v1: input, identity, conventions, lines (curves, image point), not_analysed,
-             counts.
+             counts. A #poly entry also carries its spectrum, signed OTFs, sampling and absolute differences.
   mtf-<source>-<index>.png   per line (unless --no-figures): T and S MTF, T and S diffraction limit (dashed);
-             missing curves are named in the figure. Needs matplotlib: python -m pip install "os-optics-kit[plot]".
+             #poly uses dashed lines for the coarse grid when available. Missing curves are named in the figure. Needs matplotlib: python -m pip install "os-optics-kit[plot]".
   imaging.json   RUN mode only: the Engine's analysis.
 
 Stdout: one compact JSON summary. Exit 0 COMPLETED (every line's tangential and sagittal MTF is KNOWN and converged and
@@ -59,6 +59,7 @@ from typing import Any
 
 from . import imaging_results as ir
 from . import workflow_common as wc
+from .imaging_results import check_run as check_run
 
 PROG = "os-optics-kit mtf"
 SCHEMA = "os-optics-kit.mtf"
@@ -201,30 +202,17 @@ def imaging_of(run: str | Path, monitor: str, request: dict[str, Any] | None = N
     if saved is None:
         return run_imaging(run, monitor, request, configuration=configuration)[0]
     document = ir.load(saved)
+    if request and request.get("polychromatic"):
+        actual = (document.get("settings") or {}).get("request") or {}
+        if not actual.get("polychromatic") or any(request.get(k) != actual.get(k) for k in
+                                                  ("wavelengths_nm", "spectral_weights")):
+            raise wc.WorkflowError("IMAGING_INVALID", "the saved analysis does not match the requested spectrum")
     stated = (document.get("settings") or {}).get("monitor")
     if stated != monitor:
         raise wc.WorkflowError("MONITOR_NOT_FOUND", f"the saved imaging analysis is of {stated}, not {monitor}")
     identity, _run_dir = run_identity(run, configuration)
     check_run(document, identity)
     return document
-
-
-def check_run(document: dict[str, Any], identity: dict[str, Any]) -> dict[str, Any]:
-    """Whether an imaging document was computed from the run of ``identity`` (``RunResults.identity()``): its
-    ``identity.physical`` ``engine_input_hash`` and ``run_result_hash`` against the run's. Returns ``{status MATCHED,
-    document, run}``; anything else raises ``IMAGING_RUN_MISMATCH`` (a document that states no run cannot be shown
-    to belong to it)."""
-    from .ray_fans import imaging_run_check
-
-    hashes = {"engine_input_hash": identity.get("engine_input_hash"), "run_result_hash": identity.get("result_hash")}
-    check = imaging_run_check(document, {key: value for key, value in hashes.items() if isinstance(value, str)})
-    if check["status"] != "MATCHED":
-        reason = {"MISMATCHED": "its engine_input_hash / run_result_hash differ from the run's",
-                  "NOT_STATED": "it states no engine_input_hash or run_result_hash",
-                  "NOT_VERIFIED": "the run states no input or result hash"}.get(check["status"], check["status"])
-        raise wc.WorkflowError("IMAGING_RUN_MISMATCH", f"the imaging analysis is not shown to be of this run: {reason}",
-                               check=check)
-    return check
 
 
 def clipped_fields(results_monitor: dict[str, Any], document: dict[str, Any]) -> list[dict[str, Any]]:
@@ -302,9 +290,12 @@ def read_csv(path: str | Path) -> list[dict[str, Any]]:
 
 def _image_point(line: dict[str, Any], reference: str) -> dict[str, Any]:
     rays = line.get("rays") or {}
-    return {"reference": reference, "point_mm": rays.get("reference_point_mm"), "image_axis": rays.get("image_axis"),
-            "tangential_axis": rays.get("tangential_axis"), "path_id": rays.get("path_id"),
-            "crossing_index": rays.get("crossing_index")}
+    point = {"reference": reference, "point_mm": rays.get("reference_point_mm"), "image_axis": rays.get("image_axis"),
+             "tangential_axis": rays.get("tangential_axis"), "path_id": rays.get("path_id"),
+             "crossing_index": rays.get("crossing_index")}
+    if "spectrum" in line:
+        point.update(reference_line_id=rays.get("reference_line_id"), sagittal_axis=rays.get("sagittal_axis"))
+    return point
 
 
 def _psf(document: dict[str, Any], line_id: str) -> dict[str, Any] | None:
@@ -333,14 +324,22 @@ def not_analysed(document: dict[str, Any], clipped: list[dict[str, Any]] | None 
     out = [{"line_id": None, **entry} for entry in ir.unanalysed_fields(document)]
     for line in lines:
         if line["field_state"] is not None or not line["frequencies_cyc_per_mm"]:
-            field = ir.scalar(document, line["line_id"], "field")
+            field = (ir.curve(document, line["line_id"]) if "spectrum" in line
+                     else ir.scalar(document, line["line_id"], "field"))
             out.append({"line_id": line["line_id"], "source_id": line["source_id"],
                         "state": line["field_state"] or field["state"] or "NO_CURVE",
                         "reason": line["field_reason"] or field["reason"] or "NO_FREQUENCY_AXIS",
                         "message": field["message"] or "the analysis holds no frequency axis for this line"})
+            if "spectrum" in line:
+                out[-1].update(spectrum=line["spectrum"], **ir.spectral_sampling(document, line["line_id"]))
     request = (document.get("settings") or {}).get("request") or {}
     named = {entry["source_id"] for entry in out}
     sources = {line["source_id"] for line in lines}
+    if request.get("polychromatic"):
+        combined = {line["source_id"] for line in lines if "spectrum" in line}
+        for source in sorted(sources - combined):
+            out.append({"line_id": f"{source}#poly", "source_id": source, "state": "NOT_ANALYSED",
+                        "reason": "POLYCHROMATIC_MISSING", "message": "the requested spectral sum is absent"})
     for source in request.get("fields") or ():
         if source not in sources and source not in named:
             out.append({"line_id": None, "source_id": source, "state": "NOT_ANALYSED", "reason": "NO_LINE",
@@ -372,7 +371,8 @@ def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, An
     for line in ir.lines(document):
         if line["field_state"] is not None or not line["frequencies_cyc_per_mm"]:
             continue
-        curves = ir.curves(document, line_ids=[line["line_id"]])
+        kinds = ("mtf",) if "spectrum" in line else ir.CURVE_KINDS
+        curves = ir.curves(document, kinds=kinds, line_ids=[line["line_id"]])
         by = {(c["kind"], c["direction"]): c for c in curves}
         counts["lines"] += 1
         counts["curves"] += len(curves)
@@ -389,11 +389,22 @@ def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, An
                       "tangential_status": by[("mtf", "tangential")]["status"],
                       "sagittal_status": by[("mtf", "sagittal")]["status"],
                       "curves": [_curve_entry(c) for c in curves], "figure": None})
+        if "spectrum" in line:
+            transfer = ir.curves(document, kinds=("otf",), line_ids=[line["line_id"]])
+            lines[-1].update(spectrum=line["spectrum"], otf=[_curve_entry(c) for c in transfer],
+                             **ir.spectral_sampling(document, line["line_id"]))
     missing = not_analysed(document, clipped)
     complete = bool(lines) and not missing and all(
         line["tangential_status"] == ir.KNOWN and line["sagittal_status"] == ir.KNOWN for line in lines)
     conventions = {**CONVENTIONS, **{f"engine_{key}": value for key, value in
                                      ((document.get("arrays") or {}).get("conventions") or {}).items()}}
+    if request.get("polychromatic") or any("spectrum" in item for item in lines):
+        conventions.update(
+            spectrum="Individual source lines and a separate #poly sum of the Engine's weighted complex OTFs.",
+            normalization="Each single line retains the window light share at DC. The spectral sum normalizes each "
+                          "line to unit DC on the common image plane before weighting.",
+            frequencies="Each entry has its own axis. A #poly sample above the shared Nyquist limit is empty.",
+        )
     return {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "status": "COMPLETED" if complete else "INCOMPLETE",
             "input": source, "identity": {"run": run, "analysis": ir.identity(document)},
             "conventions": conventions, "lines": lines, "not_analysed": missing,
@@ -423,11 +434,22 @@ def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenan
     from . import plot_results as pr
 
     by = {(c["kind"], c["direction"]): c for c in line["curves"]}
+    poly = "spectrum" in line
+    grids = line.get("sampling") or []
+    coarse = grids[0] if len(grids) == 2 else {}
+    changes = line.get("absolute_difference") or {}
     drawn, missing, top = [], [], 1.0
     with pr.styled(style) as plt:
-        fig, ax = style.figure(plt, (7.6, 4.6))
+        delta = None
+        if any(f"mtf_{direction}" in changes for direction in ir.DIRECTIONS):
+            fig, (ax, delta) = style.figure(plt, (7.6, 5.4), nrows=2, sharex=True,
+                                            gridspec_kw={"height_ratios": (2.6, 1)})
+        else:
+            fig, ax = style.figure(plt, (7.6, 4.6))
         for kind, dash in (("mtf", "-"), ("diffraction_limited_mtf", "--")):
             for index, direction in enumerate(("tangential", "sagittal")):
+                if (kind, direction) not in by:
+                    continue
                 record = by[(kind, direction)]
                 label = style.t(f"legend.{kind}_{direction}")
                 if not record["usable"]:
@@ -439,20 +461,42 @@ def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenan
                 if beyond:
                     missing.append(f"{label} {_frequencies_text(beyond)} cycles/mm ({ir.BEYOND_NYQUIST})")
                 top = max([top, *(v for v in values if math.isfinite(v))])
+                x = record["frequencies_cyc_per_mm"]
+                color = style.theme.series_color(index)
+                marker = "o" if kind == "mtf" and len(values) <= 40 else None
+                options: dict[str, Any] = {"marker": marker, "markersize": 3, "color": color}
+                if poly:
+                    # On axis the two curves can nearly coincide. Leave a visible rim
+                    # around the second direction without moving any data point.
+                    options.update(markersize=5 if index == 0 else 2.5, linewidth=2 if index == 0 else 1)
+                    key = f"{kind}_{direction}"
+                    if key in coarse:
+                        lower = [math.nan if v is None else float(v) for v in coarse[key]]
+                        ax.plot(x, lower, "--", color=color,
+                                label=style.t("legend.mtf_grid", label=label, grid=coarse["launch_grid"]))
+                        drawn.append(f"{line['line_id']}.sampling[0].{key}")
+                    if grids:
+                        label = style.t("legend.mtf_grid", label=label, grid=grids[-1]["launch_grid"])
+                    if delta is not None and key in changes:
+                        delta.plot(x, [math.nan if v is None else v for v in changes[key]], **options)
+                        drawn.append(f"{line['line_id']}.absolute_difference.{key}")
                 if record["status"] == ir.NOT_CONVERGED:
                     label = style.t("legend.not_converged", label=label)
-                ax.plot(record["frequencies_cyc_per_mm"], values, dash, color=style.theme.series_color(index),
-                        marker="o" if kind == "mtf" and len(values) <= 40 else None, markersize=3, label=label)
+                ax.plot(x, values, dash, label=label, **options)
                 drawn.append(record["quantity_id"])
         ax.set_xlim(0.0, max([*line["frequencies_cyc_per_mm"], 1e-9]) * 1.04)
         ax.set_ylim(0.0, max(1.02, top + 0.02))
-        ax.set_xlabel(style.t("axis.spatial_frequency"))
+        if delta is not None:
+            delta.set_ylabel("|ΔMTF|")
+            delta.set_ylim(bottom=0)
+        (delta if delta is not None else ax).set_xlabel(style.t("axis.spatial_frequency"))
         ax.set_ylabel(style.t("axis.mtf"))
         point = line["image_point"]
-        style.title(ax, style.t("title.mtf_line", line=line["line_id"],
-                                wavelength=f"{line['wavelength_nm']:.6g}" if line["wavelength_nm"] is not None
-                                else "-", reference=str(point["reference"]).lower(),
-                                point=_point_text(point["point_mm"])), fontsize=style.fs(8, "body"))
+        wavelength = f"{line['wavelength_nm']:.6g}" if line["wavelength_nm"] is not None else "-"
+        title = (style.t("title.mtf_polychromatic", line=line["line_id"], reference=point["reference_line_id"])
+                 if poly else style.t("title.mtf_line", line=line["line_id"], wavelength=wavelength,
+                                      reference=str(point["reference"]).lower(), point=_point_text(point["point_mm"])))
+        style.title(ax, title, fontsize=style.fs(8, "body"))
         if missing:
             ax.text(0.01, 0.02, style.t("note.mtf_not_drawn", curves="; ".join(missing)), transform=ax.transAxes,
                     ha="left", va="bottom", fontsize=style.fs(6.5, "small"), wrap=True,
@@ -461,8 +505,8 @@ def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenan
             style.legend(ax, fontsize=style.fs(7), loc="best")
         if style.legacy:
             fig.tight_layout(rect=(0, 0.06, 1, 1))
-        caption_text = style.t("caption.mtf", line=line["line_id"], wavelength=f"{line['wavelength_nm']:.6g}"
-                               if line["wavelength_nm"] is not None else "-")
+        caption_text = (style.t("caption.mtf_polychromatic", line=line["line_id"]) if poly
+                        else style.t("caption.mtf", line=line["line_id"], wavelength=wavelength))
         written = pr.finish(fig, out_dir, figure_name(line["line_id"]), style, provenance_text, caption_text)
     return {**written, "drawn": drawn, "not_drawn": missing}
 
@@ -542,6 +586,8 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
     analysis; ``run`` then checks that the document is of that run). Returns the stdout summary."""
     out_dir = Path(out_dir)
     imaging_path = Path(imaging) if imaging is not None else None
+    if imaging_path is not None and request is not None:
+        raise wc.WorkflowError("BAD_ARGUMENT", "a saved imaging analysis cannot apply a new request")
     if figures:
         from ._engine import require_matplotlib
 

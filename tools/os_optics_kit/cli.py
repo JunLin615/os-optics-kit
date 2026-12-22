@@ -58,7 +58,7 @@ def _live_feed(name: str, rest: list[str]):
 #: get a matplotlib folder this process may write (``_mplconfig.prepare``), so that no other command makes one
 #: (``tests/test_mplconfig.py`` checks the list against the modules' imports).
 MATPLOTLIB_COMMANDS = frozenset({"plot", "sensitivity", "tolerance", "measurements", "sfr", "study", "image", "mtf",
-                                 "optimize", "present"})
+                                 "present"})
 
 
 # subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page
@@ -88,6 +88,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "optimize",
         "bounded optimization of a Project from a JSON spec, with history and the best feasible Project",
     ),
+    "architecture": ("architecture", "build and recover lens starting points under a first-order budget"),
+    "zos": ("zos", "audit saved OpticStudio illumination and MTF reports or run a local bridge"),
     "zoom": ("zoom_study", "two moving groups' positions per focal length with the focus held on a fixed image plane"),
     "render": (
         "render_views",

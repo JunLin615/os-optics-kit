@@ -24,7 +24,8 @@ or a request is checked before it names a path.
 ``identity`` = ``{plan_hash, engine {version, build_id}, catalog {version, sha256}, kit_version}``. A sample is
 reused on resume when its ``sample.json`` carries the plan's ``request_hash`` (which covers the evaluator settings a
 request carries in its ``evaluation_sha256`` label, ``requests.py``), its ``state`` is ``COMPLETED`` or ``REFUSED``
-and the same evaluator produced it; a changed Engine build or catalog release refuses the run or the resume. A record
+and the same evaluator produced it. A built-in run must verify and match the request and result before reuse.
+A changed Engine build or catalog release refuses the run or the resume. A record
 kept for an unchanged request takes the labels of the current plan. A sample interrupted after its Engine run (an
 attempt marker and a complete run directory, no ``sample.json``) is read back from the run directory only for the
 default evaluator, whose record is that run; any other evaluator runs it again.
@@ -47,7 +48,8 @@ from .. import workflow_common as wc
 from .._filelock import WriteDenied, open_lock
 from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, unlock as _unlock
 from .._version import __version__
-from .evaluators import DEFAULT_EVALUATOR
+from . import result_binding
+from .evaluators import COMPENSATED_EVALUATORS, DEFAULT_EVALUATOR, MODES as EVALUATOR_MODES
 from .requests import valid_sample_id, validate_request
 
 STUDY_SCHEMA = "os-optics-kit.study"
@@ -120,17 +122,22 @@ def append_journal(study_dir, event, sample_id=None, **fields):
     return entry
 
 
-def read_journal(study_dir):
-    """Every journal event in order (an unfinished last line is ignored)."""
+def read_journal(study_dir, *, strict=False):
+    """Every event in order. Accounting refuses a damaged line that a progress reader can skip."""
     path = Path(study_dir) / JOURNAL_FILE
     if not path.is_file():
         return []
     events = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         try:
-            events.append(json.loads(line))
+            event = json.loads(line)
         except ValueError:
+            event = None
+        if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+            if strict:
+                raise wc.WorkflowError("BUDGET_INVALID", f"unreadable journal event at line {number}")
             continue
+        events.append(event)
     return events
 
 
@@ -197,6 +204,9 @@ def _relabel_record(study_dir, old_path, request):
     record = read_record(study_dir, request["sample_id"])
     if old_labels == labels or record is None or record.get("request_hash") != request["request_hash"]:
         return
+    # Relabelling would invalidate the original execution evidence. Resume reevaluates the changed sample.
+    if result_binding.KEY in record or result_binding.required(request):
+        return
     record = {key: value for key, value in record.items() if key not in old_labels}
     record.update(labels)
     write_json_atomic(sample_path(study_dir, request["sample_id"]), record)
@@ -251,6 +261,15 @@ def read_request(study_dir, sample_id):
     if request["sample_id"] != sample_id:
         raise wc.WorkflowError("REQUEST_INVALID", f"requests/{sample_id}.json holds the request of "
                                f"{request['sample_id']!r}", sample_id=sample_id)
+    return request
+
+
+def read_planned_request(study_dir, entry):
+    """The validated request must still be the one this plan names, even when no worker will read it."""
+    request = read_request(study_dir, entry["sample_id"])
+    if request["request_hash"] != entry["request_hash"]:
+        raise wc.WorkflowError("PLAN_INVALID", f"requests/{entry['sample_id']}.json does not hold the request "
+                               f"plan.jsonl names; {REPLAN_HINT}", sample_id=entry["sample_id"])
     return request
 
 
@@ -453,17 +472,99 @@ def read_record(study_dir, sample_id):
     return record
 
 
+def _project_digest(folder, request):
+    """The sample Project is outside the Engine manifest. Bind the bytes we read to the request separately."""
+    data = (folder / "project.json").read_bytes()
+    if wc.canonical_digest(json.loads(data)) != wc.canonical_digest(request["project"]):
+        raise wc.WorkflowError("RUN_IDENTITY_CHANGED", "the sample Project differs from the requested Project",
+                               sample_id=request["sample_id"])
+    return wc.sha256_bytes(data)
+
+
+def verified_run(folder, request):
+    """A verified Engine run of the requested Project. A valid directory from a different sample is stale too."""
+    from os_optics.local import load_project
+
+    _, fields = wc.read_saved_run(folder / "run", request["selected_targets"], require_integrity=True)
+    fields["project_file_sha256"] = _project_digest(folder, request)
+    identity = fields["identity"]
+    if (not request["outputs"]["run_directory"]
+            or identity["project_hash"] != load_project(request["project"]).content_hash()
+            or any(identity.get(key) != value for key, value in wc.engine_identity().items())):
+        raise wc.WorkflowError("RUN_IDENTITY_CHANGED", "the saved run belongs to another Project or Engine",
+                               sample_id=request["sample_id"])
+    return fields
+
+
+def _matches_builtin(folder, request, record):
+    """Check the expected paths only. Never follow a path supplied by the sample record."""
+    relative = f"{SAMPLES_DIR}/{request['sample_id']}"
+    if record.get("project_file") != f"{relative}/project.json":
+        return False
+    # Session attachments are checked separately by keep.after_execution.
+    session = EVALUATOR_MODES[record["evaluator"]] == "session"
+    refused = (record.get("error") or {}).get("code") in ("PROJECT_REFUSED", "RUN_REFUSED")
+    if session or refused or not request["outputs"]["run_directory"]:
+        if not record.get("error") and not result_binding.required(request):
+            from os_optics.local import load_project
+
+            if (record.get("identity") or {}).get("project_hash") != load_project(request["project"]).content_hash():
+                return False
+        return ((session or not record.get("run_dir"))
+                and record.get("project_file_sha256") == _project_digest(folder, request))
+    keys = ("identity", "outcome", "status", "targets")
+    fields = verified_run(folder, request)
+    if (record.get("run_dir") != f"{relative}/run" or any(fields[key] != record.get(key) for key in keys)
+            or fields["project_file_sha256"] != record.get("project_file_sha256")):
+        return False
+    if record["evaluator"] != COMPENSATED_EVALUATORS["run_project"]:
+        return True
+    # A locked solve retains its in-memory condition readings in the already verified result binding.
+    # Only classic compensation writes a second complete run.
+    if result_binding.locked_focus(request):
+        return True
+    block = record.get("compensation") or {}
+    stage = block.get("compensated")
+    if stage is None:
+        return block.get("state") != "SOLVED"
+    from os_optics.local import load_project
+
+    output = folder / "compensated"
+    _, final = wc.read_saved_run(output / "run", request["selected_targets"], require_integrity=True)
+    return (stage.get("run_dir") == f"{relative}/compensated/run"
+            and stage.get("project_file") == f"{relative}/compensated/project.json"
+            and load_project(wc.read_json(output / "project.json")).content_hash() == final["identity"]["project_hash"]
+            and all(final[key] == stage.get(key) for key in keys))
+
+
 def reusable_record(study_dir, entry, evaluator):
     """The record of a finished sample of this plan entry (same ``request_hash``, final state, produced by
     ``evaluator``; a planner refusal involves no evaluator), else None. An evaluator without a name (None: a
     function that cannot be imported by ``module:function``) has no identity, so none of its records is reused."""
     record = read_record(study_dir, entry["sample_id"])
-    if record is None or record.get("request_hash") != entry["request_hash"]:
+    if (record is None or record.get("sample_id") != entry["sample_id"]
+            or record.get("request_hash") != entry["request_hash"]):
         return None
     if record.get("state") not in REUSABLE_STATES:
         return None
-    if record.get("worker") != "planner" and (evaluator is None or record.get("evaluator") != evaluator):
+    request = read_planned_request(study_dir, entry)
+    folder = sample_dir(study_dir, entry["sample_id"])
+    if plan_entry(request) != entry:
+        raise wc.WorkflowError("PLAN_INVALID", f"{entry['sample_id']}: request labels differ from the plan")
+    try:
+        result_binding.verify_record(request, record, folder)
+    except wc.WorkflowError:
         return None
+    if request["refusal"] is not None:
+        return record if record.get("worker") == "planner" and record["state"] == "REFUSED" else None
+    if evaluator is None or record.get("evaluator") != evaluator:
+        return None
+    if evaluator in EVALUATOR_MODES:
+        try:
+            if not _matches_builtin(folder, request, record):
+                return None
+        except Exception:  # noqa: BLE001 - missing, unreadable or unverified artifacts need another evaluation
+            return None
     return record
 
 
@@ -499,7 +600,8 @@ def recoverable_run(study_dir, entry, evaluator):
         return False
     attempt = read_attempt(study_dir, entry["sample_id"])
     if (not isinstance(attempt, dict) or attempt.get("request_hash") != entry["request_hash"]
-            or attempt.get("evaluator") != evaluator):
+            or attempt.get("evaluator") != evaluator or type(attempt.get("attempt")) is not int
+            or attempt["attempt"] < 1):
         return False
     return (sample_dir(study_dir, entry["sample_id"]) / "run" / "manifest.json").is_file()
 

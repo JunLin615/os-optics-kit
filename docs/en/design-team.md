@@ -85,8 +85,38 @@ helper from the record and return one line, `prompt`, to give it. The lead never
 reviewer. A review's first-stage brief withholds the team's criteria, views and rankings (the `withheld` field says
 which), and `team review history ID` is refused until the first judgement is submitted. The read is journaled,
 and the final judgement is refused (`HISTORY_NOT_READ`) until its writer has read the history. Starting the same
-review again (same kind and focus, same conversation, no judgement yet) returns it with `reused: true`, so a retry
+review again (same kind, focus, conversation, basis, mandate and inputs, no judgement yet) returns it with `reused: true`, so a retry
 opens no duplicate.
+
+### Freeze the inputs to a review
+
+In an initialized workspace, put the anonymized files in `blind/` and the material for stage two in `reveal/`.
+Use dedicated directories under the workspace, with ordinary files only. The caller chooses and redacts the
+contents. Kit copies every file, including names and metadata inside files. It refuses links and workspace records.
+
+1. The lead runs `os-optics-kit team review start mission --inputs blind`. The returned `visible.directory`
+   holds the brief and the copied inputs. `visible.files` maps their relative paths to SHA-256. Give the reviewer
+   only the prompt and read-only access to this view. The initial brief omits the tree and team history.
+2. The reviewer submits the initial judgement. The lead can now release the additional material with
+   `os-optics-kit team review history R1 --inputs reveal`. Use the actual review ID. The reviewer requests
+   `team review history R1` under its own identity before submitting its final judgement. Each reader gets the
+   same second view. A re-read never adds files.
+3. `os-optics-kit team review audit R1 --compare delivery` checks both views, their briefs and judgements.
+   `changes` lists files added, missing or modified in the original directories. Optional `--compare` lists
+   delivery files whose relative name and bytes match neither input set in `outside_scope`. A late table needs
+   a new review. The old `final_scope_sha256` still identifies the original scope and initial judgement.
+
+`team status` and the audit report `input_state` separately from reviewer independence and design changes.
+`pending` means no final judgement, `unchanged` means the frozen input sets still match, `changed` flags source
+drift, and `invalid` flags damaged evidence. A missing or replaced brief blocks submission. Without `--inputs`,
+new reviews freeze the briefs and judgements only (`briefs-only`). Older reviews remain `untracked`.
+
+**Host responsibilities.** Mount only the current views, keep the original workspace inaccessible and broker
+the two reviewer commands. Set `OS_OPTICS_REVIEW_DIR` to the returned absolute `review_dir` in the broker.
+The reviewer can then request only that review's released history and submit the host-staged
+`inbox/initial.md` or `inbox/final.md` under that directory. Team records and standard node commands are
+refused. Run the lead's release outside this binding. Restrict other tools, file access and environment changes
+in the host. These checks cannot enforce OS permissions or prove what a person read.
 
 ## Who did what
 
@@ -102,7 +132,9 @@ record before or during the review, such as another review), or, with `independe
 that attests nothing and `attestation-incomplete` when the preset, context or conversation is missing. Each review
 also reports `commits_since_start` and `mandate_changes_since_start` (with the ledger ids in `mandate_changes`): a
 requirement, user change, constraint or criterion recorded or superseded after the review opened means the review
-no longer covers the current goal. These are facts for the lead and the deliverable, not a gate: a review with
+no longer covers the current goal. `project_changes_since_start` counts the commits since then whose Project differs
+from the reviewed one (`basis.project_hash`): a review covers the current design while it is 0 (when it is null,
+`commits_since_start` must be 0) and `mandate_changes_since_start` is 0. These are facts for the lead and the deliverable, not a gate: a review with
 problems stays in the record, it just does not count as independent.
 
 ## A session
@@ -133,6 +165,10 @@ OS Optics Agent ships an OS Optics lead preset and helper presets for the roles 
 The kit cannot enforce isolation by itself.
 
 ## Private skills
+
+For a method, `--node REF` verifies and pins the evidence node in the team's tree. `--rule VERSION` records
+the historical evaluation rule for replay. The private skill carries both with the method's conditions,
+strength and counterexamples. Reusing the method changes neither the design's physical ancestry nor its goals.
 
 What the team learns belongs to the user. `team ledger add method` records a lesson with its conditions, evidence
 strength and counterexamples; `team skill new NAME --scope task|project|user` turns lessons into a skill with

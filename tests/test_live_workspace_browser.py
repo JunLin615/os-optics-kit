@@ -1105,7 +1105,10 @@ def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
                     s.send({"type": "os-optics.layout", "layout": "presentation"})
                     s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'",
                                               timeout=5000)
+                    # Measure the columns at HOME. A directed close-up intentionally fades their labels out.
+                    s.frame.evaluate("() => window.__live.setCamera('wide')")
                     s.settle("lens")
+                    s.frame.wait_for_function(_HOME_JS, timeout=10000)
                     s.page.wait_for_timeout(600)
                     pr = s.frame.evaluate(_PRES_JS)
                     assert not pr["brand"], (where, "brand corner shown")
@@ -1228,7 +1231,9 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
                         if col["before"]["paints"]:
                             problems.append((where, k, "a panel behind the column", col["before"]))
                         below = {"x0": col["x0"] + 2, "x1": col["x1"] - 2, "y0": col["entries"] + 16, "y1": col["y1"] - 4}
-                        assert below["y1"] - below["y0"] >= 40, (where, k, col)
+                        # (a patch tall enough to sample the stage's L*: the columns end above 04's 44 px band, which
+                        # leaves about 36 px under the results' entries in the workbench pane)
+                        assert below["y1"] - below["y0"] >= 30, (where, k, col)
                         a, b = s.lstar(shown, below), s.lstar(bare, below)
                         print(where, k, "below the entries: L* shown", a, "bare", b)
                         if any(abs(a[q] - b[q]) > 1.5 for q in ("p10", "p50", "p90")):

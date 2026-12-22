@@ -18,7 +18,8 @@ Frames and signs:
 * IMAGE_HEIGHT: ``theta`` (object at infinity) or ``h`` (finite object) solved until the chief ray's height on the
   plane, measured from the on-axis chief ray's hit point, equals the request.
 
-Object conjugate (:func:`conjugate`): the reference source's waist decides it. Within one Rayleigh range of the source
+Object conjugate (:func:`conjugate`): a FINITE system aperture and zero waist offset put the object at the source
+origin. Otherwise the reference source's waist decides it. Within one Rayleigh range of the source
 (``|waist_position_mm| <= z_R``) the rays leave nearly parallel: an object at infinity. A waist at least
 ``FINITE_RAYLEIGH_RANGES`` Rayleigh ranges upstream (``waist_position_mm <= -10 z_R``) is a point object at the waist.
 Anything between is refused (``CONJUGATE_UNDETERMINED``): it is neither a collimated field nor a point object.
@@ -90,7 +91,7 @@ def rayleigh_range_mm(model: dict, wavelength_nm: float) -> float:
     return min(ranges)
 
 
-def conjugate(source: dict, wavelength_nm: float) -> dict:
+def conjugate(source: dict, wavelength_nm: float, system_aperture: dict | None = None) -> dict:
     """The object conjugate of a reference Gaussian source: ``kind`` INFINITE or FINITE, the rule, the waist
     position and Rayleigh range at ``wavelength_nm`` and their ratio, and the object point (FINITE: the waist,
     design frame). Refuses (CONJUGATE_UNDETERMINED) a waist between the two regimes."""
@@ -114,7 +115,12 @@ def conjugate(source: dict, wavelength_nm: float) -> dict:
                        f"range of the source origin (|waist_position_mm| <= z_R); a point object at the waist when it "
                        f"lies at least {FINITE_RAYLEIGH_RANGES:g} Rayleigh ranges upstream (waist_position_mm <= "
                        f"-{FINITE_RAYLEIGH_RANGES:g} z_R); z_R = pi w0^2 / (M^2 lambda)")}
-    if abs(ratio) <= INFINITE_RAYLEIGH_RANGES:
+    # The Engine launches a FINITE system pupil at the source origin, including imported finite
+    # prescriptions with a zero waist offset. A beam waist alone cannot identify that object.
+    if system_aperture and system_aperture.get("object_conjugate") == FINITE and waist == 0.0:
+        record.update(kind=FINITE, object_point_mm=list(pose["position_mm"]),
+                      rule="FINITE system aperture at the source origin (zero waist offset)")
+    elif abs(ratio) <= INFINITE_RAYLEIGH_RANGES:
         record["kind"] = INFINITE
     elif ratio <= -FINITE_RAYLEIGH_RANGES:
         record["kind"] = FINITE
@@ -375,6 +381,26 @@ def object_to_plane(abcd: Sequence[Sequence[float]], object_to_input_mm: float,
     return [[a1 + output_to_plane_mm * c1, b1 + output_to_plane_mm * d1], [c1, d1]]
 
 
+def axial_focus(samples: Sequence[tuple[float, float, float, float, float]]) -> tuple[float, float]:
+    """Return (RMS radius, best additional rigid travel), both mm, for weighted (u, v, du/dz, dv/dz, w).
+
+    The distance datum travels with the first vertex. Positive travel moves the objective upstream,
+    adding that much propagation in air at fixed sensor and parallel cover. Re-trace before accepting
+    this stationary point: the quadratic does not guarantee clear apertures or travel clearance.
+    """
+    if any(w < 0 or not math.isfinite(w) for *_, w in samples):
+        raise FieldGeometryError("FOCUS_UNDEFINED", "line powers must be finite and nonnegative")
+    weight = math.fsum(w for *_, w in samples)
+    curvature = math.fsum(w * (du * du + dv * dv) for _, _, du, dv, w in samples)
+    if not math.isfinite(curvature) or curvature <= 0 or weight <= 0:
+        raise FieldGeometryError("FOCUS_UNDEFINED", "no positive-weight converging cone reaches the plane")
+    cross = math.fsum(w * (u * du + v * dv) for u, v, du, dv, w in samples)
+    squared = math.fsum(w * (u * u + v * v) for u, v, _, _, w in samples) / weight
+    if not math.isfinite(squared) or not math.isfinite(cross):
+        raise FieldGeometryError("FOCUS_UNDEFINED", "non-finite geometric spot")
+    return math.sqrt(squared), -cross / curvature
+
+
 # ------------------------------------------------------------------------------------------ apertures
 
 def inside_aperture(aperture: dict, uv: Sequence[float]) -> bool:
@@ -415,6 +441,6 @@ def widened_aperture(aperture: dict, footprints: Sequence[tuple[Sequence[float],
 
 __all__ = ["Aim", "FIELD_KINDS", "FIELD_UNITS", "FINITE", "FINITE_RAYLEIGH_RANGES", "FieldGeometryError", "Frame",
            "INFINITE", "INFINITE_RAYLEIGH_RANGES", "LINE", "MAX_ANGLE_DEG", "POINT", "aim_error", "angular_axis",
-           "basis", "conjugate", "efl_reference_height", "field_direction", "initial_offset", "inside_aperture",
+           "axial_focus", "basis", "conjugate", "efl_reference_height", "field_direction", "initial_offset", "inside_aperture",
            "make_frame", "object_point", "object_to_plane", "offset_gain", "pose", "pupil_estimate",
            "rayleigh_range_mm", "secant", "verify_turned", "widened_aperture"]

@@ -4,6 +4,8 @@ and mark solutions, compare, verify and check out nodes.
   os-optics-kit node commit P.json [--branch SOLUTION] [--parent REF|HEAD|none]... [-m MSG]
                                    [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID]
                                    [--no-mark] [--mark delivery]
+                                   [--prescription FILE [--physical-parent SHA256]... [--architecture LABEL]]
+  os-optics-kit node lineage
   os-optics-kit node status [--solution NAME]
   os-optics-kit node solution start NAME [--from REF|requirement] [--title T]
   os-optics-kit node solution list
@@ -108,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
                                formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(
         dest="command", required=True,
-        metavar="{commit,status,solution,mark,unmark,verify,reproduce,log,show,diff,checkout,ref,gc,layout,schema}")
+        metavar="{commit,lineage,status,solution,mark,unmark,verify,reproduce,log,show,diff,checkout,ref,gc,layout,schema}")
 
     def sub(name: str, help_text: str) -> argparse.ArgumentParser:
         return _shared(commands.add_parser(name, help=help_text, description=help_text))
@@ -129,6 +131,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "target metrics, with the run's files archived as evidence (not with --metrics)")
     commit.add_argument("--artifact", action="append", default=[], metavar="ROLE=FILE", help="archive FILE with "
                         "ROLE (a-z, 0-9, '_', '.', '-'); repeatable")
+    commit.add_argument("--prescription", type=Path, metavar="FILE", help="archive original prescription bytes")
+    commit.add_argument("--physical-parent", action="append", default=[], metavar="SHA256",
+                        help="declared parent prescription digest, independent of --parent (repeatable)")
+    commit.add_argument("--architecture", metavar="LABEL", help="explicit architecture label of this prescription")
+    sub("lineage", "verify archived prescriptions and list their physical parents, aliases and architecture labels")
     commit.add_argument("--expect-head", metavar="ID", help="refuse (REF_CHANGED) unless the solution's newest node "
                         "is this one ('none': the solution must have no node yet)")
     commit.add_argument("--no-mark", action="store_true", help="do not make the node a milestone")
@@ -226,16 +233,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _dispatch(args: argparse.Namespace) -> Any:
-    from . import tree
+    from . import design_scope, tree
     from .tree import api
 
+    design_scope.guard_review()  # before even a commit's input files are opened
     where: dict[str, Any] = {"workspace": args.workspace}
     if args.requirement is not None:  # left out: the bound or current requirement
         where["requirement"] = None if args.requirement.strip().lower() == "none" else args.requirement.strip()
     if args.command == "commit":
         return tree.commit(args.project, branch=args.branch, parents=args.parent, message=args.message,
                            metrics=args.metrics, run=args.run, artifacts=args.artifact,
-                           expect_head=args.expect_head, mark=not args.no_mark, marks=args.mark, **where)
+                           prescription=args.prescription, physical_parents=args.physical_parent,
+                           architecture=args.architecture, expect_head=args.expect_head, mark=not args.no_mark,
+                           marks=args.mark, **where)
+    if args.command == "lineage":
+        return tree.lineage(**where)
     if args.command == "status":
         return tree.status(solution=args.solution, **where)
     if args.command == "solution":

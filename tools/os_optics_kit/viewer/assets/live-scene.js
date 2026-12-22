@@ -223,19 +223,24 @@
     '  gl_FragColor = vec4(col * uFade, a);',
     '}'].join('\n');
 
-  // a lens edge (ground side wall, flat annulus): quiet so the faces, not the barrels, read (dark on the dark stage,
-  // a grey band on paper)
+  // a lens edge (ground side wall, flat annulus): a frosted band, lit from the key side, so a lens has a thickness
+  // from the side and in three-quarter view (not two rings in the air); on paper a grey band
   var EDGE_F = [COMMON,
-    'uniform vec3 uRim; uniform float uLevel;',
+    'uniform vec3 uRim, uKey; uniform float uLevel;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
     '  vec3 n = normalize(vN); vec3 e = normalize(cameraPosition - vW);',
     '  float nv = abs(dot(n, e));',
     '  float fres = pow(1.0 - nv, 4.0);',
+    '  if (dot(n, e) < 0.0) n = -n;',
+    '  float lit = 0.55 + 0.45 * max(dot(n, uKey), 0.0);',
     '  float sd = dot(vW, uAxis) + dot(vW - uCenter, normalize(uLift - uSideV)) * 1.1;',
     '  float sweep = exp(-pow((sd - uSweep) / (uSweepW * 0.55), 2.0));',
-    '  vec3 col = uEdgeCol + uRim * (fres * 0.05 + sweep * 0.05) * (1.0 - uPaper);',
-    '  float a = mix(0.10 + fres * 0.06 + sweep * 0.04, 0.30 + fres * 0.20 + sweep * 0.08, uPaper);',
+    // (on the dark stage the ground glass catches a little of the studio's light: a pale grey-blue, darker away from
+    // the key, never as bright as a face's reflections)
+    '  vec3 frost = mix(uEdgeCol, uGlassRim * 0.48, 0.66) * lit;',
+    '  vec3 col = mix(frost, uEdgeCol, uPaper) + uRim * (fres * 0.10 + sweep * 0.06) * (1.0 - uPaper);',
+    '  float a = mix(0.42 + fres * 0.16 + sweep * 0.05, 0.30 + fres * 0.20 + sweep * 0.08, uPaper);',
     '  gl_FragColor = vec4(col, a * uLevel);',
     '}'].join('\n');
 
@@ -353,12 +358,12 @@
     '  vec3 col = uColor * vCol * k + mix(vec3(1.0), vCol, 0.5) * exp(-x * x * 40.0) * (pulse * 0.25 + head * 0.4) * uLevel * uCore * uWhite;',
     '  float f = fogK(vW) * uFade;',
     '  if (uPaper < 0.5 && uOcc > 0.0) {',
-    // a traced ray on the dark stage: its core also covers what is behind it (uOcc), so rays that overlap keep their
-    // own colour instead of adding up to white, and its brightness is limited with its hue kept; the halo still adds
-    // (the glow)
+    // Traced light uses premultiplied source-over. Leave enough coverage for the brightest emitted channel
+    // so that adding the glass or a neighbouring ray behind it cannot clip one channel and shift the hue.
     '    vec3 e = col * f;',
-    '    e /= max(1.0, max(e.r, max(e.g, e.b)));',
-    '    gl_FragColor = vec4(e, clamp(exp(-x * x * 18.0) * uCore * uLevel * 1.4, 0.0, 1.0) * uOcc * f);',
+    '    float peak = max(e.r, max(e.g, e.b));',
+    '    float cover = clamp(exp(-x * x * 18.0) * uCore * uLevel * 1.4, 0.0, 1.0) * uOcc * f;',
+    '    gl_FragColor = vec4(e / max(1.0, peak), max(cover, min(1.0, peak)));',
     '  } else gl_FragColor = lightOut(col * f, uColor * vCol, min(k * uInkK, uInkMax) * f);',
     '}'].join('\n');
 
@@ -629,7 +634,11 @@
     this.TH = {
       metal: { value: new T.Vector3() }, metalDark: { value: new T.Vector3() }, metalAccent: { value: new T.Vector3() },
       line: { value: new T.Vector3() }, lineFaint: { value: new T.Vector3() }, lineBarrel: { value: new T.Vector3() },
-      reticle: { value: new T.Vector3() }, dust: { value: new T.Vector3() }
+      reticle: { value: new T.Vector3() }, dust: { value: new T.Vector3() },
+      // outline strengths (applyTheme): on the dark stage a face's rim is quieter than the glass between the faces
+      // and the barrel's outline bounds the frosted edge band; on paper they stay as they were (paired renders
+      // showed no reliable preference there)
+      lineA: { value: 0.26 }, barrelA: { value: 0.2 }
     };
     this.pulses = [];   // axial parameters 0..1 (beyond: inactive)
     this.pulseU = { value: new Float32Array(MAX_PULSES).fill(-9) };
@@ -650,6 +659,8 @@
     this.theme = th;
     function set(u, rgb) { u.value.set(rgb[0], rgb[1], rgb[2]); }
     U.uPaper.value = st.paper ? 1 : 0;
+    TH.lineA.value = st.paper ? 0.5 : 0.26;
+    TH.barrelA.value = st.paper ? 0.07 : 0.2;
     set(U.uZenith, st.zenith); set(U.uHorizon, st.horizon); set(U.uFloorCol, st.floor); set(U.uMetalRim, st.metalRim);
     set(U.uEdgeCol, st.edge); set(U.uGlassTint, st.glass); set(U.uGlassRim, st.glassRim); set(U.uSensorCol, st.sensor);
     set(U.uSensorFrame, st.sensorFrame);
@@ -1056,17 +1067,18 @@
     var key = new T.Vector3().addScaledVector(f.lift, 0.8).addScaledVector(f.side, 0.45).addScaledVector(f.axis, -0.4).normalize();
     var glassU = merge(U, { uKey: { value: key }, uUp: { value: f.lift.clone() }, uBody: { value: 0.07 }, uEdge: { value: 0.0 },
       uLevel: { value: 1 } });
-    var edgeU = merge(U, { uRim: { value: new T.Vector3(0.45, 0.62, 0.78) }, uLevel: { value: 1 } });
+    var edgeU = merge(U, { uRim: { value: new T.Vector3(0.45, 0.62, 0.78) }, uKey: { value: key }, uLevel: { value: 1 } });
     var glassMat = shader(glassU, WORLD_V, GLASS_F, { transparent: true, depthWrite: false });
     var edgeMat = shader(edgeU, WORLD_V, EDGE_F, { transparent: true, depthWrite: false });
     this.disposables.push(glassMat, edgeMat);
-    // face rims (where a face meets its edge) glint; the barrel's own outline (no surface) stays a whisper
+    // face rims (where a face meets its edge) glint, quieter than the glass between them; the barrel's own outline
+    // (no surface) bounds the edge band
     var TH = this.stage.TH;
-    this.lineU = merge(U, { uColor: TH.line, uAlpha: { value: 0.5 }, uGlint: { value: 1 } });
+    this.lineU = merge(U, { uColor: TH.line, uAlpha: TH.lineA, uGlint: { value: 1 } });
     var lineMat = shader(this.lineU, LINE_V, LINE_F, { light: true });
     this.faintLineU = merge(U, { uColor: TH.lineFaint, uAlpha: { value: 0.16 }, uGlint: { value: 1 } });
     var faintMat = shader(this.faintLineU, LINE_V, LINE_F, { light: true });
-    this.barrelLineU = merge(U, { uColor: TH.lineBarrel, uAlpha: { value: 0.07 }, uGlint: { value: 1 } });
+    this.barrelLineU = merge(U, { uColor: TH.lineBarrel, uAlpha: TH.barrelA, uGlint: { value: 1 } });
     var barrelMat = shader(this.barrelLineU, LINE_V, LINE_F, { light: true });
     this.disposables.push(lineMat, faintMat, barrelMat);
     this.srcU = merge(U, { uColor: { value: new T.Vector3(1.0, 0.75, 0.4) }, uLevel: { value: 0.5 } });

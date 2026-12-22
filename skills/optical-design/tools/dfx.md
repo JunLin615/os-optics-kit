@@ -1,9 +1,9 @@
 ---
 name: dfx
-description: Opt-in screening of a Project's lens elements, optical bodies and assembly plan for manufacture (DFM), assembly (DFA) and test (DFT) against a capability profile; one row per rule and subject with outcome, limit and sources.
-version: 0.1.0
+description: Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.
+version: 0.2.0
 command: os-optics-kit dfx
-requires: os-optics>=0.17,<0.18
+requires: os-optics>=0.18,<0.19
 kind: tool
 ---
 
@@ -11,9 +11,10 @@ kind: tool
 
 ## When to use
 
-- Can the design be made, assembled or its form tested (DFM, DFA, DFT, 可制造性): `dfx check P.json`.
-- Before `cad export`: requested tolerances (`--requirements`, `--spec`) against typical capabilities.
-- Your own or a supplier's limits: `--overlay`; editing profiles: `tools/dfx/profile.md`.
+- For DFM, DFA and DFT (可制造性), run `dfx check P.json`.
+- Before `cad export`, screen requested tolerances with `--requirements`, `--spec`.
+- Actual focus, air gaps, seats and hood clearance use `dfx pose`. See `tools/dfx/pose.md`.
+- Use `--overlay` for custom limits. See `tools/dfx/profile.md`.
 
 ## When not to use
 
@@ -28,7 +29,7 @@ kind: tool
   tolerance per part and surface); `--spec SPEC.json` (`cad export`). Fringe and ISO texts are carried, never read.
   A limit compares only a request of its definition; the bundled ones: slope error over `window_mm` 1, form with
   `form.definition` `IRREGULARITY` (not `TOTAL`) within the clear aperture, round parts. Else NOT_EVALUATED.
-- `--profile NAME|FILE|DIR` (default `public-screening`), `--overlay FILE|DIR` (repeatable), `--process ID` (forced
+- `--profile NAME|FILE|DIR` (default `public-screening` for `check`), `--overlay FILE|DIR` (repeatable), `--process ID` (forced
   on every measurement; default by shape: spheres and planes CONVENTIONAL_POLISHING, aspheres CNC_ASPHERE).
 - `--out DIR` (default `./dfx`), `--overwrite`, `--fail-on none|warning|unknown|fail`.
 - No Engine needed: `dfx metrics`, `dfx rules list|show|validate`, `dfx profile validate|show|export|import`.
@@ -55,7 +56,7 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 - `public-screening`: published typical capabilities, not supplier approved, no expanded uncertainty. Report its
   id, version and status.
 - DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; cylinders, toroids, Zernike and thin lenses are
-  OUT_OF_MODEL_SCOPE; no chamfer model. Surface and thickness facts are certified: EXACT, or BOUNDED (a limit
+  OUT_OF_MODEL_SCOPE. Surface and thickness facts are certified: EXACT, or BOUNDED (a limit
   inside is not decided).
 - DFA: body overlap, light-path contact and a plan's Engine ERROR findings (`DFA.PLAN_ERRORS`) are HARD.
 - DFT counts: geometric feasibility of one real setup; T/(2U) needs an overlay U bound by `applies_to`/`subjects`.
@@ -63,4 +64,5 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 ## Version
 
+0.2.0 adds `pose` and finite rim evidence.
 0.1.0: first version.

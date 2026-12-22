@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 import time
 
@@ -166,7 +167,9 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                     assert lay["status"]["t"] - 2 <= lay["hist"]["b"] <= lay["status"]["t"] + 1, (where, lay)
                     assert lay["hist"]["t"] >= max(lay["seats"]["b"], lay["results"]["b"]) - 1, (where, lay)
                     assert 0 <= lay["hist"]["l"] and lay["hist"]["r"] <= lay["W"] and lay["hist"]["b"] <= lay["H"], lay
-                    assert 12 <= lay["hist"]["h"] <= 20 and lay["ink"] > 100, (where, lay)
+                    assert 40 <= lay["hist"]["h"] <= 48 and lay["ink"] > 100, (where, lay)
+                    # the activity is a smoothed curve over time slots of about 5 px, not one column per pixel
+                    assert h["bins"]["n"] == max(24, min(320, int(h["width"] / 5 + 0.5))), (where, h["bins"], h["width"])
                     page.screenshot(path=str(shots / f"history-{width}-{lang.split('-')[0]}-{theme}.png"))
             # hover and click: the run's marker
             page.set_viewport_size({"width": 1280, "height": 800})
@@ -240,6 +243,20 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             page.wait_for_function("() => window.__live.history.debug().commands === %d" % (COMMANDS + 1), timeout=5000)
             page.wait_for_function("() => window.__live.panels.debug().deck.commands >= %d" % (COMMANDS + 5), timeout=5000)
             page.screenshot(path=str(shots / "pulse-1280-en.png"))
+            # once the agent has stopped: two hours later the axis has not grown (it ends three minutes after the last
+            # event), the idle time is the label's, and no now line is drawn
+            before = page.evaluate(_HIST_JS)
+            assert before["idle"] == 0, before["label"]
+            page.evaluate("() => window.__live.advance(7200)")
+            page.wait_for_timeout(1300)
+            after = page.evaluate(_HIST_JS)
+            assert after["idle"] >= 7200 - 5, after["label"]
+            assert abs(after["span"] - before["span"]) <= 200, (before["span"], after["span"])
+            assert re.match(r"0 – 3\.[01] h · idle 2\.0 h$", after["label"]), after["label"]
+            page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
+            page.wait_for_timeout(1300)
+            assert "空闲 2.0 h" in page.evaluate(_HIST_JS)["label"]
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
             assert not errors, errors
         finally:
             browser.close()
@@ -247,7 +264,7 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
 
 def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
     """Embedded (the workspace layout), at a 420 px pane beside the chat and a 1280 px window, Dark and Light, English
-    and Chinese: the strip is a 44 px row across the frame under the stage's cell, above the closed drawer, inside the
+    and Chinese: the strip is an 88 px row across the frame under the stage's cell, above the closed drawer, inside the
     frame, drawn, spanning the whole session."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
@@ -281,7 +298,7 @@ def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
                     cell = s.frame.evaluate("() => { const b = document.getElementById('stage-cell')"
                                             ".getBoundingClientRect(); return {t: b.top, b: b.bottom}; }")
                     assert h["visible"] and abs(h["span"] - HOURS * 3600) < 120, (where, h)
-                    assert lay["hist"]["h"] == 44 and lay["hist"]["t"] >= cell["b"] - 1, (where, lay, cell)
+                    assert lay["hist"]["h"] == 88 and lay["hist"]["t"] >= cell["b"] - 1, (where, lay, cell)
                     assert lay["hist"]["l"] >= -0.5 and lay["hist"]["r"] <= lay["W"] + 0.5, (where, lay)
                     assert lay["hist"]["b"] <= lay["H"] + 0.5 and lay["ink"] > 200, (where, lay)
                     assert lay["span"] == "0 – 3.0 h", (where, lay["span"])

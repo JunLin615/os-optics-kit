@@ -171,9 +171,11 @@ def join_names(names, language, *, enumeration=False):
 
 
 def settings():
-    """Fields of the plot type ``targets`` and the asset kind ``compose`` (merged into ``present settings``)."""
+    """Comparison plot types and the asset kind ``compose`` (merged into ``present settings``)."""
+    from . import prescription_figures
+
     return {
-        "plot": {"targets": {
+        "plot": {**prescription_figures.PLOTS, "targets": {
             "sources": "[run source ids]: one point per run, labelled with the source label",
             "targets": "[target ids] (default: every target of the runs, in first-seen order)",
             "reference": "run source id: show the difference of every run to it (optional)"}},

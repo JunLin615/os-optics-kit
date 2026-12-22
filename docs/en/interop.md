@@ -28,6 +28,9 @@ virtual component made from them is a simulation model, not an orderable product
 
 Prompts for your own agent: [English](interop-prompts.md) · [简体中文](../zh-CN/interop-prompts.md).
 
+[Sequential import](prescription-import.md) checks materials, mechanical edges and focus settings.
+[OpticStudio comparisons](zos.md) support offline reports and optional standalone measurements.
+
 ## Before you start
 
 The external-tool environments need Python 3.12 or newer, because the pinned numpy
@@ -44,7 +47,7 @@ python -m venv .venv
 ```
 
 On Windows use `.venv\Scripts\python`. The requirements files request
-`os-optics>=0.17,<0.18` and `os-optics-kit>=0.8,<0.9` and pin the tested versions of the
+`os-optics>=0.18,<0.19` and `os-optics-kit>=0.9,<0.10` and pin the tested versions of the
 third-party packages, which are never dependencies of `os-optics` or `os-optics-kit`.
 
 Every script prints one JSON summary on stdout. Its `outcome` compares OpenSci with an

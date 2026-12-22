@@ -9,13 +9,19 @@
 扫描、灵敏度和公差研究可以在并行工作进程中运行并可续跑，见[研究](studies.md)。[变焦研究](zoom.md)在一个焦距
 范围内求解两个运动镜组的位置，并可把求得的配置作为研究运行。
 
+### 相机镜头
+
+从[参考处方或新架构](lens-starts.md)起步，也可以[导入已有处方](prescription-import.md)。
+[多物距整镜调焦](field-points.md)后，查看[成像曲线](mtf.md)、[装配间隙](dfx.md)和[公差研究](studies.md)。
+对照外部软件时可[读取存档或运行独立测量](zos.md)。
+
 ## 准备工作
 
 ```bash
 python -m pip install "os-optics[protected]" "os-optics-kit[plot]"
 ```
 
-os-optics-kit 0.8.x 需要 `os-optics>=0.17,<0.18`；下文数值来自 os-optics 0.15.0，涉及目录元件的设计采用
+os-optics-kit 0.9.x 需要 `os-optics>=0.18,<0.19`；下文数值来自 os-optics 0.15.0，涉及目录元件的设计采用
 目录版本 `2026-10-28.1`。每一节先用 `os-optics-kit cases copy NAME --dest .` 复制一个案例，再在案例
 目录中运行命令。第 1–3 节使用目录元件，需要 `os-optics catalog sync`；第 4、5 节使用无需目录的理想
 元件。每次新运行仍应读取其实际标识与目标判定：引擎或目录改变时，目录内容和结果标识可能不同。

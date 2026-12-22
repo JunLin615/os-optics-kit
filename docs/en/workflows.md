@@ -10,13 +10,20 @@ Sweeps, sensitivity and tolerance studies can run in parallel worker processes a
 [studies](studies.md). A [zoom study](zoom.md) solves the positions of two moving groups over a focal-length range
 and can run the solved configurations as a study.
 
+### Camera lenses
+
+[Start a lens or adapt a donor](lens-starts.md), or [import a prescription](prescription-import.md).
+[Set focus at each distance](field-points.md) and check [imaging curves](mtf.md),
+[assembly clearance](dfx.md) and [tolerances](studies.md). To compare with an external tool,
+[inspect a saved report or run a standalone measurement](zos.md).
+
 ## Before you start
 
 ```bash
 python -m pip install "os-optics[protected]" "os-optics-kit[plot]"
 ```
 
-os-optics-kit 0.8.x requires `os-optics>=0.17,<0.18`; the numbers below come from os-optics 0.15.0 and, for catalog
+os-optics-kit 0.9.x requires `os-optics>=0.18,<0.19`; the numbers below come from os-optics 0.15.0 and, for catalog
 designs, catalog release `2026-10-28.1`. Each section copies a case with `os-optics-kit cases copy NAME --dest .`
 and runs its commands inside the case directory. Sections 1–3 use catalog components and need
 `os-optics catalog sync`; sections 4 and 5 use catalog-free ideal elements. Read each new run's own identities and

@@ -1,9 +1,9 @@
 ---
 name: run-case
 description: Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.
-version: 0.5.0
+version: 0.6.0
 command: os-optics-kit cases
-requires: os-optics>=0.17,<0.18
+requires: os-optics>=0.18,<0.19
 kind: workflow
 ---
 
@@ -11,9 +11,7 @@ kind: workflow
 
 ## When to use
 
-- The user's design resembles a listed case: a lens (imaging, aspheres, infrared, telephoto, light sheet,
-  metasurface) or a free-space path (focusing, beam expansion, polarization, alignment, detector calibration,
-  external optimization, diffraction, quantum-optics export, beam shaping, LCOS/DMD modulators).
+- A listed case resembles the user's lens, free-space design or integrated path.
 - A known-good Project is needed as a starting point, or the installed engine must be checked against recorded runs.
 
 ## When not to use
@@ -27,7 +25,8 @@ kind: workflow
   publication, scale, engine, catalog, tools, tags, images). Filters, combined: `--class`, `--domain`,
   `--provenance`, `--publication`, `--scale`, `--tag`, `--catalog RELEASE|none`; `cases vocabulary` lists the
   allowed values with English and Chinese labels.
-- A destination directory for the copy.
+- A destination directory for the copy. Use `cases verify --local DIR` for a copied case or
+  proposed edit. See `workflows/run-case/local.md`.
 - For catalog cases, the catalog release named in the case (`os-optics catalog status`).
 
 ## Outputs
@@ -63,6 +62,8 @@ rerun and read the new assessments; expected.json no longer applies to the edite
   (SHA-256 checked against project.json) before `project run`; `cases verify` regenerates them itself.
 
 ## Version
+
+0.6.0 (unreleased) adds local case and candidate checks.
 
 0.5.0 (os-optics-kit 0.6.0): kind workflow; routes to lens starting points.
 0.4.0 (os-optics-kit 0.6.0): modulator cases and `cases patterns`.

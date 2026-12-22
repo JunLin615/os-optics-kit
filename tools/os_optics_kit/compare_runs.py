@@ -4,6 +4,8 @@ Usage:
   os-optics-kit compare RUN_DIR RUN_DIR ... [--project CURRENT.json] [--labels a,b,...] [--reference LABEL]
                         [--targets a,b] [--value-use exact|reported] [--out DIR]
   os-optics-kit compare STUDY_DIR [--project CURRENT.json] [--out DIR]
+  os-optics-kit compare A.json B.json --commit-holdout FILE --holdout-spec SPEC --development-seed N
+  os-optics-kit compare TOL_A TOL_B --paired [--commitment FILE] [--recheck CSV] [--out DIR]
 
 Each argument is a run directory (it holds manifest.json) or a study directory written by os-optics-kit sweep (its
 samples become the compared runs, labelled by sample id; a sample that was refused or not run stays in the
@@ -466,6 +468,40 @@ def compact(document, paths=None):
     }
 
 
+def _paired_command(args):
+    from .study.holdout import commit_holdout
+    from .study.pairing import compare_paired
+
+    if len(args.paths) != 2 or any((args.labels, args.reference, args.targets, args.project, args.value_use != "exact")):
+        raise wc.WorkflowError("BAD_ARGUMENT", "give exactly two inputs without run comparison options")
+    if args.commit_holdout is not None:
+        if not args.holdout_spec or any((args.commitment, args.commitment_sha256, args.recheck, args.out)):
+            raise wc.WorkflowError("BAD_ARGUMENT", "use --commit-holdout FILE with --holdout-spec and --development-seed")
+        return commit_holdout([wc.read_json(p) for p in args.paths], wc.read_json(args.holdout_spec),
+                              args.development_seed, args.commit_holdout)
+    if not args.paired or args.holdout_spec or args.development_seed:
+        raise wc.WorkflowError("BAD_ARGUMENT", "use --paired with saved studies or --commit-holdout with Projects")
+    document = compare_paired(*args.paths, commitment=args.commitment, commitment_sha256=args.commitment_sha256,
+                              recheck=args.recheck)
+    paths = None
+    if args.out:
+        if any(args.out.resolve().is_relative_to(p.resolve()) for p in args.paths):
+            raise wc.WorkflowError("OUTPUT_IS_INPUT", "put paired results outside both study directories")
+        out = wc.prepare_output(args.out, False)
+        rows = document["pairs"]
+        paths = {"json": wc.write_json_atomic(out / "compare.json", document).as_posix(),
+                 "csv": wc.write_csv(out / "compare.csv", rows,
+                                    [*rows[0], "review_left", "review_right"]).as_posix()}
+    diagnostic = document["diagnostic"]
+    return {"status": document["status"], "cohort": document["cohort"], "seed": document["seed"],
+            "decision": document["criteria"]["decision"], "commitment_sha256": document["commitment_sha256"],
+            "primary": {key: value for key, value in document["primary"].items() if not key.endswith("_ids")},
+            "diagnostic": None if diagnostic is None else {
+                "reviewed": len(diagnostic["reviewed"]),
+                "mixed_counts": {k: v for k, v in diagnostic["mixed_counts"].items() if not k.endswith("_ids")}},
+            "paths": paths}
+
+
 def main(argv=None):
     def workflow():
         parser = wc.ArgumentParser(prog=PROG, description=__doc__,
@@ -480,7 +516,19 @@ def main(argv=None):
         parser.add_argument("--value-use", choices=wc.VALUE_USES, default="exact",
                             help="target values that give a delta: exact (default) or reported (every finite "
                                  "value; each cell names its value_kind)")
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--paired", action="store_true", help="pair two grouped tolerance studies by physical sample")
+        mode.add_argument("--commit-holdout", type=Path, metavar="FILE",
+                          help="freeze two Projects and issue one holdout seed in a new file")
+        parser.add_argument("--holdout-spec", type=Path, help="common unseeded holdout tolerance spec")
+        parser.add_argument("--development-seed", type=int, action="append", help="excluded seed (repeatable)")
+        parser.add_argument("--commitment", type=Path, help="verify holdout inputs against this commitment")
+        parser.add_argument("--commitment-sha256", help="expected digest from the original commitment")
+        parser.add_argument("--recheck", type=Path, help="reviewed subset of the paired CSV, reported separately")
         args = parser.parse_args(argv)
+        if any((args.paired, args.commit_holdout, args.holdout_spec, args.development_seed, args.commitment,
+                args.commitment_sha256 is not None, args.recheck)):
+            return _paired_command(args)
         document = compare(args.paths, labels=args.labels.split(",") if args.labels else None,
                            reference=args.reference, project=args.project,
                            targets=args.targets.split(",") if args.targets else None, value_use=args.value_use)

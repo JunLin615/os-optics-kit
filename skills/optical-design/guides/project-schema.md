@@ -3,7 +3,7 @@ name: project-schema
 description: A quick reference of the Project fields a design writes most - targets, observations, environment, components, optical models and surfaces, materials, compute budget - and where the Engine states the rest.
 version: 0.1.0
 command: none
-requires: os-optics>=0.17,<0.18
+requires: os-optics>=0.18,<0.19
 kind: guide
 ---
 

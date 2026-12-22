@@ -26,6 +26,7 @@ from .. import _tempdir, design_scope
 from .. import project_diff
 from .. import workflow_common as wc
 from . import nodes as nd
+from . import prescriptions
 from . import schemas
 from . import solutions as sol
 from . import store as st
@@ -485,6 +486,8 @@ def _recorded_already(existing: dict, offered: dict) -> bool:
         return False
     if any(existing.get(key) != offered.get(key) for key in ("engine", "catalog", "resources")):
         return False
+    if "prescription" in offered and offered["prescription"] != existing.get("prescription"):
+        return False
     if offered.get("metrics") is not None and offered["metrics"] != existing.get("metrics"):
         return False
     have = {(ref["role"], ref["sha256"], ref["name"]) for ref in existing.get("artifacts") or ()}
@@ -496,7 +499,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
            run: PathLike | None = None, artifacts: Iterable[Any] = (), expect_head: str | None = None,
            lock_wait_s: float | None = None, requirement: Any = _UNSET, auto: bool = False,
            kind: str | None = None, mark: bool = True, marks: Iterable[str] = (),
-           link_attempt: tuple[PathLike, str, int] | None = None) -> dict:
+           link_attempt: tuple[PathLike, str, int] | None = None, prescription: PathLike | None = None,
+           physical_parents: Iterable[str] = (), architecture: str | None = None) -> dict:
     """Record the Project file ``project`` as a node of a solution and move the solution's branch to it (one
     transaction).
 
@@ -513,6 +517,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     root; else refs. A call that names a node (a parent, ``expect_head``) never starts a tree: without one it is
     refused with ``REF_NOT_FOUND`` and creates nothing. ``metrics`` (a metrics file) and ``run`` (a saved run CURRENT for the
     Project) are exclusive. ``artifacts``: ``"ROLE=FILE"`` strings or ``(role, path)`` pairs.
+    ``prescription`` archives one original file as-is. Its ``physical_parents`` are explicitly declared SHA-256
+    digests, independent of the Project parents. ``architecture`` is a caller's label for the original.
     ``expect_head``: the branch head the caller expects (a ref, or ``"none"``: the branch must not exist), else
     ``REF_CHANGED``; by default (parents not given) the commit expects the branch where it read it. Repeating a commit
     of the same content on the same branch returns the existing node (``created`` and ``ref_updated`` false).
@@ -579,6 +585,15 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
             raise wc.WorkflowError("ARGUMENTS_INVALID", "--parent none (a root) excludes other parents")
         parent_refs = []
     extra = [_artifact_arg(item) for item in artifacts]
+    source = None
+    if prescription is not None:
+        if any(item.role == "prescription" for item in extra):
+            raise wc.WorkflowError("ARGUMENTS_INVALID", "use --prescription without another prescription artifact")
+        original = nd.artifact_blob("prescription", prescription)
+        source = prescriptions.prescription(original, physical_parents, architecture)
+        extra.append(original)
+    elif list(physical_parents) or architecture is not None:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "--physical-parent and --architecture require --prescription")
     loaded = nd.load_project_file(project)
     found = nd.resources(loaded.payload, loaded.path.parent)
     nd.refuse_other_references(loaded.payload, {f"{entry['pointer']}/file_name" for entry, _blob in found})
@@ -597,7 +612,7 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
         return _commit(store, loaded, found, metric_doc, evidence, engine, catalog, extra, branch=branch,
                        parent_refs=parent_refs, message=message, run=run, expect_head=expect_head,
                        lock_wait_s=lock_wait_s, auto=auto, kind=kind, mark=mark, extra_marks=extra_marks,
-                       link_attempt=link_attempt)
+                       link_attempt=link_attempt, prescription=source)
     except wc.WorkflowError as exc:
         raise _with_created(store, exc) from None
 
@@ -606,7 +621,7 @@ def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_d
             evidence: list[nd.Blob], engine: dict, catalog: dict, extra: list[nd.Blob], *, branch: str | None,
             parent_refs: list[str] | None, message: str | None, run: PathLike | None, expect_head: str | None,
             lock_wait_s: float | None, auto: bool, kind: str | None, mark: bool, extra_marks: list[str],
-            link_attempt: tuple[PathLike, str, int] | None = None) -> dict:
+            link_attempt: tuple[PathLike, str, int] | None = None, prescription: dict | None = None) -> dict:
     """``commit`` on the opened tree, its arguments checked and its Project and evidence loaded."""
     # the tree's own HEAD (not the line ``_head`` reads for this process): a new solution nobody started, committed
     # without a parent, forks from the node it names, as it always did
@@ -654,7 +669,8 @@ def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_d
     def identity_for(data: bytes) -> dict:
         return nd.identity_of(parents=parent_ids, project={"hash": loaded.project_hash, "sha256": wc.sha256_bytes(
             data), "size": len(data)}, edit=edit, metrics=metric_doc, engine=engine, catalog=catalog,
-            artifacts=[blob.ref() for blob in blobs], resources=[entry for entry, _blob in found])
+            artifacts=[blob.ref() for blob in blobs], resources=[entry for entry, _blob in found],
+            prescription=prescription)
 
     def artifact_ok(blob: nd.Blob) -> Any:
         return lambda data: len(data) == len(blob.data) and wc.sha256_bytes(data) == blob.sha256
@@ -1122,6 +1138,11 @@ def show(ref: str, *, project: bool = False, workspace: PathLike | None = None, 
             "verification": _verification(store, node), "workspace": store.workspace.as_posix()}
 
 
+def lineage(*, workspace: PathLike | None = None, requirement: Any = _UNSET) -> dict:
+    """The verified original prescriptions of all stored nodes, including declarations of unavailable parents."""
+    return prescriptions.stored_prescriptions(_open(workspace, requirement, empty=True))
+
+
 def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False, limit: int | None = None,
         workspace: PathLike | None = None, requirement: Any = _UNSET) -> dict:
     """Nodes reachable from ``ref`` (every ref with ``all``) over every parent, children before parents (ties: newer
@@ -1175,6 +1196,7 @@ def log(ref: str = "HEAD", *, all: bool = False, graph: bool = False, limit: int
         kinds = [record.get("kind") for record in provenance.get(node_id) or () if record.get("auto")]
         entries.append({"node_id": node_id, "label": named.get("label"), "parents": identity["parents"],
                         "project_hash": identity["project"]["hash"], "message": identity["edit"].get("message"),
+                        **({"prescription": identity["prescription"]} if "prescription" in identity else {}),
                         "t": found[node_id]["recorded"].get("t"), "refs": refs.get(node_id, []),
                         "milestone": bool(named.get("milestone")), "marks": named.get("marks") or [],
                         "auto": bool(named.get("auto")),
@@ -1222,6 +1244,10 @@ def diff(a: str, b: str, *, metrics_only: bool = False, workspace: PathLike | No
     node_a, node_b = store.read_node(id_a), store.read_node(id_b)
     result: dict = {"status": "COMPLETED", "a": id_a, "b": id_b,
                     "same_project": node_a["identity"]["project"]["hash"] == node_b["identity"]["project"]["hash"]}
+    sources = [node["identity"].get("prescription") for node in (node_a, node_b)]
+    if any(sources):
+        result["prescriptions"] = {"a": sources[0], "b": sources[1],
+                                   "same_bytes": sources[0]["sha256"] == sources[1]["sha256"] if all(sources) else None}
     if not metrics_only:
         payload_a = json.loads(store.read_object(node_a["identity"]["project"]))
         payload_b = json.loads(store.read_object(node_b["identity"]["project"]))

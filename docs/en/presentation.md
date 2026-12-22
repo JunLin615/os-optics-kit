@@ -172,6 +172,56 @@ Layouts: `row`, `column`, `grid`, `before-after` and `system-plot` (a system vie
 for example `--set assets.views-compare.layout=column`. The panels come from the built assets, not from
 new runs.
 
+## Compare saved prescriptions
+
+For a saved `achromatic-imaging` run at `run`, a second Project `other.json` and a design tree in the current
+workspace, save a graph and an optical [MTF table](mtf.md). Give all spectral lines the same frequency
+grid in `request.json`, for example `{"frequencies_cyc_per_mm":[0,10,20,40],"launch_grid":40,"psf_samples":128}`.
+
+```bash
+os-optics-kit node log --all --graph > history.json
+os-optics-kit mtf run --monitor image --request request.json --out frequencies --no-figures
+```
+
+Save this as `figures/presentation.json` and run `os-optics-kit present build figures/presentation.json`.
+The build uses the plot extra. It reads the saved evidence without running another analysis.
+
+```json
+{
+  "schema": "os-optics-kit.presentation",
+  "schema_version": 1,
+  "sources": {
+    "a": {"path": "../run", "label": "Nominal"},
+    "b": {"kind": "project", "path": "../other.json"},
+    "history": {"kind": "node-log", "path": "../history.json"},
+    "optical": {"kind": "mtf", "path": "../frequencies"}
+  },
+  "assets": [
+    {"id": "tree", "kind": "plot", "type": "lineage", "source": "history"},
+    {"id": "profiles", "kind": "plot", "type": "sections", "sources": ["a", "b"]},
+    {"id": "weakest", "kind": "plot", "type": "mtf-envelope",
+     "series": [{"source": "a", "table": "optical"}]}
+  ]
+}
+```
+
+- `lineage` draws the graph's node parents. Set `"relation":"prescription"` for recorded file SHA-256
+  parents only. Unlisted parents have hollow markers. Missing prescription records are counted as unknown.
+  A dense overview labels a few tips and saves every point by hash in `data.json`. The log shows ancestry
+  only. Use `node verify` to check the original store and saved runs to assess optical performance.
+- `sections` uses the Engine's nominal Project profiles in local XZ (or `"plane":"YZ"`), with the same
+  bounds and pixels per mm in both directions for every panel. Set `reference` to a common element ID to
+  select one axis of a folded system. The figure reports exclusions. It does not check fabrication clearance.
+- `mtf-envelope` pairs each run with its own `mtf` output directory. The input and result hashes, Project,
+  imaging bytes and CSV rows must agree. The minimum covers every spectral line and both directions in each
+  series. `data.json` names the limiting line, wavelength and direction. The chart marks gaps below zero for
+  missing, out-of-model or unconverged values and incomplete analyses. It never interpolates. Run notices
+  and analysis warnings are separate. All values are simulated optical MTF.
+
+The profile and MTF labels include the Project hash prefix. `provenance.json` records source hashes. To pin
+a `project`, `node-log` or `mtf` source, add `sha256` to its entry (the JSON file's digest or, for `mtf`,
+the digest of `mtf.csv`). A changed source invalidates the cached asset. A failed pin refuses it.
+
 ## Animations
 
 `init --animate` adds an orbit of the first run (`orbit-nominal`) and a playback of the first study

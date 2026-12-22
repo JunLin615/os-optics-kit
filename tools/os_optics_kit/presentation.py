@@ -10,7 +10,7 @@ Usage (Python; the presentation tools import it):
 Three documents connect the presentation tools:
 
 * the presentation specification ``presentation.json`` (schema ``os-optics-kit.presentation``): theme, named
-  sources (saved runs and studies, paths relative to the file) and the assets to draw. It is the redraw
+  sources (saved runs, studies and plot inputs, paths relative to the file) and the assets to draw. It is the redraw
   configuration: change it (or pass ``--set``) and build again; nothing is simulated;
 * the asset index ``assets.json`` (schema ``os-optics-kit.assets``) next to it after a build: one entry per asset with
   its files (paths relative to the output directory), preview, captions, size, sources and status;
@@ -147,6 +147,9 @@ TEXT: dict[str, dict[str, str]] = {
         "caption.recorded_samples": "Recorded parameter samples",
         "gallery.title": "Result gallery",
         "title.mtf_line": "Optical MTF {line}, {wavelength} nm, {reference} {point}",
+        "title.mtf_polychromatic": "Polychromatic MTF {line}, image plane of {reference}",
+        "legend.mtf_grid": "{label} (grid {grid})",
+        "caption.mtf_polychromatic": "Polychromatic optical MTF for {line}. The engine combines complex OTFs on a shared image plane. Dashed curves and |ΔMTF| show grid refinement when available.",
         "axis.spatial_frequency": "spatial frequency [cycles/mm]",
         "axis.mtf": "MTF",
         "legend.mtf_tangential": "tangential",
@@ -203,6 +206,9 @@ TEXT: dict[str, dict[str, str]] = {
         "caption.recorded_samples": "参数样本回放",
         "gallery.title": "结果图库",
         "title.mtf_line": "光学 MTF {line}，{wavelength} nm，{reference} {point}",
+        "title.mtf_polychromatic": "多色光学 MTF {line}，参考像面取自 {reference}",
+        "legend.mtf_grid": "{label}（网格 {grid}）",
+        "caption.mtf_polychromatic": "{line} 的多色光学 MTF。引擎在共同像面上合成复 OTF。双网格结果可用时，虚线表示粗网格，|ΔMTF| 表示逐频绝对差。",
         "axis.spatial_frequency": "空间频率 [cycles/mm]",
         "axis.mtf": "MTF",
         "legend.mtf_tangential": "子午",
@@ -796,10 +802,10 @@ def set_value(spec, dotted, value):
 
 @dataclass
 class Source:
-    """A saved input of the specification: a run directory or a sweep study directory."""
+    """A saved input of the specification. Explicit plot sources carry their file hashes."""
 
     id: str
-    kind: str  # "run" | "study"
+    kind: str  # "run" | "study" | "project" | "node-log" | "mtf"
     path: Path
     label: Any = None
     identity: dict[str, Any] = field(default_factory=dict)
@@ -829,11 +835,15 @@ def require_study_results(path, **details):
                                 **details)
 
 
-def resolve_source(spec_dir, source_id, entry):
+def resolve_source(spec_dir, source_id, entry, *, verify=False):
     """``Source`` for ``sources.<id>``; refuses a missing or unreadable path with a recovery step."""
     path = Path(entry["path"])
     # normalized lexically: on POSIX, resolve() keeps ".." after a folder that does not exist yet
     path = Path(os.path.normpath(os.path.abspath(path if path.is_absolute() else Path(spec_dir) / path)))
+    if entry.get("kind") in ("project", "node-log", "mtf"):
+        from . import prescription_figures
+
+        return prescription_figures.file_source(source_id, path, entry)
     kind = source_kind(path)
     if kind is None:
         require_study_results(path, source=source_id)
@@ -841,17 +851,27 @@ def resolve_source(spec_dir, source_id, entry):
             "SOURCE_MISSING", f"source {source_id!r}: {entry['path']} is not a saved run or study directory",
             recovery=f"point sources.{source_id}.path at a run directory (it holds manifest.json) or a study "
                      "directory (it holds summary.json), relative to presentation.json", source=source_id)
-    return Source(id=source_id, kind=kind, path=path, label=entry.get("label"), identity=source_identity(kind, path))
+    return Source(id=source_id, kind=kind, path=path, label=entry.get("label"),
+                  identity=source_identity(kind, path, verify=verify))
 
 
-def source_identity(kind, path):
+def source_identity(kind, path, *, verify=False):
     """Identity of a saved source read from its files (never reruns)."""
     path = Path(path)
     if kind == "run":
         from os_optics.results import load_run
 
         try:
-            identity = load_run(path).identity()
+            results = load_run(path, verify=verify)
+            identity = results.identity()
+            if verify:
+                if results.integrity_problems:
+                    raise ValueError(", ".join(results.integrity_problems))
+                description = results.describe()
+                execution = (description.get("outcome") or {}).get("execution") or {}
+                return {**identity, "project_sha256": wc.sha256_file(path / "project.json"),
+                        "issues": [{"code": i["code"], "status": i["status"]} for i in description["issues"]],
+                        "execution": execution.get("outcome")}
         except Exception as exc:  # noqa: BLE001 - the engine's refusal names the problem
             raise PresentationError("SOURCE_UNREADABLE", f"{path.name}: {exc}",
                                     recovery="check the run directory with 'os-optics-kit summary RUN'") from None

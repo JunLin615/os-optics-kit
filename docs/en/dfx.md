@@ -8,13 +8,13 @@ overlaps, an assembly plan's findings, the form test methods that reach a surfac
 capability profile, and writes one row per rule and subject with the measured value, the limit that applied, its
 policy and its sources.
 
-It is opt-in and read-only: nothing else in the kit runs it, and it never modifies its inputs. The bundled profile
+Checks are opt-in and never modify their inputs. The bundled profile
 holds published typical capabilities and stated assumptions, so a report is a screening against stated limits, not
 a supplier's approval. Prices, quotes, lead times, supplier commitments and yield are out of scope.
 
 ## Install and entry points
 
-`python -m pip install os-optics-kit` installs the command. `dfx check` needs the Engine `os-optics` (installed with
+`python -m pip install os-optics-kit` installs the command. `dfx check` and `dfx pose` need the Engine `os-optics` (installed with
 the kit); `dfx --help`, `dfx metrics`, `dfx rules ...` and `dfx profile ...` do not import it.
 
 ```text
@@ -22,6 +22,7 @@ os-optics-kit dfx check SOURCE [--family dfm,dfa,dft|all] [--rule ID] [--skip ID
                             [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
                             [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                             [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F [--profile NAME|FILE|DIR]
 os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
 os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
 os-optics-kit dfx profile show [--format json|md] [--out FILE]
@@ -121,7 +122,9 @@ angle, smallest concave local radius, vertex radius over domain diameter, larges
 slope, number of inflections. Requested tolerances from `--requirements` or `--spec` are screened against typical
 capabilities: centre thickness, outline, radius, form PV and slope error.
 
-- Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic.
+- Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic. At the endpoint of a conic,
+  a dimensionless radicand within eight floating-point steps of zero (measured at 1) counts as zero for
+  either sign. A flat annulus holds that endpoint height.
 - Departure is measured from the `VERTEX_AND_RIM` reference sphere: the sphere through the vertex and the profile
   point at the domain's rim (no tilt); it is zero at both. Planes and spheres have none (`NOT_APPLICABLE`). A
   surface deeper than its domain radius has no such sphere: departure is `UNRESOLVED`
@@ -147,12 +150,17 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
   certified lower bound and the attained value (`NOT_TIGHT`).
 - `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
 - Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
-  (`OUT_OF_MODEL_SCOPE`). No chamfer or bevel is modelled: edge thickness is the glass at the outline.
+  (`OUT_OF_MODEL_SCOPE`). The nominal `check` measures glass at the outline before chamfering. For explicit rims use `pose`.
 
 ### DFA: optical bodies and assembly plans
 
 From the Engine's optical-solid check of the Project: overlapping optical bodies, contact on the light path (no air
-gap where light crosses), members outside a compound unit's envelope and other bodies inside it. From the findings
+gap where light crosses), members outside a compound unit's envelope and other bodies inside it. Within a surface sequence,
+`DFA.OVERLAP` also lists the two faces of each reported `AIR` or `VACUUM` gap (for example `A/S2+A/S3`).
+It counts the Engine's `SURFACES_INTERSECT` errors on that gap and records the gap in `details.engine_gap`.
+Glass thicknesses remain separate DFM measurements.
+
+From the findings
 recorded in an assembly plan revision: counts per category (collisions, beam clearance, interface mismatch,
 support, board placement, adjustment, unmounted optics, missing mechanical data, unverified oblique clearance, other)
 and `plan_error_finding_count`, every finding of Engine severity `ERROR` of any code. In `public-screening`,
@@ -206,6 +214,82 @@ repeatability figure is never used as U.
 
 A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
 inflection is proven and passes only when none is possible.
+
+## Check one focus command
+
+`dfx pose` applies one signed displacement in mm along design +Z to a copy of the Project and asks the Engine to
+check its solids again. Give the Project **before** that move. The command uses neither recorded assembly-plan
+findings nor a focus search. The [example fixture](../examples/dfx/assembly.json) belongs to the
+[example Project](../examples/dfx/project.json).
+
+```sh
+os-optics-kit dfx pose docs/examples/dfx/project.json --identity
+os-optics-kit dfx pose docs/examples/dfx/project.json --assembly docs/examples/dfx/assembly.json --focus-mm -0.1 --profile public-screening
+```
+
+The example has a positive front adhesive margin of about 0.845 mm at the actual command. The stated adverse
+allowance of 0.9 mm makes that margin negative in the separate full-limit calculation. Read both outcomes.
+
+- `outcome` covers `checks` at this command. `TRAVEL` uses the closed `travel_mm` interval. A negative command is
+  recorded by `negative_travel`. A nonpositive attained clearance or an Engine error gives FAIL. Unresolved
+  clearance gives UNKNOWN unless another check fails. A completed report exits 0, a refused input exits 4.
+- `full_limits` covers the named clearances over the closed travel interval, with the supplied worst-direction
+  allowances deducted independently. Rigid axial motions put the worst signed gap at an endpoint. A translating
+  seat sweeps the full axial band against neighbouring lenses. Two seat centres can cross within the stroke.
+  This result has its own outcome. It does not count as a sample or certify unlisted hardware.
+- `--profile` or `--overlay` adds `manufacture`, evaluating the existing minimum and edge thickness rules on the
+  measured contours. Inspect its coverage for disabled scopes and metrics without rules. The profile's policy
+  decides manufacturing limits separately from geometric interference.
+
+### Fixture and shape inputs
+
+Set `project_hash` to the Engine content hash from `--identity` when designing the fixture.
+`ASSEMBLY_PROJECT_MISMATCH` requires reviewing the seat design against the changed prescription.
+`moving` lists top-level component IDs that move together. Use a single configured Project.
+All dimensions are in mm. Specify at least one of the following.
+
+| Field | Geometry |
+| --- | --- |
+| `pairs` | Ordered IDs along design +Z, e.g. `[["A","B"],["B","cover"]]`. The second front minus the first back gives the signed axial gap over their shared radius. Optional `gap_allowance_mm` applies to each pair. |
+| `seats` | Map a lens ID to a coaxial ring at zero command with `z_mm`, `width_mm`, `inner_radius_mm`, `outer_radius_mm` and a centred `bond_width_mm`. It follows the lens's command. `front_allowance_mm`, `back_allowance_mm` and `radial_allowance_mm` reduce the corresponding adhesive margins. The ring is also checked against the other named lenses and seats. |
+| `hood` | `parts` lists enclosed lenses and their seats. The bore radius is `bore_radius_mm`. The lip's rear face is at `lip_z_mm + slope * (r - opening_radius_mm)`. The slope defaults to zero. Set `moving` to true for a hood travelling with the group. Optional `axial_allowance_mm` and `radial_allowance_mm` apply to lip and bore clearances. |
+| `rims` | Map component IDs to surface IDs to Engine `RimSpec` arguments. Supply `outer_radius_mm` and optionally `shoulder_radius_mm`, `bevel_width_mm`, `bevel_slope` (positive magnitude). An enlargement requires both faces at the same radius. An Engine without explicit rim inspection gives UNKNOWN for these requests. |
+
+Allowances are nonnegative one-sided stack values that the caller supplies. Omitted allowances are zero. Seat
+and hood axes coincide with design Z. A side bond is checked for axial containment and radial room only.
+The tool does not model adhesive flow, strength, or beam clipping.
+
+Fixture dimensions, axial translations and allowances use the shortest round-trip decimal of each input number.
+Common motion cancels before the clearance is rounded outwards for the report. A 0.2 mm bond centred at 3.9 mm
+ends at 4 mm. It fails against a rear face at 4 mm at every common displacement. Likewise a seat with inner radius
+10.3 mm around a lens of radius 10 mm leaves zero clearance after a 0.3 mm radial allowance. Only the full-limit
+check fails in that example.
+
+When the seat fits through the hood opening, `HOOD_TO_SEAT_OPENING` checks whether the radial allowance can
+bring the seat under the lip. If so, the seat can still clear the lip axially throughout the stroke. Read
+`radial_mm` and `axial_mm` in the full-limit row. The axial check includes the axial allowance and the highest
+point on the lip reachable within the radial allowance. Contact in both directions fails.
+
+### Geometry evidence
+
+The named sections support round, rotationally symmetric two-surface singlets. For coaxial faces, the continuous
+search splits at profile, tangent shoulder, platform and bevel boundaries. It reports the attained `value_mm`,
+certified `lower_mm`, `r_mm`, face layers, `tight` and `exhausted`. The distance is axial. With tilt or
+decentring, separating planes or closed radial intervals enclosing the entire glass can give a one-sided bound.
+A nonpositive lower bound alone cannot prove interference. Unsupported shapes stay UNKNOWN.
+
+For a coaxial gap, `points_mm` gives the two design-frame endpoints at the limiting radius. Across several
+pairs, `minimum_air_gap.pair` names the least attained gap and `bound_pair` identifies the least lower bound.
+If any pair lacks a bound, the aggregate lower bound stays unknown.
+
+The original `ENGINE_SOLIDS` findings remain alongside any `ENGINE_RIMS` findings. In `dfx check`, a rejected glass
+body retains the Engine finding and matching gap in the DFM details when available. A positive finite-body wall
+can coexist with a rejected extrapolated profile. Neither result establishes an unobstructed optical path.
+
+For a tolerance study, call `os_optics_kit.dfx.assembly.validate_assembly(assembly, nominal_project=base)` before the
+draws and `check_pose(actual, assembly=assembly, focus_mm=command, nominal_project=base)` for each case. Pass the same
+original Project as `base` and the corresponding perturbed Project before compensation as `actual`. The result includes
+the nominal, input and posed Project hashes and the fixture digest. Count each sample using its actual outcome.
 
 ## Requirements
 

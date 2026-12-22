@@ -2,10 +2,38 @@
 
 [os-optics-kit](../../README.zh-CN.md) · [English](../en/case-library.md) · 简体中文
 
-每个案例都是完整的设计，可用已发布的引擎重新运行，并与记录的结果比较。每个案例带有一个类别、一到三个领域、来源、
+每个案例都是完整的设计。引擎负责复算，Kit 将结果与存档比较。每个案例带有一个类别、一到三个领域、来源、
 发布依据、自动推导的规模和若干标签，因此可以浏览和筛选：`os-optics-kit cases list --class lens`、`--domain`、
 `--provenance`、`--publication`、`--scale`、`--tag`、`--catalog RELEASE|none`。`os-optics-kit cases vocabulary`
 列出所有取值及其英文和中文名称。具体的文件规则见[案例格式（英文）](../case-format.md)。
+
+从 Kit 的 `main` 分支运行时，搭配从 Engine 的 `main` 分支构建的[对应版本](../engine-alignment.md#development-and-release-tracks)。
+使用 Kit 发行版时，搭配该发行版已验证的 Engine。包版本号相同的两次构建也可能使用不同的请求结构。
+要确认生成结果的具体构建，请查看运行目录中 `manifest.json` 的 `engine_run.engine_build_id`。
+
+## 离线复检副本
+
+`os-optics-kit cases verify --local lab/achromatic-imaging --out original` 会校验干净的案例副本，并用本机引擎复算。
+副本目录可以改名。输出目录应位于副本之外且可写。使用目录产品的案例需要本地已有相应发行版，或通过
+`--catalog FILE` 提供目录文件。原方和候选的运行及身份复核都使用该文件，默认目录库保持不变。
+JSON 记录原生退出码和逐项目标判定。某些案例特意保留了未达标目标，复现一致时仍会显示该结果。
+
+完成对照后，`baseline_checks.outcome` 比较执行结果、目标判定和目录版本，`baseline_checks.image_run`
+比较图像存档和本次运行的工程哈希与引擎输入哈希。引擎输入格式升级时，即使目标判定全部一致，输入哈希也可能变化。
+任一项不一致时，总结果保持 `MISMATCH`，候选不会启动。先查看 `differences` 并复现存档环境。
+确需迁移案例时，在单独的检出副本中重绘视图并重新核验，保留原始记录供对照。
+
+检查改型时，增加 `--candidate candidate.json --prediction prediction.txt` 并指定新的 `--out`。原方复检一致后，
+工具先保存候选工程和预测，再运行候选。比较目标时使用引擎为两次运行写出的目标定义，包含输入省略的默认值。
+即使光斑缩小，质心仍可能越界。[操作示例](../../skills/optical-design/workflows/run-case/local.md)
+演示了如何复查这类失败。整个过程保留原始案例。
+
+引擎复算工程。案例脚本、依赖外部许可的工具和历史实测记录需要单独核验。
+[逐项证据索引](../../skills/optical-design/tools/report/evidence.md)记录每项的来源类型、阶段、网格、单位、文件哈希和缺测状态。
+`report --evidence items.csv --bundle review.zip` 只打包索引、索引列出的文件和两份报告。
+`report --verify review.zip` 检查成员 CRC 与内容，并根据已核验的证据重建 Markdown 报告。
+即使页面自身的摘要吻合，展示结果与证据不一致也会被拒绝。传入解压目录可复核其中的文件和相对链接。
+核对来源时请另行提供可信的 SHA-256。
 
 ## 类别
 

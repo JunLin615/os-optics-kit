@@ -375,9 +375,10 @@
 :root[data-os-optics-layout="workspace"] .dtree .vt-b { font-size: 10px; }
 
 /* ---------------------------------------------------------------- 04, the history strip: a row of the grid under the stage */
-/* (always on show, unlike the drawer: the shape of the whole session at a glance; 44 px of the frame's height) */
+/* (always on show, unlike the drawer: the shape of the whole session at a glance; 88 px of the frame's height, so its
+   activity curve reads as a curve) */
 :root[data-os-optics-layout="workspace"] .hist.dp {
-  grid-area: hist; position: relative; inset: auto; height: 44px; min-width: 0; z-index: 1;
+  grid-area: hist; position: relative; inset: auto; height: 88px; min-width: 0; z-index: 1;
   padding: 5px 88px 5px 36px; border: 0; border-radius: 0; box-shadow: none; background: var(--ws-base);
   border-top: var(--ws-rule) solid var(--ws-border);
 }

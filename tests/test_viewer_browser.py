@@ -4595,6 +4595,12 @@ def test_live_stage_draws_real_benches_legibly_in_both_themes(tmp_path):
                         _assert_stage_theme(m, theme, where)
                         _assert_traced_light(m, theme, where)
                         _assert_hardware(m, theme, where)
+                        if theme == "dark" and name == "beam-expander":
+                            # The NIR beam crosses two lenses. Overlapping pupil rays can clip one colour
+                            # channel as the glow changes. Each frame must meet the same hue and contrast limits.
+                            for sample in range(2):
+                                later = px.measure(page)
+                                _assert_traced_light(later, theme, f"{where} follow-up {sample + 1}")
                         alone = px.each_beam(page, shots=shots / f"{name}-{theme}.png")
                         for b in alone:
                             _assert_on_path(b, f"{where} {round(b['nm'])} nm alone")

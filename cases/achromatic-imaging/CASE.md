@@ -6,7 +6,7 @@ class: lens
 domain: imaging, dispersion, diffraction
 provenance: self-built
 publication: own-work
-engine: 0.17.0
+engine: 0.18.0
 catalog: none
 project: project.json
 tools: summary, compare, sensitivity, tolerance, report, present
@@ -42,7 +42,7 @@ Separate derived uniform-pupil checks: RMS ≤2 µm, 50% energy radius ≤5 µm,
 
 ## Baseline
 
-os-optics 0.17.0, no catalog. The run passes with all five native targets MET in vacuum and lossless glass
+os-optics 0.18.0, no catalog. The run passes with all five native targets MET in vacuum and lossless glass
 (`environment.pressure_pa` 0, `absorption_coefficient_per_mm` 0). The case verifies against `expected.json`
 independently of the historical os-optics 0.13.0 record in `data/snapshot.json`.
 Uniform-pupil RMS radii 0.869/0.421/0.614 µm;

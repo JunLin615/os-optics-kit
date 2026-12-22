@@ -6,7 +6,7 @@ class: free-space
 domain: gaussian-beam
 provenance: self-built
 publication: own-work
-engine: 0.17.0
+engine: 0.18.0
 catalog: none
 project: project.json
 tools: sweep, compare, plot, report, sensitivity, tolerance
@@ -48,7 +48,7 @@ compute budget gives a PARTIAL run, every target INDETERMINATE.
 
 ## Baseline
 
-os-optics 0.17.0, no catalog: run status PASS (`expected.json`).
+os-optics 0.18.0, no catalog: run status PASS (`expected.json`).
 `os-optics-kit cases verify expansion-focus` reruns and compares it.
 
 ## Files

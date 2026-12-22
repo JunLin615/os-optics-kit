@@ -7,6 +7,44 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- Rebuilt the image records for all 21 cases with [Engine request schema 1.14.0](https://github.com/JunLin615/os-optics/commit/6eed9e921c8f3a16ab99c9d0499eb03914b80a65).
+  The new requests change all 21 input hashes. The 61 target assessments and all 38 rendered views are
+  unchanged. Rerun projects saved under the earlier schema before comparing candidates.
+- Start or adapt a lens with [architecture](docs/en/lens-starts.md) and follow the donor, edits and recovery
+  attempts in the design tree. [Import a prescription](docs/en/prescription-import.md) with a material map and
+  inspect the saved Project, the optical prescription identity and any mechanical losses.
+- Compare focus across distances at actual image heights and report aperture measurements separately in
+  [field-points](docs/en/field-points.md). Read spectral and polychromatic [MTF](docs/en/mtf.md) curves.
+  Compare edge illumination and absolute light collection in reports. The optional [ZOS](docs/en/zos.md)
+  workflow checks existing measurements offline or uses an explicitly supplied standalone adapter.
+- [Check a lens at an assembly position](docs/en/dfx.md), keep full travel and clearance limits separate,
+  and [choose which checks affect a design](docs/en/constraint-policy.md). The default optimization has
+  no new manufacturing thresholds. The optional [robust objective](docs/en/optimize.md) uses a fixed set
+  of development samples and records candidate rechecks.
+- Replay [physical tolerance groups](docs/en/physical-tolerances.md), lock [one focus per unit and condition](docs/en/locked-focus.md)
+  and inspect paired gains, losses and unresolved samples with [compare](docs/en/paired-tolerance.md).
+  Investigate [group effects](docs/en/sensitivity-interventions.md) and plan [temperature studies](docs/en/thermal-study.md).
+- [Studies](docs/en/studies.md) check saved runs against their requests on resume, distinguish command exits
+  from sample and target outcomes, and account for resource usage and retries. Summaries and the viewer keep
+  unavailable power readings explicit. Windows descriptor readers retry short sharing conflicts.
+- Preserve the evidence behind design methods and reviews. Reports can verify a portable evidence package.
+  Case proposals retain failed predictions. [Presentations](docs/en/presentation.md) can show recorded
+  ancestry, same-scale sections and measured curve envelopes.
+
+Some measurements require matching capabilities in the installed Engine. The commands describe missing
+support or unavailable values. Existing offline workflows do not require commercial software.
+
+## 0.9.0
+
+Released 2026-12-22. Kit requires `os-optics>=0.18,<0.19`, verified with os-optics 0.18.0 and catalog release
+2026-10-28.1. A Kit release supports one Engine minor: use os-optics-kit 0.8.0 with os-optics 0.17. os-optics 0.18.0
+leaves every Engine input hash unchanged (a run saved with 0.17.0 reads CURRENT, with `engine_build_matches` false)
+and adds the monitor-provider hook the Kit's Live feed registers with, and the light and dark themes of its viewer
+page. This release brings Live activity for any agent's work (scripts, runs, lookups and analyses on the Live page,
+the thinking pulse and 04, the history strip), requirements and solutions in the design tree, the Live workspace
+embedded in the OS Optics workbench, review provenance in `team status`, the delivery-depth workflow, and fixes for
+Windows and sandboxed agent shells.
+
 ### Added
 
 - What any agent does with the Engine shows on the Live page, with no setting and no OS Optics host: the Kit
@@ -26,96 +64,25 @@ that are not in a release yet come first, under "Unreleased".
   `docs/en/viewer.md` ("Any agent's work").
 - The Live page shows a quiet thinking pulse between the agent's calls: `thinking, 12 s` (`思考中 12 s`) over the
   activity panel, `thinking` on the seat of the last call, `waiting` (`等待中`) after 3 minutes without a call.
-- 04, the history strip of the Live page: the whole session on one axis, scaled to fit (every seat's events as one
-  density, finished runs coloured by targets met, nodes, milestones and deliveries, a solution's first run, the
-  requirement's start, the best so far as a step line, the gaps between calls shaded, `now` and the span). Hover names
+- 04, the history strip of the Live page: the whole session on one axis, scaled to fit: every seat's activity as one
+  smoothed curve, high where the session was busy (drawn as 02 draws its lanes), with finished runs coloured by
+  targets met, nodes, milestones and deliveries, a solution's first run and the requirement's start in a row of their
+  own along its top; the best so far as a step line, the gaps between calls shaded, `now` and the span. Hover names
   what is under the pointer; a click on a run or node marker selects that attempt. The hub keeps a per-second count of
-  each attempt (`history` and `commands` in the live state), rebuilt from the channel when the Viewer starts. A 44 px
-  row in the workspace, a thin line in the presentation, hidden below 360 px.
-
-### Changed
-
-- A fresh workspace's first `node commit` starts a requirement and its first solution, `s1` (or the name `--branch`
-  gives), where earlier kits created a workspace-wide tree with a branch `main`. The requirement is named after the
-  Project, becomes the workspace's current one (`.os-optics/current.json`), and the commit says so in its result
-  (`requirement_created`). A new tree has no `main` and no `HEAD` until its first node; from then on `HEAD` names an
-  existing solution. Nothing that exists is moved or rewritten: a workspace whose workspace-wide tree holds nodes
-  keeps using it until a requirement is started (`--requirement none` names it afterwards, and the Viewer shows
-  it as "History"); existing requirements keep their branches, `main` and variant names included, and
-  read them as solutions; every existing node reads as a milestone. Inside a host, the commit of a binding that
-  names no solution still goes to the branch `HEAD` names, else to the tree's only solution, else to `s1`, unless
-  that is the solution the host bound another conversation to: then it is refused (`VARIANT_BASELINE_PROTECTED`)
-  with the `--branch` to give. The commit of a process bound to a solution never moves an existing `HEAD`. Guides:
-  `docs/en/requirements-and-solutions.md`, `docs/en/design-tree.md`.
-- Inside a host that binds a conversation to a solution (`DSH_OSO_DESIGN_VARIANT`), `HEAD`, the default reference
-  of `node log`, `node show` and `node diff`, and `--parent HEAD` mean that solution's own line: its newest node,
-  before its first node the node it starts from, and for a solution that starts from the requirement and has no
-  node yet an empty log. They read the tree's `HEAD` before, which under the app stayed on the requirement's first
-  solution. Outside a host, and for a host that names no solution, nothing changes.
-- What the Kit's skill pages and guides called a "design" in the sense of a container is now a requirement (需求),
-  and a branch or a variant is a solution (方案). "Design" stays the word for the optical design in a file or a
-  node, and for the design tree. Names in storage and on the wire are unchanged: `designs/`, `design.json`,
-  `d-...` ids, `DSH_OSO_DESIGN_*`, the scope values `design`, `conversation` and `workspace`, the record fields
-  `design` and `variant`, the option `--branch` (`--solution` is accepted in its place). The briefs that `team
-  brief` and `team review start` print follow: they list "the newest node of each solution" where they said
-  "Branch heads", and a route names its solution.
-- The Live page in the OS Optics workbench shows the requirement of the conversation in focus, not the newest result
-  of the workspace. A new conversation that had published nothing saw another conversation's finished case (its targets
-  met, its bench) as if it were its own; it now sees "Waiting for this requirement's first visualization" until its
-  own first run arrives. `live run` records the publishing conversation (`--session`, by default
-  `$OS_OPTICS_KIT_LIVE_SESSION`, then the workbench's `DSH_OSO_ROOT_SESSION_ID` and `DSH_SESSION_ID`) on the attempt,
-  the version and a new case, and `live case` and the hub report it; the workbench names its conversation in
-  `os-optics.select` (`session`, `lineage`; capability `scope`). Other conversations' cases keep their tabs, marked
-  "From another conversation" or "Not linked to a conversation"; holding one shows a "Reference result, not this
-  requirement" banner ("not this conversation's" for another conversation's result of the same requirement). A
-  conversation that continues another's case makes it its own, the other's versions marked "earlier conversation". An archived case returns for the conversation that published it. A run whose parent is
-  another conversation's current version warns `CURRENT_FROM_OTHER_SESSION`. Standalone, and with a workbench that
-  names no conversation, the page is unchanged. Guides: `docs/en/viewer.md`, `docs/en/viewer-embedding.md`.
-- `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
-  Project in a workspace (the nearest folder above it with `.os-optics/current.json`, `.os-optics/VERSION` or
-  `.os-optics/designs/`; the OS Optics Agent's workspace has them), instead of a folder in the user's cache. An agent's `live run` in its sandboxed shell (allowed to write only its workspace) failed to publish
-  with `LIVE_CHANNEL_UNWRITABLE`, and the Viewer showed the design only after a restart; it now reaches the running
-  Viewer, on Windows, macOS and Linux. A run in a workspace also takes its run-directory lock there. The channel
-  folder is created private to its owner on macOS and Linux. Outside a workspace nothing changes, and a folder whose
-  cache channel was in use before a workspace was created around it (`view --live`, then the first `node commit`)
-  keeps it, so a running Viewer and its cases are not split;
-  `OS_OPTICS_KIT_LIVE_CHANNEL` and `--channel` still win. What earlier kits published stays in the cache:
-  `live case list --project P.json` names it (`earlier_channel`). Guide: `docs/en/viewer.md`.
-- The Live page's Light theme now covers its 3D stage: the bench is drawn as ink on paper (a light backdrop and
-  floor, grey hardware, glass tinted and outlined, the light in normal blending), each wavelength keeping its hue,
-  near-infrared and ultraviolet false colours included, and darkened only as far as it takes to stand at 3:1 against
-  the paper; the strands between seats and bench, the vignette, the curtain, the captions and the activity lanes
-  follow. Dark stays the broadcast look, with the bench and the blue end of the spectrum lifted to the same 3:1.
-  Rays stay on their traced paths in both themes: beams of several wavelengths that travel together are drawn one
-  over another with nested stroke widths (longest wavelength widest), so each colour shows without moving a ray.
-  A theme switch is in place: the camera, the bench, the selection, a running attempt and the compiled shaders stay.
-  Embedded, the Live page stays hidden until the host's first theme arrives (at most a short wait), as the classic
-  page does. The command log's timestamps and the panels' units are no longer faded below 4.5:1. Guide:
-  `docs/en/viewer-embedding.md`.
-- `view --embed` now admits DSH Desktop's exact workbench origin `dsh-app://app` by default, instead of the whole
-  `dsh-app:` scheme (the 0.8.0 default). `--parent-origin` accepts the exact form `dsh-app://<host>` (one DNS label;
-  no port, path, user or wildcard; `DSH-APP://APP` is canonicalized to lowercase), so sibling origins of the scheme,
-  such as the update windows' `dsh-app://shell`, are refused. The scheme source `dsh-app:` is still accepted when
-  given explicitly, for launchers that pass it. Guide: `docs/en/viewer-embedding.md`.
-- Embedded, the Live page shows no links to other sites (the GitHub and website links of its brand corner): the
-  workbench frame cannot open them.
-- Embedded, the Live page reads at the sizes the OS Optics workbench gives it (measured in the desktop app: 554 x 742
-  beside the chat at a 1280 x 792 window, 298 x 617 at 1024 x 700): the workspace's toolbar wraps its controls
-  (AUTO, LIVE) to a further line instead of running past the frame; the tabs' text clears their underline; the
-  Diagnostics drawer is at most two rows of instruments (it scrolls) and, in a narrow frame, takes the result strip's
-  place, so the stage keeps at least as much height (at 298 x 617: 260 px, was 104). The presentation inside the
-  workbench shows no brand corner of its own and reads whole: tab, seat, result and command labels wrap instead of
-  being cut, the activity lanes name each case whole (on further lines, the traces under the names), a command
-  row's word is never broken across lines, the close-up's caption wraps, under 640 px the seats are a rail with each
-  case's name wrapped under its colour and counts and the deck shows the commands and the activity lanes, and under
-  400 px those two each take the deck's width (the deck scrolls). Inspect's audit page is one column at 960 px or less: its header and
-  figures wrap (no horizontal scroll at 298 px, was 408 px wide) and its 3D view takes the overlay's height (at
-  least a 16:9 picture; 554 x 311 at 554 px, was a 38-69 px strip). A geometry preview's notices
-  (`GEOMETRY_PREVIEW_ONLY`, `TREE_GEOMETRY_PREVIEW`) read as sentences in English and Chinese, the code kept in the
-  tooltip. Guide: `docs/en/viewer-embedding.md`.
-
-### Added
-
+  each attempt (`history` and `commands` in the live state), rebuilt from the channel when the Viewer starts. An 88 px
+  row in the workspace and a 44 px band in the presentation, where the seats and results columns end above it (a thin
+  line in a close-up); hidden below 360 px. Once the agent is idle (nothing running and no event for 3 minutes) the
+  axis stops growing and no `now` line is drawn: the span reads `0 – 3.1 h · idle 2.0 h` (`空闲`), and the next event
+  carries the axis on, the pause shaded as waiting.
+- `team status` reports, for each review, `project_changes_since_start`: how many of its `commits_since_start`
+  hold a Project whose hash differs from the reviewed one (`basis.project_hash`), so report or README commits right
+  after a review (same Project) count 0; after a design change later commits count too, a commit restoring the
+  reviewed Project counts 0, and the field is null when the basis has no Project hash or a commit's Project cannot
+  be read (os-optics-harness#58). A review covers the current design while it is 0 (when it is null,
+  `commits_since_start` must be 0) and `mandate_changes_since_start` is 0. Guide: `skills/optical-design/tools/team/record.md`.
+- Every row of `dfx.csv` ends with a `notice` column: the profile statement and any public-screening notices, so a
+  row filtered or copied in a spreadsheet still states the limits of the screening (a notice that starts with `=`,
+  `+`, `-` or `@` is written as text). Guide: `docs/en/dfx.md`.
 - `workflows/delivery-depth.md` in the optical-design skill (kit#216): how deep a design goes, from the user's
   intent. At intake the user's explicit requirements, the engineering assumptions the work needs and the agent's
   own optional improvements are kept apart; the agent chooses the lightest delivery that credibly meets the
@@ -328,7 +295,6 @@ that are not in a release yet come first, under "Unreleased".
   `os-optics.layout {v: 1, layout: "workspace" | "presentation"}` from the authenticated workbench: it sets
   `<html data-os-optics-layout>` and dispatches the window event `os-optics:layout` `{detail: {layout}}`; the classic
   and audit pages ignore it. Guide: `docs/en/viewer-embedding.md`.
-
 - The embedded Live page can show a bundled example design without a model: it announces
   `capabilities: ["examples"]` in its `ready`, and on `os-optics.example.show {case?}` from the authenticated
   workbench (the workbench's "See an example") it shows one of the Kit's catalog-free cases (the default when none is
@@ -344,6 +310,109 @@ that are not in a release yet come first, under "Unreleased".
   the page's own download. Standalone pages download directly as before. Guide: `docs/en/viewer-embedding.md`.
 - The Live page's `ready` names the example `os-optics.example.show` without a `case` opens:
   `example: {name, title, title_zh}` (the `default` of `/api/examples`), so the workbench describes that example.
+
+### Changed
+
+- A fresh workspace's first `node commit` starts a requirement and its first solution, `s1` (or the name `--branch`
+  gives), where earlier kits created a workspace-wide tree with a branch `main`. The requirement is named after the
+  Project, becomes the workspace's current one (`.os-optics/current.json`), and the commit says so in its result
+  (`requirement_created`). A new tree has no `main` and no `HEAD` until its first node; from then on `HEAD` names an
+  existing solution. Nothing that exists is moved or rewritten: a workspace whose workspace-wide tree holds nodes
+  keeps using it until a requirement is started (`--requirement none` names it afterwards, and the Viewer shows
+  it as "History"); existing requirements keep their branches, `main` and variant names included, and
+  read them as solutions; every existing node reads as a milestone. Inside a host, the commit of a binding that
+  names no solution still goes to the branch `HEAD` names, else to the tree's only solution, else to `s1`, unless
+  that is the solution the host bound another conversation to: then it is refused (`VARIANT_BASELINE_PROTECTED`)
+  with the `--branch` to give. The commit of a process bound to a solution never moves an existing `HEAD`. Guides:
+  `docs/en/requirements-and-solutions.md`, `docs/en/design-tree.md`.
+- Inside a host that binds a conversation to a solution (`DSH_OSO_DESIGN_VARIANT`), `HEAD`, the default reference
+  of `node log`, `node show` and `node diff`, and `--parent HEAD` mean that solution's own line: its newest node,
+  before its first node the node it starts from, and for a solution that starts from the requirement and has no
+  node yet an empty log. They read the tree's `HEAD` before, which under the app stayed on the requirement's first
+  solution. Outside a host, and for a host that names no solution, nothing changes.
+- What the Kit's skill pages and guides called a "design" in the sense of a container is now a requirement (需求),
+  and a branch or a variant is a solution (方案). "Design" stays the word for the optical design in a file or a
+  node, and for the design tree. Names in storage and on the wire are unchanged: `designs/`, `design.json`,
+  `d-...` ids, `DSH_OSO_DESIGN_*`, the scope values `design`, `conversation` and `workspace`, the record fields
+  `design` and `variant`, the option `--branch` (`--solution` is accepted in its place). The briefs that `team
+  brief` and `team review start` print follow: they list "the newest node of each solution" where they said
+  "Branch heads", and a route names its solution.
+- The Live page in the OS Optics workbench shows the requirement of the conversation in focus, not the newest result
+  of the workspace. A new conversation that had published nothing saw another conversation's finished case (its targets
+  met, its bench) as if it were its own; it now sees "Waiting for this requirement's first visualization" until its
+  own first run arrives. `live run` records the publishing conversation (`--session`, by default
+  `$OS_OPTICS_KIT_LIVE_SESSION`, then the workbench's `DSH_OSO_ROOT_SESSION_ID` and `DSH_SESSION_ID`) on the attempt,
+  the version and a new case, and `live case` and the hub report it; the workbench names its conversation in
+  `os-optics.select` (`session`, `lineage`; capability `scope`). Other conversations' cases keep their tabs, marked
+  "From another conversation" or "Not linked to a conversation"; holding one shows a "Reference result, not this
+  requirement" banner ("not this conversation's" for another conversation's result of the same requirement). A
+  conversation that continues another's case makes it its own, the other's versions marked "earlier conversation". An archived case returns for the conversation that published it. A run whose parent is
+  another conversation's current version warns `CURRENT_FROM_OTHER_SESSION`. Standalone, and with a workbench that
+  names no conversation, the page is unchanged. Guides: `docs/en/viewer.md`, `docs/en/viewer-embedding.md`.
+- `live run`, `live case` and `view --live` default to the workspace's own channel, `.os-optics/live`, for a
+  Project in a workspace (the nearest folder above it with `.os-optics/current.json`, `.os-optics/VERSION` or
+  `.os-optics/designs/`; the OS Optics Agent's workspace has them), instead of a folder in the user's cache. An agent's `live run` in its sandboxed shell (allowed to write only its workspace) failed to publish
+  with `LIVE_CHANNEL_UNWRITABLE`, and the Viewer showed the design only after a restart; it now reaches the running
+  Viewer, on Windows, macOS and Linux. A run in a workspace also takes its run-directory lock there. The channel
+  folder is created private to its owner on macOS and Linux. Outside a workspace nothing changes, and a folder whose
+  cache channel was in use before a workspace was created around it (`view --live`, then the first `node commit`)
+  keeps it, so a running Viewer and its cases are not split;
+  `OS_OPTICS_KIT_LIVE_CHANNEL` and `--channel` still win. What earlier kits published stays in the cache:
+  `live case list --project P.json` names it (`earlier_channel`). Guide: `docs/en/viewer.md`.
+- The Live page's Light theme now covers its 3D stage: the bench is drawn as ink on paper (a light backdrop and
+  floor, grey hardware, glass tinted and outlined, the light in normal blending), each wavelength keeping its hue,
+  near-infrared and ultraviolet false colours included, and darkened only as far as it takes to stand at 3:1 against
+  the paper; the strands between seats and bench, the vignette, the curtain, the captions and the activity lanes
+  follow. Dark stays the broadcast look, with the bench and the blue end of the spectrum lifted to the same 3:1.
+  Rays stay on their traced paths in both themes: beams of several wavelengths that travel together are drawn one
+  over another with nested stroke widths (longest wavelength widest), so each colour shows without moving a ray.
+  A theme switch is in place: the camera, the bench, the selection, a running attempt and the compiled shaders stay.
+  Embedded, the Live page stays hidden until the host's first theme arrives (at most a short wait), as the classic
+  page does. The command log's timestamps and the panels' units are no longer faded below 4.5:1. Guide:
+  `docs/en/viewer-embedding.md`.
+- `view --embed` now admits DSH Desktop's exact workbench origin `dsh-app://app` by default, instead of the whole
+  `dsh-app:` scheme (the 0.8.0 default). `--parent-origin` accepts the exact form `dsh-app://<host>` (one DNS label;
+  no port, path, user or wildcard; `DSH-APP://APP` is canonicalized to lowercase), so sibling origins of the scheme,
+  such as the update windows' `dsh-app://shell`, are refused. The scheme source `dsh-app:` is still accepted when
+  given explicitly, for launchers that pass it. Guide: `docs/en/viewer-embedding.md`.
+- Embedded, the Live page shows no links to other sites (the GitHub and website links of its brand corner): the
+  workbench frame cannot open them.
+- Embedded, the Live page reads at the sizes the OS Optics workbench gives it (measured in the desktop app: 554 x 742
+  beside the chat at a 1280 x 792 window, 298 x 617 at 1024 x 700): the workspace's toolbar wraps its controls
+  (AUTO, LIVE) to a further line instead of running past the frame; the tabs' text clears their underline; the
+  Diagnostics drawer is at most two rows of instruments (it scrolls) and, in a narrow frame, takes the result strip's
+  place, so the stage keeps at least as much height (at 298 x 617: 260 px, was 104). The presentation inside the
+  workbench shows no brand corner of its own and reads whole: tab, seat, result and command labels wrap instead of
+  being cut, the activity lanes name each case whole (on further lines, the traces under the names), a command
+  row's word is never broken across lines, the close-up's caption wraps, under 640 px the seats are a rail with each
+  case's name wrapped under its colour and counts and the deck shows the commands and the activity lanes, and under
+  400 px those two each take the deck's width (the deck scrolls). Inspect's audit page is one column at 960 px or less: its header and
+  figures wrap (no horizontal scroll at 298 px, was 408 px wide) and its 3D view takes the overlay's height (at
+  least a 16:9 picture; 554 x 311 at 554 px, was a 38-69 px strip). A geometry preview's notices
+  (`GEOMETRY_PREVIEW_ONLY`, `TREE_GEOMETRY_PREVIEW`) read as sentences in English and Chinese, the code kept in the
+  tooltip. Guide: `docs/en/viewer-embedding.md`.
+- The Viewer carries the OS Optics mark: it is the classic Viewer's header mark and the favicon of the classic page
+  and of the Live page. The Live page's brand corner shows the name, as before.
+- On the Live page's dark stage a lens reads as glass: its ground edge is a frosted band lit from the key side, so a
+  lens has a thickness in three-quarter and side views, and its face rims and barrel outline are quieter. The paper
+  (Light) stage is unchanged.
+- `workflows/delivery-depth.md` 0.2.0 (kit#216): a criterion the agent proposes is fixed, with its basis, before it
+  judges results, and one it revises is reported with its old value, new value and reason; the user is told the
+  deliverable, the proposed criteria and the key assumptions as they are recorded; a stretch target or an extra
+  format is a next step and never changes what is delivered without the user's word; the delivery names the criteria
+  revised and what each review covered.
+- `modulator place` and `modulator set-pattern` refuse a `LEVELS` pattern quantized at a wavelength where the device
+  model states no phase response (`RESPONSE_NOT_IN_MODEL`, with the model's wavelengths as `available_nm`) and write
+  nothing; such a pattern was left to the Engine, which reads the levels through the response at the light's
+  wavelength. A model with no phase response at all is still refused by the Engine (`PROJECT_REJECTED`).
+  `docs/en/modulator.md` says how a `TABLE` level is chosen (by phase alone; the Engine applies the level's
+  `amplitude`, or 1) and to quantize with a table calibrated at the light's wavelength.
+- The historical records of four cases say what they are: `data/` of `achromatic-imaging`, `aspheric-lens`,
+  `focus-requirement` and `midwave-infrared-imager` keeps an os-optics 0.13.0 run, now with a `record_note`, and the
+  case pages say that the case's checks use `project.json` and `expected.json`, not those files.
+- `scripts/check_alignment.py` without `--engine` or `--engine-wheel` selects the Engine as CI does
+  (`scripts/engine_gate.py`: `engine.candidate_version` when set, else `engine.verified_version`) and stops before
+  installing when that version is outside `engine.requirement`. Guide: `docs/engine-alignment.md`.
 
 ### Fixed
 
