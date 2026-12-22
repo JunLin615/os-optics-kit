@@ -81,6 +81,8 @@ TEST_GROUPS: tuple[tuple[str, ...], ...] = (
 # The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them (there they
 # would only skip). Every tests/*_browser.py file belongs here, and the job's pytest steps name each of them.
 BROWSER_TESTS = frozenset({
+    "tests/test_figure_browser.py",
+    "tests/test_figure_output_browser.py",
     "tests/test_render_browser.py",
     "tests/test_viewer_browser.py",
     "tests/test_viewer_classic_theme_browser.py",
@@ -103,7 +105,7 @@ BROWSER_TESTS = frozenset({
 WINDOWS_TESTS = ("tests/test_tree_*.py",)
 # Other inputs of the browser job: the presentation demo copies this case and runs these commands.
 BROWSER_INPUTS = ("cases/beam-expander/",)
-BROWSER_COMMANDS = ("edit", "sweep", "present", "view")
+BROWSER_COMMANDS = ("edit", "sweep", "present", "view", "figure")
 # The distribution job traces prescriptions through these commands of both installed distributions and screens the
 # imported Project with the packaged DFX profile.
 DIST_COMMANDS = ("import-prescription", "summary", "dfx")

@@ -44,6 +44,8 @@ ASSET_MEDIA_TYPES = {
     ".svg": "image/svg+xml",
 }
 KIT_ASSETS = (
+    "figure-entry.css", "figure-launcher.js", "figure.html", "figure.css", "figure.js",
+    "figure-geometry.js", "figure-section.js", "figure-state.js", "figure-paths.js", "figure-labels.js", "figure-render.js",
     "index.html", "viewer.css", "viewer.js", "engine-boot.js", "engine-save.js", "engine-theme.js", "engine-theme.css",
     "prefs.js",
     "live-appearance.json", "live-instruments.json",

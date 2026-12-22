@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Optical and lens design and simulation on this device with the os-optics engine and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
+    "description": "Local optical design and simulation with os-optics and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 898,
-    "sha256": "e2d936acc2cc6c517722bfb7f95ccaaacf4bcb551d04eeaf16ebdcc2516b6557"
+    "tokens": 893,
+    "sha256": "faff9714ded2a9bab1ad7925b47431bc7a21d7e4666237370bd79fa2a884c84d"
   },
   "references": [
     {
@@ -230,6 +230,18 @@
       ],
       "tokens": 896,
       "sha256": "75fa77d08ee46949db5edb097996469e9c849948b56f8c935e2d373e76b6d477"
+    },
+    {
+      "name": "figure",
+      "kind": "tool",
+      "description": "Draw editable optical sections from recorded rays, reuse labels after recalculating a design, or export registered transparent layers for a video. 论文光路图、镜头截面、局部放大、分层出图。",
+      "version": "0.1.0",
+      "command": "os-optics-kit figure",
+      "requires": "os-optics>=0.18,<0.19; os-optics-kit[render] for SVG and PNG",
+      "path": "tools/figure.md",
+      "pages": [],
+      "tokens": 833,
+      "sha256": "111863ccd22e27e26590fcd06856f9972fa03c541a782b3363e5a606821b3fcd"
     },
     {
       "name": "image",
@@ -632,13 +644,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "e2d936acc2cc6c517722bfb7f95ccaaacf4bcb551d04eeaf16ebdcc2516b6557",
-      "tokens": 898
+      "sha256": "faff9714ded2a9bab1ad7925b47431bc7a21d7e4666237370bd79fa2a884c84d",
+      "tokens": 893
     },
     {
       "path": "commands.md",
-      "sha256": "fd4aaea48ac037c24e0aa08179cb021def8521c463332bcd01977b66190f6945",
-      "tokens": 880
+      "sha256": "6ef617c91dfa6251902b728c2a595f5f1468099d53c046df545d6b863c909fb1",
+      "tokens": 896
     },
     {
       "path": "contrib/contrib-case.md",
@@ -774,6 +786,11 @@
       "path": "tools/field/stop.md",
       "sha256": "83e8cad7d8822e3ac3e688a977675c42584afaf788b85e1da681ec572eaf996a",
       "tokens": 619
+    },
+    {
+      "path": "tools/figure.md",
+      "sha256": "111863ccd22e27e26590fcd06856f9972fa03c541a782b3363e5a606821b3fcd",
+      "tokens": 833
     },
     {
       "path": "tools/image.md",

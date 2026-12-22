@@ -1,0 +1,72 @@
+/* Both viewers keep the control in their own toolbar and follow its theme. */
+.figure-entry:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  gap: 5px; white-space: nowrap; cursor: pointer; touch-action: manipulation;
+}
+.figure-entry svg { width: 15px; height: 15px; flex: none; }
+/* Keep the disabled control legible on the light workspace rail too. */
+.figure-entry:disabled { opacity: 0.8; cursor: default; }
+.figure-entry:disabled svg { opacity: 0.65; }
+
+.pane-header .figure-entry {
+  margin: -4px 0 -4px auto; padding: 0 9px; height: 26px;
+  color: var(--text-secondary); font: 600 12px/1 var(--font-sans);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.pane-header .figure-entry:enabled:hover { background: var(--surface-alt); color: var(--text); }
+.pane-header .figure-entry:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.pane-header #scene-meta { margin-left: auto; flex: 1 1 12em; text-align: right; }
+@media (max-width: 600px) {
+  .pane-header #scene-meta { order: 1; flex-basis: 100%; text-align: left; }
+  .pane-header .pane-title-group { min-width: 0; flex: 1 1 10em; flex-wrap: wrap; }
+}
+
+:root:not([data-os-optics-layout="workspace"]) .top-end .figure-entry {
+  padding-block: 3px; text-transform: uppercase; color: var(--ink);
+}
+:root:not([data-os-optics-layout="workspace"]) .top-end .figure-entry:enabled:hover {
+  color: var(--ink-hi); border-color: var(--tl-hi);
+}
+@media (max-width: 1100px) {
+  .top-end .figure-entry span { display: none; }
+  .top-end #open-figure { width: 28px; padding-inline: 0; }
+}
+@media (pointer: coarse) {
+  .pane-header .figure-entry { height: 32px; }
+  .top-end #open-figure { min-width: 32px; min-height: 28px; }
+}
+/* On a phone the presentation toolbar sits below the tabs. Keep its controls
+   reachable when a reference or example also has a banner above the stage. */
+@media (max-width: 560px) {
+  :root:not([data-os-optics-layout="workspace"]) #live-app :is(.example-bar, .scope-bar) {
+    top: var(--side-top); width: max-content;
+  }
+}
+@media (max-width: 400px) {
+  :root[data-os-optics-layout="workspace"] .top-end { column-gap: 4px; }
+  :root[data-os-optics-layout="workspace"] .top-end button:is(.auto, .camdir) {
+    padding-inline: clamp(4px, calc((100vw - 288px) / 8), 10px);
+  }
+}
+
+/* The host's reserved margins stay clear even in a modal, including on resize. */
+dialog#figure-studio[open] {
+  position: fixed;
+  inset: var(--os-optics-inset-top, 0px) var(--os-optics-inset-right, 0px)
+         var(--os-optics-inset-bottom, 0px) var(--os-optics-inset-left, 0px);
+  margin: 0; padding: 0; border: 0; overflow: hidden;
+  width: auto; height: auto; max-width: none; max-height: none;
+  background: #f5f7fa; color: #243143;
+}
+:root[data-os-optics-theme="dark"] dialog#figure-studio[open] { background: #14181f; color: #e7eaf0; }
+#figure-studio > #figure-frame { display: block; width: 100%; height: 100%; border: 0; }
+#figure-studio > #figure-pending {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 16px; height: 100%; padding: 20px; font: 500 14px/1.5 system-ui, sans-serif;
+}
+#figure-pending button {
+  border: 1px solid currentColor; border-radius: 7px; padding: 6px 12px; cursor: pointer;
+  color: inherit; background: transparent; font: inherit;
+}
+#figure-pending button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+#figure-studio > #figure-frame[hidden], #figure-studio > #figure-pending[hidden] { display: none; }

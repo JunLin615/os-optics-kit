@@ -200,6 +200,7 @@ Each case holds `project.json` (the Project with its targets), `CASE.md` (for ag
 | `tools/team.md` | `os-optics-kit team` | Run a long design as a team on any agent host: the user's requirement kept verbatim, a ledger that separates requirements, criteria, facts and views, routes, delegated tasks, kit-written briefs for fresh helpers, two-stage independent reviews and private skills. [Guide](https://github.com/JunLin615/os-optics-kit/blob/main/docs/en/design-team.md) |
 | `tools/plot.md` | `os-optics-kit plot` | Draw sweep curves, heatmaps, power distributions, bar charts and histograms |
 | `tools/report.md` | `os-optics-kit report` | Assemble a Markdown and JSON report with counts, diagnostics and artifact hashes |
+| `tools/figure.md` | `os-optics-kit figure` | Draw [editable optical sections](docs/en/viewer.md#figure-studio) from recorded rays and export SVG, PNG or transparent layers |
 | `tools/render.md` | `os-optics-kit render` | Render presentation-grade 3D figures of a run at chosen camera angles, with element framing and a manifest (needs Chrome or Chromium) |
 | `tools/present.md` | `os-optics-kit present` | Build themed views, plots, comparisons and animations from saved results, with a gallery and bundle |
 | `tools/sensitivity.md` | `os-optics-kit sensitivity` | Rank design parameters by finite-difference sensitivity at two step sizes |

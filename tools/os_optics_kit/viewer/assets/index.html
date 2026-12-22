@@ -8,6 +8,7 @@
   <title>OS Optics Local Viewer</title>
   <script src="/assets/prefs.js"></script>
   <link rel="stylesheet" href="/assets/viewer.css">
+  <link rel="stylesheet" href="/assets/figure-entry.css">
 </head>
 <body>
 <div id="app" data-revision="0" data-snapshot-id="">
@@ -64,6 +65,12 @@
           <span class="pill pill-warn hidden" id="badge-schematic" aria-hidden="true"></span>
         </div>
         <div class="pane-meta" id="scene-meta"></div>
+        <button type="button" id="open-figure" class="figure-entry" aria-haspopup="dialog" disabled hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+            <rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 15 4-4 3 3 5-6"/>
+          </svg>
+          <span>Figure</span>
+        </button>
       </div>
 
       <div class="viewport-frame-wrap">
@@ -130,6 +137,7 @@
     </aside>
   </main>
 </div>
+<script src="/assets/figure-launcher.js"></script>
 <script src="/assets/viewer.js"></script>
 </body>
 </html>

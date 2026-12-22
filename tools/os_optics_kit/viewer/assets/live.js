@@ -805,6 +805,7 @@
     Object.keys(loading).forEach(function (k) { delete loading[k]; });
     Object.keys(failed).forEach(function (k) { delete failed[k]; });
     if (window.OSOpticsInspect) window.OSOpticsInspect.close();
+    if (window.OSOFigure && window.OSOFigure.close) window.OSOFigure.close();
   }
   // the design tree's scope: the page's (the records that name no requirement are the workspace's own tree, which the
   // tree shows unscoped)
@@ -1453,6 +1454,48 @@
     return !!(a && m && isCurrent(a) && m.attemptKey === a.id && m.snapshotId === a.snapshot.snapshot_id && m.hasTraced());
   }
 
+  // A case can temporarily borrow a bench while its own snapshot loads. Only the exact
+  // computed model on stage can be handed to Figure, including a pinned history entry.
+  var figureButton = $('open-figure');
+  figureButton.hidden = !(window.OSOFigure && window.OSOFigure.open);
+  function figureModel() {
+    var m = show.model, a = featured();
+    if (!m || m !== stage.model || !m.doc || !m.hasTraced() || $('curtain').classList.contains('down')) return null;
+    if (example.state !== 'off') {
+      return example.state === 'shown' && onExample() && m === example.model ? m : null;
+    }
+    if (overviewOn() || !m.snapshotId) return null;
+    if (a) {
+      return m.owner === a.caseKey && show.caseKey === a.caseKey && resultVisible() ? m : null;
+    }
+    return !scoped() && !show.attemptKey && m.owner === HOME && live.home && live.home.is_current_result &&
+      m.snapshotId === live.home.snapshot_id ? m : null;
+  }
+  function syncFigure() {
+    window.OSOFigure?.check?.();
+    var lang = LT.lang(), zh = lang === 'zh-CN';
+    var disabled = figureButton.hidden || !figureModel();
+    if (figureButton.lang === lang && figureButton.disabled === disabled) return;
+    figureButton.lang = lang;
+    figureButton.disabled = disabled;
+    var label = zh ? '制图' : 'Figure';
+    figureButton.querySelector('span').textContent = label;
+    figureButton.setAttribute('aria-label', label);
+    figureButton.title = disabled ? (zh ? '有已计算结果后可制图' : 'A computed result is required to create a figure')
+      : (zh ? '用当前结果制作论文插图' : 'Create a figure from the displayed result');
+  }
+  function figureResult() {
+    var m = figureModel(), a = featured();
+    if (!m) return null;
+    var name = onExample() ? example.name : a ? a.caseKey + '-a' + a.n : 'os-optics';
+    return { scene: m.doc, name: name };
+  }
+  figureButton.addEventListener('click', function () {
+    var result = figureResult();
+    if (!result) { syncFigure(); return; }
+    window.OSOFigure.open({ ...result, latest: figureResult });
+  });
+
   // a featured case's bench is its own: until its scene is on the stage, the stage stays curtained; never for an
   // attempt that has no view to come (the stage shows what it has, and the note says why). (Embedded, the whole page
   // is held until the host's first theme arrives: live.css, on prefs.js's data-host-pending.)
@@ -1475,7 +1518,8 @@
     wantedModel();   // the newly featured attempt's bench starts loading now, under the curtain
     var c = $('curtain');
     c.classList.add('down');
-    setTimeout(function () { fn(); c.classList.remove('down'); }, 190);
+    syncFigure();
+    setTimeout(function () { fn(); c.classList.remove('down'); syncFigure(); }, 190);
   }
 
   // the selector's view of the cases: those with a tab, and an archived case (no tab) only while one of its attempts
@@ -1604,6 +1648,7 @@
       evict();
     }
     holdStage();
+    syncFigure();
     renderScope();
     if (!show.model) return;
     if (show.model.owner === EXAMPLE) return;   // the featured attempt is directed on its own bench only
@@ -1639,6 +1684,7 @@
   var EXAMPLE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
   // state: off | loading | shown | failed; seq: the request a load belongs to (a later request or Back cancels it)
   var example = { state: 'off', name: null, seq: 0, info: null, model: null, rgbs: null };
+  syncFigure();
   function onExample() { return !!(show.model && show.model.owner === EXAMPLE); }
   (function () {   // its styles (the CSP is style-src 'self': a style sheet of the page's own, never inline)
     var link = document.createElement('link');
@@ -1676,6 +1722,7 @@
     return line;
   }
   function renderExample() {
+    syncFigure();
     var on = example.state !== 'off';
     appEl.classList.toggle('example-on', on);
     if (!on && !exBar) return;
@@ -2389,6 +2436,7 @@
     var on = overviewOn();
     if (on !== reqsOn) {
       reqsOn = on;
+      syncFigure();
       $('live-app').classList.toggle('reqs-on', on);
       relayout();
       atOnce = true;

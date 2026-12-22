@@ -37,6 +37,29 @@ Useful options:
 
 Press `Ctrl-C` to stop the server cleanly.
 
+## Figure studio
+
+Choose **Figure** on a computed result in either viewer. The drawing keeps the revision that was visible when you opened it, even while a new run arrives. Choose **Apply layout to new result** to pick up the new trace with your edits in place. For an archived node, open its inspection page first.
+
+1. Pick **Paper**, **Article** or **Video**. Paper columns are 90 or 180 mm wide with a 300 or 600 dpi PNG. Article images are 1200 or 2400 pixels wide. Video plates use transparent 1920 × 1080 or 3840 × 2160 frames designed for dark footage.
+2. Choose a section and a wavelength. An oblique planar path uses a UV section with its physical basis saved in the layout. Two compatible orthogonal sections share one scale. Show all groups or select three or five evenly spaced records from a fan sorted by angle. The section uses the measured outlines and orthogonally projected ray samples.
+3. Enlarge an element or a crossing of the recorded marginal rays. The inset has its own scale bar. Read the calculated metrics for focal length and aberrations.
+4. Drag a label to reposition it, double-click to rename it, or use the controls to reset, undo, adjust line weight or switch to monochrome. **Save layout** records the section, component IDs, labels and their positions. **Load layout** matches those IDs on a subsequent result. **Lock frame** retains the physical bounds for a sequence. If a new result extends past those bounds, reframe the shot.
+
+The standalone viewer downloads an SVG with editable text or a PNG. In an embedded viewer the host handles PNG and layout JSON. **SVG source** opens selectable code for copying. The in-page studio works without a browser automation package.
+
+### Batch output
+
+```sh
+os-optics-kit figure RUN --out first-figure --editor
+os-optics-kit figure NEW_RUN --layout first-figure/paper.layout.json --out revision
+os-optics-kit figure geometry_2d.json --preset all --layers --out media
+```
+
+Command-line rendering uses `os-optics-kit[render]` and local Chromium. Use `--format html` to package an offline editor without rendering. The `--editor` option includes this page beside rendered outputs. The HTML contains optical data. Share just the SVG or PNG when distributing a finished illustration.
+
+Provide a run directory, a viewer scene, an `opensci.optical_section` document, or a JSON wrapper with `sections`. Projects require `--evaluate` to run in a temporary directory. Multiple sources share one browser and produce separate folders. `manifest.json` lists source digests, sizes, files and layers. Stack optics, rays and labels in that order. Their frames and scales match. See the [figure command](../../skills/optical-design/tools/figure.md) for the full option list.
+
 ## Live broadcast
 
 `os-optics-kit view PATH --live` turns the page into a broadcast of optical work in progress. At the centre is one
