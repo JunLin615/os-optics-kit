@@ -80,41 +80,90 @@ def _scalar(quantity, unit, converged):
     return (value, None) if kind == "EXACT" else (None, kind)
 
 
-def _samples(document, radius):
+def _acceptance(record: dict, tolerance: float, r: float) -> tuple[float | None, str | None]:
+    """Apply the Engine's convergence checks to individual lines as well as their aggregate."""
+    d = record["diagnostics"]
+    _require(type(d["converged"]) is bool, "expected a convergence flag")
+    for name in ("split_chords", "missed_nodes", "failed_intersections", "unknown_interfaces"):
+        count = d.get(name, 0) if name in ("failed_intersections", "unknown_interfaces") else d[name]
+        _require(type(count) is int and count >= 0, f"invalid {name}")
+    _require(not d["converged"] or not (d["missed_nodes"] or d.get("failed_intersections")
+                                        or d.get("unknown_interfaces")), "contradictory convergence diagnostics")
+    sr, reason = _scalar(record["acceptance"], "sr", d["converged"])
+    delta = d["refinement_delta_sr"]
+    if delta is not None:
+        _number(delta, "refinement_delta_sr")
+        if sr is not None:
+            # Positive weights imply the same limit on the weighted difference.
+            limit = tolerance * sr
+            _require(delta <= limit or math.isclose(delta, limit, rel_tol=1e-12),
+                     f"converged refinement_delta_sr exceeds relative_tolerance at {r} mm")
+    return sr, reason
+
+
+def _relative(record: dict, sr: float | None, axis: float | None, r: float) -> tuple[float | None, str | None]:
+    ratio, reason = _scalar(record.get("relative_illumination"), "1", record["diagnostics"]["converged"])
+    if axis and sr is not None and ratio is not None:
+        _require(math.isclose(ratio, sr / axis, rel_tol=1e-12), f"inconsistent relative illumination at {r} mm")
+    return ratio, reason
+
+
+def _check_lines(sample: dict, weights: dict[float, float], axes: dict[float, float | None],
+                 total: float | None, tolerance: float) -> str | None:
+    """A stale aggregate must never hide an unusable line. Match by wavelength, independent of array order."""
+    r = sample["radius_mm"]
+    lines = sample.get("lines")
+    if not isinstance(lines, list) or len(lines) != len(weights):
+        raise ValueError(f"incomplete spectrum at {r} mm")
+    remaining = weights.copy()
+    terms = []
+    failure = None
+    for line in lines:
+        nm = _number(line["wavelength_nm"], "wavelength_nm", positive=True)
+        weight = _number(line["weight"], "weight", positive=True)
+        _require(remaining.pop(nm, None) == weight, f"line at {nm} nm disagrees with spectrum at {r} mm")
+        sr, reason = _acceptance(line, tolerance, r)
+        if r == 0:
+            axes[nm] = sr
+        # A line can be dark on axis even when the combined axis is usable.
+        _relative(line, sr, axes.get(nm), r)
+        if sr is None:
+            failure = failure or reason
+        else:
+            terms.append(weight * sr)
+    if not failure and total is not None:
+        _require(math.isclose(math.fsum(terms), total, rel_tol=1e-12), f"inconsistent weighted acceptance at {r} mm")
+    return failure
+
+
+def _samples(document: dict, radius: float) -> list[dict[str, Any]]:
     samples = document["samples"]
     _require(isinstance(samples, list) and samples, "expected radial samples")
     axis, axis_reason = _scalar(document.get("axis_acceptance"), "sr", True)
+    tolerance = document["sampling"]["relative_tolerance"]
+    # Aggregate-only archives remain readable. Mixed detail would leave a hole in spectral coverage.
+    detailed = any("lines" in s for s in samples)
+    weights = {line["wavelength_nm"]: line["weight"] for line in document["conditions"]["spectrum"]}
+    axes: dict[float, float | None] = {}
     rows: list[dict[str, Any]] = []
     for s in samples:
         r = _number(s["radius_mm"], "radius_mm")
         _require(not rows or r > rows[-1]["radius_mm"], "radii must increase strictly")
-        d = s["diagnostics"]
-        _require(type(d["converged"]) is bool, "expected a convergence flag")
-        for name in ("split_chords", "missed_nodes"):
-            _require(type(d[name]) is int and d[name] >= 0, f"invalid {name}")
-        _require(not d["converged"] or not (d["missed_nodes"] or d.get("failed_intersections")
-                                            or d.get("unknown_interfaces")), "contradictory convergence diagnostics")
-        sr, sr_reason = _scalar(s["acceptance"], "sr", d["converged"])
-        delta = d["refinement_delta_sr"]
-        if delta is not None:
-            _number(delta, "refinement_delta_sr")
-            if sr is not None:
-                # The Engine checks each line. Positive weights imply the same limit on the weighted difference.
-                limit = document["sampling"]["relative_tolerance"] * sr
-                _require(delta <= limit or math.isclose(delta, limit, rel_tol=1e-12),
-                         f"converged refinement_delta_sr exceeds relative_tolerance at {r} mm")
+        sr, sr_reason = _acceptance(s, tolerance, r)
+        if detailed:
+            failure = _check_lines(s, weights, axes, sr, tolerance)
+            if failure:
+                sr, sr_reason = None, sr_reason or failure
         if not rows:
             if r != 0 or sr is None:
                 axis, axis_reason = None, sr_reason or "NO_AXIS_SAMPLE"
             elif axis is not None:
                 _require(axis == sr, "axis_acceptance differs from the sample at zero")
-        ratio, reason = _scalar(s.get("relative_illumination"), "1", d["converged"])
+        ratio, reason = _relative(s, sr, axis, r)
         if not axis or sr is None:
             ratio, reason = None, sr_reason or axis_reason or "ZERO_AXIS"
-        elif ratio is not None:
-            _require(math.isclose(ratio, sr / axis, rel_tol=1e-12), f"inconsistent relative illumination at {r} mm")
         rows.append({"radius_mm": r, "acceptance_sr": sr, "acceptance_reason": sr_reason,
-                     "relative_illumination": ratio, "relative_reason": reason, "diagnostics": d,
+                     "relative_illumination": ratio, "relative_reason": reason, "diagnostics": s["diagnostics"],
                      "source_status": {key: (s.get(key) or {}).get("status") or "ABSENT"
                                        for key in ("acceptance", "relative_illumination")}})
     _require(rows[-1]["radius_mm"] == radius, "last sample must lie at the requested disk radius")

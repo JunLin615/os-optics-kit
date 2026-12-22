@@ -55,11 +55,14 @@ The CLI summary counts affected designs in `diagnostics.warnings` under
 `EDGE_RATIO_UP_DISK_INTEGRAL_DOWN`, `RADIOMETRY_DISK_UNAVAILABLE` and
 `RADIOMETRY_RATIO_UNAVAILABLE`. Per-point reasons remain in the tables.
 
-Use the same observation, angular domain, hood, spectrum, pupil settings and radii for each
-design. Only rotationally symmetric direct reverse-chord samples apply. The last radius must equal
-R. The disk needs the axis, an interior point and the edge. Any missing or unconverged acceptance
-prevents a total. A converged acceptance with a refinement difference above its relative
-tolerance or an unknown value basis kind invalidates the archive.
+Match the observation, angular domain, hood, spectrum, pupil settings and radii across designs.
+Use rotationally symmetric direct reverse-chord samples ending at R. Include the axis, an interior
+radius and the edge. Any unusable acceptance blocks the total. A converged refinement delta beyond
+tolerance or unknown basis kind invalidates the file.
+
+Aggregate-only archives work. Otherwise each radius must cover the declared wavelengths and weights
+exactly once. A failed line invalidates its point and integral. Line ratios use each wavelength's
+own axis.
 
 The radial grid difference uses alternate points with both endpoints retained.
 The pupil difference integrates absolute refinement differences when available. Both are sampling

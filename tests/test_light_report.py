@@ -41,6 +41,106 @@ def _report(tmp_path, *documents, **kwargs):
     return light_report(files, 2, **kwargs)
 
 
+def _line_archive():
+    """Nonuniform spectral power and unequal axial acceptance preclude averaging line ratios."""
+    doc = _archive()
+    spectrum = [{"wavelength_nm": 550, "weight": 0.75}, {"wavelength_nm": 600, "weight": 0.25}]
+    doc["conditions"]["spectrum"] = spectrum
+    levels = [(1.2, 0.4), (1.1, 0.3), (0.4, 0.8)]
+    for sample, values in zip(doc["samples"], levels, strict=True):
+        sample["lines"] = [
+            {**line, "acceptance": _quantity(sr), "relative_illumination": _quantity(sr / axis, "1"),
+             "diagnostics": dict(sample["diagnostics"])}
+            for line, sr, axis in zip(spectrum, values, levels[0], strict=True)
+        ]
+    return doc
+
+
+def test_validate_by_wavelength_and_keep_aggregate_archives_readable(tmp_path):
+    doc = _line_archive()
+    doc["samples"][1]["lines"].reverse()
+    aggregate = _archive()
+    aggregate["conditions"]["spectrum"] = doc["conditions"]["spectrum"]
+    full, legacy = _report(tmp_path, doc, aggregate)["profiles"]
+    assert full["samples"][-1]["relative_illumination"] == 0.5
+    assert full["disk"]["integral_mm2_sr"] == pytest.approx(8 * math.pi / 3)
+    assert legacy["disk"]["change_pct"] == 0
+    assert full["warnings"] == legacy["warnings"] == []
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "partial", "duplicate", "different_wavelength", "swapped_weights", "value", "ratio", "delta",
+    "unresolved", "unit",
+])
+def test_refuse_inconsistent_line_details_even_with_valid_aggregates(tmp_path, fault):
+    doc = _line_archive()
+    sample = doc["samples"][1]
+    lines = sample["lines"]
+    if fault == "missing":
+        lines.pop()
+    elif fault == "partial":
+        del sample["lines"]
+    elif fault == "duplicate":
+        lines[1] = lines[0]
+    elif fault == "different_wavelength":
+        lines[0]["wavelength_nm"] = 570
+    elif fault == "swapped_weights":
+        lines[0]["weight"], lines[1]["weight"] = lines[1]["weight"], lines[0]["weight"]
+    elif fault == "value":
+        lines[1]["acceptance"]["value"] = 0.1
+        lines[1]["relative_illumination"]["value"] = 0.25
+    elif fault == "ratio":
+        lines[1]["relative_illumination"]["value"] = 0.6
+    elif fault == "delta":
+        # The aggregate can hide cancellation of opposite line errors.
+        lines[1]["diagnostics"]["refinement_delta_sr"] = 0.004
+    elif fault == "unresolved":
+        lines[1]["diagnostics"]["failed_intersections"] = 1
+    elif fault == "unit":
+        lines[1]["acceptance"]["unit"] = "W"
+    with pytest.raises(wc.WorkflowError) as exc:
+        _report(tmp_path, doc)
+    assert exc.value.code == "RADIOMETRY_INVALID"
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("reason", ["INTERFACE_OUT_OF_SCOPE", "NOT_CONVERGED", "BOUNDED", "OUTSIDE_MODEL"])
+def test_line_failure_blocks_stale_aggregate_without_reweighting(tmp_path, index, reason):
+    doc = _line_archive()
+    line = doc["samples"][index]["lines"][1]
+    if reason == "INTERFACE_OUT_OF_SCOPE":
+        line["acceptance"] = {"unit": "sr", "status": "UNAVAILABLE", "reason": reason}
+        line["diagnostics"].update(converged=False, unknown_interfaces=4)
+    elif reason == "NOT_CONVERGED":
+        line["diagnostics"]["converged"] = False
+    elif reason == "BOUNDED":
+        line["acceptance"]["value_basis"] = {"kind": "LOWER_BOUND"}
+    else:
+        line["acceptance"]["value_basis"] = {"kind": "MODEL", "validity": [{"within": False}]}
+    profile = _report(tmp_path, _line_archive(), doc)["profiles"][1]
+    point = profile["samples"][index]
+    assert point["acceptance_sr"] is None and point["acceptance_reason"] == reason
+    assert point["relative_illumination"] is None and point["relative_reason"] == reason
+    assert point["acceptance_change_pct"] is None
+    assert profile["samples"][-1]["acceptance_sr"] == 0.5
+    assert profile["samples"][-1]["relative_illumination"] == (None if index == 0 else 0.5)
+    assert profile["disk"]["integral_mm2_sr"] is None and profile["disk"]["change_pct"] is None
+    assert profile["warnings"] == ["RADIOMETRY_DISK_UNAVAILABLE", "RADIOMETRY_RATIO_UNAVAILABLE"]
+
+
+def test_line_without_axis_can_still_contribute_to_absolute_acceptance(tmp_path):
+    doc = _line_archive()
+    doc["samples"][0]["lines"][0]["acceptance"] = _quantity(4 / 3)
+    doc["samples"][0]["lines"][1]["acceptance"] = _quantity(0)
+    doc["samples"][0]["lines"][1]["diagnostics"]["refinement_delta_sr"] = 0.0
+    for sample in doc["samples"]:
+        sample["lines"][0].pop("relative_illumination")
+        sample["lines"][1]["relative_illumination"] = {"status": "UNAVAILABLE", "unit": "1",
+                                                       "reason": "NO_AXIS_REFERENCE"}
+    profile = _report(tmp_path, doc)["profiles"][0]
+    assert profile["disk"]["status"] == "MODELED" and profile["warnings"] == []
+
+
 def test_exact_integral_of_irregular_linear_profile_and_sampling_sensitivity(tmp_path):
     # E(r) = 1 - r/4, including a non-uniform interior node. Integrating a linear fit of rE would be wrong.
     data = _report(tmp_path, _archive(), _archive((1, 1, 1), key="b"))
