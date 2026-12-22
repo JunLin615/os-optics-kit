@@ -79,6 +79,12 @@ disagree with the actual motion. A full `set_component_pose` would overwrite the
 Any explicit `binds` must agree with a field the kit can infer from the edit. Independent sampling
 cannot isolate a `holdout` stream. Declare physical groups for that cohort.
 
+Keep the nominal targets and compute budget fixed. Parameters, active compensators and conditions
+cannot use `set_target`, `add_target`, `remove_target` or `set_compute_budget`. Custom builders must return
+the same `targets` and `compute_budget` for every sample. A legacy independent study can still scan a
+target threshold and reproduce it from the seed. Such a scan varies the decision rule and does not
+measure yield at a fixed threshold.
+
 ## Audit what was applied
 
 - `sampling.json` records the law, limit, unit, channels, physical bindings, sampler and NumPy versions,

@@ -34,7 +34,8 @@ independent parameter distributions, draw order and CSV format apply.
 
 Bind a physical field only once. Use one relative transform with scale +1 per rigid axis. Give each
 axis of a distinct element its own parameter. Declared bindings must agree with inferable edits.
-Only physical groups support `holdout` streams.
+Only physical groups support `holdout` streams. Keep `targets` and `compute_budget` fixed across samples,
+including custom builders. Parameters, active compensators and conditions cannot edit targets or budget.
 
 - `shared` takes `{"value":["nd1","nd2"]}` for one signed error, for example two lenses from one melt.
   A single name gives an independent scalar. Use a separate group for another material property.

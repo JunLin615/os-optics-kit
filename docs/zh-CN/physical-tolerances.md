@@ -73,6 +73,11 @@ os-optics-kit tolerance plate.json --replay-samples frozen --plan-only --out rep
 如果工具能从编辑操作推断字段，显式 `binds` 须与之相符。独立抽样无法隔离 `holdout` 的随机数流，
 留出集应使用物理分组。
 
+分组研究固定标称目标与计算预算。参数、启用的补偿器和工况不得使用 `set_target`、`add_target`、
+`remove_target` 或 `set_compute_budget`。自定义构建函数为每件返回的 `targets` 和 `compute_budget`
+须与标称值一致。原有独立参数研究仍可扫描判定阈值并按种子重验。此时判定条件随样本变化，
+结果不能解读为固定阈值下的良率。
+
 ## 核对实际扰动
 
 - `sampling.json` 记录分布、限值、单位、通道、绑定、抽样器和 NumPy 版本，以及样本、物理定义和输入的哈希。

@@ -24,6 +24,30 @@ def _require(ok, message):
         raise wc.WorkflowError("SPEC_INVALID", message)
 
 
+def check_assessment_ops(items, *, code="SPEC_INVALID"):
+    """Reject edits of the acceptance criteria or numerical budget, also inside compensation plans."""
+    if isinstance(items, dict):
+        action = items.get("op")
+        if action in ("set_target", "add_target", "remove_target", "set_compute_budget"):
+            raise wc.WorkflowError(code, f"physical tolerance studies cannot use {action}: "
+                                   "keep targets and compute_budget fixed across samples")
+        items = items.values()
+    elif not isinstance(items, (list, tuple)):
+        return
+    for item in items:
+        check_assessment_ops(item, code=code)
+
+
+def check_assessment(nominal, project, sample_id):
+    """Compare the actual as-built Project as well. A custom builder need not use declarative ops."""
+    if project is None:  # a refused request has no Project and is never evaluated
+        return
+    for key in ("targets", "compute_budget"):
+        if wc.canonical_json(nominal.get(key)) != wc.canonical_json(project.get(key)):
+            raise wc.WorkflowError("SPEC_INVALID", f"physical sample {sample_id!r} changes {key} from nominal",
+                                   sample_id=sample_id, field=key)
+
+
 def _law(raw, label):
     _require(isinstance(raw, dict), f"{label}: give an explicit distribution")
     if raw == {"kind": "uniform"}:

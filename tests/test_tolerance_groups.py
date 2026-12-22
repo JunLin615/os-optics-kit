@@ -439,3 +439,93 @@ def test_independent_sampler_does_not_silently_use_development_stream_for_holdou
     with pytest.raises(wc.WorkflowError, match="holdout requires physical_groups"):
         _normalize(spec)
     assert _normalize({**spec, "cohort": "development"}) == _normalize({k: v for k, v in spec.items() if k != "cohort"})
+
+
+def _criterion_spec():
+    return {"samples": 4, "seed": 42, "cohort": "holdout", "targets": ["spot_radius"],
+            "parameters": [{"name": "limit", "unit": "mm", "ops": [
+                {"op": "set_target", "target_id": "spot_radius", "changes": {"maximum": "$value"}}]}],
+            "physical_groups": [_group("criterion", "shared", 0.009, {"value": ["limit"]}, {"kind": "uniform"})]}
+
+
+@pytest.mark.parametrize("op", ["set_target", "add_target", "remove_target", "set_compute_budget"])
+def test_grouped_studies_reject_acceptance_and_budget_edits_even_among_physical_ops(op):
+    spec = _engine_spec()
+    spec["parameters"][0]["ops"].append({"op": op})
+    with pytest.raises(wc.WorkflowError, match=op) as caught:
+        ts.normalize_spec(spec)
+    assert caught.value.code == "SPEC_INVALID"
+
+
+@requires_engine
+def test_fixed_design_cannot_sample_its_own_acceptance_limit_but_legacy_scans_remain_reproducible(tmp_path):
+    from tests.workflow_fixtures import expander
+
+    base = expander()
+    spec = _criterion_spec()
+    out = tmp_path / "invalid"
+    with pytest.raises(wc.WorkflowError, match="set_target"):
+        ts.plan_tolerance(spec, out, base=base)
+    assert not out.exists()
+
+    spec.pop("physical_groups")
+    spec.pop("cohort")
+    spec["parameters"][0]["distribution"] = {"kind": "uniform", "low": -0.009, "high": 0.009}
+    legacy = tmp_path / "legacy"
+    ts.plan_tolerance(spec, legacy, base=base)
+    original = wc.read_json(legacy / "requests" / "s0000.json")
+    perturbed = wc.read_json(legacy / "requests" / "s0001.json")
+    assert original["project"]["targets"] != perturbed["project"]["targets"]
+    assert ts.verify_samples(legacy)["status"] == "REPRODUCED"
+
+
+@requires_engine
+@pytest.mark.parametrize("field", ["targets", "compute_budget"])
+@pytest.mark.parametrize("draw_only", [False, True])
+def test_custom_builder_cannot_mutate_assessment_even_if_it_reuses_a_document(tmp_path, field, draw_only):
+    from tests.workflow_fixtures import expander
+
+    spec = _criterion_spec()
+    spec["parameters"][0].pop("ops")
+    shared = expander()
+    target = next(t for t in shared["targets"] if t["target_id"] == "spot_radius")
+
+    def build(values):
+        if values["limit"]:
+            if field == "targets":
+                target["maximum"] += values["limit"]
+            else:
+                shared["compute_budget"] = {"max_paths": 1}
+        return shared
+
+    out = tmp_path / "invalid"
+    with pytest.raises(wc.WorkflowError, match=field) as caught:
+        ts.run_tolerance(spec, out, build=build, draw_only=draw_only, plan_only=not draw_only)
+    assert caught.value.code == "SPEC_INVALID" and caught.value.details["sample_id"] == "s0001"
+    assert not out.exists()
+
+
+@requires_engine
+@pytest.mark.parametrize("section", ["compensators", "conditions"])
+def test_compensation_cannot_move_the_acceptance_limit(tmp_path, section):
+    spec = _engine_spec()
+    spec["compensation"] = {section: [{"ops": [{"op": "set_target", "target_id": "transmitted_power",
+                                                "changes": {"minimum": "$value"}}]}]}
+    with pytest.raises(wc.WorkflowError, match="set_target"):
+        ts.plan_tolerance(spec, tmp_path / "invalid")
+    assert not (tmp_path / "invalid").exists()
+    ts.plan_tolerance(spec, tmp_path / "ignored", compensation=False)
+    assert ts.verify_samples(tmp_path / "ignored")["status"] == "REPRODUCED"
+    ts.run_tolerance(spec, tmp_path / "drawn", compensation=False, draw_only=True)
+    assert ts.verify_samples(tmp_path / "drawn")["status"] == "REPRODUCED"
+
+
+@requires_engine
+def test_archive_reader_rejects_criterion_edits_before_exposing_physical_samples(tmp_path):
+    ts.draw_tolerance(_engine_spec(), tmp_path)
+    study = wc.read_json(tmp_path / "study.json")
+    study["normalized"]["parameters"][0]["ops"] = _criterion_spec()["parameters"][0]["ops"]
+    wc.write_json(tmp_path / "study.json", study)
+    with pytest.raises(wc.WorkflowError, match="set_target") as caught:
+        ts.read_physical_samples(tmp_path)
+    assert caught.value.code == "SAMPLES_INVALID"

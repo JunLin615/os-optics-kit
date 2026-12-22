@@ -49,7 +49,8 @@ Every channel is a nonempty list of parameters in the same unit. Every parameter
 independent PCG64 streams keyed by sampler version, cohort (development by default, or holdout), seed and id.
 --replay-samples DIR reuses a validated physical study's stored errors on a compatible design without drawing.
 
-The holdout cohort requires physical_groups. Without them the parameters are independent. Sampling: numpy Generator(PCG64(seed)) draws one uniform number u in [0, 1) per
+The holdout cohort requires physical_groups. Keep targets and compute_budget fixed for physical studies.
+Without physical_groups the parameters are independent. Sampling: numpy Generator(PCG64(seed)) draws one uniform number u in [0, 1) per
 sample and parameter, row by row (sample 1 parameters 1..P, then sample 2, ...); uniform: low + (high - low) u;
 truncated normal: inverse CDF, mean_offset + sigma * Phi^-1(Phi(a) + (Phi(b) - Phi(a)) u) with a, b the standardized
 bounds (statistics.NormalDist), clipped to the bounds against round-off; bounds holding less than 1e-9 of the normal
@@ -106,6 +107,7 @@ cancelled (the study can be resumed).
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import csv
 import io
 import json
@@ -221,6 +223,8 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
     cohort = spec.get("cohort", "development")
     if cohort not in ("development", "holdout"):
         raise wc.WorkflowError("SPEC_INVALID", "cohort must be development or holdout")
+    if "physical_groups" in spec:
+        groups.check_assessment_ops(parameters)
     if cohort == "holdout" and "physical_groups" not in spec:
         raise wc.WorkflowError("SPEC_INVALID", "cohort holdout requires physical_groups to isolate its random streams")
     out, names = [], set()
@@ -371,6 +375,7 @@ def _read_saved(study_dir, study, recorded):
     if study["kind"] != KIND or not normalized.get("physical_groups"):
         raise ValueError("expected a tolerance study with physical_groups")
     basis = groups.sampling_basis(normalized)
+    groups.check_assessment_ops([normalized["parameters"], normalized.get("compensation")], code="SAMPLES_INVALID")
     groups.validate_mappings(basis["groups"])
     digest = groups.basis_digest(basis)
     source = study["sampling_basis"]
@@ -544,10 +549,15 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     parameters = normalized["parameters"]
     if build is not None:
         document = build({p["name"]: p["nominal"] for p in parameters})
+        if "physical_groups" in normalized:
+            document = deepcopy(document)  # a builder may reuse and mutate one Project for each call
     checked = sa.check_base(document, parameters, build=build)
     targets = sa.selected_targets(document, normalized["targets"])
     units = sa.target_units(document)
-    plan = comp_mod.normalize(spec.get("compensation"), document=document, targets=list(units), units=units,
+    raw_plan = spec.get("compensation")
+    if "physical_groups" in normalized and compensation and isinstance(raw_plan, dict) and raw_plan.get("enabled", True):
+        groups.check_assessment_ops(raw_plan)
+    plan = comp_mod.normalize(raw_plan, document=document, targets=list(units), units=units,
                               parameter_names=[p["name"] for p in parameters], enabled=compensation)
     physical = None
     if "physical_groups" in normalized:
@@ -564,7 +574,8 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     compensated = {}
     if plan is not None:
         normalized["compensation"] = plan
-        comp_mod.check_documents(plan, document, _sample_documents(document, parameters, drawn, build), parameters)
+        documents = _sample_documents(document, parameters, drawn, build, fixed=physical is not None)
+        comp_mod.check_documents(plan, document, list(documents), parameters)
         budget["runs_max"] = comp_mod.runs_max(plan, normalized["samples"])
         compensated["evaluator"] = comp_mod.EVALUATOR
     if evaluator == "session":  # a session study records its evaluator (the compensated one with a plan)
@@ -589,15 +600,16 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     return normalized, document, header, targets, drawn, physical
 
 
-def _sample_documents(document, parameters, drawn, build):
-    """``[(sample_id, as-built Project)]`` of the drawn samples (a refused one is left out: it is never run)."""
-    out = []
+def _sample_documents(document, parameters, drawn, build, *, fixed=False):
+    """Yield each as-built Project. A refused one is never run."""
     for sample_id, offsets in drawn:
         try:
-            out.append((sample_id, sa.offset_document(document, parameters, offsets, build=build)))
+            project = sa.offset_document(document, parameters, offsets, build=build)
         except wc.WorkflowError:
             continue
-    return out
+        if fixed:
+            groups.check_assessment(document, project, sample_id)
+        yield sample_id, project
 
 
 def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
@@ -624,8 +636,11 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
             sample = physical["samples"][index]
             labels = {**labels, "physical_sha256": sample["physical_sha256"],
                       "standard_sha256": sample["standard_sha256"], "cohort": physical["cohort"]}
-        requests.append(sa.offset_request(sample_id, document, parameters, offsets, build=build, targets=targets,
-                                          labels=labels, outputs=outputs))
+        request = sa.offset_request(sample_id, document, parameters, offsets, build=build, targets=targets,
+                                    labels=labels, outputs=outputs)
+        if physical is not None:
+            groups.check_assessment(document, request["project"], sample_id)
+        requests.append(request)
     study_dir, resuming = sa.prepare_dir(study_dir, overwrite, resume)
     store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
     digest = write_samples(study_dir, normalized, drawn, physical)
@@ -633,14 +648,19 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
 
 
 def draw_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
-                   seed=None, samples=None, zero_tolerance=False, replay_samples=None):
+                   seed=None, samples=None, zero_tolerance=False, replay_samples=None, compensation=True):
     """Validate ``spec``, draw the samples and write only study.json, samples.csv and sampling.json (no requests:
     ``--plan-only`` writes the plan). Returns the DRAWN document."""
     _check_replay_dir(study_dir, replay_samples)
     normalized, _document, header, _targets, drawn, physical = _draw(
         spec, base=base, build=build, base_path=base_path, spec_dir=spec_dir, seed=seed, samples=samples,
-        zero_tolerance=zero_tolerance, plots=False, report=False, replay_samples=replay_samples)
+        zero_tolerance=zero_tolerance, plots=False, report=False, replay_samples=replay_samples,
+        compensation=compensation)
     header.pop("present", None)
+    if build is not None and physical is not None and "compensation" not in normalized:
+        # Draw-only produces no requests. Validate each builder result before freezing this sample set.
+        for sid, project in _sample_documents(_document, normalized["parameters"], drawn, build):
+            groups.check_assessment(_document, project, sid)
     study_dir, _resuming = sa.prepare_dir(study_dir, overwrite)
     wc.write_json(study_dir / store.STUDY_FILE, header)
     digest = write_samples(study_dir, normalized, drawn, physical)
@@ -682,7 +702,7 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
                                    "--plan-only; give --plan-only alone to write the sample set and the plan")
         return draw_tolerance(spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir,
                               overwrite=overwrite, seed=seed, samples=samples, zero_tolerance=zero_tolerance,
-                              replay_samples=replay_samples)
+                              replay_samples=replay_samples, compensation=compensation)
     mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir, normalized, digest = plan_tolerance(
