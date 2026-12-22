@@ -213,6 +213,10 @@ def _read_results(path, summary, keep_details):
     _require(study["kind"] == tolerance.KIND and summary["kind"] == f"{tolerance.KIND}-summary", "study kind")
     _require(normalized.get("physical_groups") and not normalized.get("zero_tolerance"),
              "a nonzero study with physical_groups is required")
+    # A Python build(values) replaces every parameter op. Its labels identify the draw, not how it was applied.
+    if study["base_project"].get("source") == "build_function" or study["options"].get("build_function") is not None:
+        raise wc.WorkflowError("STUDY_UNVERIFIED", "a custom build function cannot verify the declared perturbations. "
+                               "Use a base Project and parameter ops for paired comparison and per-piece export")
     physical = tolerance.read_physical_samples(path)
     sampling = summary["sampling"]
     _require(sampling["seed"] == physical["seed"] == normalized["seed"]

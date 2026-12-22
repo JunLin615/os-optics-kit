@@ -46,6 +46,10 @@ request, command or inconsistent summary can invalidate the comparison. Keep the
 results. A file can be created only once at the chosen path. The caller must retain the original digest,
 declare all development seeds and keep holdout observations out of design selection.
 
+Use a base Project and parameter `ops` for paired comparison and `--pieces` in either cohort. A Python
+`build(values)` callback replaces those edits. Its ordinary study and reports remain available. A
+successful `--verify-seed` confirms the draws alone and cannot establish how the callback applied them.
+
 Each grouped evaluation saves `result_binding_sha256` over the request, Project file, Engine identity,
 observations, execution and compensation commands. Keep the original study files. For full runs, the manifest
 and core input and output files are also checked. Older records with no binding report `STUDY_UNVERIFIED`

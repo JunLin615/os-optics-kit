@@ -305,6 +305,29 @@ def _surrogate(request, sample_dir, limits):
 
 
 @requires_engine
+@pytest.mark.parametrize("cohort", ["development", "holdout"])
+def test_custom_build_can_replay_draws_but_cannot_certify_their_application(tmp_path, cohort):
+    spec = {**_spec(), "samples": 1, "cohort": cohort}
+    left, right = expander(), expander(f3=101)
+    seal = tmp_path / "seal.json" if cohort == "holdout" else None
+    seed = commit_holdout([left, right], spec, [7], seal)["seed"] if seal else 42
+    reference, alternate = tmp_path / "reference", tmp_path / "alternate"
+    options = dict(seed=seed, evaluator="session", plots=False, report=False)
+    tolerance_study.run_tolerance(spec, reference, base=left, **options)
+    tolerance_study.run_tolerance(spec, alternate, build=lambda values: right, replay_samples=reference, **options)
+    assert tolerance_study.verify_samples(alternate)["status"] == "REPRODUCED"
+    assert store.read_request(alternate, "s0001")["project"] == right
+    with pytest.raises(wc.WorkflowError, match="build") as exc:
+        compare_paired(reference, alternate, commitment=seal)
+    assert exc.value.code == "STUDY_UNVERIFIED"
+    out = tmp_path / "export"
+    command = ["tolerance-report", "--tolerance", str(alternate), "--out", str(out)]
+    code, _, err = invoke(export_tool.main, [*command, "--pieces", *(["--commitment", str(seal)] if seal else [])])
+    assert code == 4 and "STUDY_UNVERIFIED" in err and not out.exists()
+    assert invoke(export_tool.main, command)[0] == 0
+
+
+@requires_engine
 def test_an_unverified_evaluator_cannot_supply_acceptance_decisions(tmp_path):
     spec = {**_spec(), "cohort": "development", "samples": 1}
     for name, evaluator in (("session", "session"), ("proxy", _surrogate)):
