@@ -21,9 +21,8 @@ import math
 from pathlib import Path
 import re
 import shutil
-import tempfile
 
-from . import __version__, workflow_common as wc
+from . import __version__, _tempdir, workflow_common as wc
 
 
 PRESETS = ("paper", "article", "video")
@@ -141,7 +140,7 @@ def _read_source(path: Path, args) -> tuple[dict, str]:
     else:
         if not args.evaluate:
             raise wc.WorkflowError("EVALUATION_REQUIRED", "use --evaluate for a Project")
-        with tempfile.TemporaryDirectory(prefix="os-optics-figure-") as temp:
+        with _tempdir.TemporaryDirectory(prefix="os-optics-figure-") as temp:
             run, digest = run_explicit_local_evaluation(path.resolve(), Path(temp))
             built = build_snapshot(replace(spec, run_dir=run, evaluation_mode="explicit_local_temp",
                                            evaluated_project_hash=digest))
@@ -292,7 +291,7 @@ def run(args) -> dict:
                 "status": "WRITTEN", "rendered": args.format != "html", "sources": []}
     dest.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
-        temp = stack.enter_context(tempfile.TemporaryDirectory(prefix=".figure-", dir=dest.parent))
+        temp = stack.enter_context(_tempdir.TemporaryDirectory(prefix=".figure-", dir=dest.parent))
         staged = Path(temp) / "figures"
         staged.mkdir()
         page = None if args.format == "html" else _browser(args, stack)
