@@ -204,7 +204,10 @@
       incompleteTag: "Incomplete",
       uncomputedTag: "Uncomputed",
       upperBoundFmt: "≤ {val}",
-      untracedFmt: "untraced {val}",
+      lowerBoundFmt: "≥ {val}",
+      untracedFmt: "untraced diagnostic {val}",
+      unknownFateFmt: "unknown fate {val}",
+      crossingsFmt: "probe crossings {val}",
       primaryOrigin: "Primary beam",
       origins: {
         beam_splitter_reflection: "Beamsplitter reflection",
@@ -238,6 +241,8 @@
         PASS: "All met",
         FAIL: "Unmet target",
         UNKNOWN: "Indeterminate",
+        OUT_OF_MODEL: "Out of model scope",
+        ERROR: "Error",
         INDETERMINATE: "Indeterminate",
         NO_TARGETS: "No targets",
         NOT_APPLICABLE: "Not applicable",
@@ -247,6 +252,8 @@
       qtyStates: {
         KNOWN: "Known",
         KNOWN_ZERO: "Known (0)",
+        OUT_OF_MODEL_SCOPE: "Out of model scope",
+        NOT_COMPUTED: "Not computed",
         BOUNDED: "Bounded",
         UNKNOWN: "Unknown",
         UNCOMPUTED: "Uncomputed",
@@ -386,7 +393,10 @@
       incompleteTag: "不完整",
       uncomputedTag: "未计算",
       upperBoundFmt: "≤ {val}",
-      untracedFmt: "未追迹 {val}",
+      lowerBoundFmt: "≥ {val}",
+      untracedFmt: "未追迹诊断值 {val}",
+      unknownFateFmt: "去向未明 {val}",
+      crossingsFmt: "探测交点贡献 {val}",
       primaryOrigin: "主光束",
       origins: {
         beam_splitter_reflection: "分束镜反射",
@@ -420,6 +430,8 @@
         PASS: "全部达成",
         FAIL: "存在未达成",
         UNKNOWN: "待定",
+        OUT_OF_MODEL: "超出模型范围",
+        ERROR: "错误",
         INDETERMINATE: "待定",
         NO_TARGETS: "无指标",
         NOT_APPLICABLE: "不适用",
@@ -429,6 +441,8 @@
       qtyStates: {
         KNOWN: "确定",
         KNOWN_ZERO: "确定 (0)",
+        OUT_OF_MODEL_SCOPE: "超出模型范围",
+        NOT_COMPUTED: "未计算",
         BOUNDED: "有界区间",
         UNKNOWN: "未知",
         UNCOMPUTED: "未计算",
@@ -440,6 +454,11 @@
         EXECUTION_PARTIAL: "本次仿真触发了计算预算上限（{reasons}），部分观测物理量或目标指标处于有界/待定状态。",
         RUN_INTEGRITY_FAILED: "运行目录中的文件与 manifest 校验哈希不一致，结果可能不完整或被改动。",
         OUT_OF_MODEL_SCOPE: "部分元件或目标超出了当前引擎声明的光学模型适用范围。",
+        TARGETS_INDETERMINATE: "以下目标尚无法判定，请查看目标说明和问题代码。",
+        POWER_NOT_COMPUTED: "以下观测面的功率尚未计算，请先请求功率计算。",
+        POWER_NO_UPPER_BOUND: "以下观测面未报告功率上界，请核对物理量状态和模型适用范围，不可据此估算透过率。",
+        POWER_LIMITED: "请核对以下观测面的功率状态与边界，单凭所列数值无法确定准确透过率。",
+        UNTRACED_POWER_DIAGNOSTIC: "未追迹功率仅供诊断，各项贡献可能重叠，合计可能超过输入。请勿与已追迹功率相加或视为损耗。",
         EXPLICIT_LOCAL_EVALUATION: "已通过显式 --evaluate 在临时目录完成一次本地计算，原始工程文件未被修改。",
         EVALUATE_NOT_AUTORERUN: "工程文件在初始 --evaluate 后已修改；为避免频繁重算，查看器不会在文件保存时自动重新运行仿真。",
         RAY_DATA_SUMMARY_ONLY: "当前运行保存为摘要光线模式（--ray-data summary）：3D 光线分支与功率账本完整可用，可选的逐光线平面交叉明细表未记录。",
@@ -637,7 +656,7 @@
 
   function qtyStateTone(code) {
     if (code === "KNOWN" || code === "KNOWN_ZERO") return "ok";
-    if (code === "BOUNDED" || code === "UNKNOWN") return "warn";
+    if (code === "BOUNDED" || code === "UNKNOWN" || code === "OUT_OF_MODEL_SCOPE") return "warn";
     return "";
   }
 
@@ -849,6 +868,7 @@
 
       var dictNotices = (STRINGS[lang] && STRINGS[lang].notices) || {};
       var localized = dictNotices[n.code];
+      if (lang === "en" && (n.observation_ids || n.target_ids)) localized = n.message;
       var displayMsg = n.message;
       if (localized) {
         var reasons = "";
@@ -861,6 +881,8 @@
         var node = (new URLSearchParams(window.location.search).get("node") || "").slice(0, 12) || "—";
         displayMsg = localized.replace("{reasons}", reasons).replace("{parts}", parts).replace("{node}", node);
       }
+      var affected = n.observation_ids || n.target_ids || [];
+      if (affected.length) displayMsg += " " + affected.join(", ");
       main.appendChild(h("span", "", displayMsg));
       row.appendChild(main);
       if (n.code) {
@@ -873,7 +895,11 @@
           row.appendChild(h("span", "banner-code", n.code));
         }
       }
-      box.appendChild(row);
+      // Keep per-plane and per-target guidance near its data and leave room for the scene on small screens.
+      if (n.target_ids) el("targets-body").appendChild(row);
+      else if (n.code === "UNTRACED_POWER_DIAGNOSTIC") el("quantities-body").appendChild(row);
+      else if (n.observation_ids) el("execution-alerts").appendChild(row);
+      else box.appendChild(row);
     });
   }
 
@@ -912,7 +938,7 @@
     if (exec) {
       if (exec.outcome === "COMPLETED") {
         execVal = t("completeLabel");
-        execTone = "ok";
+        execTone = exec.in_model_scope === false ? "warn" : "ok";
         execSub = exec.in_model_scope === false ? t("outOfScope") : t("inScope");
       } else if (exec.outcome === "PARTIAL") {
         execVal = t("partialLabel");
@@ -930,7 +956,8 @@
     var reqVal = reqOutcomeLabel(reqCode);
     var reqTone = "";
     if (reqCode === "PASS") reqTone = "ok";
-    else if (reqCode === "FAIL") reqTone = "err";
+    else if (reqCode === "FAIL" || reqCode === "ERROR") reqTone = "err";
+    else if (reqCode === "OUT_OF_MODEL") reqTone = "warn";
     else if (reqCode === "UNKNOWN" || reqCode === "INDETERMINATE" || reqCode === "STALE_RUN") reqTone = "warn";
     var reqSub = tsum.declared
       ? ((tsum.met ? tsum.met.length : 0) + "/" + (snap.targets ? snap.targets.length : 0) + " " + assessmentLabel("MET"))
@@ -1155,6 +1182,10 @@
       if (row.quantity_state && row.quantity_state !== "KNOWN" && row.quantity_state !== "UNCOMPUTED") {
         tdAss.appendChild(h("span", "subline", qtyStateLabel(row.quantity_state)));
       }
+      if (row.message) tdAss.title = row.message;
+      if (row.issue_codes && row.issue_codes.length && code !== "MET") {
+        tdAss.appendChild(h("span", "subline", row.issue_codes.join(", ")));
+      }
       tr.appendChild(tdAss);
 
       var tdVal = h("td", "num");
@@ -1202,6 +1233,7 @@
       var tdState = document.createElement("td");
       var qState = q.quantity_state || q.status || "UNCOMPUTED";
       tdState.appendChild(h("span", "pill " + qtyStateTone(qState), qtyStateLabel(qState)));
+      if (q.message) tdState.title = q.message;
       tr.appendChild(tdState);
 
       var tdPow = h("td", "num");
@@ -1209,13 +1241,16 @@
       if (q.total_power_W !== null && q.total_power_W !== undefined) {
         tdPow.title = formatExactWatts(q.total_power_W);
       }
+      if (q.power_lower_bound_W !== null && q.power_lower_bound_W !== undefined) {
+        tdPow.appendChild(h("span", "subline", t("lowerBoundFmt", { val: formatPower(q.power_lower_bound_W) })));
+      }
       if (!q.power_complete && q.power_upper_bound_W !== null && q.power_upper_bound_W !== undefined) {
         tdPow.appendChild(h("span", "subline", t("upperBoundFmt", { val: formatPower(q.power_upper_bound_W) })));
       }
       tr.appendChild(tdPow);
 
       var tdComp = h("td", "num");
-      if (!snap.is_computed_result) {
+      if (!snap.is_computed_result || qState === "NOT_COMPUTED") {
         tdComp.appendChild(h("span", "muted", t("uncomputedTag")));
       } else if (q.power_complete) {
         tdComp.appendChild(h("span", "", t("completeTag")));
@@ -1223,6 +1258,11 @@
         tdComp.appendChild(h("span", "", qState === "BOUNDED" ? t("boundedTag") : t("incompleteTag")));
         if (q.untraced_power_W !== null && q.untraced_power_W !== undefined && q.untraced_power_W > 0) {
           tdComp.appendChild(h("span", "subline", t("untracedFmt", { val: formatPower(q.untraced_power_W) })));
+          var parts = q.untraced_power_parts;
+          if (parts && parts.usage === "DIAGNOSTIC_ONLY") {
+            tdComp.appendChild(h("span", "subline", t("unknownFateFmt", { val: formatPower(parts.unknown_fate_W) })));
+            tdComp.appendChild(h("span", "subline", t("crossingsFmt", { val: formatPower(parts.followed_crossings_W) })));
+          }
         }
       }
       tr.appendChild(tdComp);
@@ -1531,8 +1571,6 @@
     var segs = rawPath.split("/").filter(Boolean);
     srcEl.textContent = segs.length > 2 ? "…/" + segs.slice(-2).join("/") : rawPath;
 
-    renderNotices(snap);
-
     var scene = snap.scene || {};
     setPill("badge-geom-only", scene.geometry_only ? t("geomOnlyBadge") : "", "pill-info");
     setPill("badge-schematic", scene.has_schematic_geometry ? t("schematicBadge") : "", "pill-warn");
@@ -1542,6 +1580,7 @@
     renderPowerLedger(snap);
     renderTargets(snap);
     renderQuantities(snap);
+    renderNotices(snap);
     renderBranches(snap);
     renderDetails(snap, latestStatusEnvelope);
     // Always apply status banner from latestStatusEnvelope (never from a historical staged envelope!).

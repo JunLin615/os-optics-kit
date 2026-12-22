@@ -1309,6 +1309,7 @@ def _format_power_ledger(power: dict[str, Any] | None, monitors: list[dict[str, 
             "power_complete": row.get("power_complete"),
             "untraced_power_W": row.get("untraced_power_W"),
             "power_upper_bound_W": row.get("power_upper_bound_W"),
+            **{k: row[k] for k in ("power_lower_bound_W", "untraced_power_parts") if k in row},
         }
         for row in monitors
     ]
@@ -1714,9 +1715,9 @@ def _build_computed_run_snapshot(
     _raise_if_integrity_failed(integrity, run_dir=effective_run)
 
     compact_targets = results.targets()
-    monitors = results.monitors()
+    monitors = kit_summary["observations"]
     paths = results.paths()
-    power = results.power_budget()
+    power = kit_summary["power_budget_details"]
 
     avail = describe.get("available") or {}
     ray_data_mode = avail.get("ray_data_recording")
@@ -1782,7 +1783,7 @@ def _build_computed_run_snapshot(
         "requirement_outcome": kit_summary["requirement_outcome"],
     }
 
-    notices: list[dict[str, str]] = []
+    notices: list[dict[str, Any]] = list(kit_summary["notices"])
     if execution_raw.get("outcome") == "PARTIAL":
         exhausted = (execution_raw.get("budgets") or {}).get("exhausted") or []
         suffix = f" ({', '.join(exhausted)})" if exhausted else ""

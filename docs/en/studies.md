@@ -53,6 +53,35 @@ after its time limit is terminated (for a compensated tolerance sample, which ma
 `compensation.max_evaluations + 2` Engine runs, after that many time limits). Either way the sample is recorded `CANCELLED` with error code `RUN_STOPPED` and
 the cause (`TIME_LIMIT`, `MEMORY_LIMIT`) as problem code. The serial scheduler has no other preemption.
 
+## Read command and sample results
+
+To inspect existing files, use `os-optics-kit study status study`, then `os-optics-kit summary RUN`
+and `os-optics-kit view RUN --once` for a saved sample's run directory. Each command reports its own
+`exit_code`. A saved run does not establish the exit code of the process that created it.
+
+- **Study.** `progress` and `execution.state` describe the batch. `states` counts jobs, `by_execution` counts
+  recorded Engine executions and `outcomes` counts sample requirement outcomes. A job can be `COMPLETED`
+  with `RUN_REFUSED`, outcome `ERROR` and no run directory. Inspect `refusals.shown` and the full
+  `error.problems` in `samples/<sample_id>/sample.json`. The compact execution counter `execution.refused`
+  counts planner refusals in that execution. `refusals.total` includes planner and Engine refusals across
+  the current sample records, including reused ones. A missing `run_dir`
+  alone says nothing about refusal, since the session evaluator can succeed without saving a run.
+- **Samples.** Candidate output reports refusals across the entire study, including samples beyond the first
+  ten rows. `table.csv` and `summary.json` keep each row's `state`, `refused`, `execution_outcome`, target
+  statuses and assessments, and `observation_power_states` by plane ID. The command's
+  `observations_by_power_state` counts planes across samples. Older records can identify only planes
+  referenced by targets that kept a power state. Missing evidence contributes no count.
+- **Run.** `summary` exits according to declared requirements and execution. For example, three met geometry
+  targets can give `requirement_outcome: PASS` and exit 0 while `status` and an observation's `quantity_state`
+  are `OUT_OF_MODEL_SCOPE`. Read `notices` and the named targets' or planes' messages and issue codes.
+  For power in watts, check `power_complete` and the reported bounds. If the upper bound is missing or null,
+  do not infer transmittance. `untraced_power_W` and the optional `untraced_power_parts` are diagnostics.
+  Contributions can overlap and exceed input power. Never add the diagnostic to traced power or use it as
+  a loss. A conserved system ledger does not establish that plane power is known.
+- **Viewer.** `view --once` can exit 0 with `scene_available: true` for an uncomputed preview or a partial
+  run. Check `snapshot.result_mode`, `execution`, `target_summary`, `quantities` and `notices` inside the snapshot
+  before using its numbers.
+
 ## Interrupt, inspect and resume
 
 ```bash
@@ -319,7 +348,9 @@ os-optics project verify study/samples/s0002/run      # the kept run of the best
   `sample_from_summary`), and its project, input and Engine-build hashes come from the evaluation's identity, so
   they equal the run's. Its `result_hash` is the hash of the selective result, not of a complete run. The table
   columns `result_hash`, `run_dir`, `seconds` and `execution` (and their `compensated:*` forms) and
-  `budgets_exhausted` depend on the evaluator; every other column, the outcome counts and the analysis are equal.
+  `budgets_exhausted` and `observation_power_states` depend on the evaluator. A session that skips
+  `plane_bounds` can report `NOT_COMPUTED` for plane power even when the geometry targets are met.
+  Every other column, the outcome counts and the analysis are equal.
   `budgets_exhausted` lists only budgets that a computed part exhausted: when only a capability in
   `evaluation.not_computed` exhausted one under `run_project` (untraced-light probes that stop at
   `max_trace_steps`, say), the session cell is empty, and that says nothing about the budget. `execution_outcome`

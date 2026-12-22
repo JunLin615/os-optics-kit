@@ -20,6 +20,8 @@ temporary directory (without rewriting the input Project and without re-running 
 When serving, prints one compact JSON startup record on stdout, opens the default browser unless
 ``--no-open`` is set, live-follows updates over Server-Sent Events, and stops cleanly on Ctrl-C /
 SIGTERM. Pass ``--once`` to print one snapshot envelope JSON on stdout and exit without serving.
+In that envelope, "status", "exit_code" and "scene_available" describe the viewer. Check the snapshot's
+"result_mode", "execution", "target_summary", "quantities" and "notices" for the optical result.
 
 ``--live`` serves the broadcast page at / and the classic page at /audit (``/audit?stream=CASE/N`` for one attempt
 of a design case, ``?stream=CASE`` for the attempt the case shows; an id that names no case, an earlier kit's stream
@@ -288,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
                 if args.once:
                     envelope = session.state.envelope({"read_only": True, "once": True})
                     session.close()
-                    payload = envelope
+                    payload = {**envelope, "exit_code": 0,
+                               "scene_available": bool((envelope.get("snapshot") or {}).get("scene"))}
                 else:
                     session.start()
                     live_options: dict[str, Any] = {}

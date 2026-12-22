@@ -722,7 +722,7 @@ def _empty_record(sample_dir, project_file, selected):
         "project_file_sha256": None if project_file is None or not Path(project_file).exists()
         else sha256_file(project_file),
         "run_dir": None, "outcome": "ERROR", "execution": None, "requirements": None, "status": None, "engine_status": None, "in_model_scope": None,
-        "model_scope_issues": [], "out_of_model_issues": [], "targets": [],
+        "model_scope_issues": [], "out_of_model_issues": [], "targets": [], "observation_power_states": {},
         "selected_targets": None if selected is None else list(selected),
         "issues": [], "warnings": [], "error": None,
         "identity": {"engine_version": None, "engine_build_id": None, "catalog_version": None, "project_hash": None,
@@ -822,6 +822,8 @@ def sample_from_summary(summary, selected=None):
         "requirements": (summary.get("outcome") or {}).get("requirements"),
         "in_model_scope": not scope and not out_of_model and status != "OUT_OF_MODEL_SCOPE",
         "model_scope_issues": scope, "out_of_model_issues": out_of_model, "targets": targets,
+        "observation_power_states": {o["observation_id"]: o.get("quantity_state")
+                                     for o in summary.get("observations") or []},
         "issues": issues, "warnings": sorted({i["code"] for i in issues if i.get("status") == "WARNING"}),
         "error": None,
     }
@@ -919,7 +921,8 @@ def evaluator_differences(a, b, *, not_computed=()):
     hash, run directory, timing, the issues that are not warnings, the targets' plane power facts
     (``observation_power_state``, ``power_complete``, ``power_upper_bound_W``) and ``execution.budgets`` beyond
     the exhausted names; ``not_computed``: capabilities one of the two did not compute, so a budget only they
-    exhausted is not compared either."""
+    exhausted is not compared either. When both records carry observation_power_states, compare every plane
+    except where plane_bounds was skipped and the plane explicitly reports NOT_COMPUTED."""
     diffs = []
     for key in COMPARED_FIELDS:
         if a.get(key) != b.get(key):
@@ -931,6 +934,13 @@ def evaluator_differences(a, b, *, not_computed=()):
     skipped = set(not_computed or ())
     if _compared_budgets(a, skipped) != _compared_budgets(b, skipped):
         diffs.append("execution.budgets.exhausted")
+    planes_a, planes_b = a.get("observation_power_states"), b.get("observation_power_states")
+    if planes_a is not None and planes_b is not None:
+        for plane in sorted(set(planes_a) | set(planes_b)):
+            left, right = planes_a.get(plane), planes_b.get(plane)
+            omitted = "plane_bounds" in skipped and "NOT_COMPUTED" in (left, right)
+            if plane not in planes_a or plane not in planes_b or (left != right and not omitted):
+                diffs.append(f"observation_power_states.{plane}")
     targets_a = {t.get("id"): t for t in a.get("targets") or []}
     targets_b = {t.get("id"): t for t in b.get("targets") or []}
     if list(targets_a) != list(targets_b):
@@ -979,7 +989,7 @@ def freshness(project, run_dir, *, verify=True):
 
 # --------------------------------------------------------------------------------------------- CLI output
 
-def emit(workflow, exit_codes=None, *, execution_of=None):
+def emit(workflow, exit_codes=None, *, execution_of=None, include_exit_code=False):
     """Run ``workflow``; one compact JSON document on stdout (exit code from its ``status``), diagnostics on
     stderr; any exception -> ``{"error": {...}}`` on stderr, empty stdout, exit 4. ``execution_of(summary)``: the
     ``execution`` of the run the status classes, if any; a PARTIAL one exits ``EXECUTION_INCOMPLETE_EXIT``
@@ -990,6 +1000,8 @@ def emit(workflow, exit_codes=None, *, execution_of=None):
             summary = workflow()
         execution = execution_of(summary) if execution_of is not None else None
         code = requirement_exit_code(summary["status"], execution, exit_codes)
+        if include_exit_code:
+            summary = {**summary, "exit_code": code}
         output = json.dumps(json_safe(summary), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     except SystemExit as exc:  # --help
         return exit_status(exc)

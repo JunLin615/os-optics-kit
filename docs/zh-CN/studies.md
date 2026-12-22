@@ -48,6 +48,32 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 时间限制计算）。两种情况下样本都记为 `CANCELLED`，错误代码为 `RUN_STOPPED`，原因（`TIME_LIMIT`、
 `MEMORY_LIMIT`）作为问题代码。串行调度器没有其他抢占方式。
 
+## 读取命令和样本结果
+
+先用 `os-optics-kit study status study` 检查已有研究。对保留了运行目录的样本，可以继续用
+`os-optics-kit summary RUN` 和 `os-optics-kit view RUN --once` 检查。每条命令的 `exit_code`
+只表示本次进程的退出码。仅凭运行目录无法确定当初写出它的进程如何退出。
+
+- **研究。** `progress` 和 `execution.state` 描述整个批次。`states` 统计任务状态，`by_execution`
+  统计有记录的引擎执行情况，`outcomes` 统计样本的目标判定结果。任务可以是 `COMPLETED`，同时引擎拒算
+  （`RUN_REFUSED`），样本结果为 `ERROR` 且没有运行目录。请查看 `refusals.shown` 和
+  `samples/<sample_id>/sample.json` 中完整的 `error.problems`。简表中的 `execution.refused` 只计本次执行时规划器拒绝的样本。
+  `refusals.total` 统计当前所有样本记录中的规划器拒绝和引擎拒算，也包含复用的记录。
+  仅凭 `run_dir` 为空无法判定拒算，session 评估器可以算完但不保存运行目录。
+- **样本。** 候选研究输出统计所有拒算样本，包含前十行以外的样本。`table.csv` 和 `summary.json`
+  的每一行都保留 `state`、`refused`、`execution_outcome`、逐项目标状态和判定，以及按观测面 ID
+  记录的功率状态 `observation_power_states`。命令输出中的 `observations_by_power_state` 按所有样本
+  中的观测面计数。旧档案只能从保存了功率状态的目标行还原对应观测面，缺少记录的观测面不计数。
+- **单次运行。** `summary` 根据声明的目标和执行情况返回退出码。例如，三个几何目标都达成时，
+  `requirement_outcome` 可为 `PASS`，退出码为 0，同时 `status` 和观测面的 `quantity_state`
+  都为 `OUT_OF_MODEL_SCOPE`。请根据 `notices` 中列出的目标或观测面查看说明和问题代码。
+  使用以 W 为单位的功率时，核对 `power_complete` 和引擎给出的边界。上界缺失或为 null 时不可估算透过率。
+  `untraced_power_W` 和可选的 `untraced_power_parts` 仅供诊断。各项贡献可能重叠，合计可能超过输入功率。
+  不可将其与已追迹功率相加或视为损耗。系统账本守恒也不能证明观测面功率已知。
+- **查看器。** 即使只有未计算的预览或部分完成的运行，`view --once` 也可返回退出码 0 和
+  `scene_available: true`。使用数值前查看快照中的 `result_mode`、`execution`、`target_summary`、
+  `quantities` 和 `notices`。
+
 ## 中断、查看与续跑
 
 ```bash
@@ -283,7 +309,9 @@ os-optics project verify study/samples/s0002/run      # 最佳样本保留的运
 - **同样的记录。** 记录与运行的记录经由同一摘要构建（`summarize_results`，再 `sample_from_summary`），其 Project、
   输入和引擎构建哈希取自评估的标识，因此与运行的相同。它的 `result_hash` 是选择性结果的哈希，而不是完整运行的
   哈希。表格列 `result_hash`、`run_dir`、`seconds` 和 `execution`（及其 `compensated:*` 形式）以及
-  `budgets_exhausted` 取决于评估器；其他各列、结果计数和分析都相同。`budgets_exhausted` 只列出已计算部分耗尽的
+  `budgets_exhausted` 和 `observation_power_states` 取决于评估器。跳过 `plane_bounds` 的会话即使达成了
+  几何目标，观测面功率也可能为 `NOT_COMPUTED`。其他各列、结果计数和分析都相同。
+  `budgets_exhausted` 只列出已计算部分耗尽的
   预算：在 `run_project` 下只有 `evaluation.not_computed` 中的某项能力耗尽了某个预算时（例如未追迹光的探测停在
   `max_trace_steps`），会话的单元格为空，这并不说明该预算的情况。`execution_outcome` 相同，因为只有在两种评估器
   都计算的主追迹耗尽预算时，执行才是 `PARTIAL`。目标的平面功率上界 `power_upper_bound_W`（在记录和

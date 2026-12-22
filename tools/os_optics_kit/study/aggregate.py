@@ -5,12 +5,13 @@ Engine, so it is the same whether the samples ran serially, in parallel, in seve
 written by another evaluator. The sweep, sensitivity, tolerance and candidate studies build their summaries from
 these helpers and add their own analysis (best sample, finite differences, distributions).
 
-Row columns (``row_from_record``): ``sample_id, outcome, status, in_model_scope, execution, execution_outcome``
+Row columns (``row_from_record``): ``sample_id, outcome, status, state`` (job), ``refused`` (planner or Engine),
+``observation_power_states`` (plane id to quantity state), ``in_model_scope, execution, execution_outcome``
 (``COMPLETED`` or ``PARTIAL``; empty for a sample without a run), ``budgets_exhausted`` (the budgets a ``PARTIAL`` run
 reached), ``requirements, model_scope_issues, out_of_model_issues, warnings, error_stage, error_code,
 error_problems``, ``param:<name>`` and
 ``param:<name>:unit`` per parameter, per target ``target:<id>`` (value in the target unit) with ``:status``, ``:unit``,
-``:assessment``, ``:quantity_state``, ``:exact``, ``:value_kind`` (``workflow_common.target_value_use``),
+``:assessment``, ``:issue_codes``, ``:quantity_state``, ``:exact``, ``:value_kind`` (``workflow_common.target_value_use``),
 ``:applicability_issue_codes``, then ``project_hash, input_hash,
 result_hash, engine_build_id, catalog_version, run_dir`` (study-relative) and ``seconds``.
 """
@@ -54,20 +55,32 @@ def parameter_values(record, parameters, field="value"):
     return {p["name"]: (saved.get(p["name"]) or {}).get(field) for p in parameters}
 
 
+def sample_status(record):
+    """Keep job completion, an Engine refusal and plane power independent, including for older samples."""
+    error = record.get("error") or {}
+    state = record.get("state")
+    power_states = record.get("observation_power_states")
+    if not isinstance(power_states, dict):  # older records kept the state only on targets attached to a plane
+        power_states = {t["observation_id"]: t["observation_power_state"] for t in record.get("targets") or []
+                        if t.get("observation_id") and t.get("observation_power_state")}
+    return {"state": state, "execution_outcome": (record.get("execution") or {}).get("outcome"),
+            "refused": state == "REFUSED" or error.get("code") in ("PROJECT_REFUSED", "RUN_REFUSED"),
+            "error_stage": error.get("stage"), "error_code": error.get("code"),
+            "error_problems": sorted({p["code"] for p in error.get("problems") or [] if p.get("code")}),
+            "observation_power_states": power_states}
+
+
 def row_from_record(sample_id, values, parameters, record, study_dir):
     """One table row of a sample record (module docstring); ``values``: ``param:`` column values by name."""
-    error = record.get("error") or {}
     execution = record.get("execution") or {}
     row = {"sample_id": sample_id, "outcome": wc.record_outcome(record), "status": record.get("status"),
            "in_model_scope": record.get("in_model_scope"),
-           "execution": record.get("execution"), "execution_outcome": execution.get("outcome"),
+           "execution": record.get("execution"), **sample_status(record),
            "budgets_exhausted": list((execution.get("budgets") or {}).get("exhausted") or []),
            "requirements": record.get("requirements"),
            "model_scope_issues": sorted({i.get("code") for i in record.get("model_scope_issues") or []}),
            "out_of_model_issues": sorted({i.get("code") for i in record.get("out_of_model_issues") or []}),
-           "warnings": record.get("warnings") or [],
-           "error_stage": error.get("stage"), "error_code": error.get("code"),
-           "error_problems": sorted({p.get("code") for p in error.get("problems", [])})}
+           "warnings": record.get("warnings") or []}
     for parameter in parameters:
         row[f"param:{parameter['name']}"] = values[parameter["name"]]
         row[f"param:{parameter['name']}:unit"] = parameter["unit"]
@@ -76,6 +89,7 @@ def row_from_record(sample_id, values, parameters, record, study_dir):
         row[f"target:{target['id']}:status"] = target["status"]
         row[f"target:{target['id']}:unit"] = target["unit"]
         row[f"target:{target['id']}:assessment"] = target.get("assessment")
+        row[f"target:{target['id']}:issue_codes"] = target.get("issue_codes")
         row[f"target:{target['id']}:quantity_state"] = target.get("quantity_state")
         use = wc.target_value_use(target)
         row[f"target:{target['id']}:exact"] = use["kind"] == "EXACT"
