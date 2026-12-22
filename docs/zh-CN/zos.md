@@ -1,0 +1,134 @@
+# 读取与重放 OpticStudio 测量
+
+[外部工具](interop.md) · [English](../en/zos.md) · 简体中文
+
+`os-optics-kit zos` 可以离线复核本地归档，无需安装引擎、商业软件或许可证。仅 `run` 启动作业进程。
+所有命令都拒绝覆盖已有输出。复核完成后，仍应根据每项测量的状态和数值判断是否满足设计要求。
+
+## 分波长照度示例
+
+在空目录运行以下代码即可生成一组模拟数据。实际复核时，应从导出记录取得两个摘要，核对原文件字节。
+
+```python
+from hashlib import sha256
+from pathlib import Path
+import json
+
+csv = b"field,angle,chief_y,sampling,470,540,620\n1,0,0,80,1,1,1\n2,18,2,80,.55,.60,.65\n"
+Path("fields.csv").write_bytes(csv)
+setup = dict(prescription_sha256=sha256(b"synthetic lens").hexdigest(), version="example",
+             distance_mm="inf", focus_mm=0)
+source = dict(**setup, path="fields.csv", sha256=sha256(csv).hexdigest())
+spec = dict(sources=[source], waves=[[470, 1], [540, 2], [620, 1]], chief_wave_index=2,
+            sampling_requested=80, heights_mm=[0, 2], threshold=.5)
+Path("spectral.json").write_text(json.dumps(spec), encoding="utf-8")
+```
+
+```sh
+os-optics-kit zos reli spectral.json --out readings.json
+```
+
+主波长与加权结果均在 2 mm 处最低，数值均为 0.60。报告保留每行的物方角（度）、主光线像高（mm）、
+采样请求值和可选的回读值 `sampling_actual`。列名也支持 `samp` 和 `chief540`（数字换为实际主波长）。
+若指定 `target_mm`，目标与实测像高相差超过 0.00001 mm 时标出映射异常。若带有 `weighted` 和 `zero` 列，
+程序会复核加权值与零值数量。`axisEFNO` 行单独处理，不计入照度。
+
+`waves` 按原波长序号依次列出 [波长 nm, 正权重]，序号从 1 起算。在每个场点按权重计算相对照度平均值，
+再求片内抽样最低值。每个通道在首末两个指定有符号像高之间独立判读，不能据此断定两点之间都满足阈值。
+名义最低值和最大回升仅使用指定的请求档位。其他档位用于发现同一像高和角度上的过线翻转。
+各档数值相同仍不足以证明收敛。
+
+`Wave=0` 或旧列 `RELI`、`ri120` 仅保留原始记录，不为其指定波长。相邻零值只表示采样点上连续报零。
+出现零值时仍显示加权算术结果并提示复核。实物辐照度需要另做独立的辐射度学分析。
+
+轴上 EFNO 可用 `os_optics_kit.zos.read_efno(path, version=..., prescription_sha256=..., wave_index=...,
+field_index=..., wavelength_nm=...)` 读取。CSV 包含 `rx,mm,focus` 和 `EFNO40`、`EFNO80` 等列，
+可用 `EFNO80_actual` 保存回读档位。每项保留请求值和来源摘要。重复读数冲突时报错。
+未指定波长时用 `wave_index=0, wavelength_nm=None`。
+
+## 直接 FFT 与 MTF 随视场变化的插值曲线
+
+每个报告路径相对于输入 JSON。每份原文都要附上采集时的处方摘要、软件版本、物距和有符号焦令，
+程序检查这些条件及光谱是否一致。它们来自采集记录，仅看原文无法证明处方和焦位。
+
+下面的例子沿用上一段 Python 变量，在同一有限物距生成两份微型报告。直接 FFT 的方向顺序是 S、T，
+视场曲线的方向顺序是 T、S。
+
+```python
+setup.update(distance_mm=50, waves=[[540, 1]], chief_wave_index=1, grid=128)
+fields = [dict(object_y_mm=y, chief_y_mm=h) for y, h in [(0, 0), (-5, -1), (-10, -1.8)]]
+
+def report(path, body, rows, **more):
+    raw = body.encode("utf-8")
+    Path(path).write_bytes(raw)
+    return dict(**setup, path=path, sha256=sha256(raw).hexdigest(), fields=fields, rows=rows, **more)
+
+fft = "".join(f"Field: {y} mm\nSpatial Frequency Sagittal Tangential\n0 1 1\n50 {s} {t}\n"
+              for y, s, t in [(0, .9, .9), (-5, .5, .7), (-10, .6, .8)])
+scan = "Spatial Frequency: 50 cycles/mm\nRelative Field Tangential Sagittal\n0 .9 .9\n.5 .68 .48\n1 .8 .6\n"
+pair = dict(direct=[report("fft.txt", fft, 2)], versus_field=[report("field.txt", scan, 3, density=3)],
+            frequencies_cyc_per_mm=[50])
+Path("reports.json").write_text(json.dumps(pair), encoding="utf-8")
+```
+
+```sh
+os-optics-kit zos mtf reports.json --out paired.json
+```
+
+弧矢方向插值谷值为 0.48，对应直接复测为 0.50。`rows` 是每条曲线预计导出的行数，须独立于 FFT 网格与扫描密度声明。
+支持 UTF-8 或带 BOM 的 UTF-16 中文、英文表格。每段直接 FFT 要用有符号的视场标题，有限距为 mm，
+无穷远为度。有限距物方角采用 `atan2(-object_y_mm, distance_mm)`。相对视场从 0 扫到 1，
+按指定子午面末端的物方坐标换算位置。谷值落在两次主光线读数之间时不推算实际像高。
+`recheck_tolerance` 默认为物方坐标 0.000001 mm 或度。复测结果保留坐标差、方向、网格和警告。
+扫描范围以外的直接测点另存，不参与片内最低值。缺少指定频率、表格不全或身份冲突时拒绝拼接。
+
+可选的 `engine_lines` 条目使用同样的工况、光谱和主波长序号，并提供已存成像分析的 `path` 和 `sha256`、
+引擎的 `run_identity`（含 `engine_input_hash` 和 `result_hash`）、`line_id` 及与直接测点相符的一个 `field`。
+只支持同一单波长。程序核对两个引擎摘要，在实际采样频率上按方向读数，保留引擎状态。
+含警告、执行不全、未知或未收敛的结果不计算差值。
+
+## 复核本地筛选代理
+
+`os-optics-kit zos proxy screening.json --out errors.json` 只评估用户提供的相对数值。工具包不分发插件、
+模型或校准数据。请在本地记录测量数据的出处和使用许可。
+输入需提供 `source`、`proxy_version`、外部软件 `version`、`waves`、`sampling_requested`、`threshold` 和
+以小数表示的正安全余量 `guard`。`calibration`、`holdout`、`queries` 三组的处方摘要不能交叉。
+每行包含 `prescription_sha256`、`version`、`sampling_requested`、`angle_deg`、布尔值 `zero_band`
+和依波长排序的 `predicted` 数组。校准和留出两组还要提供显式原生读数 `measured`，且各项均为正。
+
+有符号误差以百分点表示，等于（预测值 − 实测值）× 100。复核余量取用户指定值和校准最大绝对误差中的较大者。
+留出误差超过该余量时，必须显式复测。缺色、非正值、零带存在或未知、工况变化、任一波长或加权值接近门槛，
+以及角度或通道预测值超出校准范围时也要求显式复测。校准范围不能证明新镜头可靠，`SCREEN_ONLY` 仅供初筛。
+
+## 可选的独立作业
+
+在命令行明确提供受信任的本地 Python 适配器。子进程以当前账户权限和 `-I` 模式运行，
+依赖需装在同一解释器的环境内。请将处方、适配器和输出留在本地。工具不会执行归档文件指定的代码。
+
+```json
+{"code":"probe","model":"lens.zmx","version":"expected-build","settings":{"fields":3}}
+```
+
+将版本替换为应用实际返回值。在适配器中实现 `connection()`，返回已在本机初始化的 ZOS-API 连接。
+工具调用 `CreateNewApplication()`，依次检查独立模式、授权、版本、载入状态，随后调用
+`measure(system, settings)`。请返回从光学系统实际读回的设置和非空 JSON 测量记录。
+例如，可在同一适配器中用下面的函数检查场点数。
+
+```python
+def measure(system, settings):
+    return {"settings": {"fields": int(system.SystemData.Fields.NumberOfFields)},
+            "values": {"surfaces": int(system.LDE.NumberOfSurfaces)}}
+```
+
+```sh
+os-optics-kit zos run job.json --bridge local.py --out first --wait-s 120 --timeout-s 300
+os-optics-kit zos run job.json --bridge local.py --out retry --replay first/probe.run.json
+```
+
+只用独立连接，工具不接管用户窗口。同一账户下的工具进程共用文件锁串行执行。其他账户、独立客户端和
+已脱离进程树的应用不在锁的控制范围内。超时时仅终止该作业的进程树。重试前请核实有无脱离的应用进程。
+请求摘要涵盖作业编号、模型和适配器字节、期望版本及设置。外部目录库和已安装的模块需另行锁定版本。
+重放时保持输入一致，指定最近一次记录，并选用新目录。每次尝试分别保留日志、已有的探测及回读文件，
+`CODE.run.json` 记录排队时长、作业时长、退出码、请求摘要和尝试序号。即便进程退出码为零，回读设置不符也记作失败。
+
+退出码 0 表示完成，2 表示需要复核，4 表示拒绝请求或作业失败，130 表示中断。

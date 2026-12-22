@@ -1,0 +1,149 @@
+# Reading and replaying OpticStudio measurements
+
+[External tools](interop.md) · English · [简体中文](../zh-CN/zos.md)
+
+`os-optics-kit zos` can audit local archives without an Engine installation, a solver or a license.
+Only `run` starts a worker. Every command refuses to replace an output. A completed command describes
+the audit, and individual measurements may still fall outside a design requirement.
+
+## A small spectral example
+
+Run this in an empty directory to write a synthetic example. For a real archive, take both digests
+from the export record and verify the original bytes before interpreting the readings.
+
+```python
+from hashlib import sha256
+from pathlib import Path
+import json
+
+csv = b"field,angle,chief_y,sampling,470,540,620\n1,0,0,80,1,1,1\n2,18,2,80,.55,.60,.65\n"
+Path("fields.csv").write_bytes(csv)
+setup = dict(prescription_sha256=sha256(b"synthetic lens").hexdigest(), version="example",
+             distance_mm="inf", focus_mm=0)
+source = dict(**setup, path="fields.csv", sha256=sha256(csv).hexdigest())
+spec = dict(sources=[source], waves=[[470, 1], [540, 2], [620, 1]], chief_wave_index=2,
+            sampling_requested=80, heights_mm=[0, 2], threshold=.5)
+Path("spectral.json").write_text(json.dumps(spec), encoding="utf-8")
+```
+
+```sh
+os-optics-kit zos reli spectral.json --out readings.json
+```
+
+The primary and weighted minima are both 0.60 at 2 mm. The report retains each row's angle in degrees,
+chief intercept in mm, requested sampling and optional `sampling_actual`. `samp` and `chief540` (substitute
+the chief wavelength) are accepted. An optional `target_mm` more than 0.00001 mm from the intercept flags
+a mapping failure. Optional `weighted` and `zero` columns are checked. `axisEFNO` rows are skipped.
+
+Declare the spectrum as [nm, positive weight] pairs in the original one-based wave order. Sum weighted
+fractions at each field and divide by total weight before taking minima. Each channel is evaluated separately
+between the first and last required signed heights. No threshold result is inferred between samples. Only
+the requested setting supplies the nominal minimum and largest rebound. Other requests can expose a change of
+side at a common height and angle. Equal values across requests do not establish convergence.
+
+A `Wave=0` row or an old `RELI` or `ri120` column is preserved as raw legacy evidence. No wavelength is inferred.
+Adjacent reported zeros are grouped only at sampled positions. The arithmetic weighted result stays visible but
+a zero input calls for review. Physical irradiance requires an independent radiometric analysis.
+
+For axial EFNO, `os_optics_kit.zos.read_efno(path, version=..., prescription_sha256=..., wave_index=...,
+field_index=..., wavelength_nm=...)` reads `rx,mm,focus` plus `EFNO40`, `EFNO80` and similar columns.
+`EFNO80_actual` can record a readback. Each result keeps its sampling request and source digest. Conflicting
+duplicates fail. Use `wave_index=0, wavelength_nm=None` for an unspecified wave.
+
+## Direct FFT and an interpolated field scan
+
+Each report path is relative to the input JSON. Repeat the recorded prescription digest, software version,
+object distance and signed focus command on each source. Their equality is checked together with the spectrum.
+These are declarations from the acquisition record. A text report by itself cannot prove a prescription or focus.
+
+The next example uses the Python names from the first example. It writes two tiny synthetic reports for one
+finite conjugate. The direct header orders S before T. The scan orders T before S.
+
+```python
+setup.update(distance_mm=50, waves=[[540, 1]], chief_wave_index=1, grid=128)
+fields = [dict(object_y_mm=y, chief_y_mm=h) for y, h in [(0, 0), (-5, -1), (-10, -1.8)]]
+
+def report(path, body, rows, **more):
+    raw = body.encode("utf-8")
+    Path(path).write_bytes(raw)
+    return dict(**setup, path=path, sha256=sha256(raw).hexdigest(), fields=fields, rows=rows, **more)
+
+fft = "".join(f"Field: {y} mm\nSpatial Frequency Sagittal Tangential\n0 1 1\n50 {s} {t}\n"
+              for y, s, t in [(0, .9, .9), (-5, .5, .7), (-10, .6, .8)])
+scan = "Spatial Frequency: 50 cycles/mm\nRelative Field Tangential Sagittal\n0 .9 .9\n.5 .68 .48\n1 .8 .6\n"
+pair = dict(direct=[report("fft.txt", fft, 2)], versus_field=[report("field.txt", scan, 3, density=3)],
+            frequencies_cyc_per_mm=[50])
+Path("reports.json").write_text(json.dumps(pair), encoding="utf-8")
+```
+
+```sh
+os-optics-kit zos mtf reports.json --out paired.json
+```
+
+The sagittal dip of 0.48 has a direct check of 0.50. `rows` is the expected export length per curve,
+independent of FFT grid and scan density. UTF-8 and BOM-marked UTF-16 English and Chinese tables are supported.
+Each direct FFT block requires a signed Field heading in mm (finite) or degrees (infinity). Finite fields use
+the convention `atan2(-object_y_mm, distance_mm)`. A scan runs from zero to one relative field along the
+declared meridian. Its coordinate scales the last object field. A dip between chief intercepts has no
+inferred image height. `recheck_tolerance` defaults to 0.000001 object mm or degrees. Rechecks retain their
+offset, direction, grid and warning. Direct points outside the scan stay in the report and out of its minima.
+Missing requested frequencies, incomplete tables and conflicting identities are rejected.
+
+Optional `engine_lines` entries carry the same conditions, spectrum and chief index, plus `path` and `sha256` of
+a saved imaging analysis, `run_identity` (the Engine's `engine_input_hash` and `result_hash`), `line_id` and
+one `field` matching a direct point. Only a matching single wavelength is supported. The kit checks both Engine
+hashes, reads each direction at an actual sampled frequency and keeps the Engine's status. It omits differences
+on warned, incomplete, unknown or unconverged values.
+
+## Checking a local screening proxy
+
+`os-optics-kit zos proxy screening.json --out errors.json` evaluates user-supplied fractions only. No plugin,
+model or calibration data ships with the kit. Record the provenance and permission to use the measurements locally.
+The spec supplies `source`, `proxy_version`, solver `version`, `waves`, `sampling_requested`, `threshold` and a
+positive `guard` in fractional units. Provide disjoint sets `calibration`, `holdout` and `queries`. Each row has
+`prescription_sha256`, `version`, `sampling_requested`, `angle_deg`, `zero_band` (boolean) and a `predicted` array
+in wave order. Both reference sets also require positive `measured` arrays from explicit native readings.
+
+Signed errors in percentage points are 100 times prediction minus measurement. The larger of the supplied
+guard and the largest absolute calibration error sets the review margin. A larger held-out error forces
+explicit measurement. So do missing colors, nonpositive values, an unknown or present zero band, changed
+settings, proximity to the threshold on any channel or its weighted mean, and values outside the calibrated
+angle or per-channel ranges. These ranges cannot certify an unfamiliar lens. `SCREEN_ONLY` allows triage only.
+
+## Optional standalone jobs
+
+Supply a trusted local Python adapter explicitly. It executes with your account's permissions in a child
+interpreter with `-I`. Install its dependencies in that interpreter. Keep the model, adapter and all job outputs
+private. The kit never loads an adapter named inside an archive.
+
+```json
+{"code":"probe","model":"lens.zmx","version":"expected-build","settings":{"fields":3}}
+```
+
+Use the actual version returned by your application. Implement `connection()` in the adapter to return an
+initialized local ZOS-API connection. The kit calls `CreateNewApplication()`, checks the standalone mode,
+license, version and load status, then calls `measure(system, settings)`. Return actual settings read back
+from the loaded system and nonempty JSON measurements. For example, a field count check can use the following
+function in the same adapter.
+
+```python
+def measure(system, settings):
+    return {"settings": {"fields": int(system.SystemData.Fields.NumberOfFields)},
+            "values": {"surfaces": int(system.LDE.NumberOfSurfaces)}}
+```
+
+```sh
+os-optics-kit zos run job.json --bridge local.py --out first --wait-s 120 --timeout-s 300
+os-optics-kit zos run job.json --bridge local.py --out retry --replay first/probe.run.json
+```
+
+Use only a standalone connection. The kit never attaches to a user window. The per-user file lock serializes
+cooperating kit jobs across processes. Other accounts, independent clients and detached applications are outside
+that lock. On timeout the kit targets the worker process tree. Check for detached processes before a retry.
+The request digest covers job code, model bytes, adapter bytes, expected version and settings. External
+catalogs and installed modules must be pinned separately. On a retry keep the same inputs, use a fresh
+directory and name the most recent record. Every attempt keeps a separate log, any probe and readback files,
+and a `CODE.run.json` with queue time, wall time, exit, request hash and attempt number. A settings mismatch
+fails even if the worker returned zero.
+
+Exit 0 means completed, 2 means review is needed, 4 is a refused request or failed job, and 130 is interruption.
