@@ -7,6 +7,22 @@
 `--provenance`、`--publication`、`--scale`、`--tag`、`--catalog RELEASE|none`。`os-optics-kit cases vocabulary`
 列出所有取值及其英文和中文名称。具体的文件规则见[案例格式（英文）](../case-format.md)。
 
+## 离线复检副本
+
+`os-optics-kit cases verify --local lab/achromatic-imaging --out original` 会校验干净的案例副本，并用本机引擎复算。
+副本目录可以改名。输出目录应位于副本之外且可写。使用目录产品的案例需要本地已有相应发行版，或通过
+`--catalog FILE` 提供目录文件。JSON 记录原生退出码和逐项目标判定。某些案例特意保留了未达标目标，复现一致时仍会显示该结果。
+
+检查改型时，增加 `--candidate candidate.json --prediction prediction.txt` 并指定新的 `--out`。原方复检一致后，
+工具先保存候选工程和预测，再运行候选。即使光斑缩小，质心仍可能越界。[操作示例](../../skills/optical-design/workflows/run-case/local.md)
+演示了如何复查这类失败。整个过程保留原始案例。
+
+引擎复算工程。案例脚本、依赖外部许可的工具和历史实测记录需要单独核验。
+[逐项证据索引](../../skills/optical-design/tools/report/evidence.md)记录每项的来源类型、阶段、网格、单位、文件哈希和缺测状态。
+`report --evidence items.csv --bundle review.zip` 只打包索引、索引列出的文件和两份报告。
+`report --verify review.zip` 检查成员 CRC 与内容。传入解压目录可复核其中的文件和相对链接。
+核对来源时请另行提供可信的 SHA-256。
+
 ## 类别
 
 每个案例只有一个类别，按其主要结论确定。仅有机械载体不改变类别。

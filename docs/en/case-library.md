@@ -8,6 +8,25 @@ library can be browsed and filtered: `os-optics-kit cases list --class lens`, `-
 `--publication`, `--scale`, `--tag`, `--catalog RELEASE|none`. `os-optics-kit cases vocabulary` prints every value
 with its English and Chinese label. The exact file rules are in the [case format](../case-format.md).
 
+## Review a copy offline
+
+`os-optics-kit cases verify --local lab/achromatic-imaging --out original` checks a clean copy against its
+recorded files and reruns it with the installed Engine. A renamed directory is fine. Use a writable output
+outside the copy. Catalog cases need the correct installed release or `--catalog FILE`. The JSON records the
+native exit code and target assessments. A matching baseline can include an intentionally unmet target.
+
+To test an edit, add `--candidate candidate.json --prediction prediction.txt` and choose a new `--out`.
+After the baseline matches, the verifier saves the proposed Project and prediction before the candidate run.
+A smaller spot can still miss a centroid target. The [worked example](../../skills/optical-design/workflows/run-case/local.md)
+shows how to inspect that failure. Verification leaves the original case untouched.
+
+The Engine reruns the Project. Case scripts, licensed tools and archived observations require separate checks.
+The [evidence index](../../skills/optical-design/tools/report/evidence.md) records each item's origin, stage,
+grid, units, source hashes and explicit gaps. `report --evidence items.csv --bundle review.zip` packages
+only the index, its named files and both reports. `report --verify review.zip` checks member CRC and contents.
+Pass an extracted directory to verify the files and relative links there. Compare against an independently
+provided SHA-256 for provenance.
+
 ## Classes
 
 A case has exactly one class, chosen by its primary conclusion. A mechanical carrier alone does not change the class.

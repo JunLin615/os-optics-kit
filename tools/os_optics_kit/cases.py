@@ -17,6 +17,8 @@ Subcommands (compact JSON on stdout, except ``show``):
                                    one project run per case, its execution and target assessments compared
                                    with expected.json (the run status is reported as run_status) and its run
                                    identity with images.json
+  verify --local DIR [--catalog FILE] [--out DIR] [--candidate PROJECT --prediction FILE]
+                                   check a copied case, then optionally test a proposed edit against the same targets
   index --write | --check          generate or validate cases.json and every case's format
   images NAME [--run RUN] [--view V]... [--camera A,E[,R[,D]]] [--section ELEMENT|ALL] [--size WxH]
               [--section-size WxH] [--frame FRAME] [--catalog FILE]
@@ -775,7 +777,7 @@ def check_readme_pair(path):
     return problems
 
 
-def check_case(path):
+def check_case(path, *, local=False):
     """Every format rule of one case directory -> list of {"case", "code", "message"}."""
     path = Path(path)
     problems = []
@@ -783,7 +785,7 @@ def check_case(path):
     def add(code, message):
         problems.append({"case": path.name, "code": code, "message": message})
 
-    if not NAME_PATTERN.match(path.name):
+    if not local and not NAME_PATTERN.match(path.name):
         add("NAME_INVALID", "case directory names are kebab-case")
     missing = [name for name in REQUIRED_FILES if not (path / name).is_file()]
     for name in missing:
@@ -796,7 +798,7 @@ def check_case(path):
         except ValueError as exc:
             add("FRONT_MATTER_INVALID", str(exc))
         else:
-            for code, message in check_front_matter(meta, path.name):
+            for code, message in check_front_matter(meta, None if local else path.name):
                 add(code, message)
             if section_titles(body) != list(SECTIONS):
                 add("SECTIONS", "CASE.md sections must be, in order: " + ", ".join(SECTIONS))
@@ -1044,8 +1046,8 @@ def compare_images_run(recorded, manifest):
             for key in ("project_hash", "engine_input_hash") if recorded.get(key) != actual[key]]
 
 
-def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None):
-    path = case_dir(name, root)
+def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None, local=None):
+    path = case_dir(name, root) if local is None else local
     if update_expected:
         _require_checkout(path)
     expected = json.loads((path / "expected.json").read_text(encoding="utf-8"))
@@ -1074,6 +1076,8 @@ def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwri
             entry["result"] = "MISMATCH"
             return entry
     code, summary, stderr = run_project(path / "project.json", run_dir, env, pattern_dir=pattern_dir)
+    if local is not None:
+        entry["engine_exit"] = code
     if code == PROJECT_REFUSED_EXIT:
         entry["error"] = {"stage": "project run", "exit": code, "status": (summary or {}).get("status"),
                           "problems": (summary or {}).get("problems"), "stderr": stderr or None}
@@ -1139,12 +1143,90 @@ def _refuse_duplicates(names):
         raise CaseError("BAD_ARGUMENT", f"case named more than once: {', '.join(duplicates)}")
 
 
-def verify(names, *, out=None, catalog=None, root=None, update_expected=False, overwrite=False, jobs=1):
+def _local_name(path):
+    """A copied case may be renamed. Check its contents and use the registered name only for the output."""
+    if any(p.resolve() != p for p in path.rglob("*")):
+        raise CaseError("CASE_PATH", "a local case must contain regular files and directories, without links")
+    problems = check_case(path, local=True)
+    if problems:
+        raise CaseError(problems[0]["code"], problems[0]["message"])
+    meta, _, _ = read_case(path)
+    if not NAME_PATTERN.fullmatch(meta["name"]):
+        raise CaseError("NAME_INVALID", "CASE.md needs a kebab-case name")
+    return meta["name"]
+
+
+def _verified_measurements(project, run):
+    """Read the Engine's own checked result, with the same target values and diagnostics for both designs."""
+    from . import workflow_common as wc
+
+    _, fields = wc.read_saved_run(run, require_integrity=True)
+    fresh = wc.freshness(project, run, verify=False)
+    if fresh["freshness"] != "CURRENT":
+        raise wc.WorkflowError("CASE_IDENTITY", "run does not match the supplied Project", freshness=fresh)
+    return {k: fields[k] for k in ("identity", "outcome", "execution", "targets", "warnings",
+                                    "model_scope_issues", "out_of_model_issues")}
+
+
+def _review_candidate(path, work, env, candidate, prediction):
+    """Save the exact proposal before running it. Only the Engine's original requirements can qualify an edit."""
+    from . import workflow_common as wc
+
+    directory = work / "candidate"
+    directory.mkdir()
+    project, proposal, run = directory / "project.json", directory / "prediction.txt", directory / "run"
+    data = Path(prediction).read_bytes()
+    if not data.strip():
+        raise CaseError("BAD_ARGUMENT", "give a non-empty prediction file")
+    proposal.write_bytes(data)
+    project.write_bytes(Path(candidate).read_bytes())
+    review = {"decision": "KEEP_BASELINE", "project_sha256": sha256_file(project),
+              "prediction_sha256": sha256_file(proposal), "run": run.as_posix()}
+    patterns = work / "patterns"
+    code, summary, stderr = run_project(project, run, env, pattern_dir=patterns if patterns.is_dir() else None)
+    review["engine_exit"] = code
+    if code not in (0, 1, 2, 3) or not summary:
+        review["error"] = {"stage": "project run", "exit": code, "stderr": stderr or None,
+                           "problems": (summary or {}).get("problems")}
+        return review
+    try:
+        fields = _verified_measurements(project, run)
+    except wc.WorkflowError as exc:
+        review["error"] = exc.as_dict()
+        return review
+    review.update(fields)
+    if sha256_file(project) != review["project_sha256"] or sha256_file(proposal) != review["prediction_sha256"]:
+        review["error"] = {"code": "PROPOSAL_CHANGED"}
+    elif wc.read_json(run / "project.json").get("targets") != wc.read_json(path / "project.json")["targets"]:
+        review["reason"] = "TARGETS_CHANGED"
+    elif fields["identity"]["catalog_version"] != wc.read_json(path / "expected.json")["catalog"]:
+        review["reason"] = "CATALOG_CHANGED"
+    elif fields["outcome"] != "PASS" or (fields["execution"] or {}).get("outcome") != "COMPLETED":
+        review["reason"] = "REQUIREMENTS_NOT_MET"
+    else:
+        review["decision"] = "REVIEW"
+    return review
+
+
+def verify(names, *, out=None, catalog=None, root=None, update_expected=False, overwrite=False, jobs=1,
+           local=None, candidate=None, prediction=None):
     """Verify cases; ``jobs`` > 1 runs up to that many cases at once (the output keeps the order of ``names``).
     A name given twice is refused: both copies would run into the same OUT/NAME directory."""
     if not isinstance(jobs, int) or jobs < 1:
         raise CaseError("BAD_ARGUMENT", "--jobs must be a positive integer")
     names = list(names)
+    if candidate is not None or prediction is not None:
+        if any(v is None for v in (local, candidate, prediction, out)):
+            raise CaseError("BAD_ARGUMENT", "give --local, --candidate, --prediction and --out together")
+        if not Path(candidate).is_file() or not Path(prediction).is_file():
+            raise CaseError("BAD_ARGUMENT", "candidate and prediction must be files")
+    if local is not None:
+        if names or root or update_expected or overwrite:
+            raise CaseError("BAD_ARGUMENT", "verify --local reads one copied case and needs a fresh output")
+        local = Path(local).resolve()
+        if out is not None and Path(out).resolve().is_relative_to(local):
+            raise CaseError("BAD_ARGUMENT", "choose --out outside the copied case")
+        names = [_local_name(local)]
     _refuse_duplicates(names)
     env = dict(os.environ)
     temporary = None
@@ -1158,8 +1240,28 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
             catalog_info = _catalog_env(catalog, out / ".catalog-store", env)
 
         def one(name):
-            return verify_case(name, out, env, root=root, update_expected=update_expected, overwrite=overwrite,
-                               catalog=catalog)
+            if local is None:
+                return verify_case(name, out, env, root=root, update_expected=update_expected, overwrite=overwrite,
+                                   catalog=catalog)
+            from . import workflow_common as wc
+
+            entry = verify_case(name, out, env, local=local, catalog=catalog)
+            entry["project_sha256"] = sha256_file(local / "project.json")
+            if entry["result"] == "MATCH":
+                try:
+                    entry.update(_verified_measurements(local / "project.json", entry["run"]))
+                except wc.WorkflowError as exc:
+                    entry.update(result="ERROR", error=exc.as_dict())
+            if candidate is not None:
+                entry["baseline_result"] = entry["result"]
+                if entry["result"] != "MATCH":
+                    entry["candidate"] = {"decision": "NOT_RUN", "reason": "BASELINE_NOT_REPRODUCED"}
+                else:
+                    review = _review_candidate(local, out / name, env, candidate, prediction)
+                    entry["candidate"] = review
+                    if review["decision"] == "KEEP_BASELINE":
+                        entry["result"] = "ERROR" if "error" in review else "MISMATCH"
+            return entry
 
         if jobs == 1 or len(names) < 2:
             results = [one(name) for name in names]
@@ -1562,6 +1664,9 @@ def _parser():
                                                             "expected.json and the run recorded in images.json")
     check.add_argument("names", nargs="*", metavar="NAME")
     check.add_argument("--all", action="store_true", help="every case")
+    check.add_argument("--local", type=Path, help="check and run a clean copied case directory")
+    check.add_argument("--candidate", type=Path, help="Project to verify after the local baseline matches")
+    check.add_argument("--prediction", type=Path, help="save this prediction before running the candidate")
     check.add_argument("--out", type=Path, help="keep the runs in OUT/NAME/run (default: a temporary directory)")
     check.add_argument("--overwrite", action="store_true", help="replace an earlier run in OUT/NAME/run")
     check.add_argument("--catalog", type=Path, help="import this catalog release file into a private store under "
@@ -1659,15 +1764,19 @@ def run(argv):
         _emit(document)
         return EXIT_OK if document["status"] == "WRITTEN" else EXIT_DIFFERENT
     if args.command == "verify":
-        if bool(args.all) == bool(args.names):
-            raise CaseError("BAD_ARGUMENT", "give case names or --all")
+        if sum(map(bool, (args.all, args.names, args.local))) != 1 or (args.local and args.root):
+            raise CaseError("BAD_ARGUMENT", "give case names, --all or --local DIR (without --root)")
         names = case_names() if args.all else args.names
         _refuse_duplicates(names)
         for name in names:
             case_dir(name)
         engine_command()
-        document = verify(names, out=args.out, catalog=args.catalog, update_expected=args.update_expected,
-                          overwrite=args.overwrite, jobs=args.jobs)
+        try:
+            document = verify(names, out=args.out, catalog=args.catalog, update_expected=args.update_expected,
+                              overwrite=args.overwrite, jobs=args.jobs, local=args.local, candidate=args.candidate,
+                              prediction=args.prediction)
+        except (OSError, ValueError) as exc:
+            raise CaseError("CASE_IO", str(exc)) from None
         _emit(document)
         return EXIT_OK if document["status"] == "MATCH" else EXIT_DIFFERENT
     problems = check_all()

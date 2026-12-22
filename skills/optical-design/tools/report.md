@@ -1,7 +1,7 @@
 ---
 name: report
 description: Assemble a factual Markdown and JSON report from a sweep study or saved runs without rerunning - identity, inputs, edits, target outcomes, counts with denominators, diagnostics, freshness, plots and an artifact list with sha256. Use it to hand results to a person.
-version: 0.2.0
+version: 0.3.0
 command: os-optics-kit report
 requires: os-optics>=0.18,<0.19
 kind: tool
@@ -21,6 +21,10 @@ kind: tool
 
 ## Inputs
 
+- `--evidence INDEX.csv` adds measured and missing items, hash checks and optional standalone
+  `--bundle FILE.zip`. See `tools/report/evidence.md` for columns and `--verify`.
+- `--radiometry FILE --disk-radius-mm R` adds a saved radiometric comparison. See
+  `tools/report/radiometry.md`. Both options also work without a run or study.
 - `PATH ...`: one study directory (from `sweep`, `sensitivity` or `tolerance`), or run directories.
 - `--project CURRENT.json`: freshness of every run (a historical PASS is labelled `HISTORICAL PASS`); a
   study gets one record (`CURRENT` when its base Project or a sample is the current Project).
@@ -50,5 +54,7 @@ For a study: `os-optics-kit report study --project project.json --plots study/pl
   own sections and files.
 
 ## Version
+
+0.3.0 (unreleased) adds evidence, portable verification and radiometry.
 
 0.2.0 (os-optics-kit 0.2.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.
