@@ -395,3 +395,40 @@ def binding(parameter, project=None, *, code="BINDS_INVALID"):
     if inferred["binds"] is None:
         return {"binds": None, "source": None, "rule": None, "reason": inferred["reason"]}
     return {"binds": inferred["binds"], "source": "inferred", "rule": inferred["rule"], "reason": None}
+
+
+def physical_mapping(parameter, project=None):
+    """Frame and edit identity of a physical error. Preserve the actual op, including its axis sign and pivot.
+
+    A body-local error is the same perturbation even if a design moves the whole body. A design-frame or
+    other-frame edit depends on the placement as well. Record that dependence explicitly for comparisons.
+    """
+    result = binding(parameter, project, code="SPEC_INVALID")
+    binds = result["binds"]
+    ops = parameter.get("ops") or []
+    pose = None
+    if binds and project is not None:
+        element = _elements(project).get(binds["element"])
+        position = _pose(element)
+        if position is not None:
+            pose = {"position_mm": position[0], "quaternion_wxyz": position[1]}
+            if binds["surface"] is not None:
+                surfaces = (model_of(project, element) or {}).get("surfaces") or []
+                for index, surface in enumerate(surfaces):
+                    if surface_label(surfaces, index) == binds["surface"] and isinstance(surface, dict):
+                        pose["surface_vertex_z_mm"] = surface.get("vertex_z_mm")
+                        break
+    external = any(op.get("op") == "set_component_pose" or (
+        op.get("op") == "transform" and (
+            not binds or op.get("frame") != {"component": binds["element"]} or
+            op.get("pivot", "frame_origin") not in (None, "frame_origin", "selection_centroid",
+                                                     {"component": binds["element"]})))
+        for op in ops if isinstance(op, dict))
+    mapping = {"binds": binds, "ops_sha256": wc.canonical_digest(ops), "pose": pose, "external_frame": external}
+    if external:
+        # A rotation in another element's frame also depends on that frame's pose.
+        frames = [op.get(key) for op in ops if isinstance(op, dict) for key in ("frame", "pivot")]
+        elements = _elements(project)
+        mapping["reference_poses"] = {f["component"]: _pose(elements.get(f["component"])) for f in frames
+                                      if isinstance(f, dict) and isinstance(f.get("component"), str)}
+    return mapping

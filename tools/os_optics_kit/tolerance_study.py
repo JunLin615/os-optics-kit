@@ -2,7 +2,7 @@
 
 Usage:
   os-optics-kit tolerance SPEC.json --out STUDY_DIR [--base BASE.json] [--seed N] [--samples N]
-                          [--zero-tolerance] [--draw-only] [--overwrite] [--no-plots] [--no-report]
+                          [--replay-samples STUDY_DIR] [--zero-tolerance] [--draw-only] [--overwrite] [--no-plots] [--no-report]
                           [--workers N|auto] [--resume] [--plan-only] [--time-limit-s S] [--max-memory-mib M]
                           [--ray-data full|summary]
   os-optics-kit tolerance --verify-seed STUDY_DIR
@@ -41,7 +41,15 @@ SPEC.json (keys; quantities are a bare number in the parameter's unit or {"value
 Distributions of the offset from nominal (parameter unit): uniform(low, high) (low <= high; low == high is a fixed
 offset) and normal(mean_offset, sigma) truncated to [mean_offset - k sigma, mean_offset + k sigma] (truncate_sigma k)
 or to explicit bounds [low, high] (sigma 0 gives the fixed offset mean_offset, which must lie within the bounds).
-All parameters are independent. Sampling: numpy Generator(PCG64(seed)) draws one uniform number u in [0, 1) per
+With physical_groups, omit parameter distributions. Example for a common material batch:
+  "physical_groups": [{"id":"glass.nd","kind":"shared","channels":{"value":["nd1","nd2"]},
+    "limit":0.0005,"distribution":{"kind":"normal","truncate_sigma":3}}]
+Use "radial" (x,y) for a disk, "surface_pv" (quartic,astig_0,astig_45) for one surface PV budget.
+Every channel is a nonempty list of parameters in the same unit. Every parameter occurs once. Groups use
+independent PCG64 streams keyed by sampler version, cohort (development by default, or holdout), seed and id.
+--replay-samples DIR reuses a validated physical study's stored errors on a compatible design without drawing.
+
+Without physical_groups the parameters are independent. Sampling: numpy Generator(PCG64(seed)) draws one uniform number u in [0, 1) per
 sample and parameter, row by row (sample 1 parameters 1..P, then sample 2, ...); uniform: low + (high - low) u;
 truncated normal: inverse CDF, mean_offset + sigma * Phi^-1(Phi(a) + (Phi(b) - Phi(a)) u) with a, b the standardized
 bounds (statistics.NormalDist), clipped to the bounds against round-off; bounds holding less than 1e-9 of the normal
@@ -67,7 +75,7 @@ apply), PASS (every selected target is met), or NOT_APPLICABLE (no target is sel
 compute budget was reached) is never PASS or NOT_APPLICABLE but UNKNOWN when its targets are met or none is
 selected. Counts use every requested sample as denominator; the PASS fraction among evaluable samples (PASS + FAIL)
 is listed separately. These are simulated sample fractions for the stated
-independent distributions. Per-target statistics use finite exact values with applicable dependencies; bounded
+distributions. Per-target statistics use finite exact values with applicable dependencies; bounded
 or unavailable values and unrelated diagnostics remain visible in the sample records.
 
 Compensation (optional; --no-compensation ignores it and gives the same samples): every sample is recorded in three
@@ -98,6 +106,9 @@ cancelled (the study can be resumed).
 from __future__ import annotations
 
 import argparse
+import csv
+import io
+import json
 import math
 from pathlib import Path
 import time
@@ -105,6 +116,10 @@ import time
 from . import workflow_common as wc
 from . import sweep_parameters as sweep
 from . import sensitivity_analysis as sa
+from . import tolerance_groups as groups
+from .tolerance_groups import (
+    compare_physical_samples as compare_physical_samples, draw_physical_samples as draw_physical_samples,
+)
 from .study import aggregate as agg, compensation as comp_mod, evaluators, options as opts, progress, store
 from .study import requests as rq
 
@@ -112,6 +127,7 @@ PROG = "os-optics-kit tolerance"
 KIND = "opensci-example.tolerance-study"
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DRAWN": 0, "REPRODUCED": 0, "MISMATCH": 1, **opts.EXIT_CODES}
 GENERATOR = "numpy.random.Generator(numpy.random.PCG64(seed))"
+GROUP_GENERATOR = "numpy.random.Generator(numpy.random.PCG64(sha256([version, cohort, seed, group id])))"
 PERCENTILES = (5, 25, 50, 75, 95)
 ASSUMPTIONS = ("parameters are sampled independently", "each distribution describes the offset from the "
                "parameter's nominal value in the parameter's unit", "every sample is one deterministic Engine run "
@@ -200,6 +216,9 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
     parameters = spec.get("parameters")
     if not isinstance(parameters, list) or not parameters:
         raise wc.WorkflowError("SPEC_INVALID", "parameters must list at least one parameter")
+    cohort = spec.get("cohort", "development")
+    if cohort not in ("development", "holdout"):
+        raise wc.WorkflowError("SPEC_INVALID", "cohort must be development or holdout")
     out, names = [], set()
     for index, parameter in enumerate(parameters):
         common = sa.common_parameter(parameter, index, build=build, base=None if nominals else base)
@@ -208,9 +227,16 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
         if common["name"] in names:
             raise wc.WorkflowError("SPEC_INVALID", f"duplicate parameter name {common['name']!r}")
         names.add(common["name"])
-        common["distribution"] = _distribution(common, parameter.get("distribution"), zero_tolerance)
-        common["description"] = describe_distribution(common)
+        if "physical_groups" not in spec:
+            common["distribution"] = _distribution(common, parameter.get("distribution"), zero_tolerance)
+            common["description"] = describe_distribution(common)
+        elif "distribution" in parameter:
+            raise wc.WorkflowError("SPEC_INVALID", "declare distributions only on physical_groups when present")
         out.append(common)
+    physical = {}
+    if "physical_groups" in spec:
+        physical = {"cohort": cohort, "physical_groups": groups.normalize(
+            spec["physical_groups"], out, cohort=cohort, zero_tolerance=zero_tolerance, base=base)}
     count = spec.get("samples") if samples is None else samples
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise wc.WorkflowError("SPEC_INVALID", "samples must be a positive integer")
@@ -218,7 +244,7 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise wc.WorkflowError("SPEC_INVALID", "seed must be an integer >= 0 (spec seed or --seed)")
     budget = wc.evaluation_cap(spec, count + 1, f"the study needs {count + 1} runs ({count} samples + nominal)")
-    return {"parameters": out, "samples": count, "seed": seed, "max_evaluations": budget,
+    return {**physical, "parameters": out, "samples": count, "seed": seed, "max_evaluations": budget,
             "targets": spec.get("targets"), "zero_tolerance": bool(zero_tolerance),
             "value_use": wc.value_use_setting(spec.get("value_use"))}
 
@@ -234,6 +260,8 @@ def draw_samples(parameters, count, seed):
     import numpy as np
     from statistics import NormalDist
 
+    if parameters and parameters[0]["distribution"]["kind"] == "physical":
+        return groups.draw_offsets(parameters, count, seed)
     rng = np.random.Generator(np.random.PCG64(seed))
     uniforms = rng.random((count, len(parameters)))
     standard = NormalDist()
@@ -260,15 +288,20 @@ def draw_samples(parameters, count, seed):
 
 def samples_columns(parameters):
     columns = ["sample_id"]
+    if parameters and parameters[0]["distribution"]["kind"] == "physical":
+        columns += ["standard", "amplitudes", "standard_sha256", "physical_sha256"]
     for p in parameters:
         columns += [f"offset:{p['name']}", f"value:{p['name']}", f"unit:{p['name']}"]
     return columns
 
 
-def samples_rows(parameters, drawn):
+def samples_rows(parameters, drawn, physical=None):
     rows = []
-    for sample_id, offsets in drawn:
+    for index, (sample_id, offsets) in enumerate(drawn):
         row = {"sample_id": sample_id}
+        if physical is not None:
+            sample = physical["samples"][index]
+            row.update({k: sample[k] for k in ("standard", "amplitudes", "standard_sha256", "physical_sha256")})
         for p in parameters:
             row[f"offset:{p['name']}"] = offsets[p["name"]]
             row[f"value:{p['name']}"] = p["nominal"] + offsets[p["name"]]
@@ -277,27 +310,126 @@ def samples_rows(parameters, drawn):
     return rows
 
 
-def write_samples(study_dir, normalized, drawn):
+def write_samples(study_dir, normalized, drawn, physical=None):
     """samples.csv and sampling.json (written before any run); returns the samples.csv sha256."""
     parameters = normalized["parameters"]
-    path = wc.write_csv(Path(study_dir) / "samples.csv", samples_rows(parameters, drawn), samples_columns(parameters))
+    path = wc.write_csv(Path(study_dir) / "samples.csv", samples_rows(parameters, drawn, physical), samples_columns(parameters))
     digest = wc.sha256_file(path)
-    wc.write_json(Path(study_dir) / "sampling.json", sampling_record(normalized, digest))
+    wc.write_json(Path(study_dir) / "sampling.json", sampling_record(normalized, digest, physical))
     return digest
 
 
-def sampling_record(normalized, digest):
-    import numpy as np
+def _generator(normalized):
+    return GROUP_GENERATOR if normalized.get("physical_groups") else GENERATOR
 
-    return {"kind": f"{KIND}-sampling", "generator": GENERATOR, "numpy_version": np.__version__,
+
+def _assumptions(normalized):
+    return [groups.ASSUMPTION, *ASSUMPTIONS[1:]] if "physical_groups" in normalized else list(ASSUMPTIONS)
+
+
+def sampling_record(normalized, digest, physical=None):
+    if physical is None:
+        import numpy as np
+
+        extra, numpy_version = {}, np.__version__
+        order = "one uniform number per sample and parameter, sample by sample, parameters in spec order"
+    else:
+        numpy_version = physical["numpy_version"]
+        extra = {k: physical[k] for k in ("version", "basis_sha256", "input_sha256", "cohort")}
+        extra["physical_groups"] = physical["groups"]
+        if "replayed_from" in physical:
+            extra["replayed_from"] = physical["replayed_from"]
+        order = groups.DRAW_ORDER
+    return {"kind": f"{KIND}-sampling", "generator": _generator(normalized), "numpy_version": numpy_version, **extra,
             "seed": normalized["seed"], "samples": normalized["samples"],
             "zero_tolerance": normalized["zero_tolerance"],
-            "draw_order": "one uniform number per sample and parameter, sample by sample, parameters in spec order",
-            "assumptions": list(ASSUMPTIONS),
+            "draw_order": order,
+            "assumptions": _assumptions(normalized),
             "parameters": [{"name": p["name"], "unit": p["unit"], "nominal": p["nominal"],
                             "distribution": p["distribution"], "description": p["description"]}
                            for p in normalized["parameters"]],
             "samples_csv_sha256": digest}
+
+
+def _input_digest(study):
+    # Execution timestamps, completed sample counts and study directory are deliberately outside the input.
+    keys = ("kind", "spec", "options", "base_project", "normalized", "engine", "sampling", "sampling_basis")
+    return wc.canonical_digest({key: study[key] for key in keys})
+
+
+def _read_saved(study_dir, study, recorded):
+    normalized = study["normalized"]
+    if study["kind"] != KIND or not normalized.get("physical_groups"):
+        raise ValueError("expected a tolerance study with physical_groups")
+    basis = groups.sampling_basis(normalized)
+    digest = groups.basis_digest(basis)
+    source = study["sampling_basis"]
+    if (source["version"] != groups.VERSION or source["basis_sha256"] != digest or
+            source.get("input_sha256") is not None or not isinstance(source["numpy_version"], str)):
+        raise ValueError("unsupported physical sampler or invalid group identity")
+    physical = {**basis, **source, "input_sha256": _input_digest(study)}
+    path = study_dir / "samples.csv"
+    csv_digest = wc.sha256_file(path)
+    expected = sampling_record(normalized, csv_digest, physical)
+    if wc.canonical_digest(recorded) != wc.canonical_digest(expected):
+        raise ValueError("sampling.json disagrees with study inputs or samples.csv")
+    parameters, rows = normalized["parameters"], []
+    with path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, strict=True)
+        if reader.fieldnames != samples_columns(parameters):
+            raise ValueError("unexpected physical sample columns")
+        for index, row in enumerate(reader, 1):
+            sid = f"s{index:04d}"
+            sample = groups.sample_record(basis["groups"], digest, sid, json.loads(row["standard"]))
+            expected_row = samples_rows(parameters, [(sid, sample["offsets"])], {"samples": [sample]})[0]
+            if row != {k: wc.csv_cell(v) for k, v in expected_row.items()}:
+                raise ValueError(f"{sid}: recorded offsets, values, units or identities disagree")
+            rows.append(sample)
+    if len(rows) != normalized["samples"]:
+        raise ValueError("unexpected number of physical samples")
+    return {**physical, "samples": rows, "samples_csv_sha256": csv_digest}
+
+
+def read_physical_samples(study_dir):
+    """Read the checked frozen vectors, without drawing, loading a Project, importing NumPy or running the Engine."""
+    study_dir = Path(study_dir)
+    try:
+        return _read_saved(study_dir, wc.read_json(study_dir / "study.json"), wc.read_json(study_dir / "sampling.json"))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, csv.Error) as exc:
+        raise wc.WorkflowError("SAMPLES_INVALID", f"invalid stored physical samples: {exc}") from None
+
+
+def _replay(normalized, source_dir):
+    """Preserve physical errors and the originating generator version. Nominals may differ across designs."""
+    saved = read_physical_samples(source_dir)
+    basis = groups.sampling_basis(normalized)
+    if groups.basis_digest(basis) != saved["basis_sha256"] or normalized["samples"] != len(saved["samples"]):
+        raise wc.WorkflowError("SAMPLES_INCOMPATIBLE", "replay requires the same cohort, sample count, seed, "
+                               "groups, channels, units, local edits, distributions, limits and zero-tolerance mode")
+    return {**basis, "samples": saved["samples"], "basis_sha256": saved["basis_sha256"],
+            "numpy_version": saved["numpy_version"],
+            "replayed_from": {k: saved[k] for k in ("input_sha256", "samples_csv_sha256")}}
+
+
+def _check_replay_dir(study_dir, replay_samples):
+    if replay_samples is not None:
+        out, source = Path(study_dir).resolve(), Path(replay_samples).resolve()
+        if out.is_relative_to(source) or source.is_relative_to(out):
+            raise wc.WorkflowError("BAD_ARGUMENT", "put the replay and its source in separate study directories")
+
+
+def _drawn(physical):
+    return [(row["sample_id"], row["offsets"]) for row in physical["samples"]]
+
+
+def _redrawn_digest(parameters, drawn, physical=None):
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    columns = samples_columns(parameters)
+    writer.writerow(columns)
+    for row in samples_rows(parameters, drawn, physical):
+        writer.writerow([wc.csv_cell(row.get(c)) for c in columns])
+    return wc.sha256_bytes(buffer.getvalue().encode("utf-8"))
 
 
 def verify_samples(study_dir):
@@ -305,27 +437,32 @@ def verify_samples(study_dir):
     study_dir = Path(study_dir)
     study = wc.read_json(study_dir / "study.json")
     options = study["options"]
-    nominals = {p["name"]: p["nominal"] for p in (study.get("normalized") or {}).get("parameters") or []}
+    saved_parameters = (study.get("normalized") or {}).get("parameters") or []
+    nominals = {p["name"]: p["nominal"] for p in saved_parameters}
     normalized = normalize_spec(study["spec"], seed=options["seed"], samples=options["samples"],
                                 zero_tolerance=options["zero_tolerance"], nominals=nominals,
                                 build=(lambda values: None) if options.get("build_function") else None)
-    drawn = draw_samples(normalized["parameters"], normalized["samples"], normalized["seed"])
-    import io
-    import csv
-
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
-    columns = samples_columns(normalized["parameters"])
-    writer.writerow(columns)
-    for row in samples_rows(normalized["parameters"], drawn):
-        writer.writerow([wc.csv_cell(row.get(c)) for c in columns])
-    redrawn = wc.sha256_bytes(buffer.getvalue().encode("utf-8"))
     saved = wc.sha256_file(study_dir / "samples.csv")
     recorded = wc.read_json(study_dir / "sampling.json").get("samples_csv_sha256")
+    result = {"seed": normalized["seed"], "samples": normalized["samples"], "generator": study.get("sampling", GENERATOR),
+              "samples_csv_sha256": saved, "recorded_sha256": recorded, "study_dir": study_dir.as_posix()}
+    if "physical_groups" in normalized:
+        try:
+            physical = read_physical_samples(study_dir)
+        except wc.WorkflowError as exc:
+            return {**result, "status": "MISMATCH", "redrawn_sha256": None, "reason": str(exc)}
+        # The original Project is unnecessary. Use the verified mapping of its nominal frames.
+        for group, stored in zip(normalized["physical_groups"], physical["groups"], strict=True):
+            group["mapping"] = stored["mapping"]
+        fresh = draw_physical_samples(normalized)
+        redrawn = _redrawn_digest(normalized["parameters"], _drawn(fresh), fresh)
+        if fresh["numpy_version"] != physical["numpy_version"]:
+            return {**result, "status": "MISMATCH", "redrawn_sha256": redrawn, "reason": "NumPy version changed"}
+    else:
+        drawn = draw_samples(normalized["parameters"], normalized["samples"], normalized["seed"])
+        redrawn = _redrawn_digest(normalized["parameters"], drawn)
     same = redrawn == saved == recorded
-    return {"status": "REPRODUCED" if same else "MISMATCH", "seed": normalized["seed"],
-            "samples": normalized["samples"], "generator": GENERATOR, "redrawn_sha256": redrawn,
-            "samples_csv_sha256": saved, "recorded_sha256": recorded, "study_dir": study_dir.as_posix()}
+    return {"status": "REPRODUCED" if same else "MISMATCH", **result, "redrawn_sha256": redrawn}
 
 
 # --------------------------------------------------------------------------------------------- statistics
@@ -386,8 +523,8 @@ def zero_offset_check(rows, nominal_row, targets):
 # --------------------------------------------------------------------------------------------- study
 
 def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_tolerance, plots, report,
-          compensation=True, evaluator="run_project", keep_runs=None):
-    """Validate ``spec`` and draw its samples: ``(normalized, document, header, targets, drawn)``."""
+          compensation=True, evaluator="run_project", keep_runs=None, replay_samples=None):
+    """Validate, draw or replay, and prepare the study header before creating an output directory."""
     document, base_info = sa.resolve_base(spec, spec_dir=spec_dir, base=base, base_path=base_path, build=build)
     normalized = normalize_spec(spec, build=build, base=document, seed=seed, samples=samples,
                                 zero_tolerance=zero_tolerance)
@@ -399,7 +536,17 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     units = sa.target_units(document)
     plan = comp_mod.normalize(spec.get("compensation"), document=document, targets=list(units), units=units,
                               parameter_names=[p["name"] for p in parameters], enabled=compensation)
-    drawn = draw_samples(parameters, normalized["samples"], normalized["seed"])  # ops validated by check_base
+    physical = None
+    if "physical_groups" in normalized:
+        if build is not None:
+            groups.bind_groups(normalized["physical_groups"], parameters, document)
+        physical = (draw_physical_samples(normalized) if replay_samples is None
+                    else _replay(normalized, replay_samples))
+        drawn = _drawn(physical)
+    else:
+        if replay_samples is not None:
+            raise wc.WorkflowError("BAD_ARGUMENT", "--replay-samples requires physical_groups")
+        drawn = draw_samples(parameters, normalized["samples"], normalized["seed"])
     budget = {"max_evaluations": normalized["max_evaluations"], "samples": normalized["samples"] + 1}
     compensated = {}
     if plan is not None:
@@ -419,10 +566,14 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
         base_project={**base_info, "project_hash": checked["project_hash"],
                       "engine_input_hash": checked["engine_input_hash"],
                       "document_sha256": wc.canonical_digest(document)},
-        seed=normalized["seed"], sampling=GENERATOR, assumptions=list(ASSUMPTIONS),
+        seed=normalized["seed"], sampling=_generator(normalized), assumptions=_assumptions(normalized),
         budget=budget, stop_on=[], analysis={"target_units": units},
         present={"plots": bool(plots), "report": bool(report)}, **compensated)
-    return normalized, document, header, targets, drawn
+    if physical is not None:
+        header["sampling_basis"] = {k: physical[k] for k in ("version", "numpy_version", "basis_sha256",
+                                                            "replayed_from") if k in physical}
+        physical["input_sha256"] = _input_digest(header)
+    return normalized, document, header, targets, drawn, physical
 
 
 def _sample_documents(document, parameters, drawn, build):
@@ -438,41 +589,48 @@ def _sample_documents(document, parameters, drawn, build):
 
 def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
                    seed=None, samples=None, zero_tolerance=False, resume=False, plots=True, report=True,
-                   outputs=None, compensation=True, evaluator="run_project", keep_runs=None):
+                   outputs=None, compensation=True, evaluator="run_project", keep_runs=None, replay_samples=None):
     """Validate ``spec``, draw the samples and write the planned study: samples.csv and sampling.json, then s0000
     nominal and one request per drawn sample, all before any run. ``evaluator`` / ``keep_runs``: the evaluator
     mode and keep rule the study records (``sweep_parameters.plan_sweep``). Returns ``(study_dir, normalized,
     digest)``."""
-    normalized, document, header, targets, drawn = _draw(
+    _check_replay_dir(study_dir, replay_samples)
+    normalized, document, header, targets, drawn, physical = _draw(
         spec, base=base, build=build, base_path=base_path, spec_dir=spec_dir, seed=seed, samples=samples,
         zero_tolerance=zero_tolerance, plots=plots, report=report, compensation=compensation,
-        evaluator=evaluator or "run_project", keep_runs=keep_runs)
+        evaluator=evaluator or "run_project", keep_runs=keep_runs, replay_samples=replay_samples)
     parameters = normalized["parameters"]
     plan = normalized.get("compensation")
     sample_labels = {"role": "sample"} if plan is None else {
         "role": "sample", comp_mod.PLAN_LABEL: plan, rq.EVALUATION_LABEL: comp_mod.plan_identity(plan)}
     requests = [sa.offset_request("s0000", document, parameters, {}, build=None, targets=targets,
                                   labels={"role": "nominal"}, outputs=outputs)]
-    for sample_id, offsets in drawn:
+    for index, (sample_id, offsets) in enumerate(drawn):
+        labels = sample_labels
+        if physical is not None:
+            sample = physical["samples"][index]
+            labels = {**labels, "physical_sha256": sample["physical_sha256"],
+                      "standard_sha256": sample["standard_sha256"], "cohort": physical["cohort"]}
         requests.append(sa.offset_request(sample_id, document, parameters, offsets, build=build, targets=targets,
-                                          labels=sample_labels, outputs=outputs))
+                                          labels=labels, outputs=outputs))
     study_dir, resuming = sa.prepare_dir(study_dir, overwrite, resume)
     store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
-    digest = write_samples(study_dir, normalized, drawn)
+    digest = write_samples(study_dir, normalized, drawn, physical)
     return study_dir, normalized, digest
 
 
 def draw_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
-                   seed=None, samples=None, zero_tolerance=False):
+                   seed=None, samples=None, zero_tolerance=False, replay_samples=None):
     """Validate ``spec``, draw the samples and write only study.json, samples.csv and sampling.json (no requests:
     ``--plan-only`` writes the plan). Returns the DRAWN document."""
-    normalized, _document, header, _targets, drawn = _draw(
+    _check_replay_dir(study_dir, replay_samples)
+    normalized, _document, header, _targets, drawn, physical = _draw(
         spec, base=base, build=build, base_path=base_path, spec_dir=spec_dir, seed=seed, samples=samples,
-        zero_tolerance=zero_tolerance, plots=False, report=False)
+        zero_tolerance=zero_tolerance, plots=False, report=False, replay_samples=replay_samples)
     header.pop("present", None)
     study_dir, _resuming = sa.prepare_dir(study_dir, overwrite)
     wc.write_json(study_dir / store.STUDY_FILE, header)
-    digest = write_samples(study_dir, normalized, drawn)
+    digest = write_samples(study_dir, normalized, drawn, physical)
     return {"status": "DRAWN", "kind": f"{KIND}-summary", "seed": normalized["seed"],
             "samples": normalized["samples"], "samples_csv_sha256": digest,
             "parameters": [{"name": p["name"], "unit": p["unit"], "distribution": p["description"]}
@@ -484,7 +642,7 @@ def draw_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
 def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
                   seed=None, samples=None, zero_tolerance=False, draw_only=False, plots=True, report=True,
                   workers=1, scheduler=None, evaluator=None, limits=None, resume=False, plan_only=False, outputs=None,
-                  on_progress=None, compensation=True, keep_runs=None):
+                  on_progress=None, compensation=True, keep_runs=None, replay_samples=None):
     """Draw, save, run and analyse the tolerance samples of ``spec`` (module docstring); returns the summary.
 
     ``base`` / ``build`` as in sensitivity_analysis.run_sensitivity (``build(values)`` gets nominal + offset of
@@ -510,13 +668,14 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
             raise wc.WorkflowError("BAD_ARGUMENT", "--draw-only writes the sample set only and does not take "
                                    "--plan-only; give --plan-only alone to write the sample set and the plan")
         return draw_tolerance(spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir,
-                              overwrite=overwrite, seed=seed, samples=samples, zero_tolerance=zero_tolerance)
+                              overwrite=overwrite, seed=seed, samples=samples, zero_tolerance=zero_tolerance,
+                              replay_samples=replay_samples)
     mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir, normalized, digest = plan_tolerance(
         spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir, overwrite=overwrite,
         seed=seed, samples=samples, zero_tolerance=zero_tolerance, resume=resume, plots=plots, report=report,
-        outputs=outputs, compensation=compensation, evaluator=mode, keep_runs=keep_rule)
+        outputs=outputs, compensation=compensation, evaluator=mode, keep_runs=keep_rule, replay_samples=replay_samples)
     compensated = comp_mod.SESSION_EVALUATOR if mode == "session" else comp_mod.EVALUATOR
     if normalized.get("compensation") is not None and (evaluator is None or mode == "session"):
         evaluator = compensated
@@ -543,7 +702,8 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
     parameters = normalized["parameters"]
     targets = normalized["targets"]
     units = study["analysis"]["target_units"]
-    digest = wc.read_json(study_dir / "sampling.json").get("samples_csv_sha256")
+    sampling = wc.read_json(study_dir / "sampling.json")
+    digest = sampling.get("samples_csv_sha256")
     zero = {p["name"]: 0.0 for p in parameters}
     plan = normalized.get("compensation")
     nominal, nominal_row, rows, offsets_by_sample = None, None, [], []
@@ -556,6 +716,8 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
         offsets = agg.parameter_values(record, parameters, "offset")
         offsets_by_sample.append(offsets)
         row = agg.row_from_record(sample_id, offsets, parameters, record, study_dir)
+        if normalized.get("physical_groups"):
+            row.update({k: record.get(k) for k in ("physical_sha256", "standard_sha256", "cohort")})
         for p in parameters:
             row[f"param:{p['name']}:value"] = p["nominal"] + offsets[p["name"]]
         if plan is not None:
@@ -565,8 +727,9 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
         nominal_row["result_stage"] = "nominal"
     sweep.select_best(rows, [{"outcome": ["PASS"]}], None)
     counts = agg.counts(rows)
+    qualifier = "" if "physical_groups" in normalized else "independent "
     counts["pass_fraction"]["definition"] = (
-        "PASS samples / all requested samples: fraction of the simulated samples, drawn from the stated independent "
+        f"PASS samples / all requested samples: fraction of the simulated samples, drawn from the stated {qualifier}"
         "distributions, in which every selected target passed")
     status = "COMPLETED" if counts["by_outcome"]["PASS"] else "NO_FEASIBLE"
     all_rows = [{**nominal_row, "role": "nominal", "feasible": None, "constraint_failures": []}] + \
@@ -575,9 +738,12 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
     columns = agg.write_table(study_dir, all_rows)
     summary = {
         "status": status, "kind": f"{KIND}-summary",
-        "sampling": {"generator": GENERATOR, "seed": normalized["seed"], "samples": normalized["samples"],
+        "sampling": {"generator": _generator(normalized), "seed": normalized["seed"], "samples": normalized["samples"],
                      "zero_tolerance": normalized["zero_tolerance"], "samples_csv_sha256": digest,
-                     "assumptions": list(ASSUMPTIONS)},
+                     "assumptions": _assumptions(normalized),
+                     **({k: sampling[k] for k in ("version", "input_sha256", "basis_sha256", "physical_groups",
+                                                  "cohort", "numpy_version", "replayed_from") if k in sampling}
+                        if "physical_groups" in normalized else {})},
         "parameters": [{"name": p["name"], "unit": p["unit"], "nominal": p["nominal"],
                         "nominal_source": p.get("nominal_source"),
                         "distribution": p["distribution"], "description": p["description"],
@@ -678,7 +844,7 @@ def plot_tolerance(study_dir, summary):
 def report_lines(summary):
     sampling, counts = summary["sampling"], summary["counts"]
     pf, pe = counts["pass_fraction"], counts["pass_fraction_among_evaluable"]
-    lines = [f"Sampling: {sampling['samples']} samples, seed {sampling['seed']}, {GENERATOR}; "
+    lines = [f"Sampling: {sampling['samples']} samples, seed {sampling['seed']}, {sampling['generator']}; "
              + "; ".join(sampling["assumptions"]) + ". Sampled offsets: [samples.csv](../samples.csv) (sha256 "
              f"`{sampling['samples_csv_sha256'][:16]}`), record [sampling.json](../sampling.json).", ""]
     lines += sa.sweep_table(["parameter", "unit", "nominal", "distribution of the offset", "sampled min",
@@ -753,6 +919,8 @@ def main(argv=None):
         parser.add_argument("--zero-tolerance", action="store_true", help="Sample every parameter at offset 0")
         parser.add_argument("--draw-only", action="store_true", help="Write the sample set (study.json, samples.csv, sampling.json) and stop; "
                                  "--plan-only also writes the requests")
+        parser.add_argument("--replay-samples", type=Path, metavar="STUDY_DIR",
+                            help="Reuse the frozen physical errors of a compatible tolerance study without drawing")
         parser.add_argument("--verify-seed", type=Path, metavar="STUDY_DIR",
                             help="Redraw a study's samples from its spec and seed and compare with samples.csv")
         parser.add_argument("--overwrite", action="store_true", help="Replace the files this command writes in --out")
@@ -763,6 +931,8 @@ def main(argv=None):
         opts.add_execution_options(parser)
         args = parser.parse_args(argv)
         if args.verify_seed is not None:
+            if args.replay_samples is not None:
+                raise wc.WorkflowError("BAD_ARGUMENT", "choose --verify-seed or --replay-samples")
             return verify_samples(args.verify_seed)
         if args.spec is None or args.out is None:
             raise wc.WorkflowError("BAD_ARGUMENT", "give SPEC.json and --out STUDY_DIR, or --verify-seed STUDY_DIR")
@@ -772,7 +942,8 @@ def main(argv=None):
                                 overwrite=args.overwrite, seed=args.seed, samples=args.samples,
                                 zero_tolerance=args.zero_tolerance, draw_only=args.draw_only,
                                 plots=not args.no_plots, report=not args.no_report,
-                                compensation=not args.no_compensation, **opts.execution_arguments(args))
+                                compensation=not args.no_compensation, replay_samples=args.replay_samples,
+                                **opts.execution_arguments(args))
         if summary["status"] in ("DRAWN", *opts.EXIT_CODES):
             return summary
         from .study import node as study_node
