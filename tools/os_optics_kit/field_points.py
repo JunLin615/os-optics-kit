@@ -180,7 +180,8 @@ def check_request(request: Request) -> None:
     if request.wavelengths_nm is not None:
         if not request.wavelengths_nm or any(not (_finite(w) and w > 0) for w in request.wavelengths_nm):
             raise FieldPointsError("BAD_ARGUMENT", "wavelengths must be positive vacuum wavelengths in nm")
-        if len({round(w / LINE_MATCH_NM) for w in request.wavelengths_nm}) != len(request.wavelengths_nm):
+        ordered = sorted(request.wavelengths_nm)
+        if any(b - a <= LINE_MATCH_NM for a, b in zip(ordered, ordered[1:])):
             raise FieldPointsError("BAD_ARGUMENT", "wavelengths must be distinct")
     if request.mtf_frequencies is not None:
         frequencies = request.mtf_frequencies
@@ -266,6 +267,13 @@ def reference_source(document: dict, source_id: str | None) -> dict:
     return found
 
 
+def _line_match(lines: list[dict], wavelength: float) -> int | None:
+    matches = [i for i, line in enumerate(lines) if abs(line["wavelength_nm"] - wavelength) <= LINE_MATCH_NM]
+    if len(matches) > 1:
+        raise FieldPointsError("BAD_ARGUMENT", f"ambiguous wavelength {wavelength:g} nm matches several lines")
+    return matches[0] if matches else None
+
+
 def spectral_lines(model: dict, wavelengths: list[float] | None) -> list[dict]:
     """The field points' lines ``[{wavelength_nm, power_w}]``: the reference source's own (its stated powers), or
     ``wavelengths`` at the reference's line powers where they match all of them, else the reference's total power in
@@ -281,9 +289,17 @@ def spectral_lines(model: dict, wavelengths: list[float] | None) -> list[dict]:
             raise FieldPointsError("WAVELENGTHS_REQUIRED", "the reference source states a spectral density, not "
                                    "lines: give the field points' vacuum wavelengths with --wavelengths-nm")
         return stated
-    if stated is not None and len(stated) == len(wavelengths) and all(
-            abs(a["wavelength_nm"] - b) <= LINE_MATCH_NM for a, b in zip(stated, wavelengths)):
-        return stated
+    if stated is not None and len(stated) == len(wavelengths):
+        # An ordering change must not turn a power-weighted focus into an equal-weight one.
+        matched = []
+        for w in wavelengths:
+            index = _line_match(stated, w)
+            if index is not None:
+                matched.append(index)
+        if len(set(matched)) != len(matched):
+            raise FieldPointsError("BAD_ARGUMENT", "ambiguous wavelengths select the same source line twice")
+        if len(matched) == len(stated):
+            return [stated[i] for i in matched]
     total = sum(line["power_w"] for line in stated) if stated else float(model.get("power_w") or 1e-3)
     return [{"wavelength_nm": float(w), "power_w": total / len(wavelengths)} for w in wavelengths]
 
@@ -520,9 +536,9 @@ def paraxial_reference(document: dict, reference_id: str, plane_id: str, wavelen
 def _lines_index(lines: list[dict], wavelength: float | None) -> int:
     if wavelength is None:
         return 0
-    for i, line in enumerate(lines):
-        if abs(line["wavelength_nm"] - wavelength) <= LINE_MATCH_NM:
-            return i
+    index = _line_match(lines, wavelength)
+    if index is not None:
+        return index
     listed = ", ".join(f"{line['wavelength_nm']:g}" for line in lines)
     raise FieldPointsError("BAD_ARGUMENT", f"the chief-ray wavelength {wavelength:g} nm is not one of the field "
                            f"points' lines ({listed} nm)")

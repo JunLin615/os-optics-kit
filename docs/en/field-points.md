@@ -28,8 +28,10 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   moves along it, and its real, inverted image lies on the opposite side.
 - **Reference source**: `--source SRC` names the source on the optical axis (the
   Project's only source by default). Its emission axis is the request's optical
-  axis; its spectral lines are the field points' lines unless `--wavelengths-nm`
-  states others (equal shares of its power, or its own line powers).
+  axis. By default the field points use its spectral lines. Reordering the same
+  lines with `--wavelengths-nm` preserves each wavelength's power. A different set
+  shares the total power equally. Set `--chief-ray-wavelength-nm` to keep the same
+  chief ray wavelength across permutations. The first line is the default.
 - **Configurations**: a Project that declares configurations needs
   `--configuration ID` (`CONFIGURATION_REQUIRED` lists them); that configuration
   is flattened with the Engine's configured Project.

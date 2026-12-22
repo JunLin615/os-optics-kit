@@ -139,6 +139,27 @@ class NominalGeometryTests(unittest.TestCase):
 
 @requires_engine
 class GeometricFocusTests(unittest.TestCase):
+    def test_reordering_lines_keeps_the_power_weighted_focus_with_a_fixed_chief_ray(self):
+        document = objective(cover=True)
+        source = document["components"][0]["source_model"]
+        del source["wavelength_nm"], source["power_w"]
+        powers = {486: 0.009, 656: 0.001}
+        source["spectral_lines"] = [{"wavelength_nm": w, "power_w": p} for w, p in powers.items()]
+        shifts = []
+        with TempDir() as root:
+            project = root / "objective.json"
+            project.write_text(json.dumps(document), encoding="utf-8")
+            for i, order in enumerate(([486, 656], [656, 486])):
+                request = fp.Request(project, "sensor", "IMAGE_HEIGHT", [0.0], wavelengths_nm=order,
+                                     chief_ray_wavelength_nm=486,
+                                     focus=ff.Schedule(["inf"], ["IRIS", "L"], [-0.3, 0.4], rings=4))
+                table = fp.run(request, root / str(i))
+                self.assertEqual(table["status"], "COMPLETED")
+                self.assertEqual(table["conditions"]["lines"], [source["spectral_lines"][i],
+                                                               source["spectral_lines"][1 - i]])
+                shifts.append(table["rows"][0]["nominal"]["focus_mm"])
+        self.assertAlmostEqual(*shifts, places=10)
+
     def test_analytic_single_lens_and_same_focus_for_all_real_heights(self):
         with TempDir() as root:
             project = root / "objective.json"

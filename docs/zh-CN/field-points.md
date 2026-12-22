@@ -22,8 +22,9 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   光束朝该方向转动，正光焦度镜头把它成像在同一侧；OBJECT_HEIGHT 的物点沿该方向移动，其倒立实像位于
   相反一侧。
 - **参考光源**：`--source SRC` 指定位于光轴上的光源（默认取 Project 中唯一的光源）。它的发射轴即
-  本次请求的光轴；视场点的谱线沿用它的谱线，除非 `--wavelengths-nm` 另行指定（此时按其功率等分，
-  或沿用它自身的各谱线功率）。
+  本次请求的光轴。默认沿用该光源的谱线。用 `--wavelengths-nm` 调换全部谱线的顺序时，每条谱线
+  保留原功率。改用另一组波长时，各谱线平分总功率。若需要保持主光线波长，请用
+  `--chief-ray-wavelength-nm` 指定它，默认取第一条谱线。
 - **配置**：声明了配置的 Project 需要 `--configuration ID`（`CONFIGURATION_REQUIRED` 会列出可选
   的配置）；所选配置用 Engine 的配置展开 Project 处理。
 - **MTF**：`--mtf-frequencies F,..`（周/毫米）在评估用 Project 上运行一次成像分析（每次调用最多
