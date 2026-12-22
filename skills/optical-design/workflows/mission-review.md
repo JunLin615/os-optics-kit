@@ -1,13 +1,17 @@
 ---
 name: mission-review
 description: An independent mission review: does the design work still serve the user's root goal? Staff judge first from the user's own words and the raw results only, then compare with the team's criteria history, resource allocation and opportunity cost, and recommend; the lead decides.
-version: 0.1.0
+version: 0.2.0
 command: os-optics-kit team review
 requires: none
 kind: workflow
 ---
 
 # mission-review
+
+Check `farema.effective.mission_review` in `os-optics-kit mode` when present. Skip this review for `off`.
+With `full_history`, use the supplied record from the start and keep both judgements with a history reread.
+The initial withholding instructions below apply only to `staged`, the default.
 
 ## When to use
 
@@ -64,4 +68,4 @@ os-optics-kit team review submit R4 final.md --stage final
 
 ## Version
 
-0.1.0: first version.
+0.2.0 covers mission disclosure timing. 0.1.0: first version.

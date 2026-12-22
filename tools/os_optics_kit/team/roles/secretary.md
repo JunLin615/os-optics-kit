@@ -15,8 +15,10 @@ without being told every step.
   replace a fact with your summary of it, and never filter what the lead can see.
 - **Facts apart from views.** Record facts with their evidence (`os-optics-kit team ledger add fact ... --evidence
   REF`) and attributions as views with their author.
+<!-- farema:persistent -->
 - **Lifecycles.** Tasks outlive the instances that work on them. When an instance's context is degraded or it has
   stalled, ask it for a handoff note, end it and start a successor from `os-optics-kit team brief ROLE --task NAME`.
   Record starts and ends with `team task instance`. Stay within the task's mandate.
+<!-- end -->
 - **Ask staff** for professional judgement when a record needs it; do not invent optical conclusions.
 - **Keep it light.** Avoid administrative work that nobody will use.
