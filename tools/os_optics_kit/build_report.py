@@ -126,7 +126,7 @@ def study_section(study_dir, out_dir, project=None):
     artifacts = [_artifact(study_dir / name, out_dir, role) for name, role in (
         ("study.json", "study"), ("summary.json", "summary"), ("table.csv", "table"))]
     samples = []
-    for row, record, verification in checked_records(study_dir, study, summary):
+    for row, record, verification, binding in checked_records(study_dir, study, summary):
         sample_dir = study_dir / "samples" / row["sample_id"]
         entry = {"sample_id": row["sample_id"], "outcome": row["outcome"], "status": row["status"],
                  "verification": verification,
@@ -136,6 +136,8 @@ def study_section(study_dir, out_dir, project=None):
                  "out_of_model_issues": record.get("out_of_model_issues", []), "warnings": record.get("warnings", []),
                  "error": record.get("error"), "identity": record.get("identity"),
                  "run_dir": None if row.get("run_dir") is None else wc.relative(study_dir / row["run_dir"], out_dir)}
+        if binding:
+            entry["result_binding"] = binding
         if record.get("project_file_sha256"):
             project_item = _artifact(sample_dir / "project.json", out_dir, f"sample project {row['sample_id']}")
             if project_item["sha256"] != record["project_file_sha256"]:
@@ -190,6 +192,8 @@ def _diagnostics(section):
             scope[code] = scope.get(code, 0) + 1
         for code in entry.get("warnings") or []:
             warnings[code] = warnings.get(code, 0) + 1
+        if (entry.get("result_binding") or {}).get("status") == "MISSING":
+            warnings["RESULT_BINDING_MISSING"] = warnings.get("RESULT_BINDING_MISSING", 0) + 1
         error = entry.get("error")
         if error:
             for problem in error.get("problems") or [{"code": error.get("code")}]:
@@ -399,14 +403,22 @@ def _result_sections(report):
         lines += ["SAVED_RUN compares the sample with a verified saved run. SESSION_ATTACHMENT checks a separate "
                   "complete run attached to a selective evaluation. RECORD_ONLY checks the saved record against "
                   "the summary. NOT_RUN marks a missing evaluation. No evaluations were rerun.", ""]
+        bindings = [sample["result_binding"]["status"] for sample in section["samples"] if "result_binding" in sample]
+        if bindings:
+            lines += [f"Grouped samples with verified execution-time result bindings: {bindings.count('VERIFIED')}"
+                      f"/{len(bindings)}. A missing binding leaves the original measurements unconfirmed by this "
+                      "check, even when a saved run verifies.", ""]
         shown = section["samples"][:MAX_SAMPLE_ROWS]
         rows = []
         for s in shown:
             params = ", ".join(f"{k}={_fmt(v['value'])} {v['unit'] or ''}".strip()
                                for k, v in (s["parameters"] or {}).items())
             run = f"[run]({s['run_dir']})" if s["run_dir"] else "-"
+            verification = s["verification"]
+            if "result_binding" in s:
+                verification += f", binding {s['result_binding']['status']}"
             rows.append([s["sample_id"], s.get("outcome_label", s["outcome"]), params, _target_cells(s["targets"]),
-                         (s["error"] or {}).get("code") or "-", s["verification"], run])
+                         (s["error"] or {}).get("code") or "-", verification, run])
         lines += _table(["sample", "outcome", "parameters", "targets (value unit status)", "error", "verification",
                          "run"], rows)
         if len(section["samples"]) > MAX_SAMPLE_ROWS:

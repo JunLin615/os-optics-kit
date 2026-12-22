@@ -86,6 +86,20 @@ def _check_result(folder, record, request):
     return "SAVED_RUN"
 
 
+def _check_binding(folder, request, record):
+    """Only a grouped sample can carry a result binding. An older, unbound record stays unbound."""
+    if not record.get("physical_sha256"):
+        return None
+    if "result_binding_sha256" not in record:
+        return {"status": "MISSING", "sha256": None}
+    if not request or not request["labels"].get("physical_sha256"):
+        _different(record["sample_id"], "result binding has no grouped request")
+    from .result_binding import verify_result_binding
+
+    verify_result_binding(request, record, folder)
+    return {"status": "VERIFIED", "sha256": record["result_binding_sha256"]}
+
+
 def _read_record(study_dir, plan, sid):
     folder = store.sample_dir(study_dir, sid)
     request = store.read_request(study_dir, sid) if plan else None
@@ -94,21 +108,22 @@ def _read_record(study_dir, plan, sid):
     if not (folder / store.SAMPLE_FILE).is_file():
         if not plan:
             _different(sid, "missing sample record")
-        return aggregate.collect_records(study_dir, [plan[sid]])[0][1], "NOT_RUN"
+        return aggregate.collect_records(study_dir, [plan[sid]])[0][1], "NOT_RUN", None
     record = store.read_record(study_dir, sid) if plan else wc.read_json(folder / store.SAMPLE_FILE)
     if not isinstance(record, dict) or record.get("sample_id") != sid:
         _different(sid, "missing or invalid sample record")
     if request and (record.get("request_hash") != request["request_hash"]
                     or any(record.get(k) != v for k, v in request["labels"].items())):
         _different(sid, "sample request or labels differ from plan")
-    return record, _check_result(folder, record, request)
+    binding = _check_binding(folder, request, record)
+    return record, _check_result(folder, record, request), binding
 
 
 def _nominal_row(study_dir, study, summary, plan):
     """Tolerance tables include a nominal row outside the sampled denominator."""
     nominal = summary["nominal"]
     sid = nominal["sample_id"]
-    record, _ = _read_record(study_dir, plan, sid)
+    record, _, _ = _read_record(study_dir, plan, sid)
     parameters = study["normalized"]["parameters"]
     zero = {p["name"]: 0.0 for p in parameters}
     row = aggregate.row_from_record(sid, zero, parameters, record, study_dir)
@@ -143,7 +158,7 @@ def _check_table(study_dir, summary, nominal):
 
 
 def checked_records(study_dir, study, summary):
-    """Yield (row, record, verification scope) for reported rows. Never follow paths supplied by a row."""
+    """Yield each row, record, verification scope and optional binding. Never follow paths supplied by a row."""
     plan = {}
     rows = [row["sample_id"] for row in summary["rows"]]
     nominal = (summary.get("nominal") or {}).get("sample_id")
@@ -157,6 +172,8 @@ def checked_records(study_dir, study, summary):
             raise wc.WorkflowError("STUDY_IDENTITY", "summary samples differ from plan order")
     _check_table(study_dir, summary, _nominal_row(study_dir, study, summary, plan) if separate else None)
     for row in summary["rows"]:
-        record, verification = _read_record(study_dir, plan, row["sample_id"])
+        record, verification, binding = _read_record(study_dir, plan, row["sample_id"])
         _check_row(study_dir, study, row, record)
-        yield row, record, verification
+        if binding and any(k in row and row[k] != record.get(k) for k in ("physical_sha256", "standard_sha256", "cohort")):
+            _different(row["sample_id"], "grouped sample identifiers differ from the summary")
+        yield row, record, verification, binding

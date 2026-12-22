@@ -157,3 +157,43 @@ def test_tolerance_nominal_is_outside_denominator(tmp_path):
     report = br.build_report([tmp_path])
     assert report["section"]["counts"]["requested"] == 2
     assert [r["sample_id"] for r in report["section"]["samples"]] == ["s0001", "s0002"]
+
+
+def grouped_study(root, *, run_directory):
+    labels = {"physical_sha256": wc.canonical_digest({"offset_mm": 0.01})}
+    request = study.make_request("part", expander(), labels=labels, outputs={"run_directory": run_directory})
+    study.plan_study(root, study.study_header("assembly"), [request])
+    study.execute_study(root)
+    study.aggregate_generic(root)
+    return root / "samples" / "part" / "sample.json"
+
+
+def test_missing_binding_never_created_by_report(tmp_path):
+    path = grouped_study(tmp_path, run_directory=True)
+    record = wc.read_json(path)
+    record.pop("result_binding_sha256", None)  # legacy archive
+    wc.write_json(path, record)
+    report = br.build_report([tmp_path])
+    sample = report["section"]["samples"][0]
+    assert sample["verification"] == "SAVED_RUN"
+    assert sample["result_binding"] == {"status": "MISSING", "sha256": None}
+    assert report["diagnostics"]["warnings"]["RESULT_BINDING_MISSING"] == 1
+    assert "binding MISSING" in (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+    assert wc.read_json(path) == record
+
+
+def test_binding_protects_record_even_without_run(tmp_path):
+    pytest.importorskip("os_optics_kit.study.result_binding")
+    path = grouped_study(tmp_path, run_directory=False)
+    record = wc.read_json(path)
+    report = br.build_report([tmp_path])
+    sample = report["section"]["samples"][0]
+    assert sample["verification"] == "RECORD_ONLY"
+    assert sample["result_binding"] == {"status": "VERIFIED", "sha256": record["result_binding_sha256"]}
+    assert "binding VERIFIED" in (tmp_path / "report" / "report.md").read_text(encoding="utf-8")
+    record["targets"][0]["value"] = 999
+    wc.write_json(path, record)
+    study.aggregate_generic(tmp_path)
+    with pytest.raises(wc.WorkflowError) as error:
+        br.build_report([tmp_path])
+    assert error.value.code == "STUDY_UNVERIFIED"
