@@ -274,10 +274,10 @@ def _unique_by(rows, key):
     return out
 
 
-def focus_lock(sample_id, physical_sha256, condition, focus_mm):
+def focus_lock(sample_id, physical_sha256, condition, focus_mm, *, request_hash):
     """The common identity on a locked optical reading and each separately supplied check."""
-    return {"sample_id": sample_id, "physical_sha256": physical_sha256, "name": condition["name"],
-            "distance_mm": condition["distance_mm"], "focus_mm": focus_mm}
+    return {"sample_id": sample_id, "physical_sha256": physical_sha256, "request_hash": request_hash,
+            "name": condition["name"], "distance_mm": condition["distance_mm"], "focus_mm": focus_mm}
 
 
 def _finite(value):
@@ -305,28 +305,41 @@ def grade_component(component, reading):
     return out
 
 
-def joint_acceptance(record, plan):
+def command_allowed(focus, condition, plan, *, allow_off_grid=False):
+    """Actual commands must be finite and in range. Only diagnostic interventions may leave a declared grid."""
+    nominal = condition["nominal_focus_mm"]
+    low, high = plan["compensators"][0]["bounds"]
+    if not _finite(focus) or not nominal + low <= focus <= nominal + high:
+        return False
+    grid = plan.get("focus_offsets_mm")
+    return grid is None or allow_off_grid or any(
+        math.isclose(focus, nominal + offset, rel_tol=2e-15, abs_tol=1e-15) for offset in grid)
+
+
+def joint_acceptance(record, plan, *, allow_off_grid=False):
     """Derive one unit's verdicts from saved evidence alone, using the normalized compensation plan.
 
-    Require the same sample, physical draw, condition and *actual* focus on each evidence block. Missing,
+    Require the same request, sample, physical draw, condition and *actual* focus on each evidence block. Missing,
     duplicate, unqualified or mismatched evidence stays UNKNOWN. A check that was never requested is None.
     """
     from .compensation import plan_identity
 
     sample_id, physical = record.get("sample_id"), record.get("physical_sha256")
     block = record.get("compensation") if isinstance(record.get("compensation"), dict) else {}
-    saved = _unique_by(block.get("conditions"), "name") if block.get("plan_sha256") == plan_identity(plan) else {}
+    request_hash = record.get("request_hash")
+    matched = (isinstance(request_hash, str) and bool(request_hash) and block.get("request_hash") == request_hash
+               and block.get("plan_sha256") == plan_identity(plan))
+    saved = _unique_by(block.get("conditions"), "name") if matched else {}
     mechanical, policy = "assembly" in plan, plan.get("acceptance_enabled", False)
-    low, high = plan["compensators"][0]["bounds"]
     conditions = []
     for condition in plan["conditions"]:
         item = saved.get(condition["name"]) or {}
         focus = item.get("focus_mm")
-        nominal = condition["nominal_focus_mm"]
+        off_grid = item.get("off_grid") is True
         valid = (isinstance(sample_id, str) and bool(sample_id) and item.get("state") == "SOLVED"
                  and item.get("distance_mm") == condition["distance_mm"]
-                 and _finite(focus) and nominal + low <= focus <= nominal + high)
-        lock = focus_lock(sample_id, physical, condition, focus if valid else None)
+                 and command_allowed(focus, condition, plan, allow_off_grid=allow_off_grid and off_grid))
+        lock = focus_lock(sample_id, physical, condition, focus if valid else None, request_hash=request_hash)
 
         def evidence(key):
             data = item.get(key)
@@ -348,12 +361,13 @@ def joint_acceptance(record, plan):
         assembly = check("assembly") if mechanical else None
         acceptance = check("constraint_policy") if policy else None
         joint = _all_pass(s for s in (optical, assembly, acceptance) if s) if mechanical or policy else None
-        conditions.append({**lock, "optical": optical, "mechanical": assembly, "policy": acceptance,
+        conditions.append({**lock, "off_grid": off_grid, "optical": optical, "mechanical": assembly, "policy": acceptance,
                            "joint": joint, "components": components,
                            "unknown_components": sum(c["outcome"] == "UNKNOWN" for c in components)})
     states = {key: _all_pass(c[key] for c in conditions) if enabled else None
               for key, enabled in (("optical", True), ("mechanical", mechanical), ("policy", policy),
                                    ("joint", mechanical or policy))}
-    return {"sample_id": sample_id, "physical_sha256": physical, "conditions": conditions, **states,
+    return {"sample_id": sample_id, "physical_sha256": physical, "request_hash": request_hash,
+            "conditions": conditions, **states,
             "required_components": len(conditions) * sum(c["use"] != "diagnostic" for c in plan["components"]),
             "unknown_components": sum(c["unknown_components"] for c in conditions)}

@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ENGINE = pytest.mark.skipif(importlib.util.find_spec("os_optics") is None, reason="needs the Engine")
 COMP = {"name": "focus", "unit": "mm", "nominal": 0, "bounds": [-1, 1],
         "ops": [{"op": "transform", "selector": {"ids": ["L1"]}, "translation_mm": [0, 0, "$value"]}]}
-REQUEST = {"sample_id": "s0001", "labels": {"physical_sha256": "a" * 64}, "project": {"perturbation": 0.2}}
+REQUEST = {"sample_id": "s0001", "labels": {"physical_sha256": "a" * 64}, "project": {"perturbation": 0.2},
+           "request_hash": "b" * 64}
 CONDITIONS = [{"name": "near", "distance_mm": 100, "nominal_focus_mm": 0.1},
               {"name": "far", "distance_mm": 200, "nominal_focus_mm": -0.1}]
 COMPONENTS = [{"target": f"a{i}", "azimuth_deg": i * 45, "use": "focus" if i % 2 == 0 else "acceptance",
@@ -31,7 +32,8 @@ def _plan(components=COMPONENTS, **settings):
 
 
 def _record(block):
-    return {"sample_id": REQUEST["sample_id"], **REQUEST["labels"], "compensation": block}
+    return {"sample_id": REQUEST["sample_id"], "request_hash": REQUEST["request_hash"], **REQUEST["labels"],
+            "compensation": block}
 
 
 @pytest.fixture
@@ -264,8 +266,8 @@ def test_planned_physical_identity_and_sample_id_are_required(monkeypatch, measu
     run, _ = measure
     plan = _plan()
     block = locked_focus.evaluate(REQUEST, None, plan, run=run)
-    record = dict(_record(block), request_hash="hash")
-    entry = {"sample_id": REQUEST["sample_id"], "request_hash": "hash",
+    record = _record(block)
+    entry = {"sample_id": REQUEST["sample_id"], "request_hash": REQUEST["request_hash"],
              "labels": {"compensation_plan": plan, **REQUEST["labels"]}}
     monkeypatch.setattr(store, "read_record", lambda *_: record)
     assert aggregate.collect_records(tmp_path, [entry])[0][1] is record
@@ -290,3 +292,27 @@ def test_stopped_probe_never_falls_back_to_a_previous_command(measure):
     assert len(calls) == 1
     assert block["state"] == cm.FAILED and block["reason"]["code"] == "RUN_STOPPED"
     assert aggregate.joint_acceptance(_record(block), plan)["unknown_components"] == 16
+
+
+def test_equal_draws_across_different_designs_cannot_exchange_evidence(measure):
+    run, _ = measure
+    plan = _plan()
+    original = locked_focus.evaluate(REQUEST, None, plan, run=run)
+    other = locked_focus.evaluate(dict(REQUEST, request_hash="c" * 64), None, plan, run=run)
+    assert aggregate.joint_acceptance(_record(original), plan)["optical"] == "PASS"
+    assert aggregate.joint_acceptance(_record(other), plan)["optical"] == "UNKNOWN"
+    original["conditions"][0]["optics"] = other["conditions"][0]["optics"]
+    assert aggregate.joint_acceptance(_record(original), plan)["unknown_components"] == 8
+
+
+def test_discrete_replay_rejects_off_grid_commands_except_for_explicit_diagnostics(measure):
+    run, calls = measure
+    plan = _plan()
+    adjusted = {"near": 0.29, "far": 0.09}
+    refused = locked_focus.evaluate(REQUEST, None, plan, run=run, fixed_focus_mm=adjusted)
+    assert not calls and aggregate.joint_acceptance(_record(refused), plan)["optical"] == "UNKNOWN"
+    diagnosis = locked_focus.evaluate(REQUEST, None, plan, run=run, fixed_focus_mm=adjusted, allow_off_grid=True)
+    assert len(calls) == 2
+    assert aggregate.joint_acceptance(_record(diagnosis), plan)["optical"] == "UNKNOWN"
+    result = aggregate.joint_acceptance(_record(diagnosis), plan, allow_off_grid=True)
+    assert result["optical"] == "PASS" and all(item["off_grid"] for item in result["conditions"])

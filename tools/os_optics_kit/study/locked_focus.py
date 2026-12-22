@@ -252,13 +252,12 @@ def _grid(offsets, name, cost):
             "evaluations": len(trace), "trace": trace}
 
 
-def _select(condition, plan, measure, fixed):
+def _select(condition, plan, measure, fixed, allow_off_grid):
     comp = plan["compensators"][0]
     nominal = condition["nominal_focus_mm"]
     if fixed is not None:
         focus = fixed.get(condition["name"])
-        low, high = comp["bounds"]
-        if not aggregate._finite(focus) or not nominal + low <= focus <= nominal + high:
+        if not aggregate.command_allowed(focus, condition, plan, allow_off_grid=allow_off_grid):
             return None, {"state": cm.FAILED, "reason": {"code": "FOCUS_UNAVAILABLE"}, "evaluations": 0}
         return focus, {"state": cm.SOLVED, "reason": None, "evaluations": 0, "fixed": True}
 
@@ -310,13 +309,15 @@ def _checks(item, lock, project, focused, plan, nominal_project):
 
 
 def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm=None, nominal_project=None,
-             session=None):
+             session=None, allow_off_grid=False):
     """Execute locked conditions on one as-built request. Return its compensation block.
 
     A fixed mapping replays only its named commands; missing names never trigger a solve. Built-in probes use
     the worker's in-memory session or the caller's session. A custom run(sub_request, folder, limits) supplies
     standard target rows and optional MTF readings. No part of the study is resampled.
     """
+    request_hash = request.get("request_hash")
+    _require(isinstance(request_hash, str) and request_hash, "a locked measurement needs its study request hash")
     if fixed_focus_mm is not None:
         names = {c["name"] for c in plan["conditions"]}
         _require(isinstance(fixed_focus_mm, dict) and not set(fixed_focus_mm) - names,
@@ -325,7 +326,7 @@ def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm
         _require(sample_dir is not None, "assembly requires the nominal Project")
         nominal_project = store.read_request(Path(sample_dir).parent.parent, "s0000")["project"]
     physical = (request.get("labels") or {}).get("physical_sha256")
-    block = {"state": cm.SOLVED, "reason": None, "plan_sha256": cm.plan_identity(plan),
+    block = {"state": cm.SOLVED, "reason": None, "plan_sha256": cm.plan_identity(plan), "request_hash": request_hash,
              "evaluations": 0, "conditions": []}
     comp = plan["compensators"][0]
     for index, condition in enumerate(plan["conditions"]):
@@ -342,11 +343,12 @@ def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm
 
         try:
             project = _condition_project(request["project"], condition)
-            focus, solved = _select(condition, plan, measure, fixed_focus_mm)
+            focus, solved = _select(condition, plan, measure, fixed_focus_mm, allow_off_grid)
             item.update(solve=solved, reason=solved["reason"])
             block["evaluations"] += solved["evaluations"]
             if focus is not None:
-                lock = aggregate.focus_lock(request["sample_id"], physical, condition, focus)
+                lock = aggregate.focus_lock(request["sample_id"], physical, condition, focus, request_hash=request_hash)
+                item["off_grid"] = not aggregate.command_allowed(focus, condition, plan)
                 focused = moved(focus)
                 final = _measure(request, focused, plan["components"], plan.get("imaging", {}), run, folder, limits,
                                  session)
