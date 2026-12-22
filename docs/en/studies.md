@@ -119,8 +119,9 @@ seed from `sample_seed(study_seed, sample_id)`, which does not depend on executi
 `study run`, with or without `--resume`, refuses a study planned with another Engine build or catalog release
 (`STUDY_IDENTITY_CHANGED` names the field): plan it again with its planning command and `--overwrite`.
 
-A resume checks the on-disk request against the plan even when a result exists. For a saved `run_project`
-result, it also verifies the Engine manifest, matches the Project and Engine build, and compares the result
+A resume checks the on-disk request against the plan even when a result exists. Built-in evaluators also
+check the sample's `project.json` against the request and any surviving record's file digest. For a saved
+`run_project` result, the reader verifies the Engine manifest, matches the Project and Engine build, and compares the result
 identity, outcome and targets with the sample record. A solved compensation also needs a verified compensated
 run. Missing or corrupt evidence reruns that sample. Session records, explicit `run_directory: false`, refusals
 and custom evaluators retain their own reuse rules. Session attachments are verified separately by `--keep-runs`.
@@ -157,7 +158,8 @@ Combine a study and repeated `--receipt FILE` arguments. A JSON job receipt uses
 to `native`. Set `attempt` to a positive integer (default 1) and preserve `code` and `request_hash` across
 retries. The hash is the job producer's SHA-256 over its inputs and settings. Duplicate snapshots of one
 attempt count once. Supply the preceding JSON receipt when a retry carries `previous_record_sha256`.
-The reader checks the preceding file's bytes. Missing links appear under `unchecked_predecessors`.
+The reader checks the preceding file's bytes. A CSV digest alone cannot verify that link. Missing links and
+gaps in attempt numbers starting at 1 appear under `unchecked_predecessors`.
 `--check-resume CODE SHA256` refuses changed or absent input digests. A receipt's file
 hash alone cannot establish matching inputs. The check reports `WAIT`, `RETRY` or `CHECK_OUTPUTS`. Verify
 the saved outputs with their producer before reuse. No command in a receipt is executed.

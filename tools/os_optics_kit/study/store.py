@@ -48,7 +48,7 @@ from .. import workflow_common as wc
 from .._filelock import WriteDenied, open_lock
 from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, unlock as _unlock
 from .._version import __version__
-from .evaluators import COMPENSATED_EVALUATORS, DEFAULT_EVALUATOR
+from .evaluators import COMPENSATED_EVALUATORS, DEFAULT_EVALUATOR, MODES as EVALUATOR_MODES
 from .requests import valid_sample_id, validate_request
 
 STUDY_SCHEMA = "os-optics-kit.study"
@@ -468,11 +468,21 @@ def read_record(study_dir, sample_id):
     return record
 
 
+def _project_digest(folder, request):
+    """The sample Project is outside the Engine manifest. Bind the bytes we read to the request separately."""
+    data = (folder / "project.json").read_bytes()
+    if wc.canonical_digest(json.loads(data)) != wc.canonical_digest(request["project"]):
+        raise wc.WorkflowError("RUN_IDENTITY_CHANGED", "the sample Project differs from the requested Project",
+                               sample_id=request["sample_id"])
+    return wc.sha256_bytes(data)
+
+
 def verified_run(folder, request):
     """A verified Engine run of the requested Project. A valid directory from a different sample is stale too."""
     from os_optics.local import load_project
 
     _, fields = wc.read_saved_run(folder / "run", request["selected_targets"], require_integrity=True)
+    fields["project_file_sha256"] = _project_digest(folder, request)
     identity = fields["identity"]
     if (not request["outputs"]["run_directory"]
             or identity["project_hash"] != load_project(request["project"]).content_hash()
@@ -482,15 +492,21 @@ def verified_run(folder, request):
     return fields
 
 
-def _matches_run(folder, request, record):
+def _matches_builtin(folder, request, record):
     """Check the expected paths only. Never follow a path supplied by the sample record."""
-    if not request["outputs"]["run_directory"] or (record.get("error") or {}).get("code") in (
-            "PROJECT_REFUSED", "RUN_REFUSED"):
-        return not record.get("run_dir")
     relative = f"{SAMPLES_DIR}/{request['sample_id']}"
+    if record.get("project_file") != f"{relative}/project.json":
+        return False
+    # Session attachments are checked separately by keep.after_execution.
+    session = EVALUATOR_MODES[record["evaluator"]] == "session"
+    refused = (record.get("error") or {}).get("code") in ("PROJECT_REFUSED", "RUN_REFUSED")
+    if session or refused or not request["outputs"]["run_directory"]:
+        return ((session or not record.get("run_dir"))
+                and record.get("project_file_sha256") == _project_digest(folder, request))
     keys = ("identity", "outcome", "status", "targets")
     fields = verified_run(folder, request)
-    if record.get("run_dir") != f"{relative}/run" or any(fields[key] != record.get(key) for key in keys):
+    if (record.get("run_dir") != f"{relative}/run" or any(fields[key] != record.get(key) for key in keys)
+            or fields["project_file_sha256"] != record.get("project_file_sha256")):
         return False
     if record["evaluator"] != COMPENSATED_EVALUATORS["run_project"]:
         return True
@@ -499,8 +515,13 @@ def _matches_run(folder, request, record):
     stage = block.get("compensated")
     if stage is None:
         return block.get("state") != "SOLVED"
-    _, final = wc.read_saved_run(folder / "compensated" / "run", request["selected_targets"], require_integrity=True)
+    from os_optics.local import load_project
+
+    output = folder / "compensated"
+    _, final = wc.read_saved_run(output / "run", request["selected_targets"], require_integrity=True)
     return (stage.get("run_dir") == f"{relative}/compensated/run"
+            and stage.get("project_file") == f"{relative}/compensated/project.json"
+            and load_project(wc.read_json(output / "project.json")).content_hash() == final["identity"]["project_hash"]
             and all(final[key] == stage.get(key) for key in keys))
 
 
@@ -519,10 +540,9 @@ def reusable_record(study_dir, entry, evaluator):
         return record if record.get("worker") == "planner" and record["state"] == "REFUSED" else None
     if evaluator is None or record.get("evaluator") != evaluator:
         return None
-    # Session records have no run. Their optional attachments are verified separately by keep.after_execution.
-    if evaluator in (DEFAULT_EVALUATOR, COMPENSATED_EVALUATORS["run_project"]):
+    if evaluator in EVALUATOR_MODES:
         try:
-            if not _matches_run(sample_dir(study_dir, entry["sample_id"]), request, record):
+            if not _matches_builtin(sample_dir(study_dir, entry["sample_id"]), request, record):
                 return None
         except Exception:  # noqa: BLE001 - missing, unreadable or unverified artifacts need another evaluation
             return None

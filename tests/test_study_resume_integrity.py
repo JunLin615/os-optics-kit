@@ -81,6 +81,28 @@ def test_another_valid_run_is_not_adopted(tmp_path, interrupted):
 
 
 @requires_engine
+@pytest.mark.parametrize("damage", ["missing", "replaced", "bytes", "interrupted"])
+def test_outer_project_must_match_the_request_and_surviving_record(tmp_path, damage):
+    requests = _plan(tmp_path)
+    folder = store.sample_dir(tmp_path, "a")
+    project = folder / "project.json"
+    if damage == "missing":
+        project.unlink()
+    elif damage == "bytes":
+        project.write_bytes(project.read_bytes() + b" ")
+    else:
+        shutil.copyfile(store.sample_dir(tmp_path, "b") / "project.json", project)
+    if damage == "interrupted":
+        store.sample_path(tmp_path, "a").unlink()
+        store.write_attempt(tmp_path, "a", requests[0]["request_hash"], 1, evaluator=evaluators.DEFAULT_EVALUATOR)
+    wc.read_saved_run(folder / "run", require_integrity=True)  # unchanged and valid by itself
+    summary = execute_study(tmp_path, resume=True)
+    assert (summary.reused, summary.recovered, summary.ran) == (1, 0, 1)
+    assert wc.read_json(project) == requests[0]["project"]
+    assert store.read_record(tmp_path, "a")["project_file_sha256"] == wc.sha256_file(project)
+
+
+@requires_engine
 def test_compensated_run_must_verify_as_well_as_the_as_built_run(tmp_path):
     from os_optics_kit import tolerance_study
     from tests.test_tolerance_compensation import REFOCUS

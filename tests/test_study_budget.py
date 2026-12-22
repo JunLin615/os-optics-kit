@@ -126,12 +126,25 @@ def test_retry_links_match_the_actual_bytes_of_the_preceding_receipt(tmp_path):
     latest = wc.write_json(tmp_path / "next.run.json", retry)
     missing = study_budget(receipts=[latest])
     assert missing["status"] == "INCOMPLETE" and missing["external"]["unchecked_predecessors"] == 1
+    serial = tmp_path / "serial.csv"
+    _csv(serial, [{**_job(exit=1), "category": "native", "sha": wc.sha256_file(first)}])
+    claimed = study_budget(receipts=[latest, serial])
+    assert claimed["status"] == "INCOMPLETE" and claimed["external"]["unchecked_predecessors"] == 1
     complete = study_budget(receipts=[latest, first])
     assert complete["status"] == "DESCRIBED" and complete["exclusive"]["booked_min"] == 2
     first.write_bytes(first.read_bytes() + b" ")
     with pytest.raises(wc.WorkflowError) as error:
         study_budget(receipts=[first, latest])
     assert error.value.code == "STUDY_IDENTITY_CHANGED"
+
+
+def test_missing_attempts_are_unsettled_without_explicit_predecessor_links():
+    later = _job(attempt=3, start="2025-01-01T10:02:00Z", end="2025-01-01T10:03:00Z")
+    for jobs, gap in (([later], 2), ([_job(exit=1), later], 1)):
+        report = study_budget(receipts=jobs)
+        assert report["status"] == "INCOMPLETE"
+        assert report["external"]["unchecked_predecessors"] == gap
+        assert report["exclusive"]["booked_min"] == len(jobs)
 
 
 def test_a_later_attempt_cannot_predate_an_earlier_attempt():

@@ -119,7 +119,8 @@ def _read(source):
         for row in table:
             if None in row or None in row.values():
                 raise wc.WorkflowError("BUDGET_INVALID", f"wrong number of columns at line {table.line_num}")
-            yield row, row.get("sha")
+            # An exported digest is a claim. Only bytes read from a supplied JSON file verify a retry link.
+            yield row, None
 
 
 def _collect(receipts):
@@ -154,11 +155,19 @@ def _collect(receipts):
     for parent, expected in links.items():
         if parent in digests and expected not in digests[parent]:
             raise wc.WorkflowError("STUDY_IDENTITY_CHANGED", f"{parent[0]}: preceding receipt digest changed")
+    # An absent attempt leaves a cost unknown even when a producer omitted the optional predecessor digest.
+    unchecked = sum(key in jobs and key not in digests for key in links)
     ordered = [jobs[key] for key in sorted(jobs)]
-    for earlier, later in zip(ordered, ordered[1:]):
-        if earlier.code == later.code and (earlier.end is None or later.start and earlier.end > later.start):
-            raise wc.WorkflowError("BUDGET_INVALID", f"{earlier.code}: attempts out of order")
-    return ordered, duplicates, len(links.keys() - digests.keys())
+    prior = None
+    for job in ordered:
+        if prior is None or prior.code != job.code:
+            unchecked += job.attempt - 1
+        else:
+            if prior.end is None or job.start and prior.end > job.start:
+                raise wc.WorkflowError("BUDGET_INVALID", f"{job.code}: attempts out of order")
+            unchecked += job.attempt - prior.attempt - 1
+        prior = job
+    return ordered, duplicates, unchecked
 
 
 def _check_resume(jobs, code, request_hash):
