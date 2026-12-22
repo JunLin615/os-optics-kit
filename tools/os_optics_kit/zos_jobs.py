@@ -70,11 +70,15 @@ def _stop(worker):
         worker.wait()
 
 
-def _execute(out, timeout_s, request_sha256):
-    worker = Path(__file__).with_name("_zos_worker.py")
+def _execute(out, timeout_s, request_sha256, adapter):
+    if adapter == "adapter.exe":
+        command = [str((out / adapter).resolve()), request_sha256]
+    else:
+        worker = Path(__file__).with_name("_zos_worker.py")
+        command = [sys.executable, "-I", "-B", "-u", str(worker.resolve()), request_sha256]
     with (out / "worker.log").open("xb") as log:
         process = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-u", str(worker.resolve()), request_sha256], cwd=out,
+            command, cwd=out, shell=False,
             stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=os.name != "nt",
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -85,16 +89,66 @@ def _execute(out, timeout_s, request_sha256):
             _stop(process)
 
 
+def _check_inputs(out, files, request_sha256):
+    """Validate the staged bytes after waiting for the lock and again after the worker exits."""
+    for key, expected in {**files, "request.json": request_sha256}.items():
+        path = out / key
+        if path.is_symlink() or not path.is_file() or interop.sha256_file(path) != expected:
+            raise wc.WorkflowError("ZOS_IDENTITY_CHANGED", f"staged input changed: {key}")
+
+
 def _worker_output(out, name, record_path):
-    """A native library can terminate the worker with exit zero before Python writes its result."""
+    """A native library can terminate the worker with exit zero before writing its result."""
     path = out / f"{name}.json"
+    log = out / "worker.log"
     try:
-        return wc.read_json(path)
+        if path.is_symlink():
+            raise ValueError("unexpected symbolic link")
+        data = wc.read_json(path)
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        json.dumps(data, allow_nan=False)
+        return data
     except FileNotFoundError:
-        log = out / "worker.log"
         raise wc.WorkflowError(f"ZOS_{name.upper()}_MISSING",
                                f"standalone worker exited with 0 without producing {path.name}. See {log}",
                                record=record_path, worker_log=log, worker_exit=0) from None
+    except (ValueError, OSError) as exc:
+        raise wc.WorkflowError(f"ZOS_{name.upper()}_INVALID", f"invalid {path.name}: {exc}. See {log}",
+                               record=record_path, worker_log=log, worker_exit=0) from None
+
+
+def _same_settings(expected, actual):
+    """JSON number representations may differ across runtimes. Booleans are never numeric settings."""
+    if isinstance(expected, dict):
+        return (isinstance(actual, dict) and expected.keys() == actual.keys()
+                and all(_same_settings(v, actual[k]) for k, v in expected.items()))
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(expected) == len(actual)
+                and all(_same_settings(v, w) for v, w in zip(expected, actual)))
+    return isinstance(expected, bool) == isinstance(actual, bool) and expected == actual
+
+
+def _validate_outputs(out, request, record_path):
+    """The same evidence is required from both the Python worker and a standalone executable."""
+    probe = _worker_output(out, "probe", record_path)
+    mode, version = probe.get("mode"), probe.get("version")
+    details = {"record": record_path, "worker_log": out / "worker.log"}
+    if (not isinstance(mode, str) or mode.lower() not in {"server", "standalone"}
+            or not isinstance(version, str) or version.strip().lower() in {"", "none", "null"}
+            or probe.get("licensed") is not True):
+        raise wc.WorkflowError("ZOS_PROBE_INVALID", "expected a licensed standalone session and build", **details)
+    if request.get("probe_only"):
+        return probe
+    if version != request["version"]:
+        raise wc.WorkflowError("ZOS_VERSION_MISMATCH", "build differs from the request", **details)
+    readback = _worker_output(out, "readback", record_path)
+    if not _same_settings(request["settings"], readback.get("settings")):
+        raise wc.WorkflowError("ZOS_READBACK_MISMATCH", "settings differ from the request", **details)
+    values = readback.get("values")
+    if not isinstance(values, dict) or not any(v not in (None, "", [], {}) for v in values.values()):
+        raise wc.WorkflowError("ZOS_READBACK_INVALID", "no measurements in readback.json", **details)
+    return probe
 
 
 def _fingerprint(request):
@@ -125,9 +179,17 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600, prob
     code = spec["code"]
     if not isinstance(code, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", code):
         raise ValueError("invalid job code")
-    if Path(bridge).suffix.lower() != ".py":
-        raise ValueError("expected a trusted .py bridge")
-    inputs = {"adapter.py": Path(bridge).read_bytes()}
+    bridge = Path(bridge)
+    suffix = bridge.suffix.lower()
+    if suffix not in (".py", ".exe"):
+        raise ValueError("expected a trusted .py bridge or a Windows .exe")
+    if suffix == ".exe":
+        if sys.platform != "win32":
+            raise ValueError("executable bridges require Windows")
+        if bridge.drive.startswith("\\\\") or bridge.resolve().drive.startswith("\\\\"):
+            raise ValueError("use a trusted local executable")
+    adapter = "adapter" + suffix
+    inputs = {adapter: bridge.read_bytes()}
     if probe_only:
         request = dict(code=code, probe_only=True)
     else:
@@ -150,8 +212,9 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600, prob
     record_path = out / f"{code}.run.json"
     for key, data in inputs.items():
         (out / key).write_bytes(data)
-    wc.write_json(out / "request.json", request)
-    request_sha256 = interop.sha256_file(out / "request.json")
+    raw = wc.json_text(request).encode("utf-8")
+    (out / "request.json").write_bytes(raw)
+    request_sha256 = sha256(raw).hexdigest()
     record = dict(code=code, attempt=attempt, previous_record_sha256=previous, request_hash=request_hash,
                   environment=interop.environment("os-optics-kit"), timeout_s=timeout_s, wait_s=wait_s,
                   status="QUEUED", queued=_now(), start=None, end=None, wall_s=None, exit=None)
@@ -163,20 +226,16 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600, prob
             record.update(start=_now(), status="RUNNING", queue_s=started - queued)
             wc.write_json_atomic(record_path, record)
             try:
-                exit_code = _execute(out, timeout_s, request_sha256)
+                _check_inputs(out, request["files"], request_sha256)
+                if any((out / key).exists() for key in ("probe.json", "readback.json")):
+                    raise wc.WorkflowError("ZOS_OUTPUT_EXISTS", "unexpected worker output before launch")
+                exit_code = _execute(out, timeout_s, request_sha256, adapter)
                 record.update(worker_exit=exit_code, exit=exit_code)
                 if exit_code:
-                    raise wc.WorkflowError("ZOS_FAILED", f"standalone worker exited with {exit_code}", record=record_path)
-                if _fingerprint(wc.read_json(out / "request.json")) != request_hash or any(
-                    interop.sha256_file(out / key) != expected for key, expected in request["files"].items()
-                ):
-                    raise wc.WorkflowError("ZOS_IDENTITY_CHANGED", "worker inputs changed during execution")
-                probe = _worker_output(out, "probe", record_path)
-                if not probe_only:
-                    readback = _worker_output(out, "readback", record_path)
-                    if _fingerprint(readback["settings"]) != _fingerprint(request["settings"]):
-                        raise wc.WorkflowError("ZOS_READBACK_MISMATCH", "settings differ from the request",
-                                               record=record_path)
+                    raise wc.WorkflowError("ZOS_FAILED", f"standalone worker exited with {exit_code}",
+                                           record=record_path, worker_log=out / "worker.log")
+                _check_inputs(out, request["files"], request_sha256)
+                probe = _validate_outputs(out, request, record_path)
                 record.update(status="COMPLETED")
             finally:
                 record.update(end=_now(), wall_s=time.monotonic() - started)

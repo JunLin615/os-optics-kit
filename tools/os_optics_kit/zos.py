@@ -139,7 +139,7 @@ def main(argv=None):
             command.add_argument("--out", type=Path, required=True, help="new job directory" if live
                                  else "new JSON report file")
             if live:
-                command.add_argument("--bridge", type=Path, required=True, help="trusted local Python adapter")
+                command.add_argument("--bridge", type=Path, required=True, help="trusted local .py adapter or Windows .exe")
                 command.add_argument("--replay", type=Path, help="previous attempt's .run.json")
                 command.add_argument("--timeout-s", type=float, default=600, help="worker timeout in seconds")
                 command.add_argument("--wait-s", type=float, default=600, help="lock timeout in seconds")

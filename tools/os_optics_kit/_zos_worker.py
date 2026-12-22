@@ -31,7 +31,7 @@ def _run():
         _save("probe.json", {"mode": mode})
         raise RuntimeError("expected a standalone instance")
     try:
-        probe = dict(mode=mode, version=str(app.OpticStudioVersion), licensed=bool(app.IsValidLicenseForAPI))
+        probe = dict(mode=mode, version=str(app.OpticStudioVersion), licensed=app.IsValidLicenseForAPI is True)
         _save("probe.json", probe)
         if not probe["licensed"]:
             raise RuntimeError(f"license unavailable: {getattr(app, 'InitializationErrors', '')}")

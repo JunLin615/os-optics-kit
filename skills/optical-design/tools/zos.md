@@ -34,17 +34,21 @@ Each command reads JSON paths relative to its spec. `reli` and `mtf` sources car
   A scan adds `density`. The scan map starts on axis.
 - `proxy` takes disjoint `calibration`, `holdout` and `queries` with per-wave predictions.
   See the repository's ZOS guide for paired errors, refusals and examples.
-- `probe --bridge FILE.py --out DIR` starts a standalone application, records its build, mode and license,
-  then closes it without opening a model. A Windows Python.NET example is in the repository's ZOS guide.
-- `run` requires `code`, `model`, `version` and `settings` plus an explicit `--bridge FILE.py`.
-  The trusted module supplies `connection()` and `measure(system, settings)`. `--replay PREVIOUS.run.json`
-  checks the request hash. `--wait-s` and `--timeout-s` bound lock and worker time separately.
+- `probe --bridge FILE --out DIR` records a new standalone session's build, mode and license without loading a model.
+- `run` requires `code`, `model`, `version`, `settings` and `--bridge FILE`. Both commands require a trusted
+  local Python module (`.py` providing `connection()` and `measure(system, settings)`) or a Windows `.exe`.
+  The executable receives the SHA-256 of `request.json` as its sole argument in the new job directory.
+  It must own and close its standalone instance. Never attach to an interactive window.
+  `--replay PREVIOUS.run.json` checks the adapter, model and request.
+  `--wait-s` and `--timeout-s` bound lock and worker time separately.
 
 ## Outputs
 
-`--out` creates one JSON report, or a new directory for `probe` or `run` with a private model, adapter, probe, log,
-readback and `CODE.run.json`. The command prints a compact summary. Exit 0 for completion, 2 for readings needing
-review, 4 for rejected input or job failure and 130 for interruption. Inspect individual channels and warnings.
+`--out` creates one JSON report, or a new directory for `probe` or `run` containing the staged adapter,
+`request.json`, `probe.json`, `worker.log` and `CODE.run.json`. A measurement also stages the model and requires
+`readback.json` with matching settings and nonempty values. Inspect individual channels and warnings.
+The command prints a compact summary. Exit 0 for completion, 2 for readings needing review,
+4 for rejected input or job failure and 130 for interruption.
 
 ## Minimal example
 

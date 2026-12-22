@@ -108,6 +108,7 @@ def test_replay_keeps_failure_and_refuses_changed_conditions(job, tmp_path):
 
 @pytest.mark.parametrize(("old", "new", "closed"), [
     ("'Server'", "'Interactive'", False), ("'test-build'", "'other'", True), ("= True", "= False", True),
+    ("= True", "= 'false'", True), ("= True", "= 1", True),
 ])
 def test_no_gui_takeover_and_probe_before_loading(job, tmp_path, old, new, closed):
     (tmp_path / "local.py").write_text(BRIDGE.replace(old, new), encoding="utf-8")
