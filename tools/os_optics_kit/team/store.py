@@ -33,7 +33,7 @@ from pathlib import Path
 import time
 from typing import Iterator
 
-from .. import design_scope
+from .. import design_scope, farema
 from .. import workflow_common as wc
 from .._filelock import WriteDenied, open_lock, try_lock, unlock
 
@@ -99,6 +99,8 @@ class TeamStore:
         self.root = (design_scope.design_dir(self.workspace, self.design) / TEAM_DIR if self.design
                      else self.workspace / STORE_DIR / TEAM_DIR)
         design_scope.guard_review(self.root / "reviews" / review if review else None)
+        self.trial = farema.resolve()
+        farema.require(self.trial.policy.team_arch == "farema", "team_arch")
         self.journal = self.root / JOURNAL
         self.lock_path = self.root / "LOCK"
 
@@ -190,6 +192,12 @@ class TeamStore:
                 raise wc.WorkflowError("TEAM_JOURNAL_CORRUPT", f"{self.rel(self.journal)} line {number} is not a "
                                        "journal event", path=self.rel(self.journal), line=number)
             out.append(event)
+        # Bind the entire journal, including incomplete reviews, to one assignment. Old unlabelled
+        # journals keep their old semantics. No appending a different experiment to an existing design.
+        if out and out[0].get("farema") != self.trial.metadata().get("farema"):
+            raise wc.WorkflowError("FAREMA_PROFILE_MISMATCH",
+                                   "this team record belongs to a different FAREMA configuration. Restore its "
+                                   "configuration or use a fresh design or workspace for this trial")
         return out
 
     def append(self, event: dict) -> dict:
@@ -198,6 +206,8 @@ class TeamStore:
         previous = self.events()
         record = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "seq": len(previous) + 1, "t": timestamp(),
                   **event}
+        if not previous:
+            record.update(self.trial.metadata())
         writer = actor()
         if writer is not None and "actor" not in record:
             record["actor"] = writer

@@ -7,6 +7,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
+  that keeps team journals and the first review packet tied to one experimental condition.
+
 - Rebuilt the image records for all 21 cases with [Engine request schema 1.14.0](https://github.com/JunLin615/os-optics/commit/6eed9e921c8f3a16ab99c9d0499eb03914b80a65).
   The new requests change all 21 input hashes. The 61 target assessments and all 38 rendered views are
   unchanged. Rerun projects saved under the earlier schema before comparing candidates.

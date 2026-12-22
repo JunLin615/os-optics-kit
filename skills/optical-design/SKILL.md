@@ -7,12 +7,12 @@ compatibility: Python 3.11+; os-optics>=0.18,<0.19 with os-optics-kit; os-optics
 
 # optical-design
 
-The `os-optics` engine computes; `os-optics-kit` edits, studies, analyses and presents. Never write a ray
-tracer. Not for non-optical work or a formula with nothing to run.
+Use `os-optics` for physics and `os-optics-kit` for design. Never write a ray tracer. Skip non-optical tasks.
 
 ## Start here
 
 1. Check: `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`, `os-optics-kit mode` (`tools/mode.md`).
+   Follow any `farema.effective` controls first.
 2. Intake and delivery depth: `workflows/delivery-depth.md`. Fix units (nm, W, mm), IDs, the user's target
    bounds; record every assumption.
 3. Use a Kit case, lens, prescription or `os-optics project example`. Fields in

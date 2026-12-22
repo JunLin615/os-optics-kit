@@ -119,7 +119,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "requirement": ("requirement_tool", "the workspace's requirements outside a host: list, new, use, set"),
     "team": ("team_tool", "design team record: mission ledger, routes, tasks, role briefs, independent reviews, "
                           "private skills"),
-    "mode": ("mode_tool", "the user's design mode: autonomous (team when needed) or user-directed; show, set, clear"),
+    "mode": ("mode_tool", "show, set or clear autonomous or user-directed mode, inspect FAREMA trials"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),

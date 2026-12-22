@@ -1,5 +1,7 @@
 # Design team
 
+For an ablation run see [FAREMA experimental controls](farema.md). The workflow here describes the defaults.
+
 `os-optics-kit team` lets any agent run a long optical design the way a small engineering team would: a resident
 lead that owns the user's goal and the strategy, temporary staff that give independent judgement, tactical
 commanders that carry out a mandate, and secretaries that keep the records in order. The kit supplies the shared

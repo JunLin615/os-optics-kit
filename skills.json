@@ -13,8 +13,8 @@
     "description": "Local optical design and simulation with os-optics and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 893,
-    "sha256": "faff9714ded2a9bab1ad7925b47431bc7a21d7e4666237370bd79fa2a884c84d"
+    "tokens": 889,
+    "sha256": "86b02703f1ed910dee4ddb8e061f4ce6000a2e45867e19082ede1ad29054a478"
   },
   "references": [
     {
@@ -120,16 +120,16 @@
     {
       "name": "design-team",
       "kind": "workflow",
-      "description": "Run a long or open-ended optical design as a resident lead with temporary staff, commanders and secretaries: the root goal kept verbatim, delegation by mandate, independent optical and mission reviews, honest records, continued exploration and private learning.",
-      "version": "0.4.0",
+      "description": "Lead a long optical design with a team, independent reviews, continued exploration and private learning.",
+      "version": "0.5.0",
       "command": "os-optics-kit team",
       "requires": "none",
       "path": "workflows/design-team.md",
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 898,
-      "sha256": "d7aa3410ccbd0902982dc68537f526c63d61950bd7dd662370fca90a61933064"
+      "tokens": 871,
+      "sha256": "b5ccf71bd7be1fcfbebd5109dce5c9f065d6c76fdfdbaa711025644ca5fd58a1"
     },
     {
       "name": "design-tree",
@@ -324,25 +324,25 @@
       "name": "mission-review",
       "kind": "workflow",
       "description": "An independent mission review: does the design work still serve the user's root goal? Staff judge first from the user's own words and the raw results only, then compare with the team's criteria history, resource allocation and opportunity cost, and recommend; the lead decides.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit team review",
       "requires": "none",
       "path": "workflows/mission-review.md",
       "pages": [],
-      "tokens": 800,
-      "sha256": "23951777980efa43579b2860514f9ccbe1051ad81767ebe6ba76d057a52b256b"
+      "tokens": 884,
+      "sha256": "1814895f3513ae28b02bedee11a277840e6040132e2d6f37414ee097bbe550c6"
     },
     {
       "name": "mode",
       "kind": "tool",
-      "description": "The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own. Read it at each new user request.",
-      "version": "0.2.1",
+      "description": "Read the design mode, interaction and any FAREMA trial controls at each new request.",
+      "version": "0.3.0",
       "command": "os-optics-kit mode",
       "requires": "none",
       "path": "tools/mode.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "67009fd00447e961c398ceafd855059237a8b74c7c2b067713f0d04c72f98925"
+      "tokens": 847,
+      "sha256": "95f48117d43efb737ac908c158a26a6b6b45b7b21a81438f880807d216d7d235"
     },
     {
       "name": "modulator",
@@ -644,8 +644,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "faff9714ded2a9bab1ad7925b47431bc7a21d7e4666237370bd79fa2a884c84d",
-      "tokens": 893
+      "sha256": "86b02703f1ed910dee4ddb8e061f4ce6000a2e45867e19082ede1ad29054a478",
+      "tokens": 889
     },
     {
       "path": "commands.md",
@@ -814,8 +814,8 @@
     },
     {
       "path": "tools/mode.md",
-      "sha256": "67009fd00447e961c398ceafd855059237a8b74c7c2b067713f0d04c72f98925",
-      "tokens": 900
+      "sha256": "95f48117d43efb737ac908c158a26a6b6b45b7b21a81438f880807d216d7d235",
+      "tokens": 847
     },
     {
       "path": "tools/modulator.md",
@@ -1014,8 +1014,8 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "d7aa3410ccbd0902982dc68537f526c63d61950bd7dd662370fca90a61933064",
-      "tokens": 898
+      "sha256": "b5ccf71bd7be1fcfbebd5109dce5c9f065d6c76fdfdbaa711025644ca5fd58a1",
+      "tokens": 871
     },
     {
       "path": "workflows/design-team/hosts.md",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "workflows/mission-review.md",
-      "sha256": "23951777980efa43579b2860514f9ccbe1051ad81767ebe6ba76d057a52b256b",
-      "tokens": 800
+      "sha256": "1814895f3513ae28b02bedee11a277840e6040132e2d6f37414ee097bbe550c6",
+      "tokens": 884
     },
     {
       "path": "workflows/optical-review.md",

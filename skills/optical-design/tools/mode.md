@@ -1,7 +1,7 @@
 ---
 name: mode
-description: The user's design mode, shared by every agent host - autonomous (自主设计, default) leads and adopts the design team when the work is long or hard; user-directed (用户主导) follows the user and starts no team on its own. Read it at each new user request.
-version: 0.2.1
+description: Read the design mode, interaction and any FAREMA trial controls at each new request.
+version: 0.3.0
 command: os-optics-kit mode
 requires: none
 kind: tool
@@ -11,7 +11,8 @@ kind: tool
 
 ## When to use
 
-- At each new user request, before organising the work: `os-optics-kit mode`.
+- At each new request run `os-optics-kit mode`. Follow `interaction`, `guidance` and any `farema.effective`
+  controls before the defaults below. Never change the trial or restore a disabled component.
 - The user asks to change how much you do on your own: `mode set autonomous|user-directed`; in OS Optics Agent,
   point them to Design mode in the workbench header (its sandbox refuses `mode set` unless they chose Full access).
 
@@ -39,8 +40,8 @@ file), `guidance`, optional `note` and `warnings`; `set` adds `saved` (not for `
 
 | Mode | What you do |
 | --- | --- |
-| `autonomous` (自主设计) | Lead and finish the design on your own, organising it per task: alone for a short task; for a long or hard one adopt the design team (`workflows/design-team.md`: requirement record, helpers, independent reviews). |
-| `user-directed` (用户主导) | Follow the user's direction. Do not start a team record, helpers or independent reviews on your own; suggest them when they would help; resume a team record the user started. Every tool, skill and `team` command stays available when the user asks. |
+| `autonomous` (自主设计) | Lead the design. Work alone on short tasks. For long or hard tasks use the design team (`workflows/design-team.md`). |
+| `user-directed` (用户主导) | Follow the user's direction. Suggest a team when useful. Start records, helpers or reviews only at their request. Resume records they started. |
 
 ### Working unattended (autonomous)
 
@@ -72,4 +73,4 @@ os-optics-kit mode set user-directed
 
 ## Version
 
-0.2.1: default not written. 0.2.0: `interaction`; working unattended. 0.1.0: first version.
+0.3.0 adds trial controls. 0.2.1: default not written. 0.2.0: `interaction`; working unattended. 0.1.0: first version.
