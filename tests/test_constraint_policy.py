@@ -262,3 +262,54 @@ def test_optimize_cannot_overwrite_a_profile_input(tmp_path):
         optimize.run({**_spec(), "policy": raw}, tmp_path, spec_dir=tmp_path, overwrite=True)
     assert refused.value.code == "OUTPUT_IS_INPUT"
     assert path.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(("profile_use", "expected"), [("ADVISORY", "FAIL"), ("MANUAL", "UNKNOWN")])
+def test_external_advisory_and_manual_review_keep_the_original_outcome(monkeypatch, profile_use, expected):
+    from os_optics_kit.dfx import evaluate
+    from tests.dfx_fixtures_core import element
+
+    raw = _policy("acceptance")
+    limit = raw["dfx"]["overlays"][0]["limits"][0]
+    limit.update(policy=profile_use, value="2500", unit="um")
+
+    def measured(self, project, ids):
+        selection = evaluate.Selection(rules=ids, process="PRECISION_GLASS_MOLDING")
+        reading = element("P1", "2", metric="centre_thickness_mm")
+        return evaluate.evaluate([reading], self.profile, selection)
+
+    monkeypatch.setattr(Policy, "_measure", measured)
+    result = load_policy(raw).evaluate_unit({})
+    check = result["checks"]["FAB.CT.MIN"]
+    assert result["outcome"] == expected
+    assert check["rows"][0]["outcome"] == ("MANUAL_REVIEW" if profile_use == "MANUAL" else "ADVISORY")
+    assert check["unit"] == "mm"
+    if profile_use == "ADVISORY":
+        assert check["margin"] == pytest.approx(-0.5)
+    else:
+        assert check["margin"] is None
+
+
+def test_workflow_target_scope_preserves_out_of_model_facts():
+    from os_optics_kit import design_workflow as dw
+
+    terms = {"image": _basis("brief", "engineering"), "edge": _basis("engineering", origin="internal")}
+    sample = {"status": "COMPLETED", "outcome": "OUT_OF_MODEL", "sample_id": "s1",
+              "targets": [{"id": "image", "assessment": "MET", "status": "PASS", "value": 0.3},
+                          {"id": "edge", "assessment": "INDETERMINATE", "status": "OUT_OF_MODEL_SCOPE"}]}
+    projected = []
+    for route in ("brief", "engineering"):
+        policy = load_policy({"route": route, "terms": terms})
+        row = dw._policy_sample(policy, {}, sample)
+        assert row["engine_outcome"] == "OUT_OF_MODEL"
+        assert row["targets"]["edge"]["status"] == "OUT_OF_MODEL_SCOPE"
+        projected.append(dw._policy_study([row]))
+    assert projected[0]["selection"]["selected"] == "s1"
+    assert projected[1]["selection"]["selected"] is None
+    assert projected[1]["samples"][0]["excluded_by"] == ["target:edge"]
+
+
+def test_missing_source_mapping_is_refused_instead_of_leaking_a_term():
+    policy = load_policy({"route": "brief", "terms": {"cost": _basis()}})
+    with pytest.raises(wc.WorkflowError, match="every declared"):
+        policy.optimize_terms([{"name": "cost"}], [{"name": "yield"}])

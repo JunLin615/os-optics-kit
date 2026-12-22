@@ -9,6 +9,9 @@ engine evaluates each one on a single `os_optics.local.EvaluationSession` throug
 [evaluation adapter](evaluation-adapter.md). The command writes every evaluation to a history, the best feasible
 Project, and a result that states why the search stopped, which limits hold the design back and which field is worst.
 
+The optional [route policy](constraint-policy.md) identifies the sources of terms, selects which ones affect
+the search and records how the winning candidate was chosen.
+
 ## Run
 
 The worked example is the beam expander of [interop-optimization](../../cases/interop-optimization): move L2 to

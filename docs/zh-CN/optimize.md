@@ -7,6 +7,8 @@
 引擎通过[评估适配器](evaluation-adapter.md)在同一个 `os_optics.local.EvaluationSession` 上评估每一个候选。命令把每次
 计算写入历史记录，写出最佳可行 Project，并给出结果：搜索为何停止、哪些限值在制约设计、哪个视场最差。
 
+可选的[路线策略](constraint-policy.md)标明目标和约束的来源，指定哪些项参与搜索，并记录候选入选的依据。
+
 ## 运行
 
 示例是 [interop-optimization](../../cases/interop-optimization) 中的扩束器：移动 L2 使 532 nm 光束准直。
