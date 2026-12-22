@@ -57,8 +57,13 @@ COMPOUND 的直接成员。
 使用 Lens 时先核对引文、实施例定位、署名、再分发条款、声明文件以及缺失信息。
 提供原始处方文件，用 `lens` 传入完整的 `os_optics_lens.reuse.inspect_donor`
 响应或其 JSON 文件路径，用 `reuse_review` 说明本次复用依据。Kit 将原件按 LF
-换行计算 SHA-256，核对摘要和配置，保留调用方提供的快照、记录版本与未确认项。
-复用许可和声明要求仍由使用者核查。详见 [Lens 供体核查](https://github.com/JunLin615/os-optics-lens/blob/main/docs/DONOR_REVIEW.md)。
+换行计算 SHA-256，核对摘要、配置和原件中的每个面间介质。有材料指纹或目录版次时也会核对。
+报告中的 `material_validation` 应保持为 `NOT_PERFORMED`。出版物缺少定位信息、记录缺少
+许可关联或处方没有面间介质时，`unconfirmed` 应列出相应的缺项。自建设计可省略定位信息。
+
+Kit 在 `origin.lens` 中保留调用方提供的原始报告。Kit 未独立核实引文和条款，
+`origin.lens_source_verification` 为 `UNVERIFIED`。复用许可和声明要求仍由使用者核查。
+详见 [Lens 供体核查](https://github.com/JunLin615/os-optics-lens/blob/main/docs/DONOR_REVIEW.md)。
 直接使用普通 Project 无需安装 Lens。
 
 ## 按顺序执行变异
@@ -76,6 +81,8 @@ COMPOUND 的直接成员。
 
 `materials.json` 仅记录换材提案，位于配置展开、几何变更和恢复之前。可将文件字节交给
 Lens 的 `audit_material_substitution`。若替换被拒绝，使用流程记录的失败原因。
+引擎在展开配置时拒绝换材提案，`architecture.json` 会在 `materials` 阶段记录
+`REFUSED`，保留原审查报告和引擎返回的问题，不再执行恢复和追迹。
 换材提案可能仍含旧派生值，也可能未通过校验。经过试算的状态见 `trial/project.json`。
 `origin.json` 保留原材料定义及版本。程序不会按相似度自动换材。
 

@@ -185,6 +185,7 @@ def test_lens_substitution_keeps_original_terms_and_material_only_stage(tmp_path
     assert source.read_bytes() == data
     assert (out / "origin.json").read_bytes() == data
     assert result["origin"]["lens"] == spec["lens"]
+    assert result["origin"]["lens_source_verification"] == "UNVERIFIED"
     assert result["origin"]["reuse_review"] == spec["reuse_review"]
     assert result["reason"] == "TRACED"
     assert result["final"]["groups"][0]["media"] == ["F2"]
@@ -210,6 +211,87 @@ def test_failed_replacement_held_with_original_and_reason(tmp_path):
     assert failure["origin"]["lens"] == spec["lens"]
     assert not (out / "trial").exists()
     assert not (out / "recovery").exists()
+
+
+def test_lens_review_preserves_an_unlocated_publication_and_missing_license(tmp_path):
+    spec = reviewed_donor(tmp_path)
+    review = spec["lens"]
+    info = review["result"]
+    info.update(provenance={"type": "patent", "reference": "US1234567"}, unconfirmed=["provenance.locator", "license"])
+    spec["lens"] = wc.write_json(tmp_path / "review.json", review).name
+    assert ar._review(spec, tmp_path, info["native_project"]["sha256"]) == review
+
+
+@pytest.mark.parametrize("change", [
+    {"provenance": {"type": "patent"}},
+    {"provenance": {"type": "patent", "reference": "US1234567"}},
+    {"provenance": {"type": "paper", "reference": "Title", "locator": ""}},
+    {"provenance": {"type": "other", "reference": "Title"}},
+    {"license": {"attribution": "A", "redistribution": " ", "notice_paths": []}, "unconfirmed": []},
+    {"license": {"attribution": "A", "redistribution": "Terms", "notice_paths": "LICENSE"}, "unconfirmed": []},
+    {"unconfirmed": []}, {"unconfirmed": "license"}, {"unconfirmed": ["license", "media"]},
+    {"media": None}, {"media": [{}]}, {"material_validation": "VERIFIED"},
+    {"record_id": 1}, {"record_hash": " "}, {"configuration_id": False},
+])
+def test_lens_review_rejects_inconsistent_evidence_before_running_the_engine(tmp_path, change):
+    spec = reviewed_donor(tmp_path)
+    spec["lens"]["result"].update(change)
+    with pytest.raises(wc.WorkflowError) as exc:
+        ar.run(spec, tmp_path / "out", spec_dir=tmp_path)
+    assert exc.value.code == "SPEC_INVALID"
+    assert not (tmp_path / "out/trial").exists()
+
+
+@engine
+def test_lens_media_belong_to_the_original_file_even_when_the_file_hash_matches(tmp_path):
+    spec = reviewed_donor(tmp_path)
+    info = spec["lens"]["result"]
+    info.update(license={"attribution": "A", "redistribution": "Terms", "notice_paths": ["LICENSE"]}, unconfirmed=[])
+    original = wc.read_json(tmp_path / spec["project"])
+    material = original["model_materials"][0]
+    material["display_name"] = "Crown α"
+    data = json.dumps(original).encode()
+    (tmp_path / spec["project"]).write_bytes(data)
+    info["native_project"]["sha256"] = wc.sha256_bytes(data)
+    gap = info["media"][0]
+    gap["material_sha256"] = wc.sha256_bytes(json.dumps(
+        material, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode())
+    assert ar.run(spec, tmp_path / "ok", spec_dir=tmp_path)["origin"]["lens"] == spec["lens"]
+    for j, rows in enumerate([[dict(gap, material_sha256="f" * 64)], [dict(gap, material_id="F2")],
+                              [dict(gap, from_surface_id="S2")], [gap, gap],
+                              [dict(gap, copied_from={"catalog_version": "other"})]]):
+        stale = copy.deepcopy(spec)
+        stale["lens"]["result"]["media"] = rows
+        with pytest.raises(wc.WorkflowError) as exc:
+            ar.run(stale, tmp_path / str(j), spec_dir=tmp_path)
+        assert exc.value.code == "DONOR_MISMATCH"
+        assert not (tmp_path / str(j) / "trial").exists()
+
+
+@engine
+def test_lens_configured_material_rejection_keeps_the_source_and_problem(tmp_path, capsys):
+    spec = reviewed_donor(tmp_path)
+    project = wc.read_json(tmp_path / spec["project"])
+    project["configurations"] = [{"configuration_id": key, "label": key} for key in ("wide", "tele")]
+    data = json.dumps(project).encode()
+    (tmp_path / spec["project"]).write_bytes(data)
+    info = spec["lens"]["result"]
+    info["native_project"]["sha256"] = wc.sha256_bytes(data)
+    info["configuration_id"] = "wide"
+    spec.update(configuration="wide", mutations=[dict(SUBSTITUTE, material_id="F2-REV")],
+                materials=[dict(fx.MATERIALS[1], material_id="F2-REV", dispersion={"kind": "UNKNOWN"})])
+    out = tmp_path / "refusal"
+    path = wc.write_json(tmp_path / "request.json", spec)
+    assert ar.main([str(path), "--out", str(out)]) == 4
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "PROJECT_REJECTED"
+    assert error["problems"][0]["code"] == "PROJECT_INVALID"
+    result = wc.read_json(out / "architecture.json")
+    assert result["status"] == "REFUSED" and result["stage"] == "materials"
+    assert result["error"] == error and result["origin"]["lens"] == spec["lens"]
+    assert result["materials_sha256"] == wc.sha256_file(out / "materials.json")
+    assert (out / "origin.json").read_bytes() == data
+    assert not (out / "trial").exists() and not (out / "recovery").exists()
 
 
 def test_lens_hash_state_and_review_are_required_before_work(tmp_path):

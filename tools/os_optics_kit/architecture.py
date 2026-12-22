@@ -83,6 +83,63 @@ def power_profile(groups: list[dict], *, wavelength_nm: float, waist_radius_mm: 
     return document
 
 
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _review_evidence(info: dict) -> None:
+    """Keep genuine gaps in a caller's report visible, without inferring any permission."""
+    source, notice = info.get("provenance"), info["license"]
+    if (not isinstance(source, dict) or source.get("type") not in ("self_built", "patent", "paper", "textbook")
+            or not _text(source.get("reference")) or ("locator" in source and not _text(source["locator"]))):
+        raise _invalid("expected a Lens original source with type, reference and any available locator")
+    if notice is not None and not (
+            isinstance(notice, dict) and _text(notice.get("attribution")) and _text(notice.get("redistribution"))
+            and isinstance(notice.get("notice_paths"), list)
+            and all(_text(p) and p != "licenses/attributions.json" for p in notice["notice_paths"])):
+        raise _invalid("expected Lens attribution, redistribution terms and a list of notice paths")
+    media, missing = info["media"], info["unconfirmed"]
+    fields = ("model_id", "from_surface_id", "to_surface_id", "material_id")
+    if not isinstance(media, list) or not all(
+            isinstance(row, dict) and all(_text(row.get(key)) for key in fields) for row in media):
+        raise _invalid("expected the Lens list of model, surface and material IDs")
+    if not isinstance(missing, list) or not all(_text(item) for item in missing):
+        raise _invalid("expected a list of unconfirmed Lens fields")
+    for field, absent in (("provenance.locator", source["type"] != "self_built" and "locator" not in source),
+                          ("license", notice is None), ("media", not media)):
+        if absent != (field in missing):
+            raise _invalid(f"Lens unconfirmed disagrees with {field}")
+
+
+def _check_media(project: dict, media: list[dict]) -> None:
+    """Compare with the original file, before normalization or any proposed substitution."""
+    definitions = {row["material_id"]: row for row in project.get("model_materials") or []}
+    expected = []
+    for entry in project.get("optical_models") or []:
+        model = entry["model"]
+        if model["model_kind"] != "SURFACE_SEQUENCE":
+            continue
+        surfaces = model["surfaces"]
+        for i, name in enumerate(model.get("media") or []):
+            expected.append((entry["model_id"], surfaces[i]["surface_id"], surfaces[i + 1]["surface_id"], name))
+    if [(m["model_id"], m["from_surface_id"], m["to_surface_id"], m["material_id"]) for m in media] != expected:
+        raise wc.WorkflowError("DONOR_MISMATCH", "Lens media differ from the original Project")
+    for gap in media:
+        material = definitions.get(gap["material_id"])
+        # Older summaries can omit the fingerprint and catalog attribution. Check both when supplied.
+        if "material_sha256" in gap:
+            digest = None
+            if material is not None:
+                # Lens hashes compact sorted UTF-8 JSON, including non-ASCII material names.
+                raw = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                digest = wc.sha256_bytes(raw.encode("utf-8"))
+            if gap["material_sha256"] != digest:
+                raise wc.WorkflowError("DONOR_MISMATCH", "Lens material fingerprint differs from the original Project")
+        if "copied_from" in gap or "material_sha256" in gap:
+            if gap.get("copied_from") != (material or {}).get("copied_from"):
+                raise wc.WorkflowError("DONOR_MISMATCH", "Lens material edition differs from the original Project")
+
+
 def _review(spec: dict, directory: Path, digest: str | None) -> dict:
     """Check the binding to the caller's source review. Preserve all notices and missing information."""
     if not isinstance(spec.get("reuse_review"), str) or not spec["reuse_review"].strip():
@@ -96,12 +153,16 @@ def _review(spec: dict, directory: Path, digest: str | None) -> dict:
     if not isinstance(donor, dict) or donor.get("ok") is not True or not isinstance(donor.get("result"), dict):
         raise _invalid("lens must be the inspect_donor response or its JSON file")
     info = donor["result"]
-    if not (info.get("record_id") and type(info.get("revision")) is int and info["revision"] > 0
-            and info.get("record_hash") and info.get("provenance")
-            and isinstance(info.get("native_project"), dict)
-            and isinstance(donor.get("snapshot"), dict) and donor["snapshot"].get("id")
-            and {"configuration_id", "media", "license", "unconfirmed"} <= info.keys()):
+    if not (_text(info.get("record_id")) and type(info.get("revision")) is int and info["revision"] > 0
+            and _text(info.get("record_hash")) and isinstance(info.get("native_project"), dict)
+            and _text(info["native_project"].get("engine_version"))
+            and isinstance(donor.get("snapshot"), dict) and _text(donor["snapshot"].get("id"))
+            and {"configuration_id", "media", "license", "unconfirmed"} <= info.keys()
+            and (info["configuration_id"] is None or _text(info["configuration_id"]))):
         raise _invalid("incomplete Lens donor identity")
+    if info.get("material_validation") != "NOT_PERFORMED" or "substitution" in info:
+        raise _invalid("expected inspect_donor with material_validation NOT_PERFORMED")
+    _review_evidence(info)
     if (not digest or digest != info["native_project"].get("sha256")
             or spec.get("configuration") != info["configuration_id"]):
         raise wc.WorkflowError("DONOR_MISMATCH", "Lens requires the matching original bytes and configuration")
@@ -136,12 +197,15 @@ def _origin(spec: dict, directory: Path) -> tuple[dict, dict, str, dict, bytes |
         configuration = spec.get("configuration")
         origin = {"kind": "donor", "file_sha256": digest, "configuration": configuration}
         if "lens" in spec or "reuse_review" in spec:
-            origin.update(lens=_review(spec, directory, digest), reuse_review=spec["reuse_review"])
+            origin.update(lens=_review(spec, directory, digest), reuse_review=spec["reuse_review"],
+                          lens_source_verification="UNVERIFIED")
     if not isinstance(path, list) or not path or not all(isinstance(s, str) and s for s in [*path, source, plane]):
         raise _invalid("name the components in propagation order, one source_id and the observation plane")
     if len(set(path)) != len(path):
         raise _invalid("the component path must have distinct ids")
     origin.update(optimize._base_identity(project))
+    if "lens" in origin:
+        _check_media(project, origin["lens"]["result"]["media"])
     if not any(c.get("observation_id") == plane for c in project.get("observations", [])):
         raise _invalid(f"unknown observation plane {plane!r}")
     if not any(c.get("instance_id") == source and c.get("source_model") for c in project.get("components", [])):
@@ -149,6 +213,17 @@ def _origin(spec: dict, directory: Path) -> tuple[dict, dict, str, dict, bytes |
     request = {"components": path, "source_id": source,
                "wavelength_nm": _number(spec["wavelength_nm"], "wavelength_nm")}
     return project, request, plane, origin, data
+
+
+def _configured(project: dict, configuration: str | None) -> dict:
+    """A material proposal can fail Engine validation while selecting a configuration."""
+    from os_optics.local import LocalRunError
+
+    try:
+        return optimize._configured(project, configuration)
+    except LocalRunError as exc:
+        raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the Project while selecting its configuration",
+                               problems=wc._problems(exc)) from None
 
 
 def _recovery(spec: Any) -> tuple[dict, list[str]]:
@@ -346,13 +421,13 @@ def run(spec: dict, out_dir: str | Path, *, spec_dir: str | Path = ".", branch: 
             (out / "origin.json").write_bytes(data)
         else:
             wc.write_json(out / "origin.json", project)
-        source = optimize._configured(project, origin.get("configuration"))
+        source = _configured(project, origin.get("configuration"))
         origin["first_order"] = _measure(source, request)
         if substitutions:
             result["stage"] = "materials"
             candidate = lens_mutations.material_stage(project, request["components"], materials, substitutions)
             result["materials_sha256"] = wc.sha256_file(wc.write_json(out / "materials.json", candidate))
-            source = optimize._configured(candidate, origin.get("configuration"))
+            source = _configured(candidate, origin.get("configuration"))
             result["material_check"] = optimize._base_identity(source)
             varying.extend(m["model_id"] for m in substitutions)
         result["stage"] = "mutation"

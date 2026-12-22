@@ -63,10 +63,15 @@ selected path, as its own component or as a direct member of a COMPOUND.
 For a Lens donor, first inspect the original citation, locator, attribution, redistribution
 terms, notices and any missing information. Supply the original file, the full
 `os_optics_lens.reuse.inspect_donor` response in `lens` (inline or a JSON file) and a
-nonempty `reuse_review` stating the basis for the intended use. Kit compares the LF-normalized
-Project SHA-256 and configuration with that review. The response is caller-supplied.
-Kit preserves the reported snapshot, record revision and missing information, and leaves
-permission and notice compliance to the user. See the [Lens donor workflow](https://github.com/JunLin615/os-optics-lens/blob/main/docs/DONOR_REVIEW.md).
+nonempty `reuse_review` stating the basis for the intended use. Kit checks the LF-normalized
+Project SHA-256, configuration and every reported medium against the original file. It checks
+material fingerprints and catalog editions when supplied. The review must keep
+`material_validation` at `NOT_PERFORMED`. Its `unconfirmed` list must identify any missing
+publication locator, license association or media. A self-built design needs no locator.
+
+Kit preserves the caller's report in `origin.lens`. The source citation and terms remain
+caller-supplied (`origin.lens_source_verification` is `UNVERIFIED`). Check permission and
+notice requirements for the intended use. See the [Lens donor workflow](https://github.com/JunLin615/os-optics-lens/blob/main/docs/DONOR_REVIEW.md).
 Lens is optional. Ordinary Project input has no Lens dependency.
 
 ## Apply mutations in order
@@ -85,7 +90,10 @@ new model. Check clearances and manufacturing feasibility separately.
 
 The optional `materials.json` holds only the proposed material changes, before flattening,
 geometry and recovery. Pass its bytes to Lens `audit_material_substitution`. On refusal
-use the recorded failure reason. The material candidate can contain stale derived values
+use the recorded failure reason. If the Engine rejects a material while selecting a
+configuration, `architecture.json` records `REFUSED` at stage `materials` with the original
+review and Engine problems. Recovery and tracing do not run.
+The material candidate can contain stale derived values
 and can fail validation. Use `trial/project.json` for the tested state. Retain `origin.json`
 for the previous definitions and editions. No glass is selected by resemblance.
 
