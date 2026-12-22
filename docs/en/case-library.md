@@ -33,6 +33,8 @@ The Engine reruns the Project. Case scripts, licensed tools and archived observa
 The [evidence index](../../skills/optical-design/tools/report/evidence.md) records each item's origin, stage,
 grid, units, source hashes and explicit gaps. `report --evidence items.csv --bundle review.zip` packages
 only the index, its named files and both reports. `report --verify review.zip` checks member CRC and contents.
+It reconstructs the displayed Markdown from the verified evidence and rejects a page with different results,
+even if its own digest matches.
 Pass an extracted directory to verify the files and relative links there. Compare against an independently
 provided SHA-256 for provenance.
 

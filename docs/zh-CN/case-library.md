@@ -27,7 +27,8 @@ JSON 记录原生退出码和逐项目标判定。某些案例特意保留了未
 引擎复算工程。案例脚本、依赖外部许可的工具和历史实测记录需要单独核验。
 [逐项证据索引](../../skills/optical-design/tools/report/evidence.md)记录每项的来源类型、阶段、网格、单位、文件哈希和缺测状态。
 `report --evidence items.csv --bundle review.zip` 只打包索引、索引列出的文件和两份报告。
-`report --verify review.zip` 检查成员 CRC 与内容。传入解压目录可复核其中的文件和相对链接。
+`report --verify review.zip` 检查成员 CRC 与内容，并根据已核验的证据重建 Markdown 报告。
+即使页面自身的摘要吻合，展示结果与证据不一致也会被拒绝。传入解压目录可复核其中的文件和相对链接。
 核对来源时请另行提供可信的 SHA-256。
 
 ## 类别

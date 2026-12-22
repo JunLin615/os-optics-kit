@@ -300,7 +300,8 @@ def _target_cells(targets):
 
 
 def _text(value):
-    return escape(value or "-").replace("[", "&#91;").replace("]", "&#93;").replace("\n", " ").replace("\r", " ")
+    text = escape(value or "-").replace("[", "&#91;").replace("]", "&#93;").replace("|", "&#124;")
+    return text.replace("\n", " ").replace("\r", " ")
 
 
 def _link(name, label=None):

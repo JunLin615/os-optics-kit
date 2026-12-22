@@ -187,3 +187,61 @@ def test_a_report_cannot_clobber_a_source(evidence):
         br.build_report([], out_dir=root, evidence=index)
     assert error.value.code == "OUTPUT_IS_INPUT"
     assert dest.read_bytes() == b"source"
+
+
+@pytest.mark.parametrize("as_zip", [True, False])
+def test_markdown_must_describe_the_verified_index(evidence, tmp_path, as_zip):
+    root, rows = evidence
+    rows[0].update(assessment="UNMET", command="measure | summarize", metric="T|S")
+    index = root / "table.csv"
+    index.write_bytes(table(rows))
+    bundle = tmp_path / "correct.zip"
+    br.build_report([], evidence=index, out_dir=tmp_path / "report", bundle=bundle)
+    with zipfile.ZipFile(bundle) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    markdown = files["report.md"]
+    assert b"T&#124;S" in markdown and b"measure &#124; summarize" in markdown
+    assert b"UNMET" in markdown
+    files["report.md"] = markdown.replace(b"UNMET", b"MET")
+    header = json.loads(files["report.json"])
+    header["markdown_sha256"] = wc.sha256_bytes(files["report.md"])
+    files["report.json"] = wc.json_text(header).encode("utf-8")
+    mixed = tmp_path / ("mixed.zip" if as_zip else "mixed")
+    if as_zip:
+        with zipfile.ZipFile(mixed, "w") as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+    else:
+        for name, data in files.items():
+            path = mixed / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    with pytest.raises(wc.WorkflowError, match="verified evidence") as error:
+        ev.verify_bundle(mixed)
+    assert error.value.code == "BUNDLE_INVALID"
+
+
+@pytest.mark.parametrize("extra", ["role", "sections", "current_project"])
+def test_matched_markdown_and_json_cannot_add_unverified_claims(evidence, tmp_path, extra):
+    root, rows = evidence
+    index = root / "table.csv"
+    index.write_bytes(table(rows))
+    bundle = tmp_path / "check.zip"
+    br.build_report([], evidence=index, out_dir=tmp_path / "report", bundle=bundle)
+    copy = tmp_path / "extracted"
+    with zipfile.ZipFile(bundle) as z:
+        z.extractall(copy)
+    report = wc.read_json(copy / "report.json")
+    if extra == "role":
+        report["artifacts"][0]["role"] = "All targets met"
+    elif extra == "sections":
+        report["sections"] = [{"title": "Results", "lines": ["All targets met"]}]
+    else:
+        report["current_project"] = "evidence/A.json"
+    markdown = ("\n".join(br.render_markdown(report)) + "\n").encode("utf-8")
+    (copy / "report.md").write_bytes(markdown)
+    report["markdown_sha256"] = wc.sha256_bytes(markdown)
+    wc.write_json(copy / "report.json", report)
+    with pytest.raises(wc.WorkflowError) as error:
+        ev.verify_bundle(copy)
+    assert error.value.code == "BUNDLE_INVALID"

@@ -131,10 +131,22 @@ def collect(index, out_dir, *, subjects=None):
     return section, files
 
 
-def write_bundle(report, out_dir, dest):
-    """Write only the evidence index, the files it names and the two portable reports."""
+def _portable_markdown(report):
+    """One deterministic presentation of the standalone evidence and its artifact list."""
     from .build_report import render_markdown
 
+    _require(report.get("kind") == "opensci-example.report"
+             and report.get("section") == {"kind": "artifacts", "runs": [], "targets": []}
+             and report.get("sections") == [] and report.get("plots") == []
+             and not {"current_project", "changes", "radiometry"}.intersection(report)
+             and isinstance(report.get("generated"), str)
+             and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", report["generated"]),
+             "expected a standalone evidence report", "BUNDLE_INVALID")
+    return ("\n".join(render_markdown(report)) + "\n").encode("utf-8")
+
+
+def write_bundle(report, out_dir, dest):
+    """Write only the evidence index, the files it names and the two portable reports."""
     dest = Path(dest)
     root = (out_dir / report["evidence"]["index"]).resolve().parent
     files = []
@@ -143,7 +155,7 @@ def write_bundle(report, out_dir, dest):
         files.append({**artifact, "path": "evidence/" + _safe(name)})
     _distinct([f["path"] for f in files])
     portable = {**report, "artifacts": files, "evidence": {**report["evidence"], "index": files[0]["path"]}}
-    markdown = ("\n".join(render_markdown(portable)) + "\n").encode("utf-8")
+    markdown = _portable_markdown(portable)
     portable["markdown_sha256"] = wc.sha256_bytes(markdown)
     dest.parent.mkdir(parents=True, exist_ok=True)
     stream = dest.open("xb")
@@ -201,15 +213,18 @@ def _verify(names, open_file):
                 size = handle.tell()
         _require(digest == file["sha256"] and size == file["bytes"], f"changed artifact {name}", "EVIDENCE_HASH")
         digests[name] = digest
-    used = {index}
+    used = {index: "evidence index"}
 
     def lookup(name, role):
-        used.add("evidence/" + name)
+        used.setdefault("evidence/" + name, f"evidence {role}")
         return digests.get("evidence/" + name)
 
     expected = {"index": index, **_parse(data, lookup)}
-    _require(expected == report["evidence"] and used == set(paths),
+    _require(expected == report["evidence"] and used == {f["path"]: f["role"] for f in files},
              "evidence rows or artifacts differ from the index", "BUNDLE_INVALID")
+    # The digest in report.json can belong to a different, internally hashed
+    # Markdown page. Rebuild it only after the rows and sources have verified.
+    _require(_portable_markdown(report) == markdown, "report.md differs from the verified evidence", "BUNDLE_INVALID")
     return {"status": "COMPLETED", "files": len(members), "links": len(links), "counts": expected["counts"],
             "report_sha256": wc.sha256_bytes(raw)}
 
