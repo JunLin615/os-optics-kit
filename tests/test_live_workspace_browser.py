@@ -1013,6 +1013,15 @@ def test_dark_stage_shows_the_optical_table(tmp_path):
                     got[theme] = s.lstar(s.shot(f"table-workspace-{theme}"), st["regions"]["stage"])
                     if theme == "light" or got[theme]["p90"] > backdrop + 1.5:
                         break
+                # Busy viewers reduce the WebGL buffer while the stage keeps its CSS size.
+                # Check the same field of holes at the lowest adaptive resolution as well.
+                s.frame.evaluate("() => window.__live.stage.setQuality(0.55)")
+                for _ in range(3):
+                    s.frame.evaluate(_TWO_FRAMES_JS)
+                    reduced = s.lstar(s.shot(f"table-workspace-{theme}-reduced"), st["regions"]["stage"])
+                    if theme == "light" or reduced["p90"] > backdrop + 1.5:
+                        break
+                assert reduced["p50"] - reduced["p02"] >= _HOLE_STEP, (theme, reduced)
                 s.close()
             # the plate (the stage's median pixel) stands off the page's backdrop, and its holes (the darkest pixels)
             # off the plate, by steps of L* an eye reads at a glance; the light table keeps such steps too

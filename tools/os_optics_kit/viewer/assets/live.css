@@ -300,13 +300,20 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%);
   mask-image: linear-gradient(90deg, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%);
 }
-.tabs-track { display: flex; align-items: flex-end; gap: 3px; height: 100%; width: max-content; min-width: 100%; }
-/* a tab and its version-tree disclosure, one unit */
-.tabw { --accent: #5fd4ff; display: flex; align-items: flex-end; flex: 0 1 auto; min-width: 0; }
+/* Share the space left by the toolbar. Shorten labels first, then scroll
+   when the tabs and their version controls no longer fit side by side. */
+.tabs-track {
+  --tab-min: 118px; --tab-toggle: 19px;
+  display: flex; align-items: flex-end; gap: 3px; height: 100%;
+}
+.tabw {
+  --accent: #5fd4ff; display: flex; align-items: flex-end; flex: 0 1 auto;
+  min-width: calc(var(--tab-min) + var(--tab-toggle) - 1px);
+}
 .tab {
   --accent: #5fd4ff; --wave: #a9c3d6; --hit: 0;
   position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 auto;
-  height: 38px; padding: 0 12px 0 10px; min-width: 118px; max-width: 232px;
+  height: 38px; padding: 0 12px 0 10px; min-width: var(--tab-min); max-width: 232px;
   border: 1px solid var(--tab-line); border-bottom: none; border-radius: 8px 0 0 0;
   background: var(--tab-bg);
   color: var(--dim); cursor: pointer; user-select: none; font: 500 12px/1 var(--sans); letter-spacing: 0.01em;
@@ -364,7 +371,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .tab.lost .glyph { background: transparent; border: 1.5px dashed var(--dim); }
 /* the version-tree disclosure, right after its tab */
 .vt-toggle {
-  position: relative; flex: 0 0 auto; width: 19px; height: 38px; margin-left: -1px; padding: 0; display: flex;
+  position: relative; flex: 0 0 auto; width: var(--tab-toggle); height: 38px; margin-left: -1px; padding: 0; display: flex;
   align-items: center; justify-content: center; color: var(--dim); cursor: pointer;
   border: 1px solid var(--tab-line); border-bottom: none; border-radius: 0 8px 0 0;
   background: var(--tab-bg);
@@ -911,6 +918,8 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   .lr { font-size: 10.5px; gap: 7px; }
 }
 @media (max-width: 1280px) {
+  .top-end { gap: 7px; }
+  .tabs-track { --tab-min: 82px; --tab-toggle: 16px; }
   .status { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.4fr) minmax(0, 0.7fr) 110px; gap: 10px; }
 }
 @media (max-width: 1100px) {
@@ -918,7 +927,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet).show { font-size: 11px; gap: 4px; }
   :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet) .v { letter-spacing: 0; font-size: 9px; }
   :root:not([data-os-optics-embedded]) .seat-head.acting .seat-name { min-width: 2em; }
-  .tab { min-width: 104px; max-width: 180px; padding: 0 9px 0 8px; gap: 6px; }
+  .tab { max-width: 180px; padding: 0 9px 0 8px; gap: 6px; }
   .run .rp { display: none; }
   .lr .lt { display: none; }
   .dp { padding: 6px 9px 7px; }
@@ -938,9 +947,10 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   .top-end { gap: 8px; height: 32px; }
   .onair { font-size: 0; gap: 0; }
   /* with its disclosure as wide as a tab was: four cases fit beside the corner at 900 px */
-  .tab { height: 32px; min-width: 72px; max-width: 116px; padding: 0 8px 0 7px; gap: 6px; font-size: 11px; }
+  .tabs-track { --tab-min: 72px; }
+  .tab { height: 32px; max-width: 116px; padding: 0 8px 0 7px; gap: 6px; font-size: 11px; }
   .tab .sub, .tab .who, .tab .act { font-size: 8.5px; }
-  .vt-toggle { height: 32px; width: 16px; }
+  .vt-toggle { height: 32px; }
   .seats { left: 10px; }
   .seat { padding-right: 8px; }
   .seat-name { font-size: 10px; letter-spacing: 0.02em; }

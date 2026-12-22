@@ -222,7 +222,8 @@
     if (has('scope')) detail.scope = SCOPES.indexOf(d.scope) >= 0 ? d.scope : null;
     var L = window.__live;
     // the focused conversation first, so a case or attempt the same message names is judged in it
-    if (L && (detail.session || has('design') || has('scope')) && typeof L.scopeTo === 'function') {
+    var selectsScope = L && typeof L.scopeTo === 'function' && (detail.session || has('design') || has('scope'));
+    if (selectsScope) {
       var info = {session: detail.session, lineage: lineage};
       if (has('design')) info.design = detail.design;
       if (has('scope') && detail.scope) info.scope = detail.scope;
@@ -237,6 +238,10 @@
       else if (detail['case'] && L.hold) L.hold(detail['case']);
     }
     emit('os-optics:select', detail);
+    // A conversation can switch to an empty stage. Echo that selection now
+    // even if the frame's fallback timer is throttled. post() still checks
+    // the authenticated instance, and sendSelection() drops duplicates.
+    if (selectsScope) pollSelection();
   }
   function onInsets(d) {
     var root = document.documentElement, out = {};

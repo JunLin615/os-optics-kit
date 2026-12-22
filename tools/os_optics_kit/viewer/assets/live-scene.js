@@ -129,7 +129,7 @@
   // The hole radius and its chamfer live in table coordinates. Filter both before
   // they fall below a pixel, so orbiting the stage does not flash a grid of dots.
   var FLOOR_F = [COMMON,
-    'uniform vec3 uLightCol; uniform float uPitch, uAxStart, uAxEnd, uBeamW, uLight, uStraight;',
+    'uniform vec3 uLightCol; uniform float uPitch, uRasterScale, uAxStart, uAxEnd, uBeamW, uLight, uStraight;',
     'varying vec3 vW; varying vec3 vN;',
     'void main() {',
     '  vec3 e = normalize(cameraPosition - vW);',
@@ -140,8 +140,11 @@
     // This changes coverage of the table only. Apertures on the bench stay exact.
     '  float pitch = length(fwidth(g));',
     '  float small = smoothstep(0.012, 0.044, pitch) * (1.0 - uPaper);',
-    '  float vis = 1.0 - smoothstep(mix(0.068, 0.098, small), mix(0.156, 0.165, small), pitch);',
-    '  float bore = mix(0.066, 0.102, small);',
+    // Adaptive rendering samples a smaller buffer on a busy machine. Resolve
+    // the grid at its displayed pitch, but filter each edge in raster pixels.
+    '  float scale = clamp(uRasterScale, 0.55, 1.0);',
+    '  float vis = 1.0 - smoothstep(mix(0.068, 0.098, small), mix(0.156, 0.165, small), pitch * scale);',
+    '  float bore = mix(0.066, 0.102, small) + 0.038 * (1.0 - scale);',
     '  float hole = 1.0 - smoothstep(bore - fw, bore + fw, r);',
     '  float edge = 1.0 - smoothstep(bore + 0.021 - fw, bore + 0.021 + fw, r);',
     '  float lip = clamp(dot(cell, vec2(0.57, -0.82)) * 12.0, -1.0, 1.0);',
@@ -1099,7 +1102,7 @@
     this.camera = new T.PerspectiveCamera(34, 1, 0.5, 20000);
     this.camera.up.set(0, 0, 1);
     this.U = {
-      uViewH: { value: 1 },
+      uViewH: { value: 1 }, uRasterScale: { value: 1 },
       uTable: { value: new T.Vector3(0, 1, 1) }, uStudio: { value: new T.Vector3(1, 1, 1) },
       uLines: { value: new T.Vector3(1, 1, 1) }, uBody: { value: new T.Vector3(1, 1, 1) },
       uAccent: { value: new T.Vector3(1, 1, 1) }, uChroma: { value: 1 },
@@ -1167,7 +1170,8 @@
   Stage.prototype.resize = function () {
     var w = this.container.clientWidth || window.innerWidth, h = this.container.clientHeight || window.innerHeight;
     this.U.uViewH.value = h;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75) * this.quality);
+    this.U.uRasterScale.value = Math.min(window.devicePixelRatio || 1, 1.75) * this.quality;
+    this.renderer.setPixelRatio(this.U.uRasterScale.value);
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = w + 'px';
     this.renderer.domElement.style.height = h + 'px';

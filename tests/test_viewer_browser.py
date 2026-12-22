@@ -1852,6 +1852,10 @@ def test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs(t
                         assert (a["rect"]["left"] >= b["left"] and a["rect"]["right"] <= b["right"]
                                 and a["rect"]["top"] >= b["top"] and a["rect"]["bottom"] <= b["bottom"]), (size, a, b)
                         assert a["rect"]["width"] > 0 and a["rect"]["height"] > 0 and a["hit"], (size, a)
+                    # The four short labels fit even when AUTO follows the last case. A clipped
+                    # first tab can go unnoticed when AUTO happens to stay on the first one.
+                    overflow = page.locator("#tabs").evaluate("n => n.scrollWidth - n.clientWidth")
+                    assert overflow <= 1, (size, overflow)
                     # tabs start right of the corner, seats below it
                     assert st["tabs"]["left"] >= b["right"] and st["tab"]["left"] >= b["right"], (size, st)
                     assert st["seats"]["top"] >= b["bottom"] and st["seat"]["top"] >= b["bottom"], (size, st)
