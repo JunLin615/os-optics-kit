@@ -29,13 +29,13 @@
       "file": "images/trajectory.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "d9b58c70de81c60a8ef54410df08e4cb375b65243f57c5d24de3f0aa4b4fc9fa"
+      "sha256": "2bc5f732b91f5b3dc415c55aac2543792a86a1de4c90ba67b60f0e44a7298024"
     },
     {
       "file": "images/constrained.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "37d7d4db7f0093b2506a80f29f0df91d5f43e2679caa0effb24a6496e874e3a3"
+      "sha256": "66a4a9e5c4d34ce05c9dfe5ff6d76f0104e1c4dc911cfa6e94ca222c6f6aa9f8"
     }
   ],
   "project_sha256": "6911d1f943465fb8d842bb282724a56cee14f1d3ae92250d27d9e5d65d69ab55",
