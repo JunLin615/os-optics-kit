@@ -52,6 +52,12 @@ and core input and output files are also checked. Older records with no binding 
 for paired comparison and per-piece exchange. Ordinary reports remain available. Reaggregation cannot issue
 a new binding. These checks detect mixed files but cannot attest to an archive replaced in its entirety.
 
+New grouped plans also bind the nominal result. On older plans its Project and input hashes are checked
+without adding a binding. If a required binding is missing or inconsistent, aggregation stops before
+writing the summary or table. Unexecuted requests remain visible as missing results. To recover,
+repeat the original tolerance command with `--resume`. It reevaluates affected samples and reuses the
+others. Work on a copy if you need to preserve the damaged files for investigation.
+
 ## Interpret the result
 
 Read `primary` and `criteria.decision` in `compare.json`. A focus lock with requested assembly or policy checks

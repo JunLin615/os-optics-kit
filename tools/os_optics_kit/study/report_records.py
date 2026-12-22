@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 
 from .. import workflow_common as wc
-from . import aggregate, evaluators, keep, store
+from . import aggregate, evaluators, keep, result_binding, store
 
 
 def _different(sample_id, detail):
@@ -89,14 +89,14 @@ def _check_result(folder, record, request):
 def _check_binding(folder, request, record):
     """Only a grouped sample can carry a result binding. An older, unbound record stays unbound."""
     if not record.get("physical_sha256"):
+        if request and request["labels"].get("role") == "nominal":
+            result_binding.verify_record(request, record, folder)
         return None
     if "result_binding_sha256" not in record:
         return {"status": "MISSING", "sha256": None}
     if not request or not request["labels"].get("physical_sha256"):
         _different(record["sample_id"], "result binding has no grouped request")
-    from .result_binding import verify_result_binding
-
-    verify_result_binding(request, record, folder)
+    result_binding.verify_result_binding(request, record, folder)
     return {"status": "VERIFIED", "sha256": record["result_binding_sha256"]}
 
 

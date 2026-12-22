@@ -335,8 +335,14 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
     plan = normalized.get("compensation")
     sample_labels = {"role": "sample"} if plan is None else {
         "role": "sample", comp_mod.PLAN_LABEL: plan, rq.EVALUATION_LABEL: comp_mod.plan_identity(plan)}
+    nominal_labels = {"role": "nominal"}
+    if physical is not None:
+        # An old plan's nominal has no execution-time binding. Keep its request and original record intact.
+        prior = store.request_path(study_dir, "s0000")
+        if not (resume and prior.is_file()) or store.read_request(study_dir, "s0000")["labels"].get("bind_result"):
+            nominal_labels["bind_result"] = True
     requests = [sa.offset_request("s0000", document, parameters, {}, build=None, targets=targets,
-                                  labels={"role": "nominal"}, outputs=outputs)]
+                                  labels=nominal_labels, outputs=outputs)]
     for index, (sample_id, offsets) in enumerate(drawn):
         labels = sample_labels
         if physical is not None:
@@ -443,6 +449,22 @@ def _labels_match(sample, entry, record, parameters, cohort):
     return record.get("sample_id") == sample["sample_id"]
 
 
+def _verify_grouped_record(study_dir, entry, record, targets):
+    """Read the same planned request and execution evidence as resume. No Engine call or sample write."""
+    from .study import result_binding
+
+    sid = entry["sample_id"]
+    request = store.read_planned_request(study_dir, entry)
+    if store.plan_entry(request) != entry or request["selected_targets"] != targets:
+        raise wc.WorkflowError("STUDY_UNVERIFIED", f"{sid}: request differs from plan or selected targets")
+    if (record.get("state") == "NOT_RUN" and (record.get("error") or {}).get("code") == "NOT_RUN"
+            and record.get("outcome") == "ERROR" and not record.get("targets") and not record.get("compensation")):
+        return  # collect_records synthesized a missing evaluation. It remains an ERROR in the denominator.
+    if record.get("sample_id") != sid or record.get("role") != entry["role"]:
+        raise wc.WorkflowError("STUDY_UNVERIFIED", f"{sid}: sample differs from its planned identity")
+    result_binding.verify_record(request, record, store.sample_dir(study_dir, sid))
+
+
 def aggregate_tolerance(study_dir, *, plots=None, report=None):
     """Counts, target distributions, ``table.csv``, ``summary.json`` and (as planned, or as given) plots and report
     from the saved samples of a tolerance study; no Engine run."""
@@ -462,19 +484,27 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
     zero = {p["name"]: 0.0 for p in parameters}
     plan = normalized.get("compensation")
     nominal, nominal_row, rows, offsets_by_sample = None, None, [], []
-    for entry, record in agg.collect_records(study_dir):
+    entries = store.read_plan(study_dir)
+    if physical is not None and (store.plan_hash(entries) != study["identity"]["plan_hash"]
+                                 or entries[0]["sample_id"] != "s0000" or entries[0].get("role") != "nominal"):
+        raise wc.WorkflowError("STUDY_UNVERIFIED", "grouped study differs from its ordered plan or nominal request")
+    for entry, record in agg.collect_records(study_dir, entries):
         sample_id = entry["sample_id"]
         if record.get("role") == "nominal":
+            if physical is not None:
+                _verify_grouped_record(study_dir, entry, record, targets)
             nominal = record
             nominal_row = agg.row_from_record(sample_id, zero, parameters, record, study_dir)
             continue
-        offsets = agg.parameter_values(record, parameters, "offset")
-        offsets_by_sample.append(offsets)
-        row = agg.row_from_record(sample_id, offsets, parameters, record, study_dir)
         if physical is not None:
             sample = physical.pop(sample_id, None)
             if not sample or not _labels_match(sample, entry, record, parameters, normalized["cohort"]):
                 raise wc.WorkflowError("SAMPLES_INVALID", f"{sample_id}: record disagrees with frozen physical errors")
+            _verify_grouped_record(study_dir, entry, record, targets)
+        offsets = agg.parameter_values(record, parameters, "offset")
+        offsets_by_sample.append(offsets)
+        row = agg.row_from_record(sample_id, offsets, parameters, record, study_dir)
+        if physical is not None:
             row.update({k: record[k] for k in ("physical_sha256", "standard_sha256", "cohort")})
         for p in parameters:
             row[f"param:{p['name']}:value"] = p["nominal"] + offsets[p["name"]]

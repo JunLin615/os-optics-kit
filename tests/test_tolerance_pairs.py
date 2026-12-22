@@ -2,12 +2,13 @@
 
 import csv
 import json
+from unittest.mock import patch
 
 import pytest
 
 from os_optics_kit import compare_runs, export_tolerance as report, export_tool, tolerance_study, workflow_common as wc
 from os_optics_kit.export_tolerance_pieces import _coordinates, _wizard_trials
-from os_optics_kit.study import aggregate
+from os_optics_kit.study import aggregate, execute_study, result_binding, store
 from os_optics_kit.study.holdout import commit_holdout, verify_commitment
 from os_optics_kit.study.pairing import _diagnostic, compare_paired, paired_counts
 from os_optics_kit.study.tolerance_results import source_conditions
@@ -116,6 +117,19 @@ def test_holdout_never_accepts_a_development_seed(tmp_path):
         verify_commitment([{"physical": {"cohort": "holdout"}}], path)
     with pytest.raises(wc.WorkflowError, match="development"):
         verify_commitment([{"physical": {"cohort": "development"}}], path)
+
+
+def _assert_rejected_then_emulate_old_aggregation(folder):
+    """Today the bad evidence fails before writes. Also exercise readers against a pre-fix summary."""
+    files = [folder / name for name in ("summary.json", "table.csv", "study.json", "journal.jsonl")]
+    files.append(folder / "samples" / "s0001" / "sample.json")
+    original = [path.read_bytes() for path in files]
+    with pytest.raises(wc.WorkflowError) as error:
+        tolerance_study.aggregate_tolerance(folder, plots=False, report=False)
+    assert error.value.code == "STUDY_UNVERIFIED"
+    assert [path.read_bytes() for path in files] == original
+    with patch.object(tolerance_study, "_verify_grouped_record"):
+        tolerance_study.aggregate_tolerance(folder, plots=False, report=False)
 
 
 def _spec():
@@ -239,7 +253,7 @@ def test_frozen_pair_replay_and_exchange_without_engine(tmp_path, monkeypatch):
     target = next(t for t in record["targets"] if t["id"] == "spot_radius")
     target["value"] = 10 if target["assessment"] == "MET" else 0
     wc.write_json(sample, record)
-    tolerance_study.aggregate_tolerance(paths[1], plots=False, report=False)
+    _assert_rejected_then_emulate_old_aggregation(paths[1])
     with pytest.raises(wc.WorkflowError, match="exact value contradicts assessment"):
         compare_paired(*paths, commitment=seal)
 
@@ -273,7 +287,7 @@ def test_swapping_a_complete_engine_result_or_omitting_evidence_cannot_repair_a_
             target = next(row for row in record["targets"] if row["id"] == "spot_radius")
             target[replacement] = {"status": "PASS", "value": None}.get(replacement, "other")
         wc.write_json(right, record)
-        tolerance_study.aggregate_tolerance(paths[1], plots=False, report=False)
+        _assert_rejected_then_emulate_old_aggregation(paths[1])
         with pytest.raises(wc.WorkflowError) as exc:
             compare_paired(*paths, commitment=seal)
         if replacement in ("all", "missing", "project"):
@@ -348,9 +362,14 @@ def test_classic_compensation_checks_the_actual_command_after_reaggregation(tmp_
         else:
             block["compensated"]["sample_id"] = "s0009"
         wc.write_json(sample, record)
-        tolerance_study.aggregate_tolerance(path, plots=False, report=False)
+        _assert_rejected_then_emulate_old_aggregation(path)
         with pytest.raises(wc.WorkflowError, match="command|stale compensation|record identity"):
             compare_paired(path, path)
+    tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, evaluator=mode,
+                                  plots=False, report=False, resume=True)
+    counts = store.read_study(path)["execution"]["counts"]
+    assert (counts["ran"], counts["reused"]) == (1, 1)
+    assert compare_paired(path, path)["primary"]["unknown"] == 0
 
 
 @requires_engine
@@ -382,3 +401,91 @@ def test_locked_focus_export_keeps_commands_and_field_readings(tmp_path):
     wc.write_json(sample, changed)
     with pytest.raises(wc.WorkflowError, match="summary column"):
         compare_paired(path, path)
+
+
+@requires_engine
+@pytest.mark.parametrize("mode", ["session", "run_project"])
+def test_resume_only_reevaluates_the_inconsistent_grouped_record(tmp_path, mode):
+    spec = {**_spec(), "cohort": "development"}
+    left, right = tmp_path / "left", tmp_path / "right"
+    base = expander(f3=125.0)
+
+    def run(folder, project, resume=False):
+        return tolerance_study.run_tolerance(spec, folder, base=project, seed=42, evaluator=mode, resume=resume,
+                                             plots=False, report=False)
+
+    def resume_only(sid):
+        before = {s: store.sample_path(right, s).read_bytes() for s in ("s0000", "s0001", "s0002") if s != sid}
+        result = run(right, base, True)
+        counts = store.read_study(right)["execution"]["counts"]
+        assert (counts["ran"], counts["reused"], counts["recovered"]) == (3 - len(before), len(before), 0)
+        assert result["counts"]["by_outcome"]["FAIL"] == 2
+        assert all(data == store.sample_path(right, s).read_bytes() for s, data in before.items())
+        assert compare_paired(left, right)["primary"]["loss"] == 2
+
+    run(left, expander())
+    run(right, base)
+    resume_only(None)
+    for sid in ("s0001", "s0000"):
+        other = store.read_record(left, sid)
+        original = store.read_record(right, sid)
+        assert (other["outcome"], original["outcome"]) == ("PASS", "FAIL")
+        for change in ("swap", "foreign", "missing", "fake_missing"):
+            record = wc.json_safe(original)
+            if change == "swap":
+                for key in ("identity", "targets", "outcome", "status", "execution", "requirements"):
+                    record[key] = other[key]
+            elif change == "foreign":
+                record[result_binding.KEY] = other[result_binding.KEY]
+            elif change == "fake_missing":
+                record.update(state="NOT_RUN", error={"code": "NOT_RUN"})
+            else:
+                del record[result_binding.KEY]
+            sample = wc.write_json(store.sample_path(right, sid), record)
+            before = sample.read_bytes()
+            with pytest.raises(wc.WorkflowError) as error:
+                tolerance_study.aggregate_tolerance(right, plots=False, report=False)
+            assert error.value.code == "STUDY_UNVERIFIED"
+            assert before == sample.read_bytes()
+            with pytest.raises(wc.WorkflowError):
+                compare_paired(left, right)
+            resume_only(sid)
+            assert store.read_record(right, sid)["targets"] == original["targets"]
+
+
+@requires_engine
+def test_legacy_nominal_is_checked_without_backfilling_a_binding(tmp_path):
+    spec = {**_spec(), "cohort": "development", "samples": 1}
+    base = expander(f3=125.)
+    options = dict(base=base, seed=42, evaluator="session", plots=False, report=False)
+    tolerance_study.plan_tolerance(spec, tmp_path, **options)
+    # A plan made before nominal bindings. Bookkeeping labels leave the original request hash unchanged.
+    requests = [store.read_request(tmp_path, sid) for sid in ("s0000", "s0001")]
+    del requests[0]["labels"]["bind_result"]
+    store.write_plan(tmp_path, requests)
+    execute_study(tmp_path, evaluator="session")
+    nominal = store.sample_path(tmp_path, "s0000")
+    saved = nominal.read_bytes()
+    original = wc.read_json(nominal)
+    assert result_binding.KEY not in original
+    tolerance_study.aggregate_tolerance(tmp_path, plots=False, report=False)
+    tolerance_study.run_tolerance(spec, tmp_path, **options, resume=True)
+    assert store.read_study(tmp_path)["execution"]["counts"]["reused"] == 2
+    assert nominal.read_bytes() == saved
+    original["identity"]["project_hash"] = "other"
+    wc.write_json(nominal, original)
+    with pytest.raises(wc.WorkflowError, match="nominal Engine identity"):
+        tolerance_study.aggregate_tolerance(tmp_path, plots=False, report=False)
+    tolerance_study.run_tolerance(spec, tmp_path, **options, resume=True)
+    assert store.read_study(tmp_path)["execution"]["counts"]["ran"] == 1
+    assert wc.read_json(nominal)["identity"]["project_hash"] != "other"
+
+
+@requires_engine
+def test_grouped_aggregation_rejects_reordered_plan_before_writing(tmp_path):
+    tolerance_study.plan_tolerance(_spec(), tmp_path, base=expander(), seed=42, plots=False, report=False)
+    plan = [store.read_request(tmp_path, sid) for sid in ("s0000", "s0002", "s0001")]
+    store.write_plan(tmp_path, plan)
+    with pytest.raises(wc.WorkflowError, match="ordered plan"):
+        tolerance_study.aggregate_tolerance(tmp_path, plots=False, report=False)
+    assert not (tmp_path / "summary.json").exists()

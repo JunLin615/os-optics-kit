@@ -48,6 +48,7 @@ from .. import workflow_common as wc
 from .._filelock import WriteDenied, open_lock
 from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, unlock as _unlock
 from .._version import __version__
+from . import result_binding
 from .evaluators import COMPENSATED_EVALUATORS, DEFAULT_EVALUATOR, MODES as EVALUATOR_MODES
 from .requests import valid_sample_id, validate_request
 
@@ -202,6 +203,9 @@ def _relabel_record(study_dir, old_path, request):
     old_labels, labels = old.get("labels") or {}, request["labels"]
     record = read_record(study_dir, request["sample_id"])
     if old_labels == labels or record is None or record.get("request_hash") != request["request_hash"]:
+        return
+    # Relabelling would invalidate the original execution evidence. Resume reevaluates the changed sample.
+    if result_binding.KEY in record or result_binding.required(request):
         return
     record = {key: value for key, value in record.items() if key not in old_labels}
     record.update(labels)
@@ -501,6 +505,11 @@ def _matches_builtin(folder, request, record):
     session = EVALUATOR_MODES[record["evaluator"]] == "session"
     refused = (record.get("error") or {}).get("code") in ("PROJECT_REFUSED", "RUN_REFUSED")
     if session or refused or not request["outputs"]["run_directory"]:
+        if not record.get("error") and not result_binding.required(request):
+            from os_optics.local import load_project
+
+            if (record.get("identity") or {}).get("project_hash") != load_project(request["project"]).content_hash():
+                return False
         return ((session or not record.get("run_dir"))
                 and record.get("project_file_sha256") == _project_digest(folder, request))
     keys = ("identity", "outcome", "status", "targets")
@@ -536,13 +545,20 @@ def reusable_record(study_dir, entry, evaluator):
     if record.get("state") not in REUSABLE_STATES:
         return None
     request = read_planned_request(study_dir, entry)
+    folder = sample_dir(study_dir, entry["sample_id"])
+    if plan_entry(request) != entry:
+        raise wc.WorkflowError("PLAN_INVALID", f"{entry['sample_id']}: request labels differ from the plan")
+    try:
+        result_binding.verify_record(request, record, folder)
+    except wc.WorkflowError:
+        return None
     if request["refusal"] is not None:
         return record if record.get("worker") == "planner" and record["state"] == "REFUSED" else None
     if evaluator is None or record.get("evaluator") != evaluator:
         return None
     if evaluator in EVALUATOR_MODES:
         try:
-            if not _matches_builtin(sample_dir(study_dir, entry["sample_id"]), request, record):
+            if not _matches_builtin(folder, request, record):
                 return None
         except Exception:  # noqa: BLE001 - missing, unreadable or unverified artifacts need another evaluation
             return None

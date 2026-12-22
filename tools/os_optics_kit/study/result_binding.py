@@ -17,6 +17,29 @@ def _check(ok, sid, message):
         raise wc.WorkflowError("STUDY_UNVERIFIED", f"{sid}: {message}", sample_id=sid)
 
 
+def required(request):
+    """Grouped draws and the nominal of a newly planned grouped study carry execution-time bindings."""
+    labels = request["labels"]
+    return bool(labels.get("physical_sha256") or (labels.get("role") == "nominal" and labels.get("bind_result")))
+
+
+def verify_record(request, record, folder):
+    """Check retained evidence, including pre-binding nominals, without creating or changing records."""
+    sid = request["sample_id"]
+    if required(request) or KEY in record:
+        verify_result_binding(request, record, folder)
+        _check(all(record.get(k) == v for k, v in request["labels"].items()), sid,
+               "sample labels differ from the planned request")
+    elif (request["labels"].get("role") == "nominal" and not record.get("error")
+          and record.get("evaluator") in evaluators.MODES):
+        # Older nominal requests carried no binding. Their original Project and input hashes remain available.
+        base = wc.read_json(folder.parent.parent / "study.json").get("base_project") or {}
+        actual = record.get("identity") or {}
+        _check(all(not base.get(k) or base[k] == actual.get(v)
+                   for k, v in (("project_hash", "project_hash"), ("engine_input_hash", "input_hash"))),
+               sid, "nominal Engine identity differs from the base Project")
+
+
 def _verify_execution(folder, request, stage, full):
     """Check the Engine's actual Project identity when it is available, before publishing sample.json."""
     from os_optics.local import load_project
@@ -83,9 +106,9 @@ def bind_result(request, record, folder):
 def verify_result_binding(request, record, folder):
     """A missing binding is unverified. Do not issue a new one from untrusted saved results."""
     sid = request["sample_id"]
-    _check(record.get(KEY), sid, "no execution-time result binding; evaluate the study in a fresh directory")
+    _check(record.get(KEY), sid, "missing result binding. Resume the original study to reevaluate this sample")
     try:
         expected = _digest(request, record, folder, writing=False)
-    except (OSError, KeyError, TypeError, ValueError) as exc:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         raise wc.WorkflowError("STUDY_UNVERIFIED", f"{sid}: unreadable saved Engine evidence: {exc}") from exc
     _check(record[KEY] == expected, sid, "result binding differs from the request, measurements or files")

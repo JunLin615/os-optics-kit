@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .. import workflow_common as wc
 from . import aggregate, compensation, evaluators, progress, requests, store
-from .result_binding import verify_result_binding
+from .result_binding import verify_record, verify_result_binding
 
 
 def _require(condition, what):
@@ -228,7 +228,8 @@ def _read_results(path, summary, keep_details):
     _require(all(expected[k] == study["identity"][k] for k in ("engine", "catalog", "plan_hash")),
              "plan hash, Engine or catalog")
     nominal, *samples = entries
-    base, _ = _checked_record(path, nominal, study)
+    base, record = _checked_record(path, nominal, study)
+    verify_record(base, record, store.sample_dir(path, nominal["sample_id"]))
     digest = study["base_project"]["document_sha256"]
     _require(nominal["sample_id"] == "s0000" and nominal["role"] == "nominal"
              and wc.canonical_digest(base["project"]) == digest, "base project")
