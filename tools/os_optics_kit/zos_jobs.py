@@ -102,23 +102,31 @@ def _previous(path, request_hash, out):
     return count(record["attempt"], "attempt") + 1, interop.sha256_file(path)
 
 
-def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600):
+def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600, probe_only=False):
     """Acquire a per-user OS lock and run only an explicitly supplied adapter."""
     timeout_s = number(timeout_s, "timeout_s", positive=True)
     wait_s = number(wait_s, "wait_s", positive=True)
-    if set(spec) != {"code", "model", "version", "settings"}:
-        raise ValueError("expected code, model, version and settings")
+    expected = {"code"} if probe_only else {"code", "model", "version", "settings"}
+    if set(spec) != expected:
+        raise ValueError("expected " + ", ".join(sorted(expected)))
     code = spec["code"]
     if not isinstance(code, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", code):
         raise ValueError("invalid job code")
-    model = Path(root) / spec["model"]
-    if model.suffix.lower() not in (".zos", ".zmx") or Path(bridge).suffix.lower() != ".py":
-        raise ValueError("expected a .zos or .zmx model and a trusted .py bridge")
-    if not isinstance(spec["settings"], dict) or not spec["settings"]:
-        raise ValueError("declare settings to check against the bridge readback")
-    inputs = {"model" + model.suffix.lower(): model.read_bytes(), "adapter.py": Path(bridge).read_bytes()}
-    request = dict(code=code, version=name(spec["version"], "version"), settings=spec["settings"],
-                   model="model" + model.suffix.lower(), files={key: sha256(data).hexdigest() for key, data in inputs.items()})
+    if Path(bridge).suffix.lower() != ".py":
+        raise ValueError("expected a trusted .py bridge")
+    inputs = {"adapter.py": Path(bridge).read_bytes()}
+    if probe_only:
+        request = dict(code=code, probe_only=True)
+    else:
+        model = Path(root) / spec["model"]
+        if model.suffix.lower() not in (".zos", ".zmx"):
+            raise ValueError("expected a .zos or .zmx model")
+        if not isinstance(spec["settings"], dict) or not spec["settings"]:
+            raise ValueError("declare settings to check against the bridge readback")
+        filename = "model" + model.suffix.lower()
+        inputs[filename] = model.read_bytes()
+        request = dict(code=code, version=name(spec["version"], "version"), settings=spec["settings"], model=filename)
+    request["files"] = {key: sha256(data).hexdigest() for key, data in inputs.items()}
     request_hash = _fingerprint(request)
     out = Path(out)
     attempt, previous = _previous(Path(replay), request_hash, out) if replay else (1, None)
@@ -150,9 +158,12 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600):
                     interop.sha256_file(out / key) != expected for key, expected in request["files"].items()
                 ):
                     raise wc.WorkflowError("ZOS_IDENTITY_CHANGED", "worker inputs changed during execution")
-                readback = wc.read_json(out / "readback.json")
-                if _fingerprint(readback["settings"]) != _fingerprint(request["settings"]):
-                    raise wc.WorkflowError("ZOS_READBACK_MISMATCH", "settings differ from the request", record=record_path)
+                probe = wc.read_json(out / "probe.json")
+                if not probe_only:
+                    readback = wc.read_json(out / "readback.json")
+                    if _fingerprint(readback["settings"]) != _fingerprint(request["settings"]):
+                        raise wc.WorkflowError("ZOS_READBACK_MISMATCH", "settings differ from the request",
+                                               record=record_path)
                 record.update(status="COMPLETED")
             finally:
                 record.update(end=_now(), wall_s=time.monotonic() - started)
@@ -171,4 +182,5 @@ def run(spec, root, bridge, out, *, replay=None, timeout_s=600, wait_s=600):
             if path.name not in inputs and path != record_path and path.is_file() and not path.is_symlink():
                 record.setdefault("artifacts", {})[path.name] = interop.sha256_file(path)
         wc.write_json_atomic(record_path, record)
-    return {"status": "COMPLETED", "record": record_path, "attempt": attempt, "request_hash": request_hash}
+    return {"status": "COMPLETED", "record": record_path, "attempt": attempt, "request_hash": request_hash,
+            "probe": probe}

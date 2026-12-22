@@ -128,17 +128,27 @@ def main(argv=None):
         for action, summary in (("reli", "audit spectral RELI CSVs"),
                                 ("mtf", "pair direct FFT MTF and MTF vs field reports"),
                                 ("proxy", "check screening errors on disjoint prescriptions"),
+                                ("probe", "check standalone mode, license and build without loading a model"),
                                 ("run", "run a trusted local adapter in a new standalone session")):
             command = sub.add_parser(action, help=summary, description=summary)
-            command.add_argument("spec", type=Path, help="JSON specification, file paths relative to this file")
-            command.add_argument("--out", type=Path, required=True, help="new job directory" if action == "run"
+            live = action in ("probe", "run")
+            if action == "probe":
+                command.add_argument("--code", default="probe", help="standalone probe job code")
+            else:
+                command.add_argument("spec", type=Path, help="JSON specification, file paths relative to this file")
+            command.add_argument("--out", type=Path, required=True, help="new job directory" if live
                                  else "new JSON report file")
-            if action == "run":
+            if live:
                 command.add_argument("--bridge", type=Path, required=True, help="trusted local Python adapter")
                 command.add_argument("--replay", type=Path, help="previous attempt's .run.json")
                 command.add_argument("--timeout-s", type=float, default=600, help="worker timeout in seconds")
                 command.add_argument("--wait-s", type=float, default=600, help="lock timeout in seconds")
         args = parser.parse_args(argv)
+        if args.action == "probe":
+            from .zos_jobs import run
+
+            return run({"code": args.code}, Path.cwd(), args.bridge, args.out, replay=args.replay, probe_only=True,
+                       timeout_s=args.timeout_s, wait_s=args.wait_s)
         raw = args.spec.read_bytes()
         spec = json.loads(raw)
         json.dumps(spec, allow_nan=False)

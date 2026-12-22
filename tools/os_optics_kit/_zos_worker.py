@@ -21,7 +21,8 @@ def _run():
         if sha256(Path(path).read_bytes()).hexdigest() != expected:
             raise ValueError("staged job inputs changed")
     bridge = runpy.run_path("adapter.py")
-    app = bridge["connection"]().CreateNewApplication()
+    connection = bridge["connection"]()
+    app = connection.CreateNewApplication()
     if app is None:
         raise RuntimeError("standalone connection unavailable")
     mode = str(app.Mode)
@@ -34,12 +35,20 @@ def _run():
         _save("probe.json", probe)
         if not probe["licensed"]:
             raise RuntimeError(f"license unavailable: {getattr(app, 'InitializationErrors', '')}")
+        if not probe["version"].strip() or probe["version"] == "None":
+            raise RuntimeError("missing OpticStudio version")
+        if request.get("probe_only"):
+            return
         if probe["version"] != request["version"]:
             raise RuntimeError("unexpected OpticStudio version")
         system = app.PrimarySystem
-        system.LoadFile(str(Path(request["model"]).resolve()), False)
-        if message := (system.GetCurrentStatus() or "").strip():
-            raise RuntimeError(f"optical system refused the model: {message}")
+        model = Path(request["model"]).resolve()
+        loaded = system.LoadFile(str(model), False)
+        message = (system.GetCurrentStatus() or "").strip()
+        if not loaded or message:
+            raise RuntimeError(f"optical system refused the model: {message or 'LoadFile returned false'}")
+        if not system.SystemFile or not model.samefile(system.SystemFile):
+            raise RuntimeError("system file differs from the staged model")
         result = bridge["measure"](system, request["settings"])
         _save("readback.json", result)
         if not isinstance(result, dict) or not isinstance(result.get("settings"), dict) or not result.get("values"):

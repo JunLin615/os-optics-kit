@@ -2,7 +2,7 @@
 
 [外部工具](interop.md) · [English](../en/zos.md) · 简体中文
 
-`os-optics-kit zos` 可以离线复核本地归档，无需安装引擎、商业软件或许可证。仅 `run` 启动作业进程。
+`os-optics-kit zos` 可以离线复核本地归档，无需安装引擎、商业软件或许可证。仅 `probe` 和 `run` 启动作业进程。
 所有命令都拒绝覆盖已有输出。复核完成后，仍应根据每项测量的状态和数值判断是否满足设计要求。
 
 ## 分波长照度示例
@@ -102,28 +102,63 @@ os-optics-kit zos mtf reports.json --out paired.json
 
 ## 可选的独立作业
 
-在命令行明确提供受信任的本地 Python 适配器。子进程以当前账户权限和 `-I` 模式运行，
-依赖需装在同一解释器的环境内。请将处方、适配器和输出留在本地。工具不会执行归档文件指定的代码。
+### Windows 单波长 RELI 测量
 
-```json
-{"code":"probe","model":"lens.zmx","version":"expected-build","settings":{"fields":3}}
+本例适用于有授权、允许用 .NET Framework 直接加载 `ZOSAPI_Interfaces.dll` 和 `ZOSAPI.dll` 的 Windows 安装。
+两份程序集必须位于用户指定的同一可信目录。将源码中的[独立适配器](../examples/zos/standalone_reli.py)
+和自己的顺序模型 `lens.zmx` 放在本地私有工作目录中。
+示例使用 [Python.NET](https://pythonnet.github.io/pythonnet/python.html) 的 `netfx` 运行时，
+请使用兼容的 64 位 CPython 环境，确保同一解释器能导入 Kit 和
+[pythonnet 3.2.1](https://pypi.org/project/pythonnet/3.2.1/)。先核实所用商业软件支持这一组合。
+仓库不附带商业程序集，示例不会安装依赖、搜索注册表或下载文件。
+
+在该工作目录打开 PowerShell。执行前，请将以下波长和视场改为模型中的实际值。序号从 1 起算。
+示例选用第 2 波长 550 nm、第 3 角视场 (0°, 15°)。JSON 中序号和采样请求使用整数，波长和角度使用小数。
+
+```powershell
+$env:OS_OPTICS_ZOS_DIR = (Resolve-Path -LiteralPath (Read-Host 'Trusted OpticStudio directory')).Path
+os-optics-kit zos probe --bridge standalone_reli.py --out build-check --timeout-s 120
+if ($LASTEXITCODE -ne 0) { throw 'Inspect build-check before continuing' }
+$build = (Get-Content -LiteralPath build-check/probe.json -Raw | ConvertFrom-Json).version
+$job = @"
+{
+  "code": "one-wave",
+  "model": "lens.zmx",
+  "version": "$build",
+  "settings": {
+    "wave_index": 2,
+    "wavelength_nm": 550.0,
+    "field_index": 3,
+    "field_xy_deg": [0.0, 15.0],
+    "sampling_requested": 60
+  }
+}
+"@
+New-Item -ItemType File -Path one-wave.json -Value $job -ErrorAction Stop | Out-Null
+os-optics-kit zos run one-wave.json --bridge standalone_reli.py --out first --wait-s 120 --timeout-s 300
 ```
 
-将版本替换为应用实际返回值。在适配器中实现 `connection()`，返回已在本机初始化的 ZOS-API 连接。
-工具调用 `CreateNewApplication()`，依次检查独立模式、授权、版本、载入状态，随后调用
-`measure(system, settings)`。请返回从光学系统实际读回的设置和非空 JSON 测量记录。
-例如，可在同一适配器中用下面的函数检查场点数。
+`probe` 新建独立实例，将模式 `mode`、授权 `licensed` 和实际版本号记录在 `build-check/probe.json`，
+随后关闭实例，全程不打开模型。`run` 再次核验这些条件，只载入作业目录内的模型副本，
+并检查载入返回值、当前文件和系统状态。适配器读回有效波长和视场序号，将波长从 µm 换算成 nm，
+读回两个方向的视场角（度）。若与请求不符，跳过操作数计算，实际设置留在 `first/readback.json`。
+一致时仅调用一次 `GetOperandValue`，明确传入 RELI 的波长序号、场序号及采样请求。
+`values.RELI` 是以小数表示的相对照度。该操作数没有返回实际采样值，`sampling_actual` 留空。
+报零需要另行核查。适配器不保存模型、不修改评价函数，作业进程在 `finally` 中调用 `CloseApplication()` 关闭独立实例。
 
-```python
-def measure(system, settings):
-    return {"settings": {"fields": int(system.SystemData.Fields.NumberOfFields)},
-            "values": {"surfaces": int(system.LDE.NumberOfSurfaces)}}
-```
+### 失败留档和重试
+
+重试前先检查 `worker.log`、`probe.json` 和已有的 `readback.json`。若探测在建立连接前失败，
+只能从日志和作业回执查找原因。输入保持一致时可在同一目录执行下行命令。更改模型、适配器、设置或版本后需新建作业。
 
 ```sh
-os-optics-kit zos run job.json --bridge local.py --out first --wait-s 120 --timeout-s 300
-os-optics-kit zos run job.json --bridge local.py --out retry --replay first/probe.run.json
+os-optics-kit zos run one-wave.json --bridge standalone_reli.py --out retry --replay first/one-wave.run.json
 ```
+
+请仅使用可信的 Python 适配器。其子进程以当前账户权限和 `-I` 模式运行，所有输出请保留在本地。
+自定义适配器需提供 `connection()` 与 `measure(system, settings)`。作业进程调用该连接的 `CreateNewApplication()`。
+测量函数返回 JSON 对象，包含从系统读回的 `settings` 和非空的 `values`。
+工具不会执行归档文件指定的代码。
 
 只用独立连接，工具不接管用户窗口。同一账户下的工具进程共用文件锁串行执行。其他账户、独立客户端和
 已脱离进程树的应用不在锁的控制范围内。超时时仅终止该作业的进程树。重试前请核实有无脱离的应用进程。

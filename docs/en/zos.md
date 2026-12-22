@@ -3,7 +3,7 @@
 [External tools](interop.md) · English · [简体中文](../zh-CN/zos.md)
 
 `os-optics-kit zos` can audit local archives without an Engine installation, a solver or a license.
-Only `run` starts a worker. Every command refuses to replace an output. A completed command describes
+Only `probe` and `run` start workers. Every command refuses to replace an output. A completed command describes
 the audit, and individual measurements may still fall outside a design requirement.
 
 ## A small spectral example
@@ -112,30 +112,67 @@ angle or per-channel ranges. These ranges cannot certify an unfamiliar lens. `SC
 
 ## Optional standalone jobs
 
-Supply a trusted local Python adapter explicitly. It executes with your account's permissions in a child
-interpreter with `-I`. Install its dependencies in that interpreter. Keep the model, adapter and all job outputs
-private. The kit never loads an adapter named inside an archive.
+### One explicit RELI measurement on Windows
 
-```json
-{"code":"probe","model":"lens.zmx","version":"expected-build","settings":{"fields":3}}
+Use a licensed Windows installation with direct .NET Framework access to `ZOSAPI_Interfaces.dll` and
+`ZOSAPI.dll` in one trusted directory. Copy the [standalone adapter](../examples/zos/standalone_reli.py)
+from the source tree into a private working directory together with your own sequential `lens.zmx`.
+The adapter uses [Python.NET](https://pythonnet.github.io/pythonnet/python.html) with the `netfx` runtime.
+Use a compatible 64-bit CPython environment with the kit and [pythonnet 3.2.1](https://pypi.org/project/pythonnet/3.2.1/)
+available to the same interpreter. Confirm your installation supports this combination. No commercial
+assemblies are included. The example performs no installation, registry search or download.
+
+In PowerShell, start in that working directory. Change the wave and field entries below to match your model
+before running the block. Indices start at one. This example expects wave 2 at 550 nm and angular field 3
+at (0°, 15°). Use JSON integers for indices and sampling, decimal numbers for wavelength and angles.
+
+```powershell
+$env:OS_OPTICS_ZOS_DIR = (Resolve-Path -LiteralPath (Read-Host 'Trusted OpticStudio directory')).Path
+os-optics-kit zos probe --bridge standalone_reli.py --out build-check --timeout-s 120
+if ($LASTEXITCODE -ne 0) { throw 'Inspect build-check before continuing' }
+$build = (Get-Content -LiteralPath build-check/probe.json -Raw | ConvertFrom-Json).version
+$job = @"
+{
+  "code": "one-wave",
+  "model": "lens.zmx",
+  "version": "$build",
+  "settings": {
+    "wave_index": 2,
+    "wavelength_nm": 550.0,
+    "field_index": 3,
+    "field_xy_deg": [0.0, 15.0],
+    "sampling_requested": 60
+  }
+}
+"@
+New-Item -ItemType File -Path one-wave.json -Value $job -ErrorAction Stop | Out-Null
+os-optics-kit zos run one-wave.json --bridge standalone_reli.py --out first --wait-s 120 --timeout-s 300
 ```
 
-Use the actual version returned by your application. Implement `connection()` in the adapter to return an
-initialized local ZOS-API connection. The kit calls `CreateNewApplication()`, checks the standalone mode,
-license, version and load status, then calls `measure(system, settings)`. Return actual settings read back
-from the loaded system and nonempty JSON measurements. For example, a field count check can use the following
-function in the same adapter.
+`probe` starts a fresh standalone application and records `mode`, `licensed` and the actual build in
+`build-check/probe.json`. It closes the instance without opening a model. `run` checks those conditions again,
+loads only a staged model copy, and verifies the load return, current file and status. The adapter reads
+the active wave and field numbers, converts wavelength from µm to nm and reads both field coordinates in
+degrees. Any mismatch skips the operand and leaves the observed settings in `first/readback.json`.
+For a match, the adapter calls `GetOperandValue` once for RELI with the explicit wavelength, field and
+sampling request. The fraction is in `values.RELI`. The operand does not report its actual sampling, so
+`sampling_actual` remains null. A returned zero calls for investigation. The adapter never saves the model
+or edits its merit function. The worker calls `CloseApplication()` in a `finally` block for standalone sessions.
 
-```python
-def measure(system, settings):
-    return {"settings": {"fields": int(system.SystemData.Fields.NumberOfFields)},
-            "values": {"surfaces": int(system.LDE.NumberOfSurfaces)}}
-```
+### Failure records and retries
+
+Inspect `worker.log`, `probe.json` and any `readback.json` before retrying. A probe can fail before an application
+exists, in which case only the log and job record diagnose the failure. For a new attempt with unchanged inputs,
+run the following command in the same directory. A corrected model, adapter, setting or build requires a new job.
 
 ```sh
-os-optics-kit zos run job.json --bridge local.py --out first --wait-s 120 --timeout-s 300
-os-optics-kit zos run job.json --bridge local.py --out retry --replay first/probe.run.json
+os-optics-kit zos run one-wave.json --bridge standalone_reli.py --out retry --replay first/one-wave.run.json
 ```
+
+Supply only a trusted Python adapter. It runs with the account's permissions under `-I`. Keep all outputs
+private. A custom adapter exposes `connection()` and `measure(system, settings)`. The worker calls
+`CreateNewApplication()` on the connection. The measurement returns JSON containing `settings` read back
+from the system and nonempty `values`. The kit never loads an adapter named inside an archive.
 
 Use only a standalone connection. The kit never attaches to a user window. The per-user file lock serializes
 cooperating kit jobs across processes. Other accounts, independent clients and detached applications are outside

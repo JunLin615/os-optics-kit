@@ -18,7 +18,9 @@ import time
 class System:
     def LoadFile(self, model, save):
         assert not save and Path(model).read_bytes() == b'lens'
+        self.SystemFile = model
         Path('opened').touch()
+        return True
 
     def GetCurrentStatus(self):
         return ''
