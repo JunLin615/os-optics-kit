@@ -252,3 +252,67 @@ def test_current_header_cannot_hide_diagnostics(archive):
     wc.write_json(archive / "summary.json", summary)
     with pytest.raises(wc.WorkflowError, match="table columns"):
         br.build_report([archive])
+
+
+@pytest.mark.parametrize("state", ["FAILED", "CANCELLED", "NOT_RUN", "REFUSED"])
+def test_job_failure_cannot_claim_a_saved_pass_after_reaggregation(archive, state):
+    path = archive / "samples" / "s0001" / "sample.json"
+    record = wc.read_json(path)
+    assert record["outcome"] == "PASS"
+    wc.write_json(path, {**record, "state": state})
+    study.aggregate_generic(archive)
+    with pytest.raises(wc.WorkflowError, match="s0001") as error:
+        br.build_report([archive], evidence=index(archive))
+    assert error.value.code == "STUDY_IDENTITY"
+
+
+def test_planner_refusal_cannot_adopt_another_valid_run(tmp_path):
+    requests = [study.make_request("good", expander()),
+                study.make_request("refused", None, refusal={"stage": "plan", "code": "NO_DESIGN"})]
+    study.plan_study(tmp_path, study.study_header("demo"), requests)
+    study.execute_study(tmp_path)
+    study.aggregate_generic(tmp_path)
+    section = br.build_report([tmp_path])["section"]
+    assert [(s["state"], s["outcome"]) for s in section["samples"]] == [("COMPLETED", "PASS"), ("REFUSED", "ERROR")]
+    source = tmp_path / "samples/good"
+    dest = tmp_path / "samples/refused"
+    refused = wc.read_json(dest / "sample.json")
+    record = wc.read_json(source / "sample.json")
+    record.update(sample_id="refused", evaluator=None, request_hash=refused["request_hash"],
+                  sample_dir="samples/refused", project_file="samples/refused/project.json", run_dir="samples/refused/run")
+    shutil.copytree(source / "run", dest / "run")
+    shutil.copyfile(source / "project.json", dest / "project.json")
+    wc.write_json(dest / "sample.json", record)
+    study.aggregate_generic(tmp_path)
+    with pytest.raises(wc.WorkflowError, match="planned refusal"):
+        br.build_report([tmp_path])
+
+
+def test_stopped_request_has_no_evidence_even_if_a_project_survived(tmp_path):
+    requests = [study.make_request("a", expander()), study.make_request("b", expander())]
+    study.plan_study(tmp_path, study.study_header("demo"), requests)
+    study.execute_study(tmp_path, stop_on=["PASS"])
+    study.aggregate_generic(tmp_path)
+    samples = br.build_report([tmp_path])["section"]["samples"]
+    assert samples[1]["state"] == "NOT_RUN" and samples[1]["error"]["code"] == "STOPPED"
+    project = wc.write_json(tmp_path / "samples/b/project.json", expander())
+    path = project.parent / "sample.json"
+    record = wc.read_json(path)
+    record.update(project_file="samples/b/project.json", project_file_sha256=wc.sha256_file(project))
+    wc.write_json(path, record)
+    with pytest.raises(wc.WorkflowError, match="unexecuted sample"):
+        br.build_report([tmp_path])
+
+
+def test_cancelled_solve_keeps_its_completed_as_built_measurement(tmp_path):
+    def interrupted(request, folder, limits):
+        record = study.run_project(request, folder, limits)
+        record.update(state="CANCELLED", result_stage="as_built", compensation={"reason": {"code": "RUN_STOPPED"}})
+        return record
+
+    request = study.make_request("a", expander(), labels={"compensation_plan": {"max_evaluations": 2}})
+    study.plan_study(tmp_path, study.study_header("demo"), [request])
+    study.execute_study(tmp_path, evaluator=interrupted)
+    study.aggregate_generic(tmp_path)
+    sample = br.build_report([tmp_path])["section"]["samples"][0]
+    assert (sample["state"], sample["outcome"], sample["verification"]) == ("CANCELLED", "PASS", "SAVED_RUN")

@@ -129,7 +129,7 @@ def study_section(study_dir, out_dir, project=None):
     for row, record, verification, binding in checked_records(study_dir, study, summary):
         sample_dir = study_dir / "samples" / row["sample_id"]
         entry = {"sample_id": row["sample_id"], "outcome": row["outcome"], "status": row["status"],
-                 "verification": verification,
+                 "state": record.get("state"), "verification": verification,
                  "parameters": record.get("parameters"), "targets": record.get("targets", []),
                  "execution": record.get("execution"), "requirements": record.get("requirements"),
                  "model_scope_issues": record.get("model_scope_issues", []),
@@ -417,10 +417,11 @@ def _result_sections(report):
             verification = s["verification"]
             if "result_binding" in s:
                 verification += f", binding {s['result_binding']['status']}"
-            rows.append([s["sample_id"], s.get("outcome_label", s["outcome"]), params, _target_cells(s["targets"]),
+            rows.append([s["sample_id"], s.get("outcome_label", s["outcome"]), s.get("state"), params,
+                         _target_cells(s["targets"]),
                          (s["error"] or {}).get("code") or "-", verification, run])
-        lines += _table(["sample", "outcome", "parameters", "targets (value unit status)", "error", "verification",
-                         "run"], rows)
+        lines += _table(["sample", "outcome", "job state", "parameters", "targets (value unit status)", "error",
+                         "verification", "run"], rows)
         if len(section["samples"]) > MAX_SAMPLE_ROWS:
             lines.append(f"\n{len(section['samples']) - MAX_SAMPLE_ROWS} more samples in "
                          f"[table.csv]({section['study_dir']}/table.csv).")

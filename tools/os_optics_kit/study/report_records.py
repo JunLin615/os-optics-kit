@@ -71,11 +71,43 @@ def _check_project(folder, record, request, mode):
             _different(sid, "sample Project differs from the result identity")
 
 
+def _check_job(record, request):
+    """A planner refusal has no evaluated Project. A worker failure has no successful measurement."""
+    sid, state = record["sample_id"], record.get("state")
+    error = record.get("error") or {}
+    refusal = (request or {}).get("refusal")
+    # A stop rule can supersede a later refusal with an explicit NOT_RUN record.
+    if refusal is not None and not (state == "NOT_RUN" and error.get("code") == "STOPPED"):
+        expected = {**refusal, "problems": refusal.get("problems") or []}
+        if (state != "REFUSED" or record.get("worker") != "planner" or record.get("evaluator") is not None
+                or any(error.get(k) != expected[k] for k in ("stage", "code", "problems"))):
+            _different(sid, "sample differs from the planned refusal")
+    elif state == "REFUSED" and request and record.get("worker") == "planner":
+        _different(sid, "planner refused a request without a refusal")
+    if state in ("NOT_RUN", "REFUSED") and record.get("project_file_sha256"):
+        _different(sid, "unexecuted sample claims a Project")
+
+    # Cancellation during a compensation solve or intervention may leave a
+    # completed as-built measurement. Its outcome describes only that stage.
+    labels = request["labels"] if request else record
+    interrupted_solve = (state == "CANCELLED" and record.get("result_stage") == "as_built"
+                         and labels.get("compensation_plan") and not error
+                         and (((record.get("compensation") or {}).get("reason") or {}).get("code") == "RUN_STOPPED"
+                              or "fixed_stages" in record))
+    failed = state in ("FAILED", "CANCELLED", "NOT_RUN", "REFUSED") and not interrupted_solve
+    if failed or error.get("code") in ("PROJECT_REFUSED", "RUN_REFUSED"):
+        if (not error or record.get("outcome") != "ERROR" or record.get("run_dir") or record.get("targets")
+                or record.get("status") is not None or record.get("execution") is not None
+                or (record.get("identity") or {}).get("result_hash")):
+            _different(sid, "failed or refused sample claims a result")
+
+
 def _check_result(folder, record, request, *, legacy):
     """A kept complete run is an attachment, distinct from a session's selective evaluation."""
     sid = record["sample_id"]
     selected = record.get("selected_targets")
     mode = evaluators.MODES.get(record.get("evaluator"))
+    _check_job(record, request)
     _check_project(folder, record, request, mode)
     if mode and request and not record.get("error") and request["selected_targets"] != selected:
         _different(sid, "selected targets differ from the plan")
