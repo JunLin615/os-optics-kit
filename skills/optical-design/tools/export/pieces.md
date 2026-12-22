@@ -7,7 +7,8 @@ os-optics-kit export tolerance-report --tolerance A --pieces --out package-a
 The input must be a grouped physical tolerance study with a complete plan and saved records. For a holdout,
 also pass `--commitment seal.json --commitment-sha256 DIGEST` from `tools/compare/paired.md`. Use an output
 directory outside the study. The report records the cohort, sample and input hashes. The loss log checksums
-the three additional tables.
+the three additional tables. Retain project files and full runs where recorded. A missing execution-time
+`result_binding_sha256` means STUDY_UNVERIFIED. Older archives still support the ordinary report.
 
 - `pieces.csv` maps each `sample_id` to `index_0` and `index_1` in original draw order, excluding the nominal.
   It carries the physical and request digests, as-built and compensated results, per-condition focus commands

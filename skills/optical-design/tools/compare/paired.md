@@ -23,7 +23,8 @@ and compensators may not edit targets or budgets. Exact target decisions must ma
 recorded readings and limits. Local errors may follow their element to a new nominal position.
 The file records this difference. Preserve the original commitment and study directories. Anyone with write
 access can replace files, so check the digest against the separately saved value. The tool cannot detect a
-development seed that the caller omitted.
+development seed that the caller omitted. Keep all original Project files and recorded runs. Missing execution-time
+result bindings give STUDY_UNVERIFIED. Reaggregation cannot issue a new binding.
 
 `primary` counts same pass, gain, loss and same fail, with a separate unknown count. The selected decision is
 joint for a lock with mechanical or policy checks, optical for other locks, compensated for a classic solve

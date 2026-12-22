@@ -128,6 +128,10 @@ def complete_record(record, request, study_dir, *, state, attempt=1, queued_s=No
     out.setdefault("peak_memory_bytes", None)
     out["worker"] = worker
     out["evaluator"] = evaluator
+    if request["labels"].get("physical_sha256"):
+        from .result_binding import bind_result
+
+        bind_result(request, out, folder)
     return out
 
 

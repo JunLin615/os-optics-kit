@@ -46,6 +46,12 @@ request, command or inconsistent summary can invalidate the comparison. Keep the
 results. A file can be created only once at the chosen path. The caller must retain the original digest,
 declare all development seeds and keep holdout observations out of design selection.
 
+Each grouped evaluation saves `result_binding_sha256` over the request, Project file, Engine identity,
+observations, execution and compensation commands. Keep the original study files. For full runs, the manifest
+and core input and output files are also checked. Older records with no binding report `STUDY_UNVERIFIED`
+for paired comparison and per-piece exchange. Ordinary reports remain available. Reaggregation cannot issue
+a new binding. These checks detect mixed files but cannot attest to an archive replaced in its entirety.
+
 ## Interpret the result
 
 Read `primary` and `criteria.decision` in `compare.json`. A focus lock with requested assembly or policy checks

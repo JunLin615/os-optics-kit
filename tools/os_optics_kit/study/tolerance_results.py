@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .. import workflow_common as wc
 from . import aggregate, compensation, evaluators, progress, requests, store
+from .result_binding import verify_result_binding
 
 
 def _require(condition, what):
@@ -61,6 +62,10 @@ def _check_readings(sid, record, project):
         name = row["id"]
         _require(name not in seen and name in targets, f"{sid} duplicate or unknown target {name}")
         seen.add(name)
+        _require(all(row.get(k) == targets[name].get(k) for k in ("metric", "observation_id")),
+                 f"{sid} {name} metric or observation")
+        if row.get("assessment") in ("MET", "UNMET"):
+            _require(wc.target_value_use(row)["kind"] != "NO_VALUE", f"{sid} {name} missing reading")
         if row.get("assessment") not in ("MET", "UNMET") or wc.target_value_use(row)["kind"] != "EXACT":
             continue
         target, bounds = targets[name], row.get("bounds") or {}
@@ -85,6 +90,8 @@ def _check_engine(sid, record, study, *, nested=False):
         names = evaluators.COMPENSATED_EVALUATORS if study["normalized"].get("compensation") else evaluators.EVALUATORS
         _require(record.get("state") == "COMPLETED" and record.get("evaluator") == names[store.identity_evaluator(expected)],
                  f"{sid} evaluator differs from the planned built-in evaluator")
+    if record.get("outcome") in ("PASS", "FAIL"):
+        _require((record.get("execution") or {}).get("outcome"), f"{sid} missing execution outcome")
     actual = record.get("identity") or {}
     _require(actual.get("engine_version") == expected["engine"]["version"]
              and actual.get("engine_build_id") == expected["engine"]["build_id"]
@@ -176,6 +183,7 @@ def _piece(path, entry, draw, row, study, base, index, keep_details):
         if key not in ("seconds", "run_dir", "compensated:run_dir"):
             _require(key in row and row[key] == value, f"{sid} summary column {key}")
     _require(replay["outcome"] == record["outcome"], f"{sid} as-built decision")
+    verify_result_binding(request, record, store.sample_dir(path, sid))
     identity = {"sample_id": sid, "index_0": index, "index_1": index + 1,
                 "physical_sha256": draw["physical_sha256"], "request_hash": request["request_hash"],
                 "record_sha256": wc.canonical_digest(record)}

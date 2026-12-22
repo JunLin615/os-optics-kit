@@ -209,6 +209,12 @@ def test_frozen_pair_replay_and_exchange_without_engine(tmp_path, monkeypatch):
     assert joined[0]["as_built"] == pieces[0]["as_built"]
     sample = paths[1] / "samples" / "s0001" / "sample.json"
     record = wc.read_json(sample)
+    artifact = sample.parent / "run" / "simulation_result.json"
+    raw = artifact.read_bytes()
+    artifact.write_bytes(raw + b"\n")
+    with pytest.raises(wc.WorkflowError, match="differs from the manifest"):
+        compare_paired(*paths, commitment=seal)
+    artifact.write_bytes(raw)
     wc.write_json(sample, {**record, "physical_sha256": "wrong"})
     with pytest.raises(wc.WorkflowError, match="request"):
         compare_paired(*paths, commitment=seal)
@@ -226,6 +232,46 @@ def test_frozen_pair_replay_and_exchange_without_engine(tmp_path, monkeypatch):
     tolerance_study.aggregate_tolerance(paths[1], plots=False, report=False)
     with pytest.raises(wc.WorkflowError, match="exact value contradicts assessment"):
         compare_paired(*paths, commitment=seal)
+
+
+@requires_engine
+def test_swapping_a_complete_engine_result_or_omitting_evidence_cannot_repair_a_loss(tmp_path, monkeypatch):
+    spec = {**_spec(), "samples": 1}
+    projects = [expander(), expander(f3=125)]
+    seal = tmp_path / "seal.json"
+    monkeypatch.setattr("os_optics_kit.study.holdout.secrets.randbits", lambda bits: 42)
+    frozen = commit_holdout(projects, spec, [7], seal)
+    paths = [tmp_path / "left", tmp_path / "right"]
+    for folder, project in zip(paths, projects):
+        tolerance_study.run_tolerance(spec, folder, base=project, seed=frozen["seed"], evaluator="session",
+                                     plots=False, report=False)
+    assert compare_paired(*paths, commitment=seal)["primary"]["loss"] == 1
+    left, right = (p / "samples" / "s0001" / "sample.json" for p in paths)
+    original, other = wc.read_json(right), wc.read_json(left)
+    for replacement in ("all", "missing", "value", "metric", "observation_id", "status", "execution", "project"):
+        record = wc.json_safe(original)
+        if replacement == "all":
+            for key in ("identity", "targets", "outcome", "status", "execution", "requirements"):
+                record[key] = other[key]
+        elif replacement == "missing":
+            del record["result_binding_sha256"]
+        elif replacement == "execution":
+            record["execution"] = None
+        elif replacement == "project":
+            record["identity"]["project_hash"] = "abc"
+        else:
+            target = next(row for row in record["targets"] if row["id"] == "spot_radius")
+            target[replacement] = {"status": "PASS", "value": None}.get(replacement, "other")
+        wc.write_json(right, record)
+        tolerance_study.aggregate_tolerance(paths[1], plots=False, report=False)
+        with pytest.raises(wc.WorkflowError) as exc:
+            compare_paired(*paths, commitment=seal)
+        if replacement in ("all", "missing", "project"):
+            assert exc.value.code == "STUDY_UNVERIFIED"
+            out = tmp_path / "export"
+            code, _, err = invoke(export_tool.main, ["tolerance-report", "--tolerance", str(paths[1]),
+                                                     "--pieces", "--commitment", str(seal), "--out", str(out)])
+            assert code and "STUDY_UNVERIFIED" in err and not (out / "pieces.csv").exists()
 
 
 def _surrogate(request, sample_dir, limits):
@@ -268,14 +314,15 @@ def test_identical_ids_and_standard_variates_cannot_pair_different_limits(tmp_pa
 
 
 @requires_engine
-def test_classic_compensation_checks_the_actual_command_after_reaggregation(tmp_path):
+@pytest.mark.parametrize("mode", ["session", "run_project"])
+def test_classic_compensation_checks_the_actual_command_after_reaggregation(tmp_path, mode):
     spec = _spec()
     spec.update(cohort="development", samples=1, compensation={
         "objective": [{"target": "spot_radius", "scale": 0.02}],
         "compensators": [{"name": "refocus", "unit": "mm", "bounds": [-2, 2], "tolerance": 0.002, "ops": [
             {"op": "transform", "selector": {"ids": ["focus"]}, "translation_mm": ["$value", 0, 0]}]}]})
     path = tmp_path / "classic"
-    tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, evaluator="session", plots=False, report=False)
+    tolerance_study.run_tolerance(spec, path, base=expander(), seed=91, evaluator=mode, plots=False, report=False)
     assert compare_paired(path, path)["primary"]["unknown"] == 0
     sample = path / "samples" / "s0001" / "sample.json"
     original = wc.read_json(sample)
