@@ -254,6 +254,116 @@ def _samples(raw: Any, size: int, *, pairs: bool) -> TypeGuard[list[Any]]:
             and all(v is None or check(v) for v in raw))
 
 
+def _spectral_selection(request: dict[str, Any], spectrum: dict[str, Any],
+                        lines: list[dict[str, Any]]) -> bool:
+    """Match the recorded weights by wavelength. A request may order them differently."""
+    weights = [_get(line, "weight") for line in lines]
+    if not all(_finite(w) and 0 <= w <= 1 for w in weights) or not math.isclose(math.fsum(weights), 1, rel_tol=1e-12):
+        return False
+    waves = request.get("wavelengths_nm")
+    requested = request.get("spectral_weights")
+    if spectrum.get("weight_basis") != ("SOURCE_POWER" if requested is None else "REQUEST"):
+        return False
+    if waves is None:
+        return requested is None
+    if not isinstance(waves, list) or len(waves) != len(lines) or not all(_finite(w) and w > 0 for w in waves):
+        return False
+    if requested is not None:
+        if (not isinstance(requested, list) or len(requested) != len(lines)
+                or not all(_finite(w) and w > 0 for w in requested)):
+            return False
+        largest = max(requested)
+        scaled = [w / largest for w in requested]
+        total = math.fsum(scaled)
+    used: set[int] = set()
+    for i, wave in enumerate(waves):
+        matches = [j for j, line in enumerate(lines) if abs(line["wavelength_nm"] - wave) <= 1e-6]
+        if len(matches) != 1 or matches[0] in used:
+            return False
+        used.add(matches[0])
+        if requested is not None and not math.isclose(weights[matches[0]], scaled[i] / total, rel_tol=1e-12):
+            return False
+    return True
+
+
+def _spectral_transfer(fine: dict[str, Any], lines: list[dict[str, Any]], direction: str, size: int) -> bool:
+    """Check phase-sensitive contributions on the common plane, never single-line MTFs."""
+    key = "otf_" + direction
+    transfer = fine.get(key)
+    contrast = fine.get("mtf_" + direction)
+    if not _samples(transfer, size, pairs=True) or not _samples(contrast, size, pairs=False):
+        return False
+    # Some summaries retain only the line identifiers. A partial set of OTFs is not a complete sum.
+    parts = [entry.get(key) for entry in fine["lines"]] if any(key in e for e in fine["lines"]) else []
+    if not all(_samples(part, size, pairs=True) for part in parts):
+        return False
+    for i, (pair, magnitude) in enumerate(zip(transfer, contrast)):
+        if (pair is None) != (magnitude is None) or any((part[i] is None) != (pair is None) for part in parts):
+            return False
+        if pair is None:
+            continue
+        value = complex(*pair)
+        if not math.isclose(abs(value), magnitude, rel_tol=1e-12, abs_tol=1e-12):
+            return False
+        if parts:
+            combined = sum(line["weight"] * complex(*part[i]) for line, part in zip(lines, parts))
+            if not math.isclose(abs(value - combined), 0, abs_tol=1e-12):
+                return False
+    return True
+
+
+def _bound_spectrum(document: dict[str, Any], quantities: dict[str, dict[str, Any]], line_id: str,
+                    scope: dict[str, Any], key: str, values: list[Any], frequencies: list[Any]) -> bool:
+    """Verify a stored sum's inputs and finest grid before exposing its samples."""
+    source, _ = _split(line_id)
+    settings = document.get("settings")
+    request = _get(settings, "request")
+    monitor = _get(settings, "monitor")
+    if (not isinstance(request, dict) or request.get("polychromatic") is not True or not monitor
+            or scope.get("observation_id") != monitor or scope.get("source_id") != source
+            or scope.get("wavelength_nm") is not None):
+        return False
+    if request.get("frequencies_cyc_per_mm") is not None and request["frequencies_cyc_per_mm"] != frequencies:
+        return False
+    fields = request.get("fields")
+    if fields is not None and (not isinstance(fields, list) or source not in fields):
+        return False
+    arrays = document["arrays"]
+    spectrum = arrays.get(line_id + ".spectrum")
+    if (not isinstance(spectrum, dict) or spectrum.get("normalization") != "PER_LINE_DC"
+            or spectrum.get("pixel_response") != "NONE"):
+        return False
+    lines = spectrum.get("lines")
+    if not isinstance(lines, list) or not lines:
+        return False
+    ids: list[str] = []
+    for line in lines:
+        name, wave = _get(line, "line_id"), _get(line, "wavelength_nm")
+        if (not isinstance(name, str) or name in ids or _split(name)[0] != source or _split(name)[1] is None
+                or not _finite(wave) or wave <= 0):
+            return False
+        member = quantities.get(name + ".mtf_tangential")
+        bound = _get(member, "scope")
+        if (_get(member, "state") not in USABLE_STATES or _get(bound, "source_id") != source
+                or _get(bound, "observation_id") != monitor or _get(bound, "wavelength_nm") != wave):
+            return False
+        ids.append(name)
+    if not _spectral_selection(request, spectrum, lines):
+        return False
+    reference = _get(arrays.get(line_id + ".rays"), "reference_line_id")
+    if reference is not None and reference not in ids:
+        return False
+    grids = arrays.get(line_id + ".sampling")
+    if not isinstance(grids, list) or not grids or not isinstance(grids[-1], dict):
+        return False
+    fine = grids[-1]
+    entries = fine.get("lines")
+    if (not isinstance(entries, list) or [_get(row, "line_id") for row in entries] != ids
+            or any(_get(row, "reason") for row in entries) or fine.get(key) != values):
+        return False
+    return _spectral_transfer(fine, lines, key.rsplit("_", 1)[1], len(frequencies))
+
+
 def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: str = "tangential", *,
           _quantities_by_id: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """One curve of one line: ``line_id``, ``source_id``, ``wavelength_nm``, ``kind``, ``direction``,
@@ -297,9 +407,10 @@ def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: 
     # A spectral sum is always bound to its own line, quantity and axis. Never take the
     # reference wavelength's stored curve or a stale unreferenced diagnostic array.
     poly = line_id.endswith("#poly")
-    bound = not poly or (ref == qid and scope.get("source_id") == source and scope.get("wavelength_nm") is None)
-    aligned = (bound and isinstance(frequencies, list) and all(_finite(f) and f >= 0 for f in frequencies)
-               and _samples(raw, len(frequencies), pairs=kind == "otf"))
+    aligned = (isinstance(frequencies, list) and all(_finite(f) and f >= 0 for f in frequencies)
+               and _samples(raw, len(frequencies), pairs=kind == "otf")
+               and (not poly or (ref == qid and _bound_spectrum(
+                   document, quantities, line_id, scope, f"{kind}_{direction}", raw, frequencies))))
     usable = state in USABLE_STATES and aligned
     basis_kind, basis_failed = basis_facts(q.get("value_basis"))
     probe = None
@@ -310,7 +421,8 @@ def curve(document: dict[str, Any], line_id: str, kind: str = "mtf", direction: 
         record["status"] = "NO_CURVE" if state in USABLE_STATES else state
         if state in USABLE_STATES and record["reason"] is None:
             record["reason"] = "NO_CURVE"
-            record["message"] = f"{qid} has no valid array for this quantity and frequency axis"
+            record["message"] = (f"{qid} does not match its spectrum, monitor, frequency axis or fine grid" if poly
+                                 else f"{qid} has no valid array for this quantity and frequency axis")
         return record
     assert isinstance(raw, list)
     record.update(usable=True, values=list(raw), status=NOT_CONVERGED if record["converged"] is False else KNOWN)

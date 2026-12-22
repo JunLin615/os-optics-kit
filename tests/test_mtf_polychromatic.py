@@ -140,6 +140,73 @@ class SpectralAnalysisTests(unittest.TestCase):
         self.assertEqual(report["not_analysed"][0]["reason"], "POLYCHROMATIC_MISSING")
         self.assertEqual(ir.value_at(ir.curve(doc, POLY), 50), (None, "ABSENT"))
 
+    def test_saved_spectrum_is_bound_to_the_requested_monitor_lines_weights_and_fine_grid(self):
+        doc = _document()
+        request = doc["settings"]["request"]
+        request.update(wavelengths_nm=[600, 500], spectral_weights=[9, 1], frequencies_cyc_per_mm=[0, 25, 50, 1000])
+        spectrum = doc["arrays"][POLY + ".spectrum"]
+        spectrum["weight_basis"] = "REQUEST"
+        for line, weight in zip(spectrum["lines"], [0.1, 0.9]):
+            line["weight"] = weight
+        self.assertEqual(ir.curve(doc, POLY)["status"], "KNOWN")
+        for fault in ("missing", "weights", "wavelength", "component", "monitor", "scope", "axes", "samples",
+                      "line", "duplicate", "reference"):
+            with self.subTest(fault=fault):
+                damaged = copy.deepcopy(doc)
+                arrays = damaged["arrays"]
+                lines = arrays[POLY + ".spectrum"]["lines"]
+                fine = arrays[POLY + ".sampling"][-1]
+                if fault == "missing":
+                    del arrays[POLY + ".spectrum"]
+                elif fault == "weights":
+                    lines[0]["weight"], lines[1]["weight"] = lines[1]["weight"], lines[0]["weight"]
+                elif fault == "wavelength":
+                    lines[0]["wavelength_nm"] = 501
+                elif fault == "component":
+                    fine["lines"].pop()
+                elif fault == "monitor":
+                    _quantity(damaged, "mtf_tangential")["scope"]["observation_id"] = "elsewhere"
+                elif fault == "scope":
+                    damaged["quantities"][0]["scope"]["source_id"] = "elsewhere"
+                elif fault == "axes":
+                    arrays[POLY + ir.FREQUENCY_SUFFIX][1] = 26
+                elif fault == "samples":
+                    fine["mtf_tangential"][1] = 0.6
+                elif fault == "line":
+                    lines[0]["line_id"] = "other#0"
+                elif fault == "duplicate":
+                    lines[1].update(lines[0])
+                elif fault == "reference":
+                    arrays[POLY + ".rays"]["reference_line_id"] = "other#0"
+                record = ir.curve(damaged, POLY)
+                self.assertEqual(ir.value_at(record, 25), (None, "NO_CURVE"))
+                self.assertEqual(record["value_kind"], "NO_VALUE")
+                self.assertEqual(mtf.build(damaged, source={})["status"], "INCOMPLETE")
+                self.assertEqual(ir.value_at(ir.curve(damaged, SOURCE + "#1"), 50), (0.81, "KNOWN"))
+
+    def test_sum_checks_the_archived_complex_contributions_before_taking_the_modulus(self):
+        doc = _document()
+        fine = doc["arrays"][POLY + ".sampling"][-1]
+        for entry, sign in zip(fine["lines"], [-1, 1]):
+            entry["otf_tangential"] = [[1, 0], [-0.3, -0.4], [0, sign], None]
+        self.assertEqual(ir.value_at(ir.curve(doc, POLY), 50), (0.0, "KNOWN"))
+        fine["lines"][1]["otf_tangential"][2][1] = -1
+        self.assertEqual(ir.value_at(ir.curve(doc, POLY), 50), (None, "NO_CURVE"))
+        self.assertEqual(ir.otf_at(ir.curve(doc, POLY, "otf"), 50), (None, "NO_CURVE"))
+        self.assertEqual(ir.value_at(ir.curve(doc, POLY, direction="sagittal"), 50), (0.8, "KNOWN"))
+
+    @requires_numpy
+    def test_sfr_refuses_a_saved_sum_with_a_missing_spectrum(self):
+        from os_optics_kit import sfr
+
+        doc = _document()
+        del doc["arrays"][POLY + ".spectrum"]
+        with TempDir() as tmp:
+            saved = tmp / "imaging.json"
+            saved.write_text(json.dumps(doc), encoding="utf-8")
+            with self.assertRaises(sfr.SfrError):
+                sfr.read_design(saved, line=POLY)
+
     def test_malformed_or_cross_wired_arrays_are_unusable(self):
         for ref in (None, SOURCE + "#0.mtf_tangential", POLY + ".mtf_sagittal"):
             doc = _document()

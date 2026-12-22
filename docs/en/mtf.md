@@ -93,6 +93,11 @@ frequency when both grids are resolved. The optional `mtf-SRC-poly.png` uses das
 lines for the coarser grid. The lower panel shows the absolute differences between
 the two grids at each frequency. Inspect the status returned with each sample.
 
+On replay the reader checks the monitor, selected source lines, spectral weights,
+frequency axis and finest grid. When the individual complex transfers are stored,
+the reader also checks their signed weighted sum. An inconsistent sum returns
+`NO_CURVE`. You can still inspect the original single-line curves.
+
 ```python
 from os_optics_kit import imaging_results as ir
 

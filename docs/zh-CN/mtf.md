@@ -81,6 +81,9 @@ os-optics-kit mtf --imaging color/imaging.json --out color-replay --no-figures
 启用绘图后，`mtf-SRC-poly.png` 中的虚线表示粗网格结果，下图给出各频率处两档网格的绝对差。
 读取样本时请同时查看返回的状态。
 
+回放时会核对观测面、所选光源的谱线及权重、频率轴和最细网格。若有各谱线的复数传递函数，
+还会核对保留相位的加权和。证据不一致的合成曲线返回 `NO_CURVE`，原始单色曲线仍可单独读取。
+
 ```python
 from os_optics_kit import imaging_results as ir
 
