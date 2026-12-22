@@ -94,6 +94,11 @@ in `acceptance`. Extra edge samples can be diagnostic. Set sampling with `compen
 `launch_grid`, `psf_samples` and `psf_half_width_um`). Components supply fields and frequencies. Missing,
 ambiguous or out-of-model curves cannot establish a pass. These are per-line results.
 
+When `system_aperture.object_conjugate` is `FINITE` and a Gaussian source has zero waist offset, the imaging
+grid launches parallel rays. As in [field points](field-points.md), that source's MTF is unavailable
+(`FINITE_PUPIL_REQUIRED`). A required reading in this state cannot select focus or certify a pass.
+Other sources retain their own measurement status.
+
 ## Joint decisions
 
 Add `compensation.assembly` to request the [assembly check](dfx.md) at each **actual** command. Its nominal

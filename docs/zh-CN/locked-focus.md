@@ -90,6 +90,10 @@ os-optics-kit study aggregate units
 `psf_half_width_um`。视场和频率来自分量。缺失、匹配不唯一或越出模型适用域的曲线都不能证明通过。
 这些结果按单条谱线给出。
 
+当 `system_aperture.object_conjugate` 为 `FINITE` 且高斯光源束腰偏移为零时，成像网格发射平行光。
+与[视场点](field-points.md)一致，该光源的 MTF 标为 `FINITE_PUPIL_REQUIRED`。这项读数无法参与选焦
+或证明通过。其他光源仍按各自的测量状态处理。
+
 ## 联合判定
 
 声明 `compensation.assembly` 后，逐工况按**实际焦令**执行[装配检查](dfx.md)。标称 Project 的哈希必须一致。

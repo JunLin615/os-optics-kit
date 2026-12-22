@@ -203,15 +203,28 @@ def check_conditions(plan, base, samples):
                                        fields=sorted(set(changed) - set(kept)))
 
 
-def _mtf_readings(results, components, imaging):
+def _mtf_readings(results, components, imaging, project):
     """Group by use as well as plane. A diagnostic cannot alter an in-domain imaging request."""
     from os_optics.results import ResultsError
 
+    # As in field-points, a geometric point at the source origin needs a finite pupil trace.
+    # The Engine's Gaussian imaging grid launches parallel rays for a zero waist offset.
+    finite_points = set()
+    if (project.get("system_aperture") or {}).get("object_conjugate") == "FINITE":
+        for source in project.get("components") or []:
+            model = source.get("source_model") or {}
+            if model.get("model_kind") == "GAUSSIAN_BEAM" and float(model.get("waist_position_mm") or 0) == 0:
+                finite_points.add(source["instance_id"])
     groups = defaultdict(list)
-    for component in components:
-        if "mtf" in component:
-            groups[component["use"], component["mtf"]["observation"]].append(component)
     readings = []
+    for component in components:
+        if "mtf" not in component:
+            continue
+        if component["mtf"]["source_id"] in finite_points:
+            readings.append({"target": component["target"], "unit": "1", "value": None, "value_kind": "NO_VALUE",
+                             "reason": "FINITE_PUPIL_REQUIRED"})
+            continue
+        groups[component["use"], component["mtf"]["observation"]].append(component)
     for (_, observation), group in groups.items():
         sources = sorted({c["mtf"]["source_id"] for c in group})
         for start in range(0, len(sources), ea.MAX_IMAGING_FIELDS):
@@ -247,7 +260,7 @@ def _measure(request, project, components, imaging, run, folder, limits, session
            "outputs": {"run_directory": False, "ray_data": "summary"}}
     if run is None or run is evaluators.run_session or run is evaluators.run_project:
         def read(results):
-            return _mtf_readings(results, components, imaging)
+            return _mtf_readings(results, components, imaging, project)
         result = evaluators.run_session(sub, None, limits, session=session,
                                         read_results=read if any("mtf" in c for c in components) else None)
     else:
@@ -310,8 +323,10 @@ def _select(condition, plan, measure, fixed, allow_off_grid):
         for c in focus_components:
             reading = aggregate.grade_component(c, by_target.get(c["target"]))
             if reading["margin"] is None or not math.isfinite(reading["margin"] / c["scale"]):
-                raise cm.NotExact({"code": "EVALUATION_ERROR", "target": c["target"],
-                                   "value_kind": reading["value_kind"]})
+                reason = {"code": "EVALUATION_ERROR", "target": c["target"], "value_kind": reading["value_kind"]}
+                if reading["reason"]:
+                    reason["codes"] = [reading["reason"]]
+                raise cm.NotExact(reason)
             margins.append(reading["margin"] / c["scale"])
         return -min(margins)
 

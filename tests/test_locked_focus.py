@@ -497,3 +497,71 @@ def test_condition_keeps_as_built_error_and_allows_source_motion():
     assert exc.value.code == "COMPENSATOR_OVERLAP"
     block = locked_focus.evaluate(dict(REQUEST, project=sample), None, plan, nominal_project=doc)
     assert block["reason"]["code"] == "COMPENSATOR_OVERLAP"
+
+
+@ENGINE
+def test_declared_finite_object_cannot_use_parallel_gaussian_mtf_to_solve_or_accept():
+    from tests import lens_export_fixtures as fx
+
+    # Put the achromat along +Z, with a point object 100 mm from the lens and a real iris.
+    doc = wc.read_json(ROOT / "cases/achromatic-imaging/project.json")
+    objective = doc["components"][1]
+    objective["nominal_pose"] = {"position_mm": [0, 0, 0], "quaternion_wxyz": [1, 0, 0, 0]}
+    doc["components"] = [fx.source(-100), fx.component("IRIS", "iris", -1, role="aperture"), objective]
+    doc["optical_models"].append(fx.stop_model("iris", "3", "6"))
+    doc["observations"] = [fx.observation("image", 76.478991, radius=2)]
+    doc["targets"] = []
+    doc["system_aperture"] = {"kind": "FLOAT_BY_STOP", "stop_surface_id": "IRIS/stop",
+                              "object_conjugate": "FINITE", "primary_wavelength_nm": 587.5618}
+    doc = wc.check(doc)["project"]
+    op = {"op": "transform", "selector": {"ids": ["IRIS", "OBJ"]}, "translation_mm": [0, 0, "$value"]}
+    mtf = {"observation": "image", "source_id": "SRC", "wavelength_nm": 587.5618,
+           "direction": "tangential", "frequency_cyc_per_mm": 20}
+    plan = _plan([dict(COMPONENTS[0], target="tan", mtf=mtf, threshold=0.5)],
+                 conditions=[dict(CONDITIONS[0], nominal_focus_mm=0)], compensators=[dict(COMP, ops=[op])],
+                 focus_offsets_mm=[0], imaging={"launch_grid": 48, "psf_half_width_um": 80, "psf_samples": 128})
+    cm.check_documents(plan, doc, [])
+    request = dict(REQUEST, project=doc)
+    solved = locked_focus.evaluate(request, None, plan)
+    assert aggregate.joint_acceptance(_record(solved), plan)["optical"] == "UNKNOWN"
+    item = solved["conditions"][0]
+    assert item["focus_mm"] is None
+    assert item["solve"]["trace"][0]["infeasible"]["codes"] == ["FINITE_PUPIL_REQUIRED"]
+    held = locked_focus.evaluate(request, None, plan, fixed_focus_mm={"near": 0})
+    result = aggregate.joint_acceptance(_record(held), plan)
+    assert result["optical"] == "UNKNOWN"
+    component = result["conditions"][0]["components"][0]
+    assert component["value"] is None and component["reason"] == "FINITE_PUPIL_REQUIRED"
+
+
+@ENGINE
+def test_finite_guard_is_per_source_and_diagnostic_is_never_an_operand(monkeypatch, measure):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def imaging(plane, request):
+        calls.append(request["fields"])
+        return SimpleNamespace(quantities=[])
+
+    def evaluate(sub, folder, limits, *, session, read_results):
+        readings = read_results(SimpleNamespace(imaging=imaging)) if read_results else []
+        return {"targets": [{"id": "a0", "unit": "1", "status": "PASS", "value": 0.2, "quantity_state": "EXACT"}],
+                "readings": readings}
+
+    monkeypatch.setattr(evaluators, "run_session", evaluate)
+    source = {"model_kind": "GAUSSIAN_BEAM", "waist_position_mm": 0}
+    doc = {**REQUEST["project"], "system_aperture": {"object_conjugate": "FINITE"},
+           "components": [{"instance_id": "point", "source_model": source},
+                          {"instance_id": "beam", "source_model": dict(source, waist_position_mm=-100)}]}
+    line = {"observation": "image", "wavelength_nm": 550, "direction": "tangential", "frequency_cyc_per_mm": 20}
+    diagnostics = [{"use": "diagnostic", "target": sid, "mtf": dict(line, source_id=sid)} for sid in ("point", "beam")]
+    plan = _plan([COMPONENTS[0], *diagnostics], conditions=[CONDITIONS[0]], focus_offsets_mm=[0])
+    # The zero-waist source exists only after the condition edits have been applied.
+    monkeypatch.setattr(locked_focus, "_condition_project", lambda *_: doc)
+    block = locked_focus.evaluate(REQUEST, None, plan)
+    result = aggregate.joint_acceptance(_record(block), plan)
+    assert calls == [["beam"]]
+    assert result["optical"] == "PASS"
+    assert [c["reason"] for c in result["conditions"][0]["components"][1:]] == [
+        "FINITE_PUPIL_REQUIRED", "MTF_SOURCE_NOT_FOUND"]
