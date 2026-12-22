@@ -2,11 +2,16 @@
 
 [os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/case-library.md)
 
-Every case is a complete design that the released engine reruns and compares with its recorded outcome. Each case
+Each case is a complete design. The Engine reruns it and the Kit compares the outcome with its record. Each case
 carries a class, one to three domains, a provenance, a publication basis, a derived scale and a few tags, so the
 library can be browsed and filtered: `os-optics-kit cases list --class lens`, `--domain`, `--provenance`,
 `--publication`, `--scale`, `--tag`, `--catalog RELEASE|none`. `os-optics-kit cases vocabulary` prints every value
 with its English and Chinese label. The exact file rules are in the [case format](../case-format.md).
+
+For a checkout of Kit `main`, use the [corresponding Engine build](../engine-alignment.md#development-and-release-tracks)
+from Engine `main`. For a Kit release, use the Engine verified for that release. Two builds with the same package
+version can use different request schemas. Check `engine_run.engine_build_id` in the run's `manifest.json`
+when identifying the build that produced a result.
 
 ## Review a copy offline
 

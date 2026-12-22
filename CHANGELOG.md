@@ -7,6 +7,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- Rebuilt the image records for all 21 cases with [Engine request schema 1.14.0](https://github.com/JunLin615/os-optics/commit/6eed9e921c8f3a16ab99c9d0499eb03914b80a65).
+  The new requests change all 21 input hashes. The 61 target assessments and all 38 rendered views are
+  unchanged. Rerun projects saved under the earlier schema before comparing candidates.
 - Start or adapt a lens with [architecture](docs/en/lens-starts.md) and follow the donor, edits and recovery
   attempts in the design tree. [Import a prescription](docs/en/prescription-import.md) with a material map and
   inspect the saved Project, the optical prescription identity and any mechanical losses.

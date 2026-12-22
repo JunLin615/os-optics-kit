@@ -2,10 +2,14 @@
 
 [os-optics-kit](../../README.zh-CN.md) · [English](../en/case-library.md) · 简体中文
 
-每个案例都是完整的设计，可用已发布的引擎重新运行，并与记录的结果比较。每个案例带有一个类别、一到三个领域、来源、
+每个案例都是完整的设计。引擎负责复算，Kit 将结果与存档比较。每个案例带有一个类别、一到三个领域、来源、
 发布依据、自动推导的规模和若干标签，因此可以浏览和筛选：`os-optics-kit cases list --class lens`、`--domain`、
 `--provenance`、`--publication`、`--scale`、`--tag`、`--catalog RELEASE|none`。`os-optics-kit cases vocabulary`
 列出所有取值及其英文和中文名称。具体的文件规则见[案例格式（英文）](../case-format.md)。
+
+从 Kit 的 `main` 分支运行时，搭配从 Engine 的 `main` 分支构建的[对应版本](../engine-alignment.md#development-and-release-tracks)。
+使用 Kit 发行版时，搭配该发行版已验证的 Engine。包版本号相同的两次构建也可能使用不同的请求结构。
+要确认生成结果的具体构建，请查看运行目录中 `manifest.json` 的 `engine_run.engine_build_id`。
 
 ## 离线复检副本
 
