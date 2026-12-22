@@ -27,17 +27,11 @@ def source_conditions(project):
     return sources
 
 
-def check_fixed_criteria(parameters, plan):
-    """No manufacturing error or compensation command may change the acceptance limits or the compute budget."""
-    controls = [*parameters, *((plan or {}).get("compensators") or []), *((plan or {}).get("conditions") or [])]
-    for item in controls:
-        for op in item.get("ops", []):
-            if op.get("op") in ("add_target", "remove_target", "set_target", "set_compute_budget"):
-                raise wc.WorkflowError("SPEC_INVALID", "paired studies require fixed targets and compute budget")
-
-
 def decision_criteria(project, targets, plan, value_use):
     """Settings defining one decision. Omitted assembly and policy checks remain unrequested."""
+    from .. import tolerance_groups
+
+    fields = tolerance_groups.assessment_fields(project)
     decision = "as_built"
     if plan:
         decision = "compensated"
@@ -46,17 +40,19 @@ def decision_criteria(project, targets, plan, value_use):
     used = set(targets)
     if plan:
         used.update(t["target"] for t in plan.get("components", plan["objective"]) if "mtf" not in t)
-    definitions = {t["target_id"]: t for t in project["targets"] if t["target_id"] in used}
+    definitions = {t["target_id"]: t for t in fields["targets"] if t["target_id"] in used}
     _require(definitions.keys() == used, "selected and compensation target definitions")
     # Wavelength, field, source position and spectrum can be implicit in an otherwise identical target.
     return {"targets": definitions, "selected_targets": sorted(targets), "sources_sha256": source_conditions(project),
             "compensation": compensation.plan_identity(plan) if plan else None,
-            "decision": decision, "value_use": value_use, "compute_budget": project.get("compute_budget")}
+            "decision": decision, "value_use": value_use, "compute_budget": fields["compute_budget"]}
 
 
 def _check_readings(sid, record, project):
     """Confirm exact target decisions against both the stored limits and the request, even after reaggregation."""
-    targets = {t["target_id"]: t for t in (project or {}).get("targets", [])}
+    from .. import tolerance_groups
+
+    targets = {t["target_id"]: t for t in tolerance_groups.assessment_fields(project)["targets"]} if project else {}
     seen = set()
     for row in record.get("targets") or []:
         name = row["id"]
@@ -148,14 +144,14 @@ def _check_classic(sid, record, plan):
 
 
 def _piece(path, entry, draw, row, study, base, index, keep_details):
+    from .. import tolerance_groups
+
     normalized = study["normalized"]
     sid = entry["sample_id"]
     parameters = normalized["parameters"]
     plan = normalized.get("compensation")
     request, record = _checked_record(path, entry, study)
-    if request["project"] is not None:
-        _require(all(request["project"].get(k) == base.get(k) for k in ("targets", "compute_budget")),
-                 f"{sid} targets or compute budget changed")
+    tolerance_groups.check_assessment(base, request["project"], sid)
     expected = {p["name"]: {"offset": draw["offsets"][p["name"]], "unit": p["unit"],
                              "value": p["nominal"] + draw["offsets"][p["name"]]} for p in parameters}
     _require(entry["role"] == "sample" and record["parameters"] == expected
@@ -217,7 +213,6 @@ def _read_results(path, summary, keep_details):
     _require(study["kind"] == tolerance.KIND and summary["kind"] == f"{tolerance.KIND}-summary", "study kind")
     _require(normalized.get("physical_groups") and not normalized.get("zero_tolerance"),
              "a nonzero study with physical_groups is required")
-    check_fixed_criteria(normalized["parameters"], normalized.get("compensation"))
     physical = tolerance.read_physical_samples(path)
     sampling = summary["sampling"]
     _require(sampling["seed"] == physical["seed"] == normalized["seed"]

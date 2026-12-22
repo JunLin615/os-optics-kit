@@ -72,7 +72,8 @@ def compare_paired(left, right, *, commitment=None, commitment_sha256=None, rech
     check = tolerance_study.compare_physical_samples(a["physical"], b["physical"])
     if not check["pairable"]:
         raise wc.WorkflowError("PAIR_MISMATCH", "the two physical sample sets differ", differences=check)
-    if any(a[key] != b[key] for key in ("criteria", "engine", "catalog", "evaluator")):
+    if any(wc.canonical_json(a[key]) != wc.canonical_json(b[key])
+           for key in ("criteria", "engine", "catalog", "evaluator")):
         raise wc.WorkflowError("PAIR_MISMATCH", "sources, targets, compensation, budget, evaluator, Engine or catalog differ")
     decision = a["decision"]
     pairs = {}

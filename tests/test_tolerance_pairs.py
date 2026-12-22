@@ -10,7 +10,7 @@ from os_optics_kit.export_tolerance_pieces import _coordinates, _wizard_trials
 from os_optics_kit.study import aggregate
 from os_optics_kit.study.holdout import commit_holdout, verify_commitment
 from os_optics_kit.study.pairing import _diagnostic, compare_paired, paired_counts
-from os_optics_kit.study.tolerance_results import check_fixed_criteria, source_conditions
+from os_optics_kit.study.tolerance_results import source_conditions
 from tests.test_cli import run_blocked
 from tests.workflow_fixtures import expander, invoke, requires_engine
 
@@ -137,10 +137,20 @@ def test_holdout_cannot_randomize_a_criterion(tmp_path):
     with pytest.raises(wc.WorkflowError) as exc:
         commit_holdout([expander(), expander(f3=101)], spec, [123], path)
     assert exc.value.code == "SPEC_INVALID" and not path.exists()
-    for stage in ("conditions", "compensators"):
-        for name in ("set_target", "set_compute_budget"):
-            with pytest.raises(wc.WorkflowError, match="fixed targets"):
-                check_fixed_criteria([], {stage: [{"ops": [{"op": name}]}]})
+
+
+@requires_engine
+def test_equivalent_thresholds_survive_project_edits_and_replay(tmp_path):
+    spec = {**_spec(), "samples": 1}
+    projects = [expander(max_spot_mm=20), expander(max_spot_mm=20.0, f3=101)]
+    next(t for t in projects[0]["targets"] if t["target_id"] == "spot_radius").pop("parameters")
+    seal = tmp_path / "seal.json"
+    seed = commit_holdout(projects, spec, [7], seal)["seed"]
+    paths = [tmp_path / "left", tmp_path / "right"]
+    for folder, project in zip(paths, projects):
+        tolerance_study.run_tolerance(spec, folder, base=project, seed=seed, evaluator="session",
+                                     plots=False, report=False)
+    assert compare_paired(*paths, commitment=seal)["primary"]["same_pass"] == 1
 
 
 @requires_engine

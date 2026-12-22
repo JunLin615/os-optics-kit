@@ -18,7 +18,7 @@ def commit_holdout(projects, spec, development_seeds, path):
     """Validate inputs without sampling. Acquire the new file exclusively before choosing a seed."""
     from .. import sensitivity_analysis as sa, tolerance_groups, tolerance_study as tolerance
     from . import compensation
-    from .tolerance_results import check_fixed_criteria, decision_criteria
+    from .tolerance_results import decision_criteria
 
     _check(len(projects) == 2 and all(isinstance(p, dict) for p in projects), "give two Project documents")
     _check(isinstance(spec, dict) and spec.get("cohort") == "holdout" and spec.get("physical_groups")
@@ -33,7 +33,7 @@ def commit_holdout(projects, spec, development_seeds, path):
         units = sa.target_units(project)
         plan = compensation.normalize(spec.get("compensation"), document=project, targets=list(units), units=units,
                                       parameter_names=[p["name"] for p in normalized["parameters"]])
-        check_fixed_criteria(normalized["parameters"], plan)
+        tolerance_groups.check_assessment_ops([normalized["parameters"], plan])
         basis = tolerance_groups.sampling_basis(normalized)
         criteria = decision_criteria(project, selected, plan, normalized["value_use"])
         identities.append((tolerance_groups.basis_digest(basis), wc.canonical_digest(criteria)))
