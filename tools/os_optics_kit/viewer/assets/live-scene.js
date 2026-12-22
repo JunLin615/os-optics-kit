@@ -645,10 +645,16 @@
     // Coaxial colours need enough intensity in their shared centre, too.
     '    float bundled = (1.0 - smoothstep(0.72, 0.99, uGain)) * (1.0 - mixK);',
     '    float axis = mix(2.25 - (1.22 - 0.39 * bundled) * aperture, 2.65, flank);',
-    '    flux = (uLines.x * axis + 0.73 * waist) * core;',
+    // On dark backgrounds, resampling a stack of pale soft strokes washes
+    // the outer bands into the central one. Give each band a steeper edge
+    // with a more opaque, less white centre. Leave mixed sources alone.
+    '    float bands = bundled * step(1.0, uExposure) * (1.0 - uPaper);',
+    '    core *= mix(1.0, core, bands);',
+    '    flux = (uLines.x * axis + 0.73 * waist) * core * (1.0 + bands);',
     '    flux += uGain * (0.135 * aura + 0.31 * air + 0.135 * rim + 0.50 * glint);',
     '    float hot = 0.38 - 0.15 * aperture + 0.083 * bundled + 0.21 * waist + 0.29 * contact * uAccent.y;',
     '    hot += uAccent.z * (0.35 * head + 0.08 * pulse);',
+    '    hot *= 1.0 - 0.70 * bands;',
     '    tint = mix(tint, vec3(1.0), min(hot * core, 0.78) * (1.0 - uPaper) * (1.0 - 0.5 * flank));',
     '  } else tint *= 1.0 - 0.20 * (1.0 - mixK) * (1.0 - uPaper);',
     '  if (uPaper > 0.5) {',
@@ -1884,7 +1890,9 @@
       patches.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
       patches.setIndex(indices);
       var contact = shader(merge(U, { uPlacement: self.receiverFade }), CONTACT_V, CONTACT_F, { transparent: true });
-      contact.polygonOffset = true; contact.polygonOffsetFactor = -1; contact.polygonOffsetUnits = -1;
+      // A whole pixel of slope bias can lift the floor shadow through a thin
+      // rail when the adaptive renderer reduces the drawing buffer.
+      contact.polygonOffset = true; contact.polygonOffsetFactor = -0.25; contact.polygonOffsetUnits = -1;
       contact.forceSinglePass = true;
       this.add(new T.Mesh(patches, contact), -40);
     }

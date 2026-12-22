@@ -4613,6 +4613,15 @@ def test_live_stage_draws_real_benches_legibly_in_both_themes(tmp_path):
                             by_nm = sorted(alone, key=lambda b: -b["nm"])
                             assert [b["nest"] for b in by_nm] == sorted((b["nest"] for b in alone), reverse=True), by_nm
                             assert len({b["nest"] for b in alone}) == len(alone), by_nm
+                        # Check the slow-GPU floor irrespective of the runner's frame rate. Resampling
+                        # can erase a wavelength or lift the floor's shadow over a narrow rail.
+                        previous = page.evaluate("() => window.__live.stage.quality")
+                        for quality in ((0.8, 0.55) if len(alone) > 1 else (0.55,)):
+                            page.evaluate("q => window.__live.stage.setQuality(q)", quality)
+                            reduced = px.measure(page)
+                            _assert_traced_light(reduced, theme, f"{where} at {quality}")
+                            _assert_hardware(reduced, theme, f"{where} at {quality}")
+                        page.evaluate("q => window.__live.stage.setQuality(q)", previous)
                         traced[name] = m
                     nms = sorted(round(b["nm"]) for b in traced["achromatic-imaging"]["beams"])
                     assert nms == [486, 588, 656], nms
