@@ -160,6 +160,16 @@ def check_defined(part: LensPart) -> None:
                                  f"outline reaches rho = {rho:.6g} mm")
 
 
+def radial_sag(surface: LensSurface, hi: float, sag: _Sag | None = None) -> Callable[[Any], Any]:
+    """Sag on a radial interval ending at ``hi`` and split at the own edge, in point or interval arithmetic."""
+
+    sag = _Sag(surface) if sag is None else sag
+    if surface.edge is not None and (e := surface.edge.half_widths[0]) < hi:
+        held = (sag(e * e, e), sag(Interval(e) ** 2, Interval(e)))
+        return lambda r: held[0] if isinstance(r, (float, int)) else held[1]
+    return lambda r: sag(r ** 2 if not isinstance(r, (float, int)) else r * r, r)
+
+
 class _Thickness:
     """The thickness of a part in the three coordinate forms (radial, polar, Cartesian), generic."""
 
@@ -179,16 +189,8 @@ class _Thickness:
         """``t(r)`` on a radial piece that ends at ``hi``: a surface whose own edge radius is below ``hi`` is held
         flat at its rim sag (the piece starts at or beyond that edge)."""
 
-        terms = []
-        for surface, sag in ((self.part.front, self.front), (self.part.back, self.back)):
-            edge = None if surface.edge is None else surface.edge.half_widths[0]
-            if edge is not None and edge < hi:
-                e = edge
-                held = (sag(e * e, e), sag(Interval(e) ** 2, Interval(e)))
-                terms.append(lambda r, held=held: held[0] if isinstance(r, (float, int)) else held[1])
-            else:
-                terms.append(lambda r, sag=sag: sag(r ** 2 if not isinstance(r, (float, int)) else r * r, r))
-        front, back = terms
+        front = radial_sag(self.part.front, hi, self.front)
+        back = radial_sag(self.part.back, hi, self.back)
 
         def t(r: Any) -> Any:
             return self._gap(r) + (back(r) - front(r))
@@ -392,10 +394,11 @@ def _flat_from(part: LensPart) -> float:
     return max(starts, default=0.0)
 
 
-def _radial(part: LensPart, a: float, b: float, budget: int) -> iv.Maximum:
-    thickness = _Thickness(part)
-    pieces = _pieces(a, b, part)
-    functions = [thickness.radial_piece(hi) for _, hi in pieces]
+def radial_minimum(pieces: Sequence[tuple[float, float]], functions: Sequence[Callable[[Any], Any]], *,
+                   budget: int = BUDGET) -> iv.Maximum:
+    """Continuous minimum over adjoining radial pieces, with an attained point and a certified lower bound."""
+
+    a, b = pieces[0][0], pieces[-1][1]
 
     def point(r: float) -> float:
         for (_, hi), f in zip(pieces, functions):
@@ -406,6 +409,15 @@ def _radial(part: LensPart, a: float, b: float, budget: int) -> iv.Maximum:
     seed = _seed_1d(point, a, b)
     found, _ = _combine([iv.certified_min(f, lo, hi, seed=seed, budget=budget)
                          for (lo, hi), f in zip(pieces, functions)])
+    return found
+
+
+def _radial(part: LensPart, a: float, b: float, budget: int) -> iv.Maximum:
+    thickness = _Thickness(part)
+    pieces = _pieces(a, b, part)
+    functions = [thickness.radial_piece(hi) for _, hi in pieces]
+
+    found = radial_minimum(pieces, functions, budget=budget)
     flat = max(a, _flat_from(part))
     if found.r > flat:  # the thickness is constant beyond ``flat``: report where the flat stretch starts
         found = iv.Maximum(found.value, (flat,), found.bound, found.tight, found.tolerance, found.boxes,

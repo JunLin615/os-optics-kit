@@ -1,0 +1,22 @@
+{
+  "project_hash": "f9c27e6bcddc41bc48e7c84522a9c6abe807504b90c9a2b4de80a556ba9ef74d",
+  "travel_mm": [-0.2, 0.3],
+  "moving": ["A1"],
+  "seats": {
+    "A1": {
+      "z_mm": 5.1,
+      "width_mm": 0.4,
+      "inner_radius_mm": 20.1,
+      "outer_radius_mm": 20.8,
+      "bond_width_mm": 0.2,
+      "front_allowance_mm": 0.9
+    }
+  },
+  "hood": {
+    "parts": ["A1"],
+    "bore_radius_mm": 21,
+    "opening_radius_mm": 18,
+    "lip_z_mm": 3,
+    "slope": 0.1
+  }
+}

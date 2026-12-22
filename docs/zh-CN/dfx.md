@@ -6,12 +6,12 @@
 元件的各项厚度、曲面的斜率和非球面偏离量、光学实体之间的重叠、装配计划中的发现项、能测到某个曲面的面形检测方法）
 与能力档案（capability profile）中的限值行逐一比较，每条规则、每个对象写一行：实测值、所用限值、其策略和出处。
 
-它需要显式调用，且只读：套件中没有其他命令会运行它，它也从不修改输入。内置档案收录的是公开的典型能力和明示的
+筛查需要显式启用，不修改输入。内置档案收录的是公开的典型能力和明示的
 假设，因此报告是对明示限值的筛查，不是供应商的认可。价格、报价、交期、供应商承诺和良率都不在范围内。
 
 ## 安装与入口
 
-`python -m pip install os-optics-kit` 安装此命令。`dfx check` 需要引擎 `os-optics`（随套件安装）；
+`python -m pip install os-optics-kit` 安装此命令。`dfx check` 与 `dfx pose` 需要引擎 `os-optics`（随套件安装）；
 `dfx --help`、`dfx metrics`、`dfx rules ...` 和 `dfx profile ...` 不会导入引擎。
 
 ```text
@@ -19,6 +19,7 @@ os-optics-kit dfx check SOURCE [--family dfm,dfa,dft|all] [--rule ID] [--skip ID
                             [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
                             [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                             [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F [--profile NAME|FILE|DIR]
 os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
 os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
 os-optics-kit dfx profile show [--format json|md] [--out FILE]
@@ -128,8 +129,8 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
   最小值（圆形、旋转对称的元件：外形半径处的厚度）。沿半径在一段平坦区间上取到的最小值，位置报告为该区间的起点。
   该行为 `EXACT`，或者为 `BOUNDED`，区间从认证的下界到实际取到的值（`NOT_TIGHT`）。
 - `UNRESOLVED`（该行 `NOT_EVALUATED`）只用于不是有限值（垂直切线）或没有定义的量。
-- 超出模型范围：柱面、环面、Zernike、XY 和双锥曲面，锥透镜项以及薄透镜（`OUT_OF_MODEL_SCOPE`）。不建模倒角或
-  斜边：边缘厚度是外形边缘处的玻璃厚度。
+- 超出模型范围：柱面、环面、Zernike、XY 和双锥曲面，锥透镜项以及薄透镜（`OUT_OF_MODEL_SCOPE`）。`check` 测量倒角前外形边缘的玻璃厚度。
+  显式轮廓请使用 `pose`。
 
 ### DFA：光学实体与装配计划
 
@@ -177,6 +178,63 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
   若另有方法的 U 适用则为区间。
 
 有界的曲面数据只有在其认证的界满足时才判定谓词。拐点数在证明存在一个拐点时即不通过，只有在不可能有拐点时才通过。
+
+## 核查单个焦位指令
+
+`dfx pose` 在 Project 副本上沿设计坐标 +Z 施加带符号的单次位移，单位为 mm，然后重新调用引擎检查实体。
+请提供**执行该指令之前**的 Project。命令不读取历史装配计划的判断，也不自行对焦。
+[示例工装](../examples/dfx/assembly.json) 已绑定[示例 Project](../examples/dfx/project.json)。
+
+```sh
+os-optics-kit dfx pose docs/examples/dfx/project.json --identity
+os-optics-kit dfx pose docs/examples/dfx/project.json --assembly docs/examples/dfx/assembly.json --focus-mm -0.1 --profile public-screening
+```
+
+示例中实际指令下的侧胶前缘余量约为 0.845 mm，扣除声明的 0.9 mm 不利偏差后，全限余量为负。请同时查看两项结果。
+
+- `outcome` 汇总该指令下的 `checks`。`TRAVEL` 使用闭区间 `travel_mm`，`negative_travel` 标记负指令。
+  实际求值的净空非正或引擎报错时为 FAIL。没有确定失败且存在未决项时为 UNKNOWN。
+  正常出报告退出 0，输入被拒退出 4。
+- `full_limits` 覆盖指定的净空项目，在行程闭区间内逐项扣除给定的最不利单边偏差。刚性平移下，
+  有符号轴向间距的最小值在行程端点取得。移动座圈按整个扫过的轴向带与其他镜片比较，两座圈的中心也可能
+  在行程内部交会。全限结果单列，不计入抽样件数，也不能证明未列出的零件安全。
+- `--profile` 或 `--overlay` 增加 `manufacture`，用既有最薄厚度、边厚规则评估所测轮廓。
+  请查阅覆盖记录中禁用的适用范围和没有规则的度量。加工限值按档案策略判断，与实体干涉分开。
+
+### 工装与轮廓输入
+
+设计工装时，将 `--identity` 返回的引擎内容哈希填入 `project_hash`。出现
+`ASSEMBLY_PROJECT_MISMATCH` 时应按新处方复核座圈设计。`moving` 列出一起移动的顶层组件 ID。
+使用已经选定单一配置的 Project。长度均为 mm。以下项目至少指定一项。
+
+| 字段 | 几何含义 |
+| --- | --- |
+| `pairs` | 沿设计 +Z 排列的 ID 对，例如 `[["A","B"],["B","cover"]]`。在两件的共同半径域内，后件前表面减前件后表面，得到带符号的轴向气隙。`gap_allowance_mm` 可对每一对扣减。 |
+| `seats` | 按镜片 ID 指定同轴座圈，零指令下的 `z_mm`、`width_mm`、`inner_radius_mm`、`outer_radius_mm` 及居中的 `bond_width_mm`。座圈跟随该镜片的指令。`front_allowance_mm`、`back_allowance_mm`、`radial_allowance_mm` 分别扣减胶带前、后、径向余量。另查座圈与其他列出的镜片和座圈是否干涉。 |
+| `hood` | `parts` 列出前罩内的镜片及其座圈。`bore_radius_mm` 为筒内半径。唇边后表面为 `lip_z_mm + slope * (r - opening_radius_mm)`，斜率默认为零。设 `moving` 为 true 时前罩随组移动。`axial_allowance_mm`、`radial_allowance_mm` 分别扣减唇边和筒内余量。 |
+| `rims` | 按组件 ID、面 ID 两级映射给出引擎 `RimSpec` 的参数。必填 `outer_radius_mm`，可选 `shoulder_radius_mm`、`bevel_width_mm`、正值 `bevel_slope`。扩径时须同时指定两面，外半径相同。引擎缺少显式轮廓接口时，这些请求记为 UNKNOWN。 |
+
+偏差是调用者给出的非负单边叠加量，省略时为零。座圈和前罩轴线与设计 Z 轴重合。
+侧胶只核查轴向是否越界和径向是否有净空。胶流、强度和光束遮挡需要另行验证。
+
+### 几何证据
+
+指定截面支持旋转对称的圆形双面单片。对同轴面，连续搜索按有效轮廓、相切圆肩、平台和倒角的分界点分段。
+返回实际求值 `value_mm`、有证明的下界 `lower_mm`、半径 `r_mm`、对应面段、收敛标记 `tight`
+和预算耗尽标记 `exhausted`。距离沿轴向度量。有倾斜或偏心时，可用分离平面或包围整个实体的
+径向闭区间给出单边下界。单靠非正下界不能认定干涉。不支持的面形记为 UNKNOWN。
+
+同轴气隙的 `points_mm` 给出最差半径处两个端点的设计坐标。在多对部件中，`minimum_air_gap.pair`
+指出最小实际求值对应的部件对，`bound_pair` 指出最小下界对应的部件对。任一对缺少下界时，汇总下界保持未知。
+
+原有 `ENGINE_SOLIDS` 结果与显式 `ENGINE_RIMS` 结果并存。在 `dfx check` 中，透镜实体遭拒时，
+DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实体正厚度可以和外推轮廓拒算同时存在。
+两者均不能证明光路无阻。
+
+公差研究中，抽样前调用 `os_optics_kit.dfx.assembly.validate_assembly(assembly, nominal_project=base)`，
+逐件调用 `check_pose(actual, assembly=assembly, focus_mm=command, nominal_project=base)`。
+`base` 始终是同一份原始 Project，`actual` 是本件施加误差后、补偿前的 Project。
+结果保留原始、扰动和执行指令后三份 Project 的哈希及工装摘要。逐件统计使用实际姿态结论。
 
 ## 要求文件
 

@@ -435,6 +435,24 @@ def _location(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------------------------- solids measurements
 
+def pose_outcome(outcomes: Sequence[str]) -> str:
+    """An unresolved geometry never clears a pose. A witnessed failure takes priority."""
+
+    if "FAIL" in outcomes:
+        return "FAIL"
+    return "PASS" if outcomes and all(value == "PASS" for value in outcomes) else "UNKNOWN"
+
+
+def clearance_outcome(facts: Mapping[str, Any]) -> str:
+    """Strict clearance. Only a nonpositive attained distance proves failure, never a loose lower bound."""
+
+    if facts.get("lower_mm") is not None and facts["lower_mm"] > 0:
+        return "PASS"
+    if facts.get("value_mm") is not None and facts["value_mm"] <= 0:
+        return "FAIL"
+    return "UNKNOWN"
+
+
 def body_id(instance_id: Any, member_id: Any = None) -> str:
     """``L1`` for a component's body, ``OBJ/D2`` for member ``D2`` of the compound unit ``OBJ``."""
 

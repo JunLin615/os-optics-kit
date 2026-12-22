@@ -352,12 +352,17 @@ class _Builder:
         self.materials = {m.material_id: m for m in project.model_materials or ()}
         self.coatings = {c.coating_id: c for c in project.model_coatings or ()}
         self.models = {m.model_id: m for m in project.optical_models or ()}
+        self.solid_gaps: dict[tuple[str, str | None, str, str], dict] = {}
         self.solid_findings = self._solid_findings()
 
     def _solid_findings(self) -> dict[tuple[str, str | None], list[dict]]:
         report = getattr(self.index.lowered, "solids", None)
         out: dict[tuple[str, str | None], list[dict]] = {}
         payload: dict = report.as_dict() if report is not None else {}
+        for body in payload.get("elements") or []:
+            for gap in body.get("gaps") or []:
+                self.solid_gaps[(str(body["instance_id"]), body.get("member_id"),
+                                 gap["from_surface"], gap["to_surface"])] = gap
         for issue in payload.get("issues") or []:
             if issue.get("code") in GLASS_SOLID_CODES and issue.get("severity") == "ERROR":
                 out.setdefault((str(issue.get("instance_id")), issue.get("member_id")), []).append(issue)
@@ -510,9 +515,14 @@ class _Builder:
         key = (str(element.component.get("instance_id")), getattr(element.body.identity, "member_id", None))
         for issue in self.solid_findings.get(key, []):
             if issue.get("surface_id") in ids and issue.get("other_surface_id") in (None, *ids):
+                # A positive finite-body thickness and a rejected profile comparison can coexist.
+                # Preserve both at the original subject, even on Engines with no comparison breakdown.
+                details = {"engine_code": issue.get("code"), "engine_finding": issue}
+                gap = self.solid_gaps.get((*key, front.surface_id, back.surface_id))
+                if gap is not None:
+                    details["engine_gap"] = gap
                 return ElementProblem(part.element_id, "GLASS_BODY_INVALID", f"the Engine's solid check: "
-                                      f"{issue.get('message')}", issue.get("surface_id"),
-                                      {"engine_code": issue.get("code")})
+                                      f"{issue.get('message')}", issue.get("surface_id"), details)
         hx, hy = part.outline.half_widths
         if part.outline.shape == CIRCLE:
             points = [(r * hx / CHECK_SAMPLES * math.cos(a), r * hx / CHECK_SAMPLES * math.sin(a))
