@@ -38,6 +38,12 @@ a radial decenter resets both channels and every parameter bound to them. The re
 edit order, targets, evaluator mode, Engine build and catalog stay fixed. The source is read-only. The control
 replays the same errors and allows a direct reproducibility check.
 
+Planning checks the source records against the saved requests and plan. Aggregation repeats these checks on
+the intervention records without needing the source directory. For physical groups and per-condition focus,
+readings copied from another sample or a missing result binding stop the comparison with `STUDY_UNVERIFIED`.
+Resume the affected study to re-evaluate those samples. A draw that has no record stays `UNKNOWN` in a
+partially executed study.
+
 ## Read the paired results
 
 One request represents one intervention on one saved draw. The unchanged nominal is a separate request outside

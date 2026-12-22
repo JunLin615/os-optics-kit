@@ -204,6 +204,73 @@ def test_local_derivative_checked_on_as_built_retrace_and_no_input_overwrite(tmp
     assert not (tmp_path / "other").exists()
 
 
+def _grouped_control(tmp_path, mode):
+    spec = _spec()
+    del spec["parameters"][0]["distribution"]
+    del spec["compensation"]
+    spec.update(samples=2, seed=7, targets=["waist_location"], physical_groups=[
+        {"id": "L2.z", "kind": "shared", "limit": 2.5,
+         "channels": {"value": ["L2_axial"]}, "distribution": {"kind": "uniform"}}])
+    source, out = tmp_path / "tol", tmp_path / "out"
+    ts.run_tolerance(spec, source, evaluator=mode, plots=False, report=False)
+    options = {"groups": {"control": []}}
+    summary = iv.run_interventions(options, source, out)
+    counts = summary["groups"]["control"]["contrasts"]["as_built"]
+    assert counts["same_pass"] == counts["same_fail"] == 1
+    return options, source, out
+
+
+@engine
+@pytest.mark.parametrize("mode", ["session", "run_project"])
+def test_grouped_control_rejects_copied_readings_before_counting_a_gain_or_loss(tmp_path, mode):
+    options, source, out = _grouped_control(tmp_path, mode)
+    for folder, prefix in ((out, "i"), (source, "s")):
+        first, second = (store.read_record(folder, prefix + index) for index in ("0001", "0002"))
+        assert (first["outcome"], second["outcome"]) == ("FAIL", "PASS")
+        first["targets"] = second["targets"]
+        path = wc.write_json(store.sample_path(folder, prefix + "0001"), first)
+        files = [path, *(folder / name for name in ("study.json", "summary.json", "table.csv", "journal.jsonl"))]
+        before = [file.read_bytes() for file in files]
+        with pytest.raises(wc.WorkflowError) as error:
+            if folder == out:
+                iv.aggregate(out)
+            else:
+                iv.run_interventions(options, source, tmp_path / "new")
+        assert error.value.code == "STUDY_UNVERIFIED"
+        assert [file.read_bytes() for file in files] == before
+        assert not (tmp_path / "new").exists()
+
+
+@engine
+def test_not_run_is_unknown_but_a_missing_binding_or_changed_plan_is_refused(tmp_path):
+    options, source, out = _grouped_control(tmp_path, "session")
+    for folder, sid in ((out, "i0001"), (source, "s0001")):
+        path = store.sample_path(folder, sid)
+        record = store.read_record(folder, sid)
+        del record["result_binding_sha256"]
+        wc.write_json(path, record)
+        with pytest.raises(wc.WorkflowError) as error:
+            if folder == out:
+                iv.aggregate(out)
+            else:
+                iv.run_interventions(options, source, tmp_path / "new")
+        assert error.value.code == "STUDY_UNVERIFIED"
+        assert wc.read_json(path) == record
+        path.unlink()
+        replay = iv.aggregate(out) if folder == out else iv.run_interventions(options, source, tmp_path / "new")
+        counts = replay["groups"]["control"]["contrasts"]["as_built"]
+        assert replay["status"] == "INCOMPLETE" and counts["unknown_ids"] == ["s0001"]
+        assert counts["n"] == 2 and counts["gain"] == counts["loss"] == 0
+        assert not path.exists()
+
+    # Bookkeeping labels are outside the request hash, even on a draw that has not yet run.
+    request = store.read_request(out, "i0001")
+    request["labels"]["parameters"]["L2_axial"]["offset"] = 0
+    wc.write_json(store.request_path(out, "i0001"), request)
+    with pytest.raises(wc.WorkflowError, match="plan"):
+        iv.aggregate(out)
+
+
 @engine
 def test_physical_replay_zeroes_the_radial_pair_and_preserves_the_other_group(tmp_path, monkeypatch):
     def shift(name, axis):
@@ -278,9 +345,19 @@ def test_locked_focus_uses_each_conditions_command_and_keeps_an_invalid_one_unkn
     fixed = record["fixed_stages"]["held"]["record"]
     assert fixed["request_hash"] == record["request_hash"]
     fixed["compensation"]["conditions"][0]["focus_mm"] += 0.01
-    wc.write_json(store.sample_path(out, "i0001"), record)
-    replay = iv.aggregate(out)["groups"]["axial"]["stages"]["held"]["s0001"]
+    replay = iv._fixed_view(record["fixed_stages"]["held"], original["commands"], record,
+                            record[iv.cm.PLAN_LABEL], spec["targets"], {}, False)
     assert replay["outcome"] == "UNKNOWN" and replay["commands"] == {"far": original["commands"]["far"]}
+    # Preserve every command and lock, but copy another part's readings into the held retrace.
+    record = store.read_record(out, "i0001")
+    held = record["fixed_stages"]["held"]["record"]["compensation"]["conditions"][0]["optics"]
+    donor = store.read_record(source, "s0001")["compensation"]["conditions"][0]["optics"]
+    assert held["readings"] != donor["readings"]
+    held["readings"] = donor["readings"]
+    wc.write_json(store.sample_path(out, "i0001"), record)
+    with pytest.raises(wc.WorkflowError) as error:
+        iv.aggregate(out)
+    assert error.value.code == "STUDY_UNVERIFIED"
 
 
 @engine

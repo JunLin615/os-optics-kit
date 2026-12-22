@@ -17,6 +17,7 @@ from .. import tolerance_study as ts
 from .. import workflow_common as wc
 from . import aggregate as agg, compensation as cm, evaluators, execute as ex, options as opts, requests as rq, store
 from .pairing import paired_counts, transition
+from .result_binding import verify_record
 
 KIND = sa.INTERVENTION_KIND
 EVALUATOR = "os_optics_kit.study.interventions:evaluate"
@@ -112,6 +113,24 @@ def _draws(folder, study):
     return draws, digest, None
 
 
+def _saved_sample(folder, entry, targets):
+    """Validate the planned request and its original evidence before reading either side of a pair."""
+    sid = entry["sample_id"]
+    request = store.read_planned_request(folder, entry)
+    _require(store.plan_entry(request) == entry and request["selected_targets"] == targets,
+             f"{sid}: request differs from plan or selected targets", "STUDY_UNVERIFIED")
+    record = store.read_record(folder, sid)
+    if record is None:
+        _require(not store.sample_path(folder, sid).is_file(), f"{sid}: unreadable sample", "STUDY_UNVERIFIED")
+    else:
+        compared = ("role", "parameters", "physical_sha256", "standard_sha256", "cohort", rq.EVALUATION_LABEL)
+        _require(record.get("sample_id") == sid and record.get("request_hash") == entry["request_hash"]
+                 and all(record.get(k) == request["labels"].get(k) for k in compared),
+                 f"{sid}: sample or labels differ from the planned request", "SAMPLE_MISMATCH")
+        verify_record(request, record, store.sample_dir(folder, sid))
+    return request, record
+
+
 def _inputs(folder, study, mode):
     """Join by id and check every request against the saved nominal, plan and physical offsets."""
     normalized = study["normalized"]
@@ -122,9 +141,9 @@ def _inputs(folder, study, mode):
     ids = [s["sample_id"] for s in draws]
     _require(len(draws) == normalized["samples"] and [sa.NOMINAL_ID, *ids] == [e["sample_id"] for e in entries],
              "draw ids differ from the planned study", "SAMPLE_MISMATCH")
-    nominal = store.read_request(folder, sa.NOMINAL_ID)
+    nominal, _ = _saved_sample(folder, entries[0], targets)
     base = nominal["project"]
-    _require(nominal["request_hash"] == entries[0]["request_hash"]
+    _require(entries[0]["role"] == "nominal"
              and wc.canonical_digest(base) == study["base_project"]["document_sha256"],
              "nominal Project differs from the planned study", "SAMPLE_MISMATCH")
     expected_evaluator = (evaluators.COMPENSATED_EVALUATORS if plan else evaluators.EVALUATORS)[mode]
@@ -132,23 +151,19 @@ def _inputs(folder, study, mode):
     baseline = {}
     for draw, entry in zip(draws, entries[1:], strict=True):
         sid = draw["sample_id"]
-        request = store.read_request(folder, sid)
+        request, record = _saved_sample(folder, entry, targets)
         rebuilt = sa.offset_request(sid, base, parameters, draw["offsets"], build=None, targets=targets,
                                     labels={}, outputs=request["outputs"])
-        record = store.read_record(folder, sid)
         labels = request["labels"]
-        _require(store.plan_entry(request) == entry and labels.get(cm.PLAN_LABEL) == plan
+        _require(entry["role"] == "sample" and labels.get(cm.PLAN_LABEL) == plan
                  and (plan is None or labels.get(rq.EVALUATION_LABEL) == cm.plan_identity(plan))
                  and labels.get("physical_sha256") == draw.get("physical_sha256")
                  and labels.get("standard_sha256") == draw.get("standard_sha256")
                  and labels.get("cohort", "development") == "development"
                  and labels.get("parameters") == rebuilt["labels"]["parameters"]
-                 and all(request[k] == rebuilt[k] for k in ("project", "refusal", "selected_targets"))
-                 and (record is None or (record.get("sample_id") == sid
-                      and record.get("request_hash") == entry["request_hash"]
-                      and all(record.get(k) == labels.get(k) for k in ("parameters", "physical_sha256",
-                                                                       "standard_sha256", "cohort"))
-                      and (record.get("state") != "COMPLETED" or record.get("evaluator") == expected_evaluator))),
+                 and all(request[k] == rebuilt[k] for k in ("project", "refusal"))
+                 and (record is None or record.get("state") != "COMPLETED"
+                      or record.get("evaluator") == expected_evaluator),
                  f"{sid}: mismatched saved request, settings, sample or evaluator", "SAMPLE_MISMATCH")
         view = _view(record, plan, targets, metrics) if record else _missing("NOT_RUN")
         baseline[sid] = {**view, "offsets": draw["offsets"],
@@ -533,8 +548,9 @@ def aggregate(study_dir, *, plots=None, report=None):
     entries = store.read_plan(folder)
     _require(study["identity"]["plan_hash"] == store.plan_hash(entries),
              "intervention plan changed after planning", "SAMPLE_MISMATCH")
-    for entry, record in agg.collect_records(folder, entries):
-        labels = entry["labels"]
+    for entry in entries:
+        request, record = _saved_sample(folder, entry, targets)
+        labels = request["labels"]
         if labels["role"] == "nominal":
             continue
         _verify_labels(labels)
@@ -543,10 +559,8 @@ def aggregate(study_dir, *, plots=None, report=None):
         _require(labels["baseline_sha256"] == wc.canonical_digest(saved)
                  and labels.get(cm.PLAN_LABEL) == plan and labels["adjustments"] == normalized["adjustments"],
                  "baseline or intervention settings mismatch", "SAMPLE_MISMATCH")
-        compared = ("physical_sha256", "standard_sha256", rq.EVALUATION_LABEL, "parameters")
-        _require(record.get("sample_id") == entry["sample_id"]
-                 and all(record.get(k) == labels.get(k) for k in compared),
-                 "intervention record belongs to a different sample", "SAMPLE_MISMATCH")
+        if record is None:
+            record = wc.error_record("not_run", "NOT_RUN", [])
         stages = _stages(record, plan, targets, labels, study["metrics"])
         row = {"sample_id": entry["sample_id"], "source_id": sid, "group": name,
                "baseline": saved["outcome"], "physical_sha256": labels.get("physical_sha256"),
