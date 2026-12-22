@@ -169,6 +169,8 @@ if sys.platform == "win32":
         if not psid or not _advapi32.ConvertSidToStringSidW(psid, ctypes.byref(text)):
             raise _last_error()
         try:
+            if not text.value:
+                raise OSError("Windows returned an empty SID pointer")
             return ctypes.wstring_at(text.value)
         finally:
             _kernel32.LocalFree(text)
@@ -267,50 +269,51 @@ if sys.platform == "win32":
 
 # --------------------------------------------------------------------------------------------- directory protection
 
-def _is_private_group(st: os.stat_result) -> bool:
-    """Whether the group of ``st`` is the private group of its owner (Debian's user private groups, the rule of its
-    OpenSSH StrictModes): the group is the owner's primary group, bears the owner's name, names no supplementary
-    member but the owner, and is no other user's primary group. Unknown owners or groups are not private.
+if sys.platform != "win32":
+    def _is_private_group(st: os.stat_result) -> bool:
+        """Whether the group of ``st`` is the private group of its owner (Debian's user private groups, the rule of its
+        OpenSSH StrictModes): the group is the owner's primary group, bears the owner's name, names no supplementary
+        member but the owner, and is no other user's primary group. Unknown owners or groups are not private.
 
-    The primary-group test matters with directory services (SSSD, LDAP) that do not enumerate: ``getpwall`` and
-    ``gr_mem`` may then miss other users of the group, so a group that is not even the owner's primary group is never
-    taken as private on their word. A shared group that is also the owner's primary group cannot be detected there."""
-    try:
-        owner = pwd.getpwuid(st.st_uid)
-        group = grp.getgrgid(st.st_gid)
-    except KeyError:
-        return False
-    if owner.pw_gid != st.st_gid or group.gr_gid != st.st_gid:
-        return False
-    if group.gr_name != owner.pw_name or any(name != owner.pw_name for name in group.gr_mem):
-        return False
-    return all(entry.pw_uid == owner.pw_uid for entry in pwd.getpwall() if entry.pw_gid == group.gr_gid)
+        The primary-group test matters with directory services (SSSD, LDAP) that do not enumerate: ``getpwall`` and
+        ``gr_mem`` may then miss other users of the group, so a group that is not even the owner's primary group is never
+        taken as private on their word. A shared group that is also the owner's primary group cannot be detected there."""
+        try:
+            owner = pwd.getpwuid(st.st_uid)
+            group = grp.getgrgid(st.st_gid)
+        except KeyError:
+            return False
+        if owner.pw_gid != st.st_gid or group.gr_gid != st.st_gid:
+            return False
+        if group.gr_name != owner.pw_name or any(name != owner.pw_name for name in group.gr_mem):
+            return False
+        return all(entry.pw_uid == owner.pw_uid for entry in pwd.getpwall() if entry.pw_gid == group.gr_gid)
 
 
-def _check_ancestors(folder: Path) -> None:
-    """No ancestor of the descriptor's directory, up to the file-system root, lets another user replace what it
-    holds (POSIX; like ssh's StrictModes): each is owned by this user or root; it is not writable by others unless
-    sticky (``/tmp``), and not writable by its group unless sticky or the group is its owner's private group (the
-    default ``umask 002`` with user private groups on Debian and Ubuntu). Both the path as given and its resolved
-    form are checked."""
-    lexical = Path(os.path.abspath(folder))
-    resolved = Path(os.path.realpath(folder))
-    seen: set[str] = set()
-    for ancestor in (*lexical.parents, *resolved.parents):
-        key = os.fspath(ancestor)
-        if key in seen:
-            continue
-        seen.add(key)
-        st = os.stat(ancestor)
-        if st.st_uid not in (os.geteuid(), 0):
-            raise _unprotected(folder, f"its ancestor {ancestor.as_posix()} belongs to another user")
-        if st.st_mode & stat.S_ISVTX:
-            continue
-        if st.st_mode & 0o002:
-            raise _unprotected(folder, f"its ancestor {ancestor.as_posix()} is writable by other users")
-        if st.st_mode & 0o020 and not _is_private_group(st):
-            raise _unprotected(folder, f"its ancestor {ancestor.as_posix()} is writable by its group, which is "
-                                       "not its owner's private group")
+    def _check_ancestors(folder: Path) -> None:
+        """No ancestor of the descriptor's directory, up to the file-system root, lets another user replace what it
+        holds (POSIX; like ssh's StrictModes): each is owned by this user or root; it is not writable by others unless
+        sticky (``/tmp``), and not writable by its group unless sticky or the group is its owner's private group (the
+        default ``umask 002`` with user private groups on Debian and Ubuntu). Both the path as given and its resolved
+        form are checked."""
+        lexical = Path(os.path.abspath(folder))
+        resolved = Path(os.path.realpath(folder))
+        seen: set[str] = set()
+        for ancestor in (*lexical.parents, *resolved.parents):
+            key = os.fspath(ancestor)
+            if key in seen:
+                continue
+            seen.add(key)
+            st = os.stat(ancestor)
+            if st.st_uid not in (os.geteuid(), 0):
+                raise _unprotected(folder, f"its ancestor {ancestor.as_posix()} belongs to another user")
+            if st.st_mode & stat.S_ISVTX:
+                continue
+            if st.st_mode & 0o002:
+                raise _unprotected(folder, f"its ancestor {ancestor.as_posix()} is writable by other users")
+            if st.st_mode & 0o020 and not _is_private_group(st):
+                raise _unprotected(folder, f"its ancestor {ancestor.as_posix()} is writable by its group, which is "
+                                           "not its owner's private group")
 
 
 def _make_parents(folder: Path) -> None:
@@ -451,7 +454,13 @@ def read_descriptor(path: Path) -> dict | None:
     try:
         with _private_dir(path.parent) as dir_fd:
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-            fd = os.open(_at(path.parent, dir_fd, path.name), flags, dir_fd=dir_fd)
+            target = _at(path.parent, dir_fd, path.name)
+            if sys.platform == "win32":
+                # A concurrent atomic replacement can briefly hold a sharing lock. Keep the
+                # same protected-directory and file checks on the descriptor we actually open.
+                fd = sharing_retry(lambda: os.open(target, flags, dir_fd=dir_fd), budget_s=0.2)
+            else:
+                fd = os.open(target, flags, dir_fd=dir_fd)
     except (OSError, SnapshotError):
         return None
     try:

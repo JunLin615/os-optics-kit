@@ -133,7 +133,7 @@ class WorkflowIntegrity(unittest.TestCase):
             found += [name for name in names if name == "os_optics_kit.dfx" or name.startswith("os_optics_kit.dfx.")]
         return found
 
-    def test_only_the_dfx_command_imports_the_checker(self) -> None:
+    def test_only_explicit_dfx_consumers_import_the_checker(self) -> None:
         allowed = {PACKAGE / "dfx_tool.py", PACKAGE / "cli.py"}
         offenders = {}
         for path in sorted(PACKAGE.rglob("*.py")):
@@ -144,6 +144,17 @@ class WorkflowIntegrity(unittest.TestCase):
         # 'export manufacturing' reads the requirements file with the requirements reader, and nothing else of dfx
         self.assertEqual(sorted(set(offenders.pop("tools/os_optics_kit/export_manufacturing.py", []))),
                          ["os_optics_kit.dfx", "os_optics_kit.dfx.requirements"])
+        # An explicit route policy may evaluate the referenced limits. A locked trial may check assembly.
+        # Keep the exact dependencies here so an unconditional import in an unrelated command is still caught.
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/constraint_policy.py", [])), {
+            "os_optics_kit.dfx", "os_optics_kit.dfx.evaluate", "os_optics_kit.dfx.metrics",
+            "os_optics_kit.dfx.profile", "os_optics_kit.dfx.command", "os_optics_kit.dfx.command.collect",
+            "os_optics_kit.dfx.inputs", "os_optics_kit.dfx.inputs.Inputs",
+        })
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/study/locked_focus.py", [])), {
+            "os_optics_kit.dfx.assembly", "os_optics_kit.dfx.assembly.validate_assembly",
+            "os_optics_kit.dfx.assembly.check_pose",
+        })
         self.assertEqual(offenders, {})
         self.assertTrue(self.checker_imports(PACKAGE / "dfx_tool.py"))  # the scan sees the command's own imports
 

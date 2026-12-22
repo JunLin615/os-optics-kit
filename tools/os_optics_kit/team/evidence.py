@@ -12,10 +12,10 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import tempfile
 from typing import Any
 
 from .. import workflow_common as wc
+from .._tempdir import TemporaryDirectory
 from .store import TeamStore
 
 
@@ -87,7 +87,7 @@ def freeze(store: TeamStore, folder: Path, stage: str, text: str, source: dict |
     brief = f"brief-{stage}.md"
     folder.mkdir(parents=True, exist_ok=True)
     if scoped:
-        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        with TemporaryDirectory(dir=folder) as tmp:
             view = Path(tmp) / stage
             view.mkdir()
             if source is not None:
