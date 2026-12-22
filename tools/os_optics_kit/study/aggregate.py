@@ -326,7 +326,7 @@ def command_allowed(focus, condition, plan, *, allow_off_grid=False):
     if not _finite(focus) or not nominal + low <= focus <= nominal + high:
         return False
     grid = plan.get("focus_offsets_mm")
-    return grid is None or allow_off_grid or any(
+    return grid is None or allow_off_grid is True or any(
         math.isclose(focus, nominal + offset, rel_tol=2e-15, abs_tol=1e-15) for offset in grid)
 
 
@@ -369,14 +369,24 @@ def joint_acceptance(record, plan, *, allow_off_grid=False):
             outcome = evidence(key).get("outcome")
             return outcome if outcome in ("PASS", "FAIL") else "UNKNOWN"
 
-        readings = _unique_by(evidence("optics").get("readings"), "target")
+        optics = evidence("optics")
+        execution = (optics.get("execution") or {}).get("outcome")
+        measured = optics.get("readings") if execution in (None, "COMPLETED", "PARTIAL") else []
+        readings = _unique_by(measured, "target")
         components = [grade_component(c, readings.get(c["target"])) for c in plan["components"]]
         optical = _all_pass(c["outcome"] for c in components if c["use"] != "diagnostic")
+        if execution == "PARTIAL" and optical == "PASS":
+            optical = "UNKNOWN"
         assembly = check("assembly") if mechanical else None
+        if mechanical:
+            posed_hash = evidence("assembly").get("posed_project_hash")
+            optics_hash = (optics.get("identity") or {}).get("project_hash")
+            if posed_hash and optics_hash and posed_hash != optics_hash:
+                assembly = "UNKNOWN"
         acceptance = check("constraint_policy") if policy else None
         joint = _all_pass(s for s in (optical, assembly, acceptance) if s) if mechanical or policy else None
         conditions.append({**lock, "off_grid": off_grid, "optical": optical, "mechanical": assembly, "policy": acceptance,
-                           "joint": joint, "components": components,
+                           "joint": joint, "execution_outcome": execution, "components": components,
                            "unknown_components": sum(c["outcome"] == "UNKNOWN" for c in components)})
     states = {key: _all_pass(c[key] for c in conditions) if enabled else None
               for key, enabled in (("optical", True), ("mechanical", mechanical), ("policy", policy),

@@ -151,6 +151,11 @@ def test_same_command_required_for_assembly_and_optics(measure):
         condition["assembly"] = {"lock": condition["optics"]["lock"].copy(), "outcome": "PASS",
                                  "full_limits": {"outcome": "FAIL"}}
     assert aggregate.joint_acceptance(record, plan)["joint"] == "PASS"
+    block["conditions"][0]["optics"]["identity"] = {"project_hash": "optical"}
+    block["conditions"][0]["assembly"]["posed_project_hash"] = "other"
+    assert aggregate.joint_acceptance(record, plan)["joint"] == "UNKNOWN"
+    block["conditions"][0]["assembly"]["posed_project_hash"] = "optical"
+    assert aggregate.joint_acceptance(record, plan)["joint"] == "PASS"
     block["conditions"][0]["assembly"]["lock"]["focus_mm"] = 0
     assert aggregate.joint_acceptance(record, plan)["joint"] == "UNKNOWN"
     block["conditions"][1]["assembly"]["outcome"] = "FAIL"
@@ -161,6 +166,8 @@ def test_same_command_required_for_assembly_and_optics(measure):
 
 @pytest.mark.parametrize("change", [
     {"conditions": []}, {"conditions": CONDITIONS * 2}, {"conditions": [{"name": "a", "distance_mm": 0}]},
+    {"conditions": [dict(CONDITIONS[0], ops=[{"op": "set_target"}])]},
+    {"conditions": [dict(CONDITIONS[0], ops=[{"op": "set_compute_budget"}])]},
     {"components": COMPONENTS * 2}, {"components": [COMPONENTS[1]]},
     {"components": [dict(COMPONENTS[0], use="diagnostic")]}, {"components": [dict(COMPONENTS[0], operator="=")]},
     {"objective": [{"target": "a0", "scale": 1}]}, {"focus_offsets_mm": [0, 0]}, {"focus_offsets_mm": [False]},
@@ -316,3 +323,84 @@ def test_discrete_replay_rejects_off_grid_commands_except_for_explicit_diagnosti
     assert aggregate.joint_acceptance(_record(diagnosis), plan)["optical"] == "UNKNOWN"
     result = aggregate.joint_acceptance(_record(diagnosis), plan, allow_off_grid=True)
     assert result["optical"] == "PASS" and all(item["off_grid"] for item in result["conditions"])
+
+
+def test_partial_measurement_never_certifies_a_unit_or_erases_a_known_failure(measure):
+    run, _ = measure
+    plan = _plan()
+
+    def partial(*args):
+        return {**run(*args), "execution": {"outcome": "PARTIAL"}}
+
+    block = locked_focus.evaluate(REQUEST, None, plan, run=partial)
+    record = _record(block)
+    assert aggregate.joint_acceptance(record, plan)["optical"] == "UNKNOWN"
+    assert cm.row_fields(record, plan)["condition:near:execution"] == "PARTIAL"
+    block["conditions"][1]["optics"]["readings"][0]["value"] = 0.1
+    assert aggregate.joint_acceptance(record, plan)["optical"] == "FAIL"
+    block["conditions"][1]["optics"]["execution"]["outcome"] = "FAILED"
+    assert aggregate.joint_acceptance(record, plan)["optical"] == "UNKNOWN"
+
+
+@ENGINE
+def test_zero_transform_may_normalize_project_numbers_without_changing_its_identity():
+    from tests import lens_export_fixtures as fx
+
+    project = fx.project([fx.source(), fx.component("L1", "L1", 0)], [fx.biconvex()], [fx.observation("out", 80)])
+    for text in ("5", "5.0"):
+        project["optical_models"][0]["model"]["surfaces"][1]["vertex_z_mm"] = text
+        transformed = cm.compensated_document(project, [COMP], {"focus": 0})
+        assert wc.check(project)["project_hash"] == wc.check(transformed)["project_hash"]
+        assert cm._changed_fields(project, transformed) == {}
+        changed = cm.compensated_document(project, [COMP], {"focus": 0.1})
+        assert cm._changed_fields(project, changed)
+
+
+@ENGINE
+def test_low_mtf_edge_stays_out_of_both_the_search_and_the_locked_curve_requests(monkeypatch, measure):
+    from types import SimpleNamespace
+
+    requests = []
+
+    def evaluate(sub, folder, limits, *, session, read_results):
+        focus = sub["project"]["focus"]
+
+        def imaging(observation, request):
+            requests.append((focus, observation, request))
+            values, curves = {}, []
+            for field in request["fields"]:
+                prefix = f"{field}#0"
+                qid = f"{prefix}.mtf_sagittal"
+                values[f"{prefix}.frequencies_cyc_per_mm"] = request["frequencies_cyc_per_mm"]
+                ratio = 0.22 - abs(focus - 0.2) / 2 if field == "inner" else 0.02 + abs(focus - 0.2) / 2
+                values[qid] = [ratio] * len(request["frequencies_cyc_per_mm"])
+                scope = SimpleNamespace(observation_id=observation, source_id=field, field_id=None, wavelength_nm=550)
+                curves.append(SimpleNamespace(quantity_id=qid, scope=scope, values_ref=qid, value_basis=None,
+                                              convergence=None, state=SimpleNamespace(value="KNOWN"),
+                                              reason=None, message=""))
+            return SimpleNamespace(quantities=curves, arrays=values)
+
+        return {"readings": read_results(SimpleNamespace(imaging=imaging))}
+
+    monkeypatch.setattr(evaluators, "run_session", evaluate)
+    spec = {"observation": "image", "direction": "sagittal", "wavelength_nm": 550}
+    primary = {"target": "inner_S", "use": "focus", "threshold": 0.15, "operator": ">",
+               "mtf": dict(spec, source_id="inner", frequency_cyc_per_mm=20)}
+    edge = {"target": "edge_S", "use": "diagnostic",
+            "mtf": dict(spec, source_id="edge", frequency_cyc_per_mm=30)}
+
+    def result(components):
+        plan = _plan(components, conditions=[dict(CONDITIONS[0], nominal_focus_mm=0)])
+        block = locked_focus.evaluate(REQUEST, None, plan)
+        return aggregate.joint_acceptance(_record(block), plan)["conditions"][0]
+
+    initial = result([primary])
+    original = requests[:]
+    requests.clear()
+    appended = result([primary, edge])
+    assert requests[:-1] == original
+    assert requests[-1][2]["fields"] == ["edge"] and requests[-1][2]["frequencies_cyc_per_mm"] == [30]
+    assert appended["components"].pop()["value"] == pytest.approx(0.02)
+    assert appended == initial and initial["focus_mm"] == 0.2 and initial["optical"] == "PASS"
+    promoted = result([primary, dict(edge, use="focus", operator=">", threshold=0.15)])
+    assert promoted["focus_mm"] != initial["focus_mm"] and promoted["optical"] == "FAIL"

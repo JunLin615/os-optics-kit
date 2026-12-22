@@ -228,6 +228,10 @@ either is reported `NOT_EVALUATED`
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
 `os-optics-kit skills show tolerance compensation.md`.
 
+To select focus once per unit and object distance, see [Focus and acceptance by condition](locked-focus.md).
+The optional `conditions` mode keeps optical and assembly verdicts separate and uses a separate run budget per
+condition.
+
 ## Tolerance report
 
 `os-optics-kit export tolerance-report` reads a finished tolerance study, and optionally a sensitivity study of the

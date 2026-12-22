@@ -76,7 +76,9 @@ def _conditions(items):
         _require(distance > 0, f"{name}: distance_mm must be positive")
         nominal = quantity(item.get("nominal_focus_mm", 0), "mm", f"{name}.nominal_focus_mm")
         ops = item.get("ops", [])
-        _require(isinstance(ops, list) and all(isinstance(op, dict) for op in ops), f"{name}: ops must be edits")
+        controls = ("set_component_pose", "set_source_model", "set_observation_pose", "transform")
+        _require(isinstance(ops, list) and all(isinstance(op, dict) and op.get("op") in controls for op in ops),
+                 f"{name}: conditions may only set source models or poses and apply rigid transforms")
         conditions.append({"name": name, "distance_mm": distance, "ops": ops, "nominal_focus_mm": nominal})
     return conditions
 
@@ -149,10 +151,21 @@ def _condition_project(document, condition):
 
 def check_conditions(plan, base, samples):
     """A distance is evidence metadata. Require actual edits for different distances, and keep sampled errors."""
+    if "imaging" in plan:
+        from os_optics.contracts.imaging import ImagingRequestV1
+
+        try:
+            ImagingRequestV1.model_validate(plan["imaging"])
+        except ValueError as exc:
+            raise wc.WorkflowError("SPEC_INVALID", f"compensation.imaging: {exc}") from None
     documents = {}
     for condition in plan["conditions"]:
         project = _condition_project(base, condition)
-        key = wc.canonical_digest(project)
+        check = wc.check(project)
+        if not check.get("ok"):
+            raise wc.WorkflowError("SPEC_INVALID", f"condition {condition['name']!r} has an invalid Project",
+                                   error=check.get("error"))
+        key = check["project_hash"]
         _require(documents.setdefault(key, condition["distance_mm"]) == condition["distance_mm"],
                  "different distances require different condition edits on the Project")
         if not condition["ops"]:
@@ -217,8 +230,9 @@ def _measure(request, project, components, imaging, run, folder, limits, session
                                         read_results=read if any("mtf" in c for c in components) else None)
     else:
         result = run(sub, folder, limits)
-    evidence = {"identity": result.get("identity"), "error": result.get("error"), "readings": []}
-    if evidence["error"]:
+    evidence = {"identity": result.get("identity"), "execution": result.get("execution"),
+                "error": result.get("error"), "readings": []}
+    if evidence["error"] or (result.get("execution") or {}).get("outcome") in ("FAILED", "CANCELLED"):
         return evidence
     readings = list(result.get("readings") or [])
     for row in result.get("targets") or []:
@@ -297,7 +311,7 @@ def _checks(item, lock, project, focused, plan, nominal_project):
                                 nominal_project=nominal_project)
         except wc.WorkflowError as exc:
             report = {"outcome": "UNKNOWN", "error": exc.as_dict()}
-        item["assembly"] = {**report, "lock": lock}
+        item["assembly"] = {**report, "lock": lock.copy()}
     if "constraint_policy" in plan:
         from ..constraint_policy import load_policy
 
@@ -305,7 +319,7 @@ def _checks(item, lock, project, focused, plan, nominal_project):
             report = load_policy(plan["constraint_policy"]).evaluate_unit(focused)
         except wc.WorkflowError as exc:
             report = {"outcome": "UNKNOWN", "error": exc.as_dict()}
-        item["constraint_policy"] = {**report, "lock": lock}
+        item["constraint_policy"] = {**report, "lock": lock.copy()}
 
 
 def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm=None, nominal_project=None,
@@ -314,7 +328,8 @@ def evaluate(request, sample_dir, plan, *, run=None, limits=None, fixed_focus_mm
 
     A fixed mapping replays only its named commands; missing names never trigger a solve. Built-in probes use
     the worker's in-memory session or the caller's session. A custom run(sub_request, folder, limits) supplies
-    standard target rows and optional MTF readings. No part of the study is resampled.
+    standard target rows and optional MTF readings. No part of the study is resampled. Off-grid diagnostic
+    adjustments require allow_off_grid=True when both executing and reading them.
     """
     request_hash = request.get("request_hash")
     _require(isinstance(request_hash, str) and request_hash, "a locked measurement needs its study request hash")

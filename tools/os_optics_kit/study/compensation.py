@@ -246,6 +246,12 @@ def _changed_fields(before, after):
         return {}
     fields = sa._written_fields(before, after, before)
     if not fields:
+        # A zero transform may normalize numeric spelling (0 to 0.0, or an optical decimal "5.0" to "5").
+        # Compare the Engine's content identity before reporting a non-numeric change.
+        if before.get("schema") == after.get("schema") == "opensci.project":
+            digest = wc.check(before).get("project_hash")
+            if digest and digest == wc.check(after).get("project_hash"):
+                return {}
         return {"document": ("differs", "differs")}
     out = {}
     for key, (old, new, _unit) in fields.items():
@@ -520,6 +526,8 @@ def compensate(request, record, sample_dir, plan, run=None, limits=None):
     evaluates one Project (default ``evaluators.run_project``)."""
     if "conditions" in plan:
         from . import locked_focus
+        if (record.get("error") or {}).get("code") == "RUN_STOPPED":
+            return {"state": FAILED, "reason": record["error"], "conditions": [], "evaluations": 0}
         return locked_focus.evaluate(request, sample_dir, plan, run=run, limits=limits)
     run = evaluators.run_project if run is None else run
     sample_dir = Path(sample_dir)
@@ -645,6 +653,7 @@ def row_fields(record, plan):
         for condition in unit["conditions"]:
             name = condition["name"]
             row[f"focus:{name}:mm"] = condition["focus_mm"]
+            row[f"condition:{name}:execution"] = condition["execution_outcome"]
             row[f"condition:{name}:optical"] = condition["optical"]
             row[f"condition:{name}:mechanical"] = condition["mechanical"]
             row[f"condition:{name}:joint"] = condition["joint"]

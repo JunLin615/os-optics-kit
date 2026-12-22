@@ -200,6 +200,9 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 `NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
 `os-optics-kit skills show tolerance compensation.md`。
 
+若要为每件产品在各物距上分别锁焦，见[分工况锁焦与逐件验收](locked-focus.md)。
+可选的 `conditions` 模式将光学与装配结论分列，并按工况分别计算运行预算。
+
 ## 公差报告
 
 `os-optics-kit export tolerance-report` 读取一个已完成的公差研究，并可选地读取同一基准 Project 的灵敏度研究。它据此
