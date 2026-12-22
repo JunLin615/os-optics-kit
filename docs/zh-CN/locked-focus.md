@@ -113,13 +113,21 @@ os-optics-kit study aggregate units
 装配后的研究。
 
 `focus:<name>:mm` 和 `condition:<name>:*` 是逐工况列。`joint:outcome` 是每件产品的联合结论。
-以下代码只从已保存记录中读取分量及余量。
+
+每个锁焦样本都在执行时保存覆盖请求、读数和焦令的 `result_binding_sha256`，独立抽样也适用。
+汇总前会核对这份摘要，缺失或不一致时返回 `STUDY_UNVERIFIED`。运行
+`os-optics-kit study run units --resume` 可重算受影响的样本并补齐缺测件。两种评估器都复用完整结果。
+常规报告会将旧档中缺少摘要的样本标为 `MISSING`。旧标称件沿用原有的项目和输入身份核对方式。
+
+以下代码只读取归档，先核对记录，再按工况查看分量和余量。
 
 ```python
-from os_optics_kit.study import aggregate, store
+from os_optics_kit.study import aggregate, result_binding, store
 
 plan = store.read_study("units")["normalized"]["compensation"]
+request = store.read_request("units", "s0001")
 record = store.read_record("units", "s0001")
+result_binding.verify_record(request, record, store.sample_dir("units", "s0001"))
 unit = aggregate.joint_acceptance(record, plan)
 for condition in unit["conditions"]:
     print(condition["name"], condition["focus_mm"], condition["optical"])

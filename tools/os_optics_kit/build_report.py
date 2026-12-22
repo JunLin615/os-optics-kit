@@ -405,7 +405,7 @@ def _result_sections(report):
                   "the summary. NOT_RUN marks a missing evaluation. No evaluations were rerun.", ""]
         bindings = [sample["result_binding"]["status"] for sample in section["samples"] if "result_binding" in sample]
         if bindings:
-            lines += [f"Grouped samples with verified execution-time result bindings: {bindings.count('VERIFIED')}"
+            lines += [f"Samples with verified execution-time result bindings: {bindings.count('VERIFIED')}"
                       f"/{len(bindings)}. A missing binding leaves the original measurements unconfirmed by this "
                       "check, even when a saved run verifies.", ""]
         shown = section["samples"][:MAX_SAMPLE_ROWS]

@@ -619,3 +619,142 @@ def test_failed_execution_on_grid_never_locks_an_earlier_candidate(measure, fail
     assert block["evaluations"] == 2 and block["reason"]["code"] == expected
     assert block["conditions"][0]["focus_mm"] is None
     assert aggregate.joint_acceptance(_record(block), plan)["optical"] == "UNKNOWN"
+
+
+def _binding_spec(grouped):
+    parameter = {"name": "axial", "unit": "mm", "ops": [
+        {"op": "transform", "selector": {"ids": ["L2"]}, "frame": {"component": "L2"},
+         "translation_mm": [0, 0, "$value"]}]}
+    spec = {"samples": 2, "seed": 42, "targets": ["spot_radius"], "parameters": [parameter],
+            "compensation": {"compensators": [dict(COMP, ops=[
+                {"op": "transform", "selector": {"ids": ["focus"]}, "translation_mm": ["$value", 0, 0]}])],
+                "conditions": [{"name": "near", "distance_mm": 100}], "focus_offsets_mm": [0],
+                "components": [{"target": "spot_radius", "use": "focus", "operator": "<", "threshold": 0.02}]}}
+    if grouped:
+        spec["physical_groups"] = [{"id": "L2.z", "kind": "shared", "limit": 0.05, "distribution": {"kind": "uniform"},
+                                    "channels": {"value": ["axial"]}}]
+    else:
+        parameter["distribution"] = {"kind": "uniform", "low": -0.05, "high": 0.05}
+    return spec
+
+
+@ENGINE
+@pytest.mark.parametrize("mode", ["session", "run_project"])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_locked_readings_checked_before_aggregation_and_only_bad_sample_rerun(tmp_path, mode, grouped):
+    from os_optics_kit import build_report, study_tool
+    from os_optics_kit.study import result_binding
+    from tests.workflow_fixtures import expander
+
+    spec = _binding_spec(grouped)
+    options = dict(base=expander(f3=125), evaluator=mode, plots=False, report=False)
+
+    def run(resume):
+        summary = tolerance_study.run_tolerance(spec, tmp_path, resume=resume, **options)
+        assert summary["compensation"]["joint_acceptance"]["optical"]["FAIL"] == 2
+        return store.read_study(tmp_path)["execution"]["counts"]
+
+    run(False)
+    intact = {sid: store.sample_path(tmp_path, sid).read_bytes() for sid in ("s0000", "s0001", "s0002")}
+    assert all(result_binding.KEY in json.loads(raw) for raw in intact.values())
+    assert run(True)["reused"] == 3
+    assert all(store.sample_path(tmp_path, sid).read_bytes() == raw for sid, raw in intact.items())
+    path = store.sample_path(tmp_path, "s0001")
+    for damage in ("readings", "missing"):
+        record = wc.read_json(path)
+        if damage == "readings":
+            # A passing reading under the original command and lock must not turn a failed unit into a pass.
+            reading = record["compensation"]["conditions"][0]["optics"]["readings"][0]
+            assert reading["value"] > 0.02
+            reading.update(value=0.016, status="PASS", codes=[])
+        else:
+            del record[result_binding.KEY]
+        wc.write_json(path, record)
+        files = [path, *(tmp_path / f for f in ("summary.json", "table.csv", "study.json", "journal.jsonl"))]
+        saved = [file.read_bytes() for file in files]
+        with pytest.raises(wc.WorkflowError) as error:
+            tolerance_study.aggregate_tolerance(tmp_path)
+        assert error.value.code == "STUDY_UNVERIFIED"
+        if damage == "readings":
+            with pytest.raises(wc.WorkflowError, match="result binding"):
+                build_report.study_section(tmp_path, tmp_path / "report")
+        else:
+            section, _ = build_report.study_section(tmp_path, tmp_path / "report")
+            assert section["samples"][0]["result_binding"]["status"] == "MISSING"
+        assert [file.read_bytes() for file in files] == saved
+        assert study_tool.status(tmp_path)["to_run_on_resume"]["shown"] == ["s0001"]
+        counts = run(True)
+        assert (counts["ran"], counts["reused"], counts["recovered"]) == (1, 2, 0)
+        assert all(store.sample_path(tmp_path, sid).read_bytes() == intact[sid] for sid in ("s0000", "s0002"))
+        assert wc.read_json(path)[result_binding.KEY]
+
+
+@ENGINE
+@pytest.mark.parametrize("mode", ["session", "run_project"])
+def test_locked_resume_after_cancellation_keeps_completed_evidence(tmp_path, mode):
+    from os_optics_kit.study import SerialScheduler, execute_study
+    from tests.workflow_fixtures import expander
+
+    scheduler = SerialScheduler()
+    summary = tolerance_study.run_tolerance(
+        _binding_spec(False), tmp_path, base=expander(), plots=False, report=False, evaluator=mode, scheduler=scheduler,
+        on_progress=lambda event: scheduler.cancel() if event["done"] == 2 else None)
+    assert summary["status"] == "CANCELLED"
+    assert store.read_record(tmp_path, "s0002")["state"] == "NOT_RUN"
+    done = store.sample_path(tmp_path, "s0001")
+    saved = done.read_bytes()
+    partial = tolerance_study.aggregate_tolerance(tmp_path)
+    assert partial["compensation"]["joint_acceptance"]["optical"] == {"PASS": 1, "FAIL": 0, "UNKNOWN": 1}
+    resumed = execute_study(tmp_path, resume=True)
+    assert (resumed.ran, resumed.reused, resumed.recovered) == (1, 2, 0)
+    assert done.read_bytes() == saved
+    assert tolerance_study.aggregate_tolerance(tmp_path)["compensation"]["joint_acceptance"]["optical"]["PASS"] == 2
+
+
+@ENGINE
+def test_plain_independent_study_reuses_its_original_unbound_records(tmp_path):
+    from os_optics_kit.study import result_binding
+    from tests.workflow_fixtures import expander
+
+    options = dict(base=expander(), evaluator="session", plots=False, report=False)
+    spec = dict(_binding_spec(False), samples=1)
+    del spec["compensation"]
+    tolerance_study.run_tolerance(spec, tmp_path, **options)
+    assert all(result_binding.KEY not in store.read_record(tmp_path, sid) for sid in ("s0000", "s0001"))
+    tolerance_study.run_tolerance(spec, tmp_path, resume=True, **options)
+    assert store.read_study(tmp_path)["execution"]["counts"]["reused"] == 2
+
+
+@ENGINE
+@pytest.mark.parametrize("grouped", [False, True])
+def test_old_locked_study_rechecks_only_unbound_units(tmp_path, grouped):
+    from os_optics_kit.study import result_binding
+    from tests.workflow_fixtures import expander
+
+    options = dict(base=expander(), evaluator="session", plots=False, report=False)
+    spec = dict(_binding_spec(grouped), samples=1)
+    locked = tmp_path / "locked"
+    tolerance_study.run_tolerance(spec, locked, **options)
+    requests = [store.read_request(locked, sid) for sid in ("s0000", "s0001")]
+    del requests[0]["labels"]["bind_result"]
+    store.write_plan(locked, requests)
+    for sid in ("s0000", "s0001"):
+        record = store.read_record(locked, sid)
+        record.pop("bind_result", None)
+        del record[result_binding.KEY]
+        wc.write_json(store.sample_path(locked, sid), record)
+    nominal = store.sample_path(locked, "s0000")
+    original = nominal.read_bytes()
+    with pytest.raises(wc.WorkflowError, match="missing result binding"):
+        tolerance_study.aggregate_tolerance(locked)
+    tolerance_study.run_tolerance(spec, locked, resume=True, **options)
+    assert nominal.read_bytes() == original
+    assert result_binding.KEY in store.read_record(locked, "s0001")
+    assert store.read_study(locked)["execution"]["counts"]["ran"] == 1
+
+    # Even the older nominal has a checkable base Project and Engine input identity.
+    damaged = json.loads(original)
+    damaged["identity"]["input_hash"] = "other"
+    wc.write_json(nominal, damaged)
+    with pytest.raises(wc.WorkflowError, match="nominal Engine identity"):
+        tolerance_study.aggregate_tolerance(locked)

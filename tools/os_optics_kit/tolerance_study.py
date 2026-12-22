@@ -336,7 +336,7 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
     sample_labels = {"role": "sample"} if plan is None else {
         "role": "sample", comp_mod.PLAN_LABEL: plan, rq.EVALUATION_LABEL: comp_mod.plan_identity(plan)}
     nominal_labels = {"role": "nominal"}
-    if physical is not None:
+    if physical is not None or (plan is not None and "conditions" in plan):
         # An old plan's nominal has no execution-time binding. Keep its request and original record intact.
         prior = store.request_path(study_dir, "s0000")
         if not (resume and prior.is_file()) or store.read_request(study_dir, "s0000")["labels"].get("bind_result"):
@@ -450,7 +450,7 @@ def _labels_match(sample, entry, record, parameters, cohort):
 
 
 def _verify_grouped_record(study_dir, entry, record, targets):
-    """Read the same planned request and execution evidence as resume. No Engine call or sample write."""
+    """Check a grouped or locked-focus record as on resume, without an Engine call or sample write."""
     from .study import result_binding
 
     sid = entry["sample_id"]
@@ -485,13 +485,14 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
     plan = normalized.get("compensation")
     nominal, nominal_row, rows, offsets_by_sample = None, None, [], []
     entries = store.read_plan(study_dir)
-    if physical is not None and (store.plan_hash(entries) != study["identity"]["plan_hash"]
-                                 or entries[0]["sample_id"] != "s0000" or entries[0].get("role") != "nominal"):
-        raise wc.WorkflowError("STUDY_UNVERIFIED", "grouped study differs from its ordered plan or nominal request")
+    verify = physical is not None or (plan is not None and "conditions" in plan)
+    if verify and (store.plan_hash(entries) != study["identity"]["plan_hash"]
+                   or entries[0]["sample_id"] != "s0000" or entries[0].get("role") != "nominal"):
+        raise wc.WorkflowError("STUDY_UNVERIFIED", "study differs from its ordered plan or nominal request")
     for entry, record in agg.collect_records(study_dir, entries):
         sample_id = entry["sample_id"]
         if record.get("role") == "nominal":
-            if physical is not None:
+            if verify:
                 _verify_grouped_record(study_dir, entry, record, targets)
             nominal = record
             nominal_row = agg.row_from_record(sample_id, zero, parameters, record, study_dir)
@@ -500,6 +501,7 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
             sample = physical.pop(sample_id, None)
             if not sample or not _labels_match(sample, entry, record, parameters, normalized["cohort"]):
                 raise wc.WorkflowError("SAMPLES_INVALID", f"{sample_id}: record disagrees with frozen physical errors")
+        if verify:
             _verify_grouped_record(study_dir, entry, record, targets)
         offsets = agg.parameter_values(record, parameters, "offset")
         offsets_by_sample.append(offsets)

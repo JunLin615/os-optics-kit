@@ -1,4 +1,4 @@
-"""Bind each grouped sample to its request at execution. Check retained evidence without re-running the Engine."""
+"""Bind grouped and locked-focus samples to their requests. Check saved evidence without re-running the Engine."""
 
 from __future__ import annotations
 
@@ -17,10 +17,17 @@ def _check(ok, sid, message):
         raise wc.WorkflowError("STUDY_UNVERIFIED", f"{sid}: {message}", sample_id=sid)
 
 
+def locked_focus(request):
+    """Recognize a locked-focus request or plan entry, including an independent draw."""
+    plan = (request.get("labels") or {}).get("compensation_plan")
+    return isinstance(plan, dict) and "conditions" in plan
+
+
 def required(request):
-    """Grouped draws and the nominal of a newly planned grouped study carry execution-time bindings."""
+    """Bind grouped draws, locked-focus units and the nominal of a new study of either kind."""
     labels = request["labels"]
-    return bool(labels.get("physical_sha256") or (labels.get("role") == "nominal" and labels.get("bind_result")))
+    return bool(labels.get("physical_sha256") or locked_focus(request)
+                or (labels.get("role") == "nominal" and labels.get("bind_result")))
 
 
 def verify_record(request, record, folder):

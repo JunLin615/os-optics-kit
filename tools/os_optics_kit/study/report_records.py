@@ -87,17 +87,19 @@ def _check_result(folder, record, request):
 
 
 def _check_binding(folder, request, record):
-    """Only a grouped sample can carry a result binding. An older, unbound record stays unbound."""
-    if not record.get("physical_sha256"):
-        if request and request["labels"].get("role") == "nominal":
-            result_binding.verify_record(request, record, folder)
+    """Check grouped and locked-focus units. An older, unbound record stays unbound."""
+    if request and request["labels"].get("role") == "nominal":
+        result_binding.verify_record(request, record, folder)
         return None
-    if "result_binding_sha256" not in record:
+    expected = request and result_binding.required(request)
+    if not expected and not record.get("physical_sha256"):
+        return None
+    if result_binding.KEY not in record:
         return {"status": "MISSING", "sha256": None}
-    if not request or not request["labels"].get("physical_sha256"):
-        _different(record["sample_id"], "result binding has no grouped request")
-    result_binding.verify_result_binding(request, record, folder)
-    return {"status": "VERIFIED", "sha256": record["result_binding_sha256"]}
+    if not expected:
+        _different(record["sample_id"], "result binding has no matching request")
+    result_binding.verify_record(request, record, folder)
+    return {"status": "VERIFIED", "sha256": record[result_binding.KEY]}
 
 
 def _read_record(study_dir, plan, sid):

@@ -23,7 +23,7 @@ import math
 from pathlib import Path
 
 from .. import workflow_common as wc
-from . import store
+from . import result_binding, store
 
 
 # --------------------------------------------------------------------------------------------- records
@@ -37,8 +37,7 @@ def collect_records(study_dir, entries=None):
     for entry in entries:
         record = store.read_record(study_dir, entry["sample_id"])
         labels = entry.get("labels") or {}
-        plan = labels.get("compensation_plan")
-        wrong_unit = (isinstance(plan, dict) and "conditions" in plan and record is not None
+        wrong_unit = (result_binding.locked_focus(entry) and record is not None
                       and (record.get("sample_id") != entry["sample_id"]
                            or record.get("physical_sha256") != labels.get("physical_sha256")))
         if wrong_unit or record is None or record.get("request_hash") != entry["request_hash"]:

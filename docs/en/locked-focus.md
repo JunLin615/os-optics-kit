@@ -122,13 +122,23 @@ a pass. Every requested unit remains in the denominator. Top-level counts,
 status and the exit code still describe the as-built study.
 
 The `focus:<name>:mm` and `condition:<name>:*` columns describe each condition. `joint:outcome` applies once
-per sample. To inspect components and margins from the saved records alone, use the following code.
+per sample.
+
+Each locked-focus unit, including an independent draw, stores an execution-time `result_binding_sha256` covering
+the request, readings and commands. Aggregation checks this binding before writing. A missing or changed binding
+raises `STUDY_UNVERIFIED`. Run `os-optics-kit study run units --resume` to re-evaluate affected units and complete
+any missing ones. Both evaluators reuse intact results. A regular report flags unbound older units as `MISSING`.
+Earlier nominal records retain their original Project and input identity checks.
+
+To inspect components and margins from saved records alone, verify the record before grading its conditions.
 
 ```python
-from os_optics_kit.study import aggregate, store
+from os_optics_kit.study import aggregate, result_binding, store
 
 plan = store.read_study("units")["normalized"]["compensation"]
+request = store.read_request("units", "s0001")
 record = store.read_record("units", "s0001")
+result_binding.verify_record(request, record, store.sample_dir("units", "s0001"))
 unit = aggregate.joint_acceptance(record, plan)
 for condition in unit["conditions"]:
     print(condition["name"], condition["focus_mm"], condition["optical"])

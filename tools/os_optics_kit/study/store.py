@@ -519,7 +519,10 @@ def _matches_builtin(folder, request, record):
         return False
     if record["evaluator"] != COMPENSATED_EVALUATORS["run_project"]:
         return True
-    # After a solve the compensated sample also references a second complete run.
+    # A locked solve retains its in-memory condition readings in the already verified result binding.
+    # Only classic compensation writes a second complete run.
+    if result_binding.locked_focus(request):
+        return True
     block = record.get("compensation") or {}
     stage = block.get("compensated")
     if stage is None:
