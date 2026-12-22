@@ -1,6 +1,6 @@
 ---
 name: study
-description: Run independent Engine evaluations as a resumable study, serially or in worker processes; plan, execute, aggregate and present as separate steps. Use it for sweeps, tolerance samples, candidate Projects and batches handed over by your own search code.
+description: Plan, run, resume and aggregate independent evaluations for sweeps, tolerance studies, candidate Projects or an optimiser's batch.
 version: 0.5.0
 command: os-optics-kit study
 requires: os-optics>=0.18,<0.19
@@ -14,7 +14,7 @@ kind: tool
 - Many independent evaluations: sweep points, tolerance samples, candidate Projects, a multistart or an
   optimiser's batch; `--workers N` when a pilot shows it pays.
 - Resume a study (`--resume`); aggregate and present saved samples without the Engine.
-- Agent recipe (pilot, workers, refinement): `tools/study/recipe.md`.
+- Size a pilot with `tools/study/recipe.md`. Audit costs with `study budget` and `tools/study/budget.md`.
 
 ## When not to use
 
@@ -62,13 +62,14 @@ os-optics-kit plot sweep study --y target:spot_radius
 - A worker costs about 4 s and 150 MiB to start; `--workers auto`: recipe.md.
 - Limits act at Engine checkpoints; a worker busy 5 s past its time limit is terminated.
 - `study run` refuses a changed Engine build, catalog release or evaluator mode (plan again with
-  `--overwrite`). A resume keeps `COMPLETED` / `REFUSED` samples (same request, named evaluator).
+  `--overwrite`). Reuse requires a final record, matching request and evaluator, and verified saved runs.
 - During an execution, another one, planning and `study aggregate` are refused (`STUDY_RUNNING`).
 - Readers refuse a study with nothing to read (`STUDY_NOT_RUN`, ...; run its `next`);
   `study aggregate` of a partly executed study exits 2 `INCOMPLETE`.
 
 ## Version
 
+Unreleased: budget and run verification.
 0.5.0: `node`. 0.4.0: `--evaluator session`, `--keep-runs`.
 0.3.0: evaluation adapter, zoom, compensated tolerance.
 0.2.0: readers name the next step for an unexecuted study.

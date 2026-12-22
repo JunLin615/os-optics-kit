@@ -8,6 +8,7 @@ Usage:
   os-optics-kit study candidates PROJECT.json [PROJECT.json ...] --out STUDY_DIR [--targets ID ...]
                                  [--overwrite] [--workers N|auto] [--resume] [--plan-only] [--time-limit-s S]
                                  [--max-memory-mib M] [--ray-data full|summary]
+  os-optics-kit study budget [STUDY_DIR] [--receipt FILE ...] [--quota-core-min N] [--reserve-core-min N]
   os-optics-kit study bench [--out DIR] [--workers 1,2,4] [--samples N] [--design expander|relay|both]
                             [--repeat N]
 
@@ -22,8 +23,9 @@ run        executes the samples that still need a result and aggregates the stud
            (the median of the study's completed samples with --resume, else 0.2 s assumed): serial unless worker
            processes, which start in about 4 s, save time; at most 4 (with --scheduler serial: one). --resume keeps
            every sample whose record has the plan's request hash, state COMPLETED or REFUSED and was produced by
-           the same evaluator, reads back a complete run directory without a record, and runs the rest. With or
-           without --resume, the study's Engine build and catalog release must be the installed ones
+           the same evaluator. Saved Engine runs must verify and match. A resume also reads back a complete
+           run directory without a record and runs the rest. With or without --resume, the study's Engine build
+           and catalog release must be the installed ones
            (STUDY_IDENTITY_CHANGED names the field; plan it again with its planning command and --overwrite). One
            execution at a time: while the first one's process runs, a second one, a planning command and
            "aggregate" on the same directory are refused (STUDY_RUNNING). --time-limit-s and
@@ -56,18 +58,21 @@ aggregate DIR), STUDY_RUNNING.
 candidates plans (and unless --plan-only runs) one sample per Project file, in the order given: parameter
            "candidate" = 1-based index, label "candidate" = file stem; compare, report and present read the
            result like any study.
+budget     accounts for worker core-minute equivalents, independent workflow CPU and exclusive job wall minutes
+           from the journal and/or --receipt files. Quotas include caller reservations. No execution or adoption.
 bench      times a catalog-free study with each worker count (fresh study directory each): elapsed, throughput,
            worker start-up, first-result latency, peak memory, and whether the results equal the one-worker run.
            The default counts 1,2,4 stop at the logical CPUs; a larger count given with --workers is refused.
 
 Every sample record carries state (COMPLETED, REFUSED, FAILED, CANCELLED, NOT_RUN; distinct from the requirement
-outcome), attempts, timing (queued_s, run_s, phase_seconds from the Engine's run monitor), peak_memory_bytes and
+outcome), attempts, timing (queued_s, run_s, worker_s when measured, phase_seconds), peak_memory_bytes and
 worker. Results are written in plan order, so 1 and N workers give the same table.csv and summary.json except
 seconds, timing, worker, peak memory and the execution block.
 
 Stdout: one compact JSON document. Exit codes: those of the planning tool (sweep 0/1, sensitivity 0/2, tolerance
-0/1), 2 for aggregate of a study executed in part, 0 for status, candidates and bench, 4 refused input, 130
-cancelled.
+0/1), 2 for aggregate of a study executed in part, 0 for status, candidates and bench. Budget exits 0 when
+described, 1 over quota or 2 for outstanding jobs, missing predecessors or unmetered worker attempts. 4 refused
+input, 130 cancelled.
 """
 
 from __future__ import annotations
@@ -80,8 +85,8 @@ from .study import aggregate as agg, evaluators, execute as ex, keep, options as
 
 PROG = "os-optics-kit study"
 CANDIDATE_KIND = "os-optics-kit.candidate-study"
-EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DESCRIBED": 0, "BENCHMARKED": 0, "INCOMPLETE": 2, "MISMATCH": 1,
-              **opts.EXIT_CODES}
+EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DESCRIBED": 0, "BENCHMARKED": 0, "OVER_BUDGET": 1,
+              "INCOMPLETE": 2, "MISMATCH": 1, **opts.EXIT_CODES}
 TOP_ROWS = 10
 
 
@@ -260,8 +265,8 @@ def status(study_dir, events=8):
 
 def _parser():
     parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{run,status,aggregate,candidates,bench}",
-                                     parser_class=wc.ArgumentParser)
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=wc.ArgumentParser,
+                                     metavar="{run,status,aggregate,candidates,budget,bench}")
     run = commands.add_parser("run", help="execute the samples of a planned study that still need a result, then "
                                           "aggregate it")
     run.add_argument("study_dir", type=Path, metavar="STUDY_DIR")
@@ -288,6 +293,17 @@ def _parser():
     cands.add_argument("--targets", nargs="+", metavar="ID", help="target ids deciding each outcome (default all)")
     cands.add_argument("--overwrite", action="store_true", help="replace the files this command writes in --out")
     opts.add_execution_options(cands)
+    budget = commands.add_parser("budget", help="audit saved worker and external costs without executing jobs")
+    budget.add_argument("study_dir", type=Path, nargs="?", metavar="STUDY_DIR")
+    budget.add_argument("--receipt", type=Path, action="append", default=[], metavar="FILE",
+                        help="serial CSV or external job JSON (repeat for additional receipts)")
+    for account, description in (("core", "worker equivalents plus workflow CPU"), ("exclusive", "exclusive wall")):
+        budget.add_argument(f"--quota-{account}-min", type=float, metavar="N",
+                            help=f"optional limit in {description} minutes")
+        budget.add_argument(f"--reserve-{account}-min", type=float, default=0, metavar="N",
+                            help=f"unspent allowance in {description} minutes")
+    budget.add_argument("--check-resume", nargs=2, metavar=("CODE", "SHA256"),
+                        help="check an external job's input digest only, without launching or adopting a result")
     bench = commands.add_parser("bench", help="time a catalog-free study with several worker counts")
     bench.add_argument("--out", type=Path, help="directory for the benchmark studies and results (default: a "
                                                 "temporary directory, removed afterwards)")
@@ -308,6 +324,13 @@ def main(argv=None):
             _summary, compact = aggregate_study(args.study_dir, plots=False if args.no_plots else None,
                                                 report=False if args.no_report else None)
             return compact
+        if args.command == "budget":
+            from .study import study_budget
+
+            return study_budget(args.study_dir, receipts=args.receipt, check_resume=args.check_resume,
+                                quota_core_min=args.quota_core_min, reserve_core_min=args.reserve_core_min,
+                                quota_exclusive_min=args.quota_exclusive_min,
+                                reserve_exclusive_min=args.reserve_exclusive_min)
         if args.command == "bench":
             from .study import bench
 

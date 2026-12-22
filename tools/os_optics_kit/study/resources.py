@@ -18,6 +18,7 @@ import os
 import sys
 
 from .. import workflow_common as wc
+from .receipts import amount as _amount, external_usage
 
 #: Defaults of ``suggest_workers`` when nothing was measured (catalog-free designs of a few elements).
 DEFAULT_SECONDS_PER_SAMPLE = 0.2
@@ -116,6 +117,91 @@ def suggest_workers(samples, seconds_per_sample=DEFAULT_SECONDS_PER_SAMPLE, star
     return best, {"samples": samples, "seconds_per_sample": seconds_per_sample, "startup_s": startup_s,
                   "memory_mib": memory_mib, "bounds": bounds, "expected_serial_s": round(serial, 3),
                   "expected_s": round(best_time, 3), "workers": best}
+
+
+# --------------------------------------------------------------------------------------------- accounting
+
+def _worker_usage(study_dir):
+    """One measured interval per started attempt. A retry can overwrite sample.json but never the journal."""
+    from . import store
+
+    rows = []
+    latest = {}
+    legacy = 0
+    if study_dir is not None:
+        store.read_study(study_dir)
+        store.require_not_running(study_dir)
+        for event in store.read_journal(study_dir, strict=True):
+            kind, sid = event["event"], event.get("sample_id")
+            if kind == "started":
+                latest[sid] = event
+                rows.append(event)
+            elif kind in ("finished", "failed", "cancelled"):
+                attempt = latest.get(sid)
+                if (attempt is None or attempt["event"] != "started" or any(
+                        attempt.get(k) != event[k] for k in ("attempt", "execution", "request_hash") if k in event)):
+                    raise wc.WorkflowError("BUDGET_INVALID", f"{sid}: journal outcome without a matching start")
+                attempt.update(event)
+            elif kind in ("kept", "kept_run_replaced", "kept_run_failed"):
+                rows.append(event)  # a separate complete evaluation after a session study
+
+        # Earlier journals lack worker times. Only the latest sample survives, never infer the cost of its retries.
+        for entry in store.read_plan(study_dir):
+            sid = entry["sample_id"]
+            row = latest.get(sid)
+            if row is not None and "worker_s" in row:
+                continue
+            record = store.read_record(study_dir, sid)
+            if (not record or record.get("worker") in (None, "planner", "recovered")
+                    or record.get("request_hash") != entry["request_hash"]
+                    or row and (record.get("attempts") != row.get("attempt")
+                                or row.get("request_hash", entry["request_hash"]) != entry["request_hash"])):
+                continue
+            if row is None:
+                row = {"sample_id": sid, "state": record["state"], "attempt": record.get("attempts")}
+                rows.append(row)
+            timing = record.get("timing") or {}
+            row["worker_s"] = timing.get("worker_s", timing.get("run_s"))
+            if "worker_s" not in timing and row["worker_s"] is not None:
+                legacy += 1
+
+    timed = [_amount(row["worker_s"], "worker_s") for row in rows if row.get("worker_s") is not None]
+    failed = [{key: row.get(key) for key in ("sample_id", "attempt", "code")} for row in rows
+              if row.get("state") == "FAILED" or row.get("event") == "kept_run_failed"]
+    return {"attempts": len(rows), "core_min": math.fsum(timed) / 60, "legacy_run_times": legacy,
+            "unmetered": len(rows) - len(timed), "failed": wc.bounded(failed, 10),
+            "cancelled": sum(row.get("state") == "CANCELLED" for row in rows)}
+
+
+def _account(booked, reserve, quota):
+    reserve = _amount(reserve, "reserved minutes")
+    accounted = _amount(booked + reserve, "accounted minutes")
+    remaining = None
+    if quota is not None:
+        quota = _amount(quota, "quota minutes")
+        remaining = 0.0 if math.isclose(quota, accounted, rel_tol=1e-15, abs_tol=1e-12) else quota - accounted
+    return {"booked_min": booked, "reserved_min": reserve, "accounted_min": accounted,
+            "quota_min": quota, "remaining_min": remaining}
+
+
+def study_budget(study_dir=None, *, receipts=(), quota_core_min=None, reserve_core_min=0,
+                 quota_exclusive_min=None, reserve_exclusive_min=0, check_resume=None):
+    """Read-only accounting of a study and/or external receipts (CSV paths, JSON paths or job dictionaries).
+
+    One worker second counts as one core-second equivalent. Add only independent workflow CPU time to that
+    account. Exclusive wall time is a separate account. Reservations reduce margins without becoming usage.
+    The caller sets any quotas. A resume check takes (code, request_hash) and never adopts or reruns a result.
+    """
+    if study_dir is None and not receipts:
+        raise wc.WorkflowError("BAD_ARGUMENT", "give a study directory, at least one --receipt, or both")
+    worker = _worker_usage(study_dir)
+    external = external_usage(receipts, check_resume)
+    core = _account(worker["core_min"] + external["workflow_core_min"], reserve_core_min, quota_core_min)
+    exclusive = _account(external["exclusive_wall_min"], reserve_exclusive_min, quota_exclusive_min)
+    incomplete = bool(worker["unmetered"] or external["outstanding"]["total"] or external["unchecked_predecessors"])
+    exceeded = any((account["remaining_min"] or 0) < 0 for account in (core, exclusive))
+    return {"status": "OVER_BUDGET" if exceeded else "INCOMPLETE" if incomplete else "DESCRIBED",
+            "worker": worker, "external": external, "core": core, "exclusive": exclusive}
 
 
 # --------------------------------------------------------------------------------------------- measured processes

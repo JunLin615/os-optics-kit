@@ -176,7 +176,8 @@ def keep_runs(study_dir, rule, *, best=None, limits=None):
             kept = updated["kept_run"]
             if kept["state"] == "FAILED":
                 block["failed"].append(sample_id)
-                store.append_journal(study_dir, "kept_run_failed", sample_id, code=(kept.get("error") or {}).get("code"))
+                store.append_journal(study_dir, "kept_run_failed", sample_id, worker_s=kept["seconds"],
+                                     code=(kept.get("error") or {}).get("code"))
                 problems = (kept.get("error") or {}).get("problems") or []
                 if any(isinstance(p, dict) and p.get("code") == "INTERRUPTED" for p in problems):
                     interrupted = True
@@ -191,7 +192,7 @@ def keep_runs(study_dir, rule, *, best=None, limits=None):
             else:
                 block["disagree"].append(sample_id)
             store.append_journal(study_dir, "kept_run_replaced" if replacing else "kept", sample_id,
-                                 agrees=kept["agrees"])
+                                 agrees=kept["agrees"], worker_s=kept["seconds"])
         block["seconds"] = round(time.perf_counter() - started, 3)
         if interrupted:
             block["state"] = "CANCELLED"

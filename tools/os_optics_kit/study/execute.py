@@ -22,7 +22,8 @@ studies (and of any caller that planned requests with ``store.plan_study``):
   records an evaluator refuses another one (``EVALUATOR_MISMATCH``, with ``recorded`` and ``given``) before anything
   is written;
 * ``resume=True`` keeps the samples whose record has the plan's ``request_hash``, state ``COMPLETED`` or
-  ``REFUSED`` and was produced by the same evaluator, reads back a complete run directory left without a record when
+  ``REFUSED`` and was produced by the same evaluator, checks saved Engine runs for integrity and identity,
+  reads back a complete run directory left without a record when
   the default evaluator wrote it (``store.recoverable_run``; another evaluator's interrupted sample runs again), and
   runs the rest; without it a study with results is refused (``STUDY_STARTED``). An evaluator without an importable
   ``module:function`` name has no identity: a resume runs its samples again;
@@ -167,12 +168,16 @@ def run_job(job, evaluator=None):
     store.write_attempt(study_dir, sample_id, request["request_hash"], job.get("attempt", 1),
                         evaluator=job.get("evaluator"), execution=job.get("execution"))
     function = evaluator if evaluator is not None else evaluators.load_evaluator(job["evaluator"])
+    started = time.perf_counter()
     record = function(request, folder, job.get("limits"))
+    # One occupied worker, including a compensated evaluator's inner trials, excluding the wait in the queue.
+    worker_s = time.perf_counter() - started
     if not isinstance(record, dict) or record.get("outcome") not in wc.OUTCOMES:
         raise wc.WorkflowError("EVALUATOR_INVALID", f"{sample_id}: the evaluator returned no sample record with an "
                                f"outcome in {wc.OUTCOMES}", sample_id=sample_id)
     record = complete_record(record, request, study_dir, state=job_state(record), attempt=job.get("attempt", 1),
                              queued_s=queued_s, worker=worker_name(), evaluator=job.get("evaluator"))
+    record["timing"]["worker_s"] = worker_s
     marker = store.read_attempt(study_dir, sample_id)
     # a marker of another execution, or none beside a record this job did not write: another execution took the
     # sample over (a marker removed by the evaluator emptying its own directory is not a take-over)
@@ -203,7 +208,7 @@ def _clear_sample(study_dir, sample_id):
 def recover_record(study_dir, request, attempt=1, evaluator=evaluators.DEFAULT_EVALUATOR):
     """The record of a sample whose complete run directory has no ``sample.json`` (read back, not rerun)."""
     folder = store.sample_dir(study_dir, request["sample_id"])
-    _summary, fields = wc.read_saved_run(folder / "run", request["selected_targets"], require_integrity=True)
+    fields = store.verified_run(folder, request)
     project = folder / "project.json"
     record = {**wc._empty_record(None, project if project.is_file() else None, request["selected_targets"]),
               **fields}
@@ -443,11 +448,14 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
     if not resume and store.has_results(study_dir):
         raise wc.WorkflowError("STUDY_STARTED", f"{study_dir.as_posix()} already holds sample results; resume it "
                                f"with --resume, or {store.REPLAN_HINT}", study_dir=study_dir.as_posix())
+    # Verification can read large run directories. The automatic worker choice uses the same decision once.
+    reused, recoverable, pending = store.resume_selection(study_dir, entries, evaluator_name) if resume else (
+        [], [], entries)
     choice = None
     if workers == "auto" and scheduler == "serial":
         workers = 1  # the serial scheduler answers what "auto" would decide
     elif workers == "auto":
-        to_run = len(store.resume_selection(study_dir, entries, evaluator_name)[2]) if resume else len(entries)
+        to_run = len(pending)
         measured = measured_seconds(study_dir, entries) if resume else None
         if measured is None:
             workers, choice = suggest_workers(to_run)
@@ -487,16 +495,15 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
 
     order = {entry["sample_id"]: index for index, entry in enumerate(entries)}
     records = {}
-    pending = entries
     if resume:
-        reused, recoverable, pending = store.resume_selection(study_dir, entries, evaluator_name)
         for entry in reused:
             records[entry["sample_id"]] = store.read_record(study_dir, entry["sample_id"])
             store.append_journal(study_dir, "reused", entry["sample_id"], request_hash=entry["request_hash"])
         for entry in recoverable:
-            request = store.read_request(study_dir, entry["sample_id"])
+            request = store.read_planned_request(study_dir, entry)
             try:
-                record = recover_record(study_dir, request, evaluator=evaluator_name)
+                marker = store.read_attempt(study_dir, entry["sample_id"])
+                record = recover_record(study_dir, request, attempt=marker["attempt"], evaluator=evaluator_name)
             except Exception as exc:  # noqa: BLE001 - an unreadable run directory is run again
                 store.append_journal(study_dir, "recovery_failed", entry["sample_id"],
                                      message=f"{type(exc).__name__}: {exc}")
@@ -510,10 +517,7 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
 
     runnable = []
     for entry in pending:
-        request = store.read_request(study_dir, entry["sample_id"])
-        if request["request_hash"] != entry["request_hash"]:
-            raise wc.WorkflowError("PLAN_INVALID", f"requests/{entry['sample_id']}.json does not hold the request "
-                                   f"plan.jsonl names; {store.REPLAN_HINT}", sample_id=entry["sample_id"])
+        request = store.read_planned_request(study_dir, entry)
         if request["refusal"] is not None:
             _clear_sample(study_dir, entry["sample_id"])
             refusal = request["refusal"]
@@ -548,7 +552,8 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
             if stop is not None and order[entry["sample_id"]] > stop:
                 continue
             summary.ran += 1
-            store.append_journal(study_dir, "started", entry["sample_id"], attempt=attempt)
+            store.append_journal(study_dir, "started", entry["sample_id"], attempt=attempt,
+                                 request_hash=entry["request_hash"], execution=owner["id"])
             yield {"study_dir": study_dir.as_posix(), "sample_id": entry["sample_id"],
                    "request_hash": entry["request_hash"], "evaluator": evaluator_name, "limits": limits,
                    "attempt": attempt, "queued_at": time.time(), "execution": owner["id"]}
@@ -576,8 +581,11 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
                 store.write_json_atomic(store.sample_path(study_dir, sample_id), record)
         records[sample_id] = record
         event = {"COMPLETED": "finished", "CANCELLED": "cancelled"}.get(record["state"], "failed")
+        # Keep the cost even when a retry or stop rule subsequently replaces this sample's record.
+        worker_s = (record.get("timing") or {}).get("worker_s", (error or {}).get("worker_s"))
         store.append_journal(study_dir, event, sample_id, state=record["state"], outcome=record["outcome"],
-                             code=(record.get("error") or {}).get("code"))
+                             code=(record.get("error") or {}).get("code"), execution=owner["id"],
+                             request_hash=job["request_hash"], attempt=job["attempt"], worker_s=worker_s)
         if on_progress is not None:
             on_progress({"sample_id": sample_id, "state": record["state"], "outcome": record["outcome"],
                          "done": len(records), "total": len(entries)})

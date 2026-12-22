@@ -78,6 +78,51 @@ os-optics-kit study run study --resume         # 只运行没有完成记录的�
 或目录版本规划的研究，`study run` 无论是否加 `--resume` 都会拒绝（`STUDY_IDENTITY_CHANGED` 指出变化的
 字段）：用其规划命令加 `--overwrite` 重新规划。
 
+续跑时，即使已有结果，工具也会核对磁盘请求与规划。对已保存的 `run_project` 结果，工具还会验证引擎文件清单，
+核对 Project 和引擎构建，并比较样本记录中的结果标识、结果类别和目标。补偿求解成功的样本还会核验补偿后的运行。
+缺少证据或文件损坏时，只重跑受影响的样本。会话记录、明确指定 `run_directory: false` 的请求、拒绝记录及自定义
+评估器仍按各自规则复用。会话附带的完整运行由 `--keep-runs` 单独核验。
+
+## 核算研究和外部作业成本
+
+```bash
+os-optics-kit study budget study --quota-core-min 30 --reserve-core-min 4
+os-optics-kit study budget --receipt serial.csv --quota-exclusive-min 10
+```
+
+第一条命令读取当前没有执行任务的研究目录。每次尝试按工作进程实际占用的评估秒数除以 60 折算核分钟。
+补偿求解中的试算只计一次，排队和启动进程的时间不计。多线程评估的进程占用时间与 CPU 时间可能有差别。
+日志保留失败、重试及 `--keep-runs` 额外完整运行的成本，复用结果不再计费。旧日志缺少计时时，工具从仍保存的
+样本中读取运行时间，`worker.legacy_run_times` 给出采用该方式的次数。没有可用计时的尝试列入 `worker.unmetered`。
+
+第二条命令读取串行作业 CSV。可将以下内容保存为 `serial.csv`。
+
+```csv
+code,category,start,end,exit,wall_s,cpu_s
+batch,wrapper,2025-01-01T10:00:00Z,2025-01-01T10:02:00Z,1,120,
+check,native,2025-01-01T10:00:30Z,2025-01-01T10:01:30Z,1,60,
+report,workflow,2025-01-01T10:02:00Z,2025-01-01T10:02:10Z,0,10,6
+```
+
+例中的检查失败，独占资源 1 分钟。包装进程不追加费用，报告用了 0.1 核分钟。`workflow` 只填独立流程的 CPU 秒数。
+`preparation` 仅按记录的 `cpu_s` 计费。`native`（也支持 `ZOS`）采用 `wall_s`。时间戳需含 UTC 偏移。
+同一份账单按一项独占资源核对时间重叠。若某项独占作业尚在运行，后续作业已开始，工具会拒绝该账单。
+
+可以同时提供研究目录和多个 `--receipt FILE`。单份 JSON 作业回执沿用相同字段，类别默认为 `native`。
+`attempt` 为正整数，默认 1。重试时保持 `code` 与 `request_hash` 不变，增加尝试编号。输入哈希应由作业执行方
+对输入和工况计算 SHA-256。同次尝试的重复快照只计一次。重试回执包含 `previous_record_sha256` 时，一并提供
+上次的 JSON 回执，工具会核对原文件字节。未能核验的前次回执列入 `unchecked_predecessors`。
+`--check-resume CODE SHA256` 在输入哈希缺失或不同时拒绝续接。
+回执文件本身的哈希不足以核对输入。检查结果为 `WAIT`、`RETRY` 或 `CHECK_OUTPUTS`。复用前还须通过原工具核验
+保存的输出。核算不会执行回执中的命令。
+
+`core` 合计工作进程等效核分钟和工作流 CPU 核分钟。`exclusive` 单列独占分钟。两个账户都区分已记账的
+`booked_min` 和预留的 `reserved_min`，以两者之和 `accounted_min` 抵扣调用方指定的可选配额。
+独占预留可用 `--reserve-exclusive-min` 指定。该命令只读核算。生成报告时退出码为 0，超额为 1，作业未结、
+缺少前次回执或工作进程缺少计时为 2，输入被拒绝为 4。Python 入口为 `os_optics_kit.study.study_budget`。
+
+## 读取进度和结果
+
 `study status` 报告 `progress`（`NOT_RUN`：没有样本有结果；`PARTIAL`；`EXECUTED`）和 `next` 命令。读取已保存
 研究的命令（`study aggregate`、`plot sweep`、`report`、`compare`、`present`）遇到没有可读结果的研究时以退出码 4
 拒绝，并把该命令作为 `next` 给出：

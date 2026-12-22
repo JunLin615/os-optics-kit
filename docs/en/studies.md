@@ -90,6 +90,57 @@ seed from `sample_seed(study_seed, sample_id)`, which does not depend on executi
 `study run`, with or without `--resume`, refuses a study planned with another Engine build or catalog release
 (`STUDY_IDENTITY_CHANGED` names the field): plan it again with its planning command and `--overwrite`.
 
+A resume checks the on-disk request against the plan even when a result exists. For a saved `run_project`
+result, it also verifies the Engine manifest, matches the Project and Engine build, and compares the result
+identity, outcome and targets with the sample record. A solved compensation also needs a verified compensated
+run. Missing or corrupt evidence reruns that sample. Session records, explicit `run_directory: false`, refusals
+and custom evaluators retain their own reuse rules. Session attachments are verified separately by `--keep-runs`.
+
+## Account for study and external work
+
+```bash
+os-optics-kit study budget study --quota-core-min 30 --reserve-core-min 4
+os-optics-kit study budget --receipt serial.csv --quota-exclusive-min 10
+```
+
+The first command reads a stopped study. Each attempt contributes the worker's elapsed evaluation seconds
+divided by 60 as core-minute equivalents. This includes inner compensation trials once and excludes queueing
+and worker startup. It measures occupancy, which can differ from CPU time on a multithreaded worker.
+The journal preserves costs of failed attempts, retries and extra full runs under `--keep-runs`. Reusing a
+result adds no cost. For older journals, `worker.legacy_run_times` counts surviving sample times used instead.
+An attempt without a measurement stays in `worker.unmetered`.
+
+The second command reads a serial CSV. For example, save this as `serial.csv`.
+
+```csv
+code,category,start,end,exit,wall_s,cpu_s
+batch,wrapper,2025-01-01T10:00:00Z,2025-01-01T10:02:00Z,1,120,
+check,native,2025-01-01T10:00:30Z,2025-01-01T10:01:30Z,1,60,
+report,workflow,2025-01-01T10:02:00Z,2025-01-01T10:02:10Z,0,10,6
+```
+
+The failed check occupied the exclusive resource for one minute. The wrapper adds nothing. The report
+used 0.1 core-minutes. Use `workflow` for independent process CPU seconds only. A `preparation` entry
+contributes only a recorded `cpu_s`. `native` (also `ZOS`) uses `wall_s`. Give timestamps with UTC offsets.
+The reader rejects overlap on the single exclusive resource, including work started before a running job ends.
+
+Combine a study and repeated `--receipt FILE` arguments. A JSON job receipt uses the same fields, defaulting
+to `native`. Set `attempt` to a positive integer (default 1) and preserve `code` and `request_hash` across
+retries. The hash is the job producer's SHA-256 over its inputs and settings. Duplicate snapshots of one
+attempt count once. Supply the preceding JSON receipt when a retry carries `previous_record_sha256`.
+The reader checks the preceding file's bytes. Missing links appear under `unchecked_predecessors`.
+`--check-resume CODE SHA256` refuses changed or absent input digests. A receipt's file
+hash alone cannot establish matching inputs. The check reports `WAIT`, `RETRY` or `CHECK_OUTPUTS`. Verify
+the saved outputs with their producer before reuse. No command in a receipt is executed.
+
+`core` combines worker equivalents with workflow CPU. `exclusive` reports independent wall minutes.
+Both distinguish `booked_min` from `reserved_min`. Only their sum, `accounted_min`, reduces the caller's
+optional quota. `--reserve-exclusive-min` reserves exclusive minutes. These are read-only accounting checks.
+The command exits 0 for a report, 1 for a quota overrun, 2 for outstanding jobs, unchecked predecessors or
+unmetered worker attempts, and 4 for refused input. The Python entry is `os_optics_kit.study.study_budget`.
+
+## Read progress and results
+
 `study status` reports `progress` (`NOT_RUN`: no sample has a result; `PARTIAL`; `EXECUTED`) and the `next`
 command. The commands that read a saved study (`study aggregate`, `plot sweep`, `report`, `compare`, `present`)
 refuse one that has nothing to read with exit 4 and that command as `next`:
