@@ -15,7 +15,7 @@ from os_optics_kit.study.imaging.assemblies import (
 )
 from os_optics_kit.study.imaging.geometry import geometry
 from os_optics_kit.study.imaging.prescription import layout
-from os_optics_kit.study.imaging.profile import check_profile
+from os_optics_kit.study.imaging.profile import POSITION_LIMITS, check_profile
 from tests.workflow_fixtures import ENGINE_MISSING, HAS_ENGINE, ROOT, catalog_available
 
 PROFILES = ROOT / "docs/farema/optics-v0.3.json"
@@ -400,3 +400,29 @@ def test_the_glass_limit_decides_on_the_nominal_lens_and_not_on_its_units():
     assert min(walls) < .45 < max(walls)
     design["profile"]["min_glass_mm"] = .46
     assert evaluate(assemble(design), 0, SYNTHETIC, measured)["reason"] == "glass/L2"
+
+
+@engine
+def test_a_glass_limit_alone_accepts_no_unit():
+    from os_optics_kit.study.imaging.focus import focus, qualify
+    from os_optics_kit.study.imaging.measurement import evaluate
+    from scripts.common_plane_fixture import FIXTURE, SYNTHETIC, measured
+
+    design = fixture()
+    p = design["profile"] = {k: v for k, v in design["profile"].items() if k not in POSITION_LIMITS}
+    p.update({k: v for k, v in FIXTURE["profile_overrides"].items() if k not in POSITION_LIMITS}, min_glass_mm=.45,
+             samples={**p["samples"], "validation": 3}, min_passes=2)
+    table = batch(p, "validation", "glass", 5)
+
+    def results():
+        nominal = evaluate(assemble(design), 0, SYNTHETIC, measured)
+        return nominal, [focus(assemble(design, table, i), 1, SYNTHETIC, measured) for i in range(3)]
+
+    nominal, units = results()
+    assert nominal["outcome"] == "PASS" and {u["outcome"] for u in units} == {"NOT_ASSESSED"}
+    with pytest.raises(wc.WorkflowError, match="at least one limit that every unit is judged on"):
+        qualify(p, nominal, units, table)
+    p["min_air_mm"] = .1
+    table = batch(p, "validation", "glass", 5)
+    nominal, units = results()
+    assert {u["outcome"] for u in units} == {"PASS"} and qualify(p, nominal, units, table)["passed"] == 3

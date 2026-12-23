@@ -9,7 +9,7 @@ from .. import compensation, locked_focus
 from .assemblies import sample_id, verify_table
 from .geometry import axial_gates, joint, verdict
 from .measurement import POSITION, evaluate, producer
-from .profile import POSITION_LIMITS, finite, needs, positive, require, unchecked, with_settings
+from .profile import UNIT_LIMITS, finite, needs, positive, require, unchecked, with_settings
 
 #: NOT_ASSESSED: every check that ran passed, and the profile declares no limit to judge against.
 OUTCOMES = {"PASS", "FAIL", "UNKNOWN", "NOT_ASSESSED"}
@@ -100,7 +100,7 @@ def _check_position(row: dict, profile: dict) -> None:
     gates = {"other": row["admissible"]}
     if "base_min_mtf" in profile:
         gates["mtf"] = "UNKNOWN" if value is None else ("PASS" if value >= profile["base_min_mtf"] else "FAIL")
-    require(verdict(gates, profile) == row["outcome"], "inconsistent joint verdict")
+    require(verdict(gates, profile, made=row["sample_id"] != "nominal") == row["outcome"], "inconsistent joint verdict")
     require(row["admissible"] != "FAIL" or row.get("reason"), "infeasible position needs a reason")
 
 
@@ -171,7 +171,7 @@ def qualify(profile: dict, nominal: dict, units: list[dict], table: dict) -> dic
     The caller chooses the batch. A yield claim needs draws that no design choice used, so a result on any other
     namespace than validation or sealed names it."""
     needs(profile, "a pass count", "min_passes")
-    require(POSITION_LIMITS & profile.keys(), "a pass count needs at least one limit that every unit is judged on")
+    require(UNIT_LIMITS & profile.keys(), "a pass count needs at least one limit that every unit is judged on")
     verify_table(profile, table)
     require(nominal["sample_id"] == "nominal" and nominal["shift_mm"] == 0 and
             nominal["profile_sha256"] == wc.canonical_digest(profile), "expected an uncompensated nominal")

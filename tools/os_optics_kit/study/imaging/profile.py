@@ -23,6 +23,8 @@ SIGMA = {"radius_fraction", "radius_mm", "thickness_fraction", "thickness_mm", "
 OPEN_LIMITS = {"min_illumination", "max_distortion", "efl_relative_tolerance"}
 #: What every position is judged on. Targets judge the nominal lens in ``qualify`` and never decide a position.
 POSITION_LIMITS = OPEN_LIMITS | {"f_number", "base_min_mtf", "base_max_ttl_mm", "min_rear_mm", "min_glass_mm", "min_air_mm"}
+#: What a manufactured unit is judged on. The glass thickness limits what a drawing may ask for, not what is made of it.
+UNIT_LIMITS = POSITION_LIMITS - {"min_glass_mm"}
 LIMITS = POSITION_LIMITS | {"target_min_mtf", "target_max_ttl_mm"}
 POSITIVE = {"f0_mm", "height_mm", "frequency_cyc_per_mm", "base_max_ttl_mm", "target_max_ttl_mm", "half_stroke_um", "truncate_sigma"}
 NONNEGATIVE = {"base_min_mtf", "target_min_mtf", "min_air_mm", "min_rear_mm", "mtf_tolerance", "illumination_tolerance"}

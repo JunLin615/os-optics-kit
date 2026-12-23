@@ -331,7 +331,8 @@ def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[d
     inspect_all = chosen.get("refinement") == "all"
     first = request(assembly, shift_mm, densities[0], source, settings=settings)
     shift_mm = first["labels"]["imaging"]["shift_mm"]  # equal numbers give one record
-    mechanical = geometry(first["project"], p, order=assembly["order"], made=assembly["unit"] is not None)
+    made = assembly["unit"] is not None
+    mechanical = geometry(first["project"], p, order=assembly["order"], made=made)
     gates = dict(mechanical["gates"])
     levels: list[dict] = []
     comparisons: list[dict] = []
@@ -349,7 +350,8 @@ def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[d
 
     def finish(status: str, reason: str | None) -> dict:
         other = {k: g for k, g in gates.items() if not k.endswith("/mtf")}
-        row = {**result, "status": status, "outcome": verdict(gates, p), "admissible": joint(other), "reason": reason}
+        row = {**result, "status": status, "outcome": verdict(gates, p, made=made),
+               "admissible": joint(other), "reason": reason}
         return {**row, "position_sha256": wc.canonical_digest(row)}
 
     def accept(status: str, level: dict) -> dict:

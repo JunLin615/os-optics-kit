@@ -115,7 +115,7 @@ def run(args):
         unit = assemble(d, plan["table"], item["unit"]) if kind == "unit" else assemble(d)
         if measure is None:
             # Time only supported work. These are not common-plane values or full-grid costs.
-            result = {"status": "UNSUPPORTED", "measurement": "common_plane", "geometry": geometry(unit["project"], p),
+            result = {"status": "UNSUPPORTED", "measurement": "common_plane", "geometry": geometry(unit["project"], p, made=unit["unit"] is not None),
                       "sample_id": unit["sample_id"], "assembly_sha256": unit["assembly_sha256"]}
             if kind != "unit":
                 result["paraxial"] = [json_api.paraxial_analysis(unit["project"], {
