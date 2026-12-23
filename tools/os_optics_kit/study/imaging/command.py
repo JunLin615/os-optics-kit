@@ -101,7 +101,7 @@ def _run(args):
         def measure(request):
             path = args.receipts / (request["request_hash"] + ".json")
             if args.measure and not path.exists():
-                wc.write_json(path, acquire.measure(request))
+                wc.write_json_atomic(path, acquire.measure(request))
             profile.require(path.is_file(), "missing requested receipt", code="RECEIPT_MISSING",
                             request_hash=request["request_hash"])
             return wc.read_json(path)

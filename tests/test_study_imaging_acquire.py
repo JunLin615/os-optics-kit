@@ -242,6 +242,80 @@ def test_ideal_losses_and_the_centered_reference_reach_the_engine(source):
             acquire.receipt(sample, lossless, 0.0, **options)
 
 
+def edited(change):
+    """A native bench Project: the probe with ``change`` applied to its models, components and document."""
+    from os_optics_kit.study.imaging import prepare
+
+    need_snapshot(VERSION)
+    doc = deepcopy(import_prescription(PROBE.with_suffix(".zmx"), BENCH, VERSION)["project"])
+    models = {c["instance_id"]: next(m["model"] for m in doc["optical_models"] if m["model_id"] == c["optical_model_id"])
+              for c in doc["components"] if "source_model" not in c}
+    change(doc, models, {c["instance_id"]: c["nominal_pose"]["position_mm"] for c in doc["components"]})
+    return lambda **extra: assemble(prepare(doc, {**BENCH, **extra}, VERSION))
+
+
+def test_a_stop_on_a_lens_surface_is_named_to_the_engine(source):
+    def on_glass(doc, models, _):
+        doc["components"] = [c for c in doc["components"] if c["instance_id"] != "STOP"]
+        doc["optical_models"] = [m for m in doc["optical_models"] if m["model"] is not models["STOP"]]
+        doc["system_aperture"] = {"kind": "FLOAT_BY_STOP", "stop_surface_id": "L1/S1", "object_conjugate": "INFINITE",
+                                  "primary_wavelength_nm": BENCH["chief_nm"]}
+        models["L1"]["surfaces"][0]["clear_radius_mm"] = "1"
+
+    lens = edited(on_glass)
+    for extra in ({}, {"first_order": "centered"}):
+        result = evaluate(lens(pupil_samples=[33], **extra), 0, source, acquire.measure)
+        assert result["status"] == "MEASURED", result["reason"]
+        assert result["levels"][0]["raw"]["f_number"] == pytest.approx(result["levels"][0]["raw"]["f_eff_mm"] / 2, rel=.02)
+
+
+def test_a_relay_with_an_upright_image_keeps_its_axes_and_a_wrong_sign_is_refused(source):
+    """Two biconvex singlets. The second images the first one's image again, so the final image is not inverted."""
+    def relay(doc, models, at):
+        for name, radius, clear, z in (("L1", 30, 3, 1), ("L2", 20, 6, 70)):
+            models[name].update(media=["N-BK7"], edge_radius_mm=str(clear + .5), surfaces=[
+                {"surface_id": s, "vertex_z_mm": v, "radius_mm": str(r), "clear_radius_mm": str(clear),
+                 "traced": "TRANSMITTED", "status": "SPECIFIED"} for s, v, r in (("S1", "0", radius), ("S2", "3", -radius))])
+            at[name][:] = [0, 0, z]
+        models["STOP"].update(opening_radius_mm="0.8", edge_radius_mm="3")
+        at["STOP"][:] = [0, 0, 0]
+        doc["system_aperture"]["value"] = 1.6
+        doc["observations"][0]["pose"]["position_mm"][2] = 112.995
+
+    lens = edited(relay)
+    options = {"f0_mm": 31.46, "height_mm": .4, "azimuths_deg": [30], "pupil_samples": [33]}
+    good = evaluate(lens(image_sign=-1, **options), 0, source, acquire.measure)
+    assert good["status"] == "MEASURED", good["reason"]
+    raw = good["levels"][0]["raw"]
+    edge = raw["fields"][1]
+    assert raw["f_eff_mm"] == pytest.approx(31.4612, abs=1e-3)
+    # The image height lies opposite to the field direction, and distortion is small only with that sign.
+    assert edge["chief_uv_mm"][0] < 0 and edge["chief_uv_mm"][1] < 0 and edge["distortion"] < .02
+    for extra, text in (({"image_sign": 1}, "opposite to image_sign"),
+                        ({"image_sign": -1, "first_order": "centered"}, "centered focal length")):
+        wrong = evaluate(lens(**options, **extra), 0, source, acquire.measure)
+        assert (wrong["status"], wrong["outcome"]) == ("UNSUPPORTED", "UNKNOWN") and text in wrong["reason"]
+
+
+def test_a_stop_that_does_not_set_the_beam_leaves_only_the_f_number_open(source):
+    def wide(_, models, __):
+        models["STOP"].update(opening_radius_mm="2.2", edge_radius_mm="4")
+
+    lens = edited(wide)
+    free = evaluate(lens(pupil_samples=[33]), 0, source, acquire.measure)
+    assert free["status"] == "MEASURED" and free["levels"][0]["raw"]["f_number"] is None and free["min_mtf"] > 0
+    limited = evaluate(lens(pupil_samples=[33], f_number=[1, 20]), 0, source, acquire.measure)
+    assert (limited["status"], limited["outcome"]) == ("UNSUPPORTED", "UNKNOWN") and "F-number" in limited["reason"]
+
+
+def test_a_report_on_another_lens_is_refused(answer):
+    sample, report, _ = answer
+    other = deepcopy(report)
+    other["project"]["project_hash"] = "osc1:" + "0" * 64
+    with pytest.raises(wc.WorkflowError, match="another Project"):
+        acquire.receipt(sample, other, 0.0)
+
+
 def test_a_named_wheel_identifies_an_engine_installed_another_way(tmp_path, monkeypatch):
     dist = distribution("os-optics")
     url = json.loads(dist.read_text("direct_url.json") or "{}").get("url", "")

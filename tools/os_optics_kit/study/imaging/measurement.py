@@ -168,7 +168,9 @@ def _quantities(spec: dict, payload: dict) -> dict:
     require(isinstance(rows, list) and [r["id"] for r in rows] == [f["id"] for f in spec["fields"]],
             "all requested field directions in order required")
     efl, fno = payload["f_eff_mm"], payload["f_number"]
-    require(positive(efl) and positive(fno), "provide measured effective focal length and F-number")
+    require(positive(efl), "provide the measured effective focal length")
+    # Null for a lens whose stop does not set the beam. Nothing but its own limit uses this number.
+    require(positive(fno) or fno is None and "f_number" not in p, "provide the measured F-number for its limit")
     require(payload["sensor"] == plane and payload["chief_nm"] == p["chief_nm"], "sensor or chief line mismatch")
     gates: dict[str, str] = {}
     if "efl_relative_tolerance" in p:

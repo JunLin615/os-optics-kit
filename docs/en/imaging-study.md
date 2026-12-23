@@ -218,6 +218,11 @@ Engine without that report, gives `UNSUPPORTED`. Glass loss needs transmittance 
 it the reading stays unknown unless the profile sets `bulk` to `false`. Time grows with the square of the density: a
 33-field lens takes about half a minute at 129 samples and several minutes at 513.
 
+A stop on a lens surface is the one named in the Project's `system_aperture.stop_surface_id`. Set `image_sign` to -1 for a
+relay lens whose image has the same orientation as the scene. The receipt then states the size of the focal length. A lens that forms the
+other orientation gives `UNSUPPORTED`, and so does such a relay with `first_order: centered`. When another edge limits
+the axial beam before the stop does, there is no F-number. The reading stays usable if the profile sets no `f_number` limit.
+
 ## Focus, collect and compare
 
 1. Run `focus` on the nominal assembly with no moves for its own plane. For every unit, use `--n N` and provide
