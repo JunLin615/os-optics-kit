@@ -512,6 +512,29 @@ def test_readers_check_the_delivery_they_open(tmp_path, monkeypatch):
     assert requirement_tool.list_requirements(workspace=tmp_path)["history"] == {"nodes": 1}
 
 
+def test_live_records_no_access_attempt_of_its_own(tmp_path, monkeypatch):
+    from os_optics_kit import design_scope
+    from os_optics_kit.live import record
+
+    name = design_scope.create_requirement(tmp_path, name="Team")["id"]
+    design_scope.write_current(tmp_path, name, None)
+    node = commit(tmp_path)
+    lead = Portfolio(workspace=tmp_path, instance="lead")
+    lead.init(node, arm="Full")
+    before = lead.path.read_bytes()
+    monkeypatch.setenv("DSH_SESSION_ID", "reviewer")
+    assert record._tree_solution(tmp_path, name) is not None
+    assert lead.path.read_bytes() == before
+
+
+def test_a_deleted_current_directory_stops_no_command(monkeypatch):
+    from os_optics_kit.delivery.portfolio import guard_access
+
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    monkeypatch.setattr("pathlib.Path.cwd", lambda: (_ for _ in ()).throw(FileNotFoundError()))
+    guard_access("cases")
+
+
 def test_a_reviewer_cannot_open_another_workspaces_set(tmp_path, monkeypatch):
     from os_optics_kit import cli
     from tests.workflow_fixtures import invoke

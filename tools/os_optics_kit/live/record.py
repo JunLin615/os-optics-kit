@@ -90,7 +90,8 @@ def _tree_solution(workspace: Path, design: str) -> str | None:
         from ..tree import api
         from ..tree import store as st
 
-        return api.default_solution(st.TreeStore(workspace, design=design))
+        # Without the delivery check: only a branch name is read, and a refusal would be recorded as the actor's attempt.
+        return api.default_solution(st.TreeStore._resolved(workspace, design=design))
     except Exception:  # noqa: BLE001 - a tree that cannot be read names no solution; the run goes on
         return None
 
