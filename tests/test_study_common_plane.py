@@ -58,6 +58,21 @@ def test_equal_numbers_give_one_request_and_every_focus_endpoint_is_within_trave
         request(unit, 0.0034, 129, SYNTHETIC)
 
 
+def test_a_stated_incident_area_must_explain_every_transmitted_fraction():
+    req = sample()
+    raw = measured(req)
+    plain = consume(req, raw)["min_mtf"]
+    area = 23.5
+    raw["incident_area_mm2"] = area
+    lines = [line for row in raw["fields"] for line in row["lines"]]
+    for line in lines:
+        line["transmitted_mm2"] = line["dc"] * area
+    assert consume(req, raw)["min_mtf"] == plain
+    lines[-1]["transmitted_mm2"] *= 1.01  # as if divided by a color's own clear area
+    with pytest.raises(wc.WorkflowError, match="common incident area"):
+        consume(req, raw)
+
+
 def test_weighted_complex_both_axes_and_rotated_mapping():
     req = sample()
     raw = measured(req)
@@ -237,7 +252,7 @@ def test_serialized_exchange_rotates_the_same_perturbed_stack_and_requires_both_
         u, v, w = geo.frame(a["quaternion_wxyz"])[2]
         assert geo.frame(b["quaternion_wxyz"])[2] == pytest.approx([-v, u, w], abs=1e-12)
     exchange.write_inputs(tmp_path, unit, turn, SYNTHETIC)
-    assert len(list((tmp_path / "requests").glob("*.json"))) == 6
+    assert len(list((tmp_path / "requests").glob("*.json"))) == 9  # two poses and the unresolved case
     exchange.synthetic_responses(tmp_path, unit, turn)
     report, results = exchange.check(tmp_path, unit, turn, SYNTHETIC)
     assert report["rotation"]["chief_delta_mm"] < 1e-12
@@ -271,13 +286,14 @@ def test_serialized_exchange_rotates_the_same_perturbed_stack_and_requires_both_
     with pytest.raises(wc.WorkflowError, match="different obstruction request"):
         exchange.check(tmp_path, unit, turn, SYNTHETIC)
     wc.write_json(blocked, native)
+    hard = exchange.unresolved(unit)
     for n in (129, 257):
-        sample = request(unit, 0, n, SYNTHETIC)
+        sample = request(hard, 0, n, SYNTHETIC)
         wc.write_json(tmp_path / "unresolved" / (sample["request_hash"] + ".json"), measured(sample))
     with pytest.raises(wc.WorkflowError, match="missing unresolved"):
         exchange.check(tmp_path, unit, turn, SYNTHETIC)
     for n in p["pupil_samples"]:
-        sample = request(unit, 0, n, SYNTHETIC)
+        sample = request(hard, 0, n, SYNTHETIC)
         wc.write_json(tmp_path / "unresolved" / (sample["request_hash"] + ".json"),
                       envelope(sample, "UNKNOWN", reason="not attempted"))
     with pytest.raises(wc.WorkflowError, match="missing unresolved"):

@@ -161,7 +161,7 @@ os-optics-kit study imaging focus run-optical/unit.json --n 1 --producer run-opt
 | `sensor`、`chief_nm`、`f_eff_mm`、`f_number` | 保留物理原点、成像符号和基向量。实测有效焦距与规定的 `f0_mm` 分列。 |
 | 有序 `fields` | 视场角 `atan(r h / f0)` 用弧度，方位角用度，入射方向用设计坐标。轴上只计一次。示例配置每个完整密度均取 33 个方向。 |
 | `chief_uv_mm`、`point_xyz_mm`、`basis_uv`、`direction` | 像点等于探测器原点加上 u、v 基向量分别乘以主光线坐标。轴上用 x/y，轴外依次用径向和垂直方向。 |
-| `lines`、`mtf` | 波长用真空 nm。每条谱线给出单位入射功率的透射 `dc`、`projected_sr`、两个归一化的复数 `otf` 对和统一的 `origin_uv_mm`。保留相位和横向色差。不计像素响应。频率用 cycles/mm。 |
+| `lines`、`mtf` | 波长用真空 nm。每条谱线给出单位入射功率的透射 `dc`、`projected_sr`、两个归一化的复数 `otf` 对和统一的 `origin_uv_mm`。回执可另给 `incident_area_mm2`，此时每条谱线还要给出 `transmitted_mm2`，两者之比必须等于 `dc`。保留相位和横向色差。不计像素响应。频率用 cycles/mm。 |
 | `relative_illumination`、`distortion`、`lost_rays` | 说明被裁剪或损失的光线。先按入射功率加权求和投影辐照度，再除以同一装配的轴上值。在主波长上减去轴上点和带符号的理想矢量，误差模长除以 `f_eff tan(theta)`。轴上畸变约定为零。 |
 
 Kit 在两个方向上都按 `abs(sum(w D H) / sum(w D))` 核对所报模值。
@@ -243,7 +243,8 @@ python -B scripts/imaging_benchmark.py --engine-revision "$ENGINE_SHA" --catalog
 [交换输入](../farema/optics/j1-v1.json)采用非研究用镜头，空间频率为 50 周期/mm。
 扰动后的原镜组及其旋转 90° 的副本使用同一次抽样。这支短镜头会截断广角任务边缘视场，
 因此探针采用镜头自身的焦距尺度 22.274863314354427 mm 和 2 mm 半像高。
-`requests/` 包含两种姿态、三个密度的六个原生请求。独立的 `obstruction/request.json`
+`requests/` 包含九个原生请求：两种姿态和 `unresolved.json` 各三个密度。后者是同一镜组，误差限为 1e−12，
+此处任何密度都无法满足。独立的 `obstruction/request.json`
 将光阑沿 X 移动 4 mm。
 
 与测量方比对时，换一个新输出目录，将第一条命令中的 `--requests-only` 换成
@@ -255,7 +256,7 @@ python -B scripts/imaging_benchmark.py --engine-revision "$ENGINE_SHA" --catalog
   各光学约束判定均不得翻转。相反视场的差异必须超过示例的舍入噪声下限。
   结合采样误差检查这些差异。
 - `spectral.json` 的 `input` 等于 `spectral-input.json`，`unequal_mtf` = 1/3，
-  `equal_mtf` = .2，误差限为 1e−12。把原始请求的一组强制不收敛结果放在 `unresolved/`。
+  `equal_mtf` = .2，误差限为 1e−12。把 `unresolved.json` 各请求的回执放在 `unresolved/`。
   末级 257–513 比较必须显示违反收敛条件。另附 `obstruction/request.json` 和带独立物理否决
   证据的匹配 `obstruction/receipt.json`。请求或构建不符将被拒绝。
 

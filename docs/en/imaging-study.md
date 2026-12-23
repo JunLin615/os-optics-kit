@@ -178,7 +178,7 @@ describes the supplied fixture.
 | `sensor`, `chief_nm`, `f_eff_mm`, `f_number` | Preserve the physical origin, image sign and basis vectors. Report measured effective focal length separately from the prescribed `f0_mm`. |
 | Ordered `fields` | Angle `atan(r h / f0)` in radians, azimuth in degrees, incident direction in design coordinates. Count the axis once. The profiles have 33 directions at every full level. |
 | `chief_uv_mm`, `point_xyz_mm`, `basis_uv`, `direction` | The image point is the detector origin plus u and v times the chief coordinates. On axis use x/y. Off axis use radial and perpendicular in that order. |
-| `lines`, `mtf` | Per wavelength in vacuum nm, supply transmitted `dc` per incident power, `projected_sr`, two unit-DC complex `otf` pairs and the same `origin_uv_mm`. Preserve phase and lateral color. No pixel response. Frequency is cycles/mm. |
+| `lines`, `mtf` | Per wavelength in vacuum nm, supply transmitted `dc` per incident power, `projected_sr`, two unit-DC complex `otf` pairs and the same `origin_uv_mm`. With an optional `incident_area_mm2` on the receipt, each line also gives `transmitted_mm2`, and `dc` must be their ratio. Preserve phase and lateral color. No pixel response. Frequency is cycles/mm. |
 | `relative_illumination`, `distortion`, `lost_rays` | Identify clipped or lost rays. Sum incident-weighted projected irradiances first and divide by the same assembly's axial value. At the chief wavelength subtract the on-axis point and the signed ideal vector, then divide the error norm by `f_eff tan(theta)`. The axis convention is zero distortion. |
 
 Kit checks the reported magnitude against `abs(sum(w D H) / sum(w D))` on each axis. For
@@ -269,7 +269,8 @@ python -B scripts/imaging_benchmark.py --engine-revision "$ENGINE_SHA" --catalog
 The [exchange input](../farema/optics/j1-v1.json) specifies a non-study lens at 50 cycles/mm. The
 original perturbed stack and its 90° rotation use the same draw. The short lens clips the wide-angle
 task's edge, so this probe uses its own focal scale of 22.274863314354427 mm and 2 mm semi-height.
-`requests/` contains the six native requests for the two poses and three densities. The separate
+`requests/` contains nine native requests: three densities each for the two poses and for `unresolved.json`, the same
+stack with tolerances of 1e−12 that no density here can meet. The separate
 `obstruction/request.json` moves the stop by 4 mm in X.
 
 For a producer comparison, repeat the first command with a new output directory and replace
@@ -281,7 +282,7 @@ For a producer comparison, repeat the first command with a new output directory 
   fractional distortions to 1e−7. No optical gate may flip. Opposite fields must differ above the
   fixture's roundoff floor. Inspect the differences against the sampling errors.
 - `spectral.json` with `input` equal to `spectral-input.json`, `unequal_mtf` = 1/3 and `equal_mtf` = .2
-  to 1e−12. Put a forced unresolved run of the original requests in `unresolved/`. The final
+  to 1e−12. Put the receipts for the `unresolved.json` requests in `unresolved/`. The final
   257–513 comparison must show the violation. Include `obstruction/request.json` and its matching
   `obstruction/receipt.json` with an independent veto. A different request or build is rejected.
 

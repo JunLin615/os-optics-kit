@@ -41,8 +41,7 @@ def measured(sample, *, rotation_deg=0, mtf=None, equal_dc=False, illumination_d
         for j, nm in enumerate(p["wavelengths_nm"]):
             # A different spectrum at the edge. A weighted mean of the line ratios would be wrong.
             change = r * (0.01, -0.005, 0)[j]
-            dc = 1 if equal_dc else f["dc"][j]
-            lines.append({"wavelength_nm": nm, "dc": dc, "transmitted_mm2": dc * f["incident_area_mm2"], "origin_uv_mm": [0, 0],
+            lines.append({"wavelength_nm": nm, "dc": 1 if equal_dc else f["dc"][j], "origin_uv_mm": [0, 0],
                           "projected_sr": ratio * f["projected_sr_axis"][j] + change,
                           "otf": [[pair[0] if mtf is not None else f["otf_real"][j], 0], [pair[1], 0]]})
         rows.append({**{k: field[k] for k in ("id", "basis_uv", "direction")}, "chief_uv_mm": chief,
