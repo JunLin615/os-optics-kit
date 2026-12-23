@@ -97,7 +97,8 @@ class JobRequest:
 
     ``result`` names the file the command writes in its own directory (``$OS_OPTICS_JOB_DIR``), or ``stdout``.
     ``remaining_us`` and ``deadline_us`` (run-relative) limit this job alone. ``temporary_exits`` lists exit codes that
-    report a temporary condition. ``inputs`` names the files behind ``input_sha256``. The runner then compares them again
+    report a temporary condition, and ``result_exits`` those besides 0 with which the command still leaves its result,
+    for example a verdict on the design. ``inputs`` names the files behind ``input_sha256``. The runner then compares them again
     before it admits the job and before it releases the command."""
 
     run_id: str
@@ -114,6 +115,7 @@ class JobRequest:
     env: Mapping[str, str] = field(default_factory=dict)
     temporary_exits: Sequence[int] = (TEMPORARY_EXIT,)
     inputs: Sequence[str | Path] = ()
+    result_exits: Sequence[int] = ()
 
     def __post_init__(self):
         token(self.run_id, "run_id")
@@ -132,9 +134,13 @@ class JobRequest:
         token(self.result, "result")
         if self.result == "stderr":
             raise refuse("BAD_ARGUMENT", "stderr holds diagnostics, not a result")
-        for code in self.temporary_exits:
-            if integer(code, "temporary_exits", 1) > 255:
-                raise refuse("BAD_ARGUMENT", "an exit code is at most 255")
+        for name in ("temporary_exits", "result_exits"):
+            for code in getattr(self, name):
+                if integer(code, name, 1) > 255:
+                    raise refuse("BAD_ARGUMENT", "an exit code is at most 255")
+            object.__setattr__(self, name, tuple(sorted(set(getattr(self, name)))))
+        if set(self.temporary_exits) & set(self.result_exits):
+            raise refuse("BAD_ARGUMENT", "one exit code cannot mean both a result and a temporary condition")
         if not all(isinstance(word, str) and "\0" not in word for item in self.env.items() for word in item) or any(
                 not name or "=" in name for name in self.env):
             raise refuse("BAD_ARGUMENT", "env maps variable names to strings")
@@ -144,7 +150,6 @@ class JobRequest:
         object.__setattr__(self, "env", dict(self.env))
         # Not resolved: a link may lead to another file by the time the command opens it.
         object.__setattr__(self, "inputs", tuple(Path(path).absolute() for path in self.inputs))
-        object.__setattr__(self, "temporary_exits", tuple(sorted(set(self.temporary_exits))))
         object.__setattr__(self, "cwd", None if self.cwd is None else str(Path(self.cwd).resolve()))
 
     @classmethod
@@ -168,4 +173,5 @@ class JobRequest:
     def digest(self) -> str:
         """What a repeated submission or a retry must keep. Allowances may differ."""
         return wc.canonical_digest([self.run_id, self.job, self.kind, self.input_sha256, list(self.argv), self.cores,
-                                    self.result, self.cwd, dict(self.env), list(self.temporary_exits)])
+                                    self.result, self.cwd, dict(self.env), list(self.temporary_exits),
+                                    list(self.result_exits)])

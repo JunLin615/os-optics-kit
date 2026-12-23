@@ -97,7 +97,8 @@ def gaps() -> list[str]:
 def _discards_children(pid: int) -> bool:
     """Whether a process ignores SIGCHLD. The kernel then drops the CPU time of its children instead of adding it.
 
-    The kernel itself sets this in the first process of a process-ID namespace while that process ends."""
+    The kernel itself sets this in the first process of a process-ID namespace while that process ends. Time is then
+    lost only when it leaves children behind."""
     try:
         with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as handle:
             for line in handle:
@@ -105,8 +106,10 @@ def _discards_children(pid: int) -> bool:
                     if not int(line.split()[1], 16) >> (signal.SIGCHLD - 1) & 1:
                         return False
                     fields = _stat(pid)
-                    return fields is not None and not (_ended_process(fields) or
-                                                       int(fields[6]) & PF_EXITING and int(fields[17]) < 2)
+                    if fields is None:
+                        return False
+                    ending = _ended_process(fields) or int(fields[6]) & PF_EXITING and int(fields[17]) < 2
+                    return not ending or bool(_children(pid))
     except OSError:
         pass
     return False

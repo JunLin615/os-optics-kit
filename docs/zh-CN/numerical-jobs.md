@@ -24,6 +24,19 @@ python -m os_optics_kit.numerical_jobs status run-cpu
 给出 `--cwd`。需要写文件的命令把文件放在 `$OS_OPTICS_JOB_DIR` 中，并用 `--result NAME` 指明文件名。输出中的 `result`
 是已发布副本的路径。退出码为 0 但没有留下结果的命令记为 `failed`，原因是 `no_result`。
 
+引擎和 Kit 的许多命令用退出码表示对设计的判定：0 为通过，1 为未达到目标，2 为无法判定，3 为超出模型范围。这四种情况下测量
+都已完成，4 则表示命令被拒绝。请用 `--result-exits` 列出这些退出码，在 Python 中用 `result_exits=(1, 2, 3)`。此时任务为
+`succeeded`，结果得到保留，判定写在 `exit_code` 中。不列出时，除 0 以外的退出码都使任务变为 `failed`：
+
+```sh
+python -m os_optics_kit.numerical_jobs run run-cpu --job nominal --kind optics --result-exits 1,2,3 \
+  --input cases/achromatic-imaging/project.json --cwd . -- \
+  os-optics project run cases/achromatic-imaging/project.json --out-dir run-nominal
+```
+
+只列出您的命令在结果完成时使用的退出码。中途出错的 Python 程序也以 1 结束，如果它此前输出过内容，这些内容会被当作结果。因此请让
+自己的程序在最后写出结果，并使用 `--result NAME`。
+
 在 Python 中使用同一个运行器：
 
 ```python

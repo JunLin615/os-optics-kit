@@ -24,7 +24,7 @@ from .model import END, MODES, RECEIPT_SCHEMA, STOP_REASONS, JobRequest, Limits,
 P = ParamSpec("P")
 T = TypeVar("T")
 FILE = "meter.sqlite"
-_VERSION = 3
+_VERSION = 4
 #: Without a boot identity, clocks that disagree by more than this are taken for a restart of the machine.
 _CLOCK_SLACK_US = 5_000_000
 #: ``step`` numbers two kinds of moments in one order: when the final CPU time of an execution entered the balance
@@ -35,7 +35,7 @@ CREATE TABLE run (id INTEGER PRIMARY KEY CHECK (id = 1), run_id TEXT NOT NULL, b
   boot TEXT, last_us INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0, stop TEXT);
 CREATE TABLE execution (execution TEXT PRIMARY KEY, job TEXT NOT NULL, attempt INTEGER NOT NULL, kind TEXT NOT NULL,
   input_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL, cores INTEGER NOT NULL, cpu_limit_us INTEGER,
-  deadline_us INTEGER, result TEXT NOT NULL, temporary_exits TEXT NOT NULL, owner TEXT NOT NULL,
+  deadline_us INTEGER, result TEXT NOT NULL, temporary_exits TEXT NOT NULL, result_exits TEXT NOT NULL, owner TEXT NOT NULL,
   boundary TEXT NOT NULL, accepted INTEGER NOT NULL, coverage TEXT NOT NULL, quota TEXT NOT NULL, leaf TEXT,
   status TEXT NOT NULL, started_us INTEGER, wall_us INTEGER NOT NULL DEFAULT 0, user_us INTEGER NOT NULL DEFAULT 0,
   system_us INTEGER NOT NULL DEFAULT 0, receipt_us INTEGER, end_reason TEXT, reason TEXT, exit_code INTEGER,
@@ -204,11 +204,12 @@ class Meter:
             gate()
         execution = f"x-{uuid.uuid4().hex[:20]}"
         db.execute("INSERT INTO execution (execution, job, attempt, kind, input_sha256, request_sha256, cores,"
-                   " cpu_limit_us, deadline_us, result, temporary_exits, owner, boundary, accepted, coverage, quota,"
-                   " status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'declared', 'running')",
+                   " cpu_limit_us, deadline_us, result, temporary_exits, result_exits, owner, boundary, accepted, coverage,"
+                   " quota, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'declared', 'running')",
                    (execution, request.job, request.attempt, request.kind, request.input_sha256, request.digest(),
                     request.cores, request.remaining_us, request.deadline_us, request.result,
-                    json.dumps(request.temporary_exits), owner, boundary, int(boundary in json.loads(run["accept"])), coverage))
+                    json.dumps(request.temporary_exits), json.dumps(request.result_exits), owner, boundary,
+                    int(boundary in json.loads(run["accept"])), coverage))
         return {**_execution(db, execution), "allowance_us": allowance, "new": True}
 
     @_transaction()
@@ -277,7 +278,8 @@ class Meter:
         spent, code, cause = row["user_us"] + row["system_us"], outcome["exit"], outcome["cause"]
         limited = _limited(row, stop, spent, end)
         requested = row["end_reason"]
-        own_fault = cause == "exit" and code not in (0, None) and not (limited and code in (-9, -24))
+        clean = delivers(row, outcome)
+        own_fault = cause == "exit" and code is not None and not clean and not (limited and code in (-9, -24))
         status, reason = "failed", cause
         if cause in ("term", "kill"):
             status, reason = "cancelled", requested or limited or "terminated"
@@ -288,8 +290,8 @@ class Meter:
             reason = "cpu_incomplete"
         elif outcome["leftover"] and cause == "exit":
             reason = "descendants_left"
-        elif cause == "exit" and code == 0:
-            status, reason = ("succeeded", None) if result_sha256 else ("failed", "no_result")
+        elif clean:
+            status, reason = ("succeeded", None) if result_sha256 else ("failed", "exit" if code else "no_result")
         else:
             temporary = (cause == "exit" and code in json.loads(row["temporary_exits"])
                          or cause in ("not_released", "owner_lost")
@@ -464,6 +466,11 @@ def public(row: dict) -> dict:
 
 def _run(db: sqlite3.Connection) -> dict:
     return dict(db.execute("SELECT * FROM run").fetchone())
+
+
+def delivers(row: Any, outcome: dict) -> bool:
+    """Whether the command ended by itself with an exit code that comes with a result."""
+    return outcome["cause"] == "exit" and (outcome["exit"] == 0 or outcome["exit"] in json.loads(row["result_exits"]))
 
 
 def _execution(db: sqlite3.Connection, execution: str) -> dict:

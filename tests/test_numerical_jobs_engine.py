@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import math
 import os
+from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -45,6 +47,31 @@ def test_a_measured_optical_result_equals_the_direct_one(tmp_path, mode):
         assert math.isfinite(value) and value == direct
         assert row["user_us"] + row["system_us"] > 100_000  # the Engine import alone costs more
         assert runner.status()["spent_us"] == row["user_us"] + row["system_us"]
+
+
+def test_a_missed_or_undecided_design_is_a_result_and_a_refusal_is_not(tmp_path):
+    """The documented form of the Kit's and the Engine's own commands, whose exit code is a verdict (0 to 3)."""
+    project = wc.read_json(PROJECT)
+    for target in project["targets"]:
+        if "maximum" in target:
+            target["maximum"] = 1e-9
+    wc.write_json(tmp_path / "missed.json", project)
+    engine = Path(sys.executable).with_name("os-optics")
+    run = [sys.executable, "-m", "os_optics_kit.numerical_jobs"]
+
+    def call(name, *command, code=0):
+        done = subprocess.run([*run, "run", "cpu", "--job", name, "--kind", "optics", "--input", "missed.json", "--cwd", ".",
+                               "--result-exits", "1,2,3", "--boundary", "local", "--", *map(str, command)],
+                              cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        assert done.returncode == code, done.stdout + done.stderr
+        return json.loads(done.stdout)
+
+    subprocess.run([*run, "init", "cpu", "--run-id", "demo", "--budget-us", "300000000", "--cores", "1"], cwd=tmp_path,
+                   check=True, capture_output=True)
+    missed = call("missed", engine, "project", "run", "missed.json", "--out-dir", "out")
+    assert (missed["status"], missed["exit_code"]) == ("succeeded", 1) and wc.read_json(missed["result"])
+    refused = call("refused", engine, "project", "run", "absent.json", "--out-dir", "none", code=1)
+    assert (refused["status"], refused["result"]) == ("failed", None) and refused["exit_code"] not in (1, 2, 3)
 
 
 def test_both_settlement_orders_leave_the_same_delivery_ledger(tmp_path):

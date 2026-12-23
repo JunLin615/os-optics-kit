@@ -122,6 +122,23 @@ time.sleep(60)
         assert (row["status"], row["reason"]) == ("cancelled", "job_cpu_limit") and spent(row) >= 100_000
 
 
+def test_a_named_exit_code_still_carries_a_result(start):
+    """A command may report a verdict on the design in its exit code. Only the caller knows which codes those are."""
+    with start(accept=["local"]) as runner:
+        row = runner.run(job("missed", "print('below the limit'); sys.exit(1)", result_exits=(2, 1)))
+        assert (row["status"], row["exit_code"], row["reason"]) == ("succeeded", 1, None)
+        assert runner.result(row["execution"]).read_text() == "below the limit\n"
+        final = runner.receipts()[-1]["args"]
+        assert (final["status"], final["verified"], final["result_sha256"]) == ("succeeded", True, row["result_sha256"])
+        for name, code, exits, reason in (("crash", "raise SystemExit('broken')", (1,), "exit"),
+                                          ("refused", "print('x'); sys.exit(4)", (1, 2, 3), "exit"),
+                                          ("unnamed", "print('x'); sys.exit(1)", (), "exit")):
+            row = runner.run(job(name, code, result_exits=exits))
+            assert (row["status"], row["reason"], row["result_sha256"]) == ("failed", reason, None), name
+        with pytest.raises(wc.WorkflowError, match="one exit code"):
+            job("both", "pass", result_exits=(75,))
+
+
 def test_failed_children_are_charged_and_publish_nothing(start):
     with start() as runner:
         row = runner.run(job("bad", "print('partial'); burn(0.05); sys.exit(3)"))

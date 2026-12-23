@@ -24,7 +24,7 @@ from .. import _filelock, workflow_common as wc
 from .._tempdir import private_mkdir
 from . import boundary as bounds
 from . import supervisor
-from .meter import Meter, public
+from .meter import Meter, delivers, public
 from .model import END, JobRequest, Limits, refuse, seconds
 
 THREAD_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
@@ -316,7 +316,7 @@ class Runner:
         if found is None:
             found = _NOT_RELEASED if row["started_us"] is None else self._abandoned(row, members)
         self.meter.measured(execution, found)
-        if _clean(found):
+        if delivers(row, found):
             self._recover()  # the last work of a dead client counts before a result is accepted
         self._finish(row, found)
 
@@ -374,7 +374,7 @@ class Runner:
             has_output = True  # unreadable is not the same as absent
         staged, value = self.state / "staging" / f"{execution}.{uuid.uuid4().hex}.tmp", None
         try:
-            if _clean(outcome) and has_output:
+            if delivers(row, outcome) and has_output:
                 value = _stage(produced, staged)
             done = self.meter.finish(execution, outcome, has_output=has_output, result_sha256=value, staged=staged)
         finally:
@@ -426,10 +426,6 @@ class Runner:
             return False
         finally:
             os.close(handle)
-
-
-def _clean(outcome: dict) -> bool:
-    return outcome["cause"] == "exit" and outcome["exit"] == 0
 
 
 def _tell(control: Any, message: bytes) -> None:

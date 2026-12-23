@@ -26,6 +26,21 @@ empty directory. Give `--cwd` when it uses relative paths, as above. A command t
 `$OS_OPTICS_JOB_DIR` and names it with `--result NAME`. `result` is the path of the published copy. A command that ends
 with exit code 0 but leaves no result is `failed` with the reason `no_result`.
 
+Many commands of the Engine and the Kit put their verdict on the design in the exit code: 0 passed, 1 missed a target,
+2 undecided, 3 outside the model. The measurement is complete in all four cases, and 4 is a refusal. Name these codes with
+`--result-exits`, or in Python with `result_exits=(1, 2, 3)`. The job is then `succeeded`, keeps its result and shows the
+verdict as `exit_code`. Without it, every code but 0 makes the job `failed`:
+
+```sh
+python -m os_optics_kit.numerical_jobs run run-cpu --job nominal --kind optics --result-exits 1,2,3 \
+  --input cases/achromatic-imaging/project.json --cwd . -- \
+  os-optics project run cases/achromatic-imaging/project.json --out-dir run-nominal
+```
+
+Name only codes that your command uses for a finished result. A Python program that breaks off also ends with 1. If it
+printed something before, that would be taken for the result, so let your own program write its result last, with
+`--result NAME`.
+
 The same runner in Python:
 
 ```python
