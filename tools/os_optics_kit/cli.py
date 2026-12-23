@@ -27,7 +27,7 @@ def _engine_refusal(exc: BaseException) -> dict | None:
     installed = _engine.engine_version()
     if known is not None and known.get("code") != "ENGINE_UNSUPPORTED":
         return known
-    if installed is None or _engine.satisfies(installed):
+    if installed is None or _engine.engine_supported(installed):
         return known
     requirement = f"{_engine.ENGINE_DISTRIBUTION}{_engine.ENGINE_REQUIREMENT}"
     upgrade = f'python -m pip install --upgrade "{requirement}"'

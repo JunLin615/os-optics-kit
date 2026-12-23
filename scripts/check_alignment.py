@@ -5,13 +5,15 @@ python scripts/check_alignment.py --engine latest --out run-latest
 python scripts/check_alignment.py --engine-wheel os_optics-X.Y.Z-py3-none-any.whl --catalog-file RELEASE.json \
     --out run-local
 python scripts/check_alignment.py --kit-wheel dist/os_optics_kit-0.4.0-py3-none-any.whl --out run-kit-wheel
+python scripts/check_alignment.py --development --engine-wheel ENGINE.whl --kit-wheel KIT.whl --out run-dev
 python scripts/check_alignment.py --optional all --out run-alignment-full
 python scripts/check_alignment.py --setup-only --out run-setup
 
 By default the engine comes from PyPI at the candidate version in baseline.json, or the verified version if no
 candidate is set. An exact version, latest or a local wheel overrides this selection. The kit comes from this
 checkout or from a built wheel. The runner syncs the catalog release from the service or imports a file.
-In both cases its SHA-256 must match. alignment-checks.json lists the checks.
+In both cases its SHA-256 must match. alignment-checks.json lists the checks. --development accepts the wheels
+scripts/dev_env.py builds from source (versions such as 0.18.0+git.0123abc); a release check refuses them.
 A check never changes baseline.json, alignment-checks.json or any other tracked file.
 """
 
@@ -37,6 +39,7 @@ BASELINE_FILE = "baseline.json"
 CHECKS_FILE = "alignment-checks.json"
 PYPI_INDEX = "https://pypi.org/simple"
 VERSION = re.compile(r"\d+(?:\.\d+)+(?:a\d+|b\d+|rc\d+|\.post\d+|\.dev\d+)?")
+LOCAL_VERSION = re.compile(r"\+[a-z0-9]+(?:\.[a-z0-9]+)*\Z")
 CATALOG_RELEASE = re.compile(r"20\d\d-\d\d-\d\d\.\d+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 CHECK_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -95,13 +98,15 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def wheel_version(path, distribution):
-    """Version from a wheel filename (``os_optics-0.13.0-py3-none-any.whl``) of the expected distribution."""
+def wheel_version(path, distribution, development=False):
+    """Version from a wheel filename (``os_optics-0.13.0-py3-none-any.whl``) of the expected distribution;
+    ``development``: a local version (``0.13.0+git.0123abc``) is accepted too."""
     path = Path(path)
     parts = path.name.split("-")
     if path.suffix != ".whl" or len(parts) < 5 or parts[0] != distribution.replace("-", "_"):
         raise ValueError(f"{path.name}: not a {distribution} wheel")
-    return release_version(parts[1])
+    release_version(LOCAL_VERSION.sub("", parts[1]) if development else parts[1])
+    return parts[1]
 
 
 def host_pattern(host):
@@ -359,7 +364,7 @@ IDENTITY = (
 class AlignmentCheck:
     def __init__(self, root, out, engine=None, *, engine_wheel=None, engine_sha256=None, kit_wheel=None,
                  catalog_file=None, catalog_release=None, catalog_sha256=None, optional=(), only=(), skip=(),
-                 setup_only=False):
+                 setup_only=False, development=False):
         self.root = Path(root).resolve()
         self.out = Path(out).resolve()
         # Never overwrite earlier evidence or environments.
@@ -381,6 +386,7 @@ class AlignmentCheck:
         self.optional, self.only, self.skip_names = list(optional or ()), list(only or ()), list(skip or ())
         # Prepare the default environment and the catalog for commands run afterwards; run no check.
         self.setup_only = bool(setup_only)
+        self.development = bool(development)
         self.report = {
             "schema_version": 1, "baseline_version": None,
             "requested_version": engine or "baseline", "candidate_version": None,
@@ -687,7 +693,7 @@ class AlignmentCheck:
             if self.engine_wheel:
                 if not self.engine_wheel.is_file():
                     raise ValueError(f"{self.engine_wheel.name}: engine wheel not found")
-                version = wheel_version(self.engine_wheel, "os-optics")
+                version = wheel_version(self.engine_wheel, "os-optics", self.development)
                 if requested not in {"baseline", version}:
                     raise ValueError(f"--engine {requested} differs from the wheel version {version}")
                 actual = sha256_file(self.engine_wheel)
@@ -713,7 +719,7 @@ class AlignmentCheck:
             if self.kit_wheel:
                 if not self.kit_wheel.is_file():
                     raise ValueError(f"{self.kit_wheel.name}: kit wheel not found")
-                self.kit_expected = wheel_version(self.kit_wheel, "os-optics-kit")
+                self.kit_expected = wheel_version(self.kit_wheel, "os-optics-kit", self.development)
                 source.update(filename=self.kit_wheel.name, sha256=sha256_file(self.kit_wheel))
             else:
                 self.kit_expected = source_kit_version(self.root)
@@ -848,6 +854,9 @@ def main(argv=None):
     parser.add_argument("--engine-wheel", type=Path, help="Install os-optics from this local wheel instead of PyPI")
     parser.add_argument("--engine-sha256", help="Expected SHA-256 of --engine-wheel")
     parser.add_argument("--kit-wheel", type=Path, help="Install os-optics-kit from this wheel (default: this checkout)")
+    parser.add_argument("--development", action="store_true",
+                        help="Accept wheels built from source by scripts/dev_env.py (local versions such as "
+                             "0.18.0+git.0123abc)")
     parser.add_argument("--catalog-file", type=Path,
                         help="Import this catalog release file instead of a sync; its SHA-256 is verified")
     parser.add_argument("--catalog-release", help="Sync this catalog release instead of the baseline's")
@@ -885,7 +894,8 @@ def main(argv=None):
                                 engine_sha256=args.engine_sha256, kit_wheel=args.kit_wheel,
                                 catalog_file=args.catalog_file, catalog_release=args.catalog_release,
                                 catalog_sha256=args.catalog_sha256, optional=args.optional, only=args.only,
-                                skip=args.skip, setup_only=args.setup_only).run()
+                                skip=args.skip, setup_only=args.setup_only,
+                                development=args.development).run()
     except OSError as exc:
         parser.exit(1, f"Cannot create a fresh output directory: {exc}\n")
     print(json.dumps({"status": report["status"], "baseline_version": report["baseline_version"],

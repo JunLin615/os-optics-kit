@@ -1,0 +1,145 @@
+"""scripts/dev_env.py: which source a development wheel is built from, and what it then requires (offline: no build)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from os_optics_kit import _engine
+from scripts import dev_env
+
+
+def git(folder: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(folder), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def repository(folder: Path, name: str, files: dict[str, str]) -> str:
+    """A repository of a component with one commit; returns the commit."""
+    for relative, text in {"pyproject.toml": f'[project]\nname = "{name}"\n', **files}.items():
+        (folder / relative).parent.mkdir(parents=True, exist_ok=True)
+        (folder / relative).write_text(text, encoding="utf-8")
+    git(folder, "init", "-q", "-b", "main")
+    git(folder, "add", "--all")
+    git(folder, "commit", "-q", "-m", "first")
+    return git(folder, "rev-parse", "HEAD")
+
+
+class DevEnv(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.engine = self.tmp / "engine"
+        self.version_file = self.engine / dev_env.VERSION_FILES["os-optics"][0]
+        self.commit = repository(self.engine, "os-optics", {
+            dev_env.VERSION_FILES["os-optics"][0]: '__version__ = "0.19.0"\n', "a.py": "a = 1\n"})
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+
+    def refused(self, code, call, *args):
+        with self.assertRaises(dev_env.Refused) as caught:
+            call(*args)
+        self.assertEqual(caught.exception.code, code)
+        return str(caught.exception)
+
+    def test_uncommitted_changes_are_refused_or_recorded(self):
+        clean = dev_env.named("os-optics", str(self.engine), False, self.scratch)
+        self.assertEqual((clean.record["commit"], clean.suffix()), (self.commit, f"+git.{self.commit[:7]}"))
+        self.assertNotIn("local_edits", clean.record)
+        (self.engine / "a.py").write_text("a = 2\n", encoding="utf-8")
+        (self.engine / "new.py").write_text("n = 1\n", encoding="utf-8")
+        shutil.rmtree(self.scratch)
+        self.scratch.mkdir()
+        self.assertIn("a.py, new.py", self.refused("LOCAL_EDITS", dev_env.named, "os-optics", str(self.engine), False,
+                                                   self.scratch))
+        # a named commit does not read the working tree
+        committed = dev_env.named("os-optics", f"{self.engine}@main", False, self.scratch).copy(self.tmp / "committed")
+        self.assertEqual((committed / "a.py").read_text(encoding="utf-8"), "a = 1\n")
+        self.assertFalse((committed / "new.py").exists())
+        shutil.rmtree(self.scratch)
+        self.scratch.mkdir()
+        status, objects = git(self.engine, "status", "--porcelain"), git(self.engine, "count-objects")
+        dirty = dev_env.named("os-optics", str(self.engine), True, self.scratch)
+        self.assertEqual(dirty.record["local_edits"], ["a.py", "new.py"])
+        self.assertEqual(dirty.suffix(), f"+git.{self.commit[:7]}.d{dirty.record['tree'][:7]}")
+        self.assertEqual((dirty.copy(self.tmp / "dirty") / "a.py").read_text(encoding="utf-8"), "a = 2\n")
+        # the checkout and its repository are only read
+        self.assertEqual((git(self.engine, "status", "--porcelain"), git(self.engine, "count-objects")),
+                         (status, objects))
+
+    def test_a_source_that_is_not_there_is_refused(self):
+        self.refused("REVISION_UNKNOWN", dev_env.named, "os-optics", f"{self.engine}@{'0' * 40}", False, self.scratch)
+        self.refused("SOURCE_MISSING", dev_env.listed, "os-optics", {"commits": {}}, self.scratch)
+        self.refused("SOURCES_INVALID", dev_env.listed, "os-optics", {"commits": {"os-optics": "main"}}, self.scratch)
+        entry = {"commit": self.commit, "path": str(self.engine), "local_edits": ["a.py"], "tree": "0" * 40}
+        self.refused("SOURCE_CHANGED", dev_env.listed, "os-optics", {"commits": {"os-optics": entry}}, self.scratch)
+        other = dev_env.named("os-optics-lens", str(self.engine), False, self.scratch)
+        self.assertIn("is os-optics, not os-optics-lens", self.refused("SOURCE_UNKNOWN", other.copy, self.tmp / "x"))
+
+    def test_a_fetched_commit_comes_from_the_named_repository(self):
+        git(self.engine, "config", "uploadpack.allowAnySHA1InWant", "true")
+        document = {"commits": {"os-optics": {"repo": self.engine.as_uri(), "commit": self.commit}}}
+        source = dev_env.listed("os-optics", document, self.scratch)
+        folder = source.copy(self.tmp / "copy")
+        dev_env.set_version("os-optics", folder, source.suffix())
+        self.assertIn(f'"0.19.0+git.{self.commit[:7]}"',
+                      (folder / dev_env.VERSION_FILES["os-optics"][0]).read_text(encoding="utf-8"))
+        document["commits"]["os-optics"]["commit"] = "1" * 40
+        shutil.rmtree(self.scratch)
+        self.scratch.mkdir()
+        self.refused("REVISION_UNKNOWN", dev_env.listed, "os-optics", document, self.scratch)
+
+    def test_a_provided_wheel_must_have_its_recorded_digest(self):
+        wheel = self.tmp / "os_optics-0.19.0+git.0123abc-py3-none-any.whl"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("os_optics-0.19.0+git.0123abc.dist-info/METADATA",
+                             "Metadata-Version: 2.4\nName: os-optics\nVersion: 0.19.0+git.0123abc\n")
+        entry = {"commit": self.commit, "path": str(wheel), "sha256": dev_env.mains_provenance.sha256(wheel)}
+        document = {"builds": {"os-optics": entry}}
+        self.assertEqual(dev_env.provided("os-optics", document, self.tmp)["version"], "0.19.0+git.0123abc")
+        self.assertIsNone(dev_env.provided("os-optics-lens", document, self.tmp))
+        with wheel.open("ab") as handle:
+            handle.write(b"x")
+        out, err = io.StringIO(), io.StringIO()
+        sources = self.tmp / "sources.json"
+        sources.write_text(json.dumps(document), encoding="utf-8")
+        with patch.object(dev_env, "kit_source"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = dev_env.main(["--sources", str(sources), "--out", str(self.tmp / "out")])
+        self.assertEqual((code, json.loads(err.getvalue())["error"]["code"], out.getvalue()), (4, "WHEEL_CHANGED", ""))
+        wheel.unlink()
+        self.refused("WHEEL_MISSING", dev_env.provided, "os-optics", document, self.tmp)
+
+    def test_the_published_range_stays_unless_it_excludes_the_engine(self):
+        declared = "os-optics>=0.18,<0.19"
+        for version, built in (("0.18.0+git.0123abc", declared), ("0.18.4", declared),
+                               ("0.19.0+git.0123abc", "os-optics==0.19.0+git.0123abc"),
+                               ("0.19.0.dev1", "os-optics==0.19.0.dev1")):
+            with self.subTest(version=version):
+                text = f'dependencies = ["{declared}", "ezdxf>=1.4,<2"]\n'
+                (self.tmp / "pyproject.toml").write_text(text, encoding="utf-8")
+                self.assertEqual(dev_env.require_engine(self.tmp, version), {"declared": declared, "built": built})
+                self.assertEqual((self.tmp / "pyproject.toml").read_text(encoding="utf-8"),
+                                 text.replace(declared, built))
+
+    def test_the_kit_accepts_only_the_engine_its_build_requires(self):
+        def supported(installed, requirement):
+            with patch("importlib.metadata.requires", return_value=[requirement, "ezdxf<2,>=1.4"]):
+                return _engine.engine_supported(installed)
+
+        self.assertTrue(supported("0.99.0+git.0123abc", "os-optics==0.99.0+git.0123abc"))
+        self.assertFalse(supported("0.99.0", "os-optics==0.99.0+git.0123abc"))
+        self.assertFalse(supported("0.99.0", f"os-optics{_engine.ENGINE_REQUIREMENT}"))
+        self.assertFalse(supported(None, "os-optics==0.99.0"))
+
+
+if __name__ == "__main__":
+    unittest.main()

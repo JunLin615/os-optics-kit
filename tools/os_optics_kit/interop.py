@@ -33,8 +33,8 @@ def comparison_status(within):
 
 
 def engine_supported(installed):
-    """Whether an installed engine version meets the kit's requirement (``ENGINE_REQUIREMENT``)."""
-    return _engine.satisfies(installed)
+    """Whether an installed engine version meets the kit's requirement (``_engine.engine_supported``)."""
+    return _engine.engine_supported(installed)
 
 
 def require_engine():
