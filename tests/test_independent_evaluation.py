@@ -739,6 +739,7 @@ class IsolationTests(Case):
         cases = [
             ("arm", lambda p: p.update(arm="B1")),
             ("submitted_score", lambda p: p.update(submitted_score=0.5)),
+            ("ARMName", lambda p: p.update(ARMName="x")),
             ("components[0].sessionId", lambda p: p["components"][0].update(sessionId="x")),
             ("optical_models[0].model.search.seed", lambda p: p["optical_models"][0]["model"].update(
                 search={"seed": 3})),
@@ -1012,6 +1013,43 @@ class CompareTests(Case):
                   self.root / "e", reader)
         ie.run(self.root / "e", reader, durable=False)
         return ie.compare(self.root / "e", "coarse", "fine")["prescriptions"][key]
+
+    def test_a_usable_position_on_one_side_only_is_no_agreement(self):
+        """Coarse steps can miss a narrow window between two requirements. Both sides fail, for different reasons."""
+        def narrow(finer):
+            def change(row, condition, index):
+                fine = condition["compensation"]["steps_per_side"] == 8
+                if index == 0 or fine and finer == "KNOWN":
+                    return row
+                if fine and finer == "UNKNOWN":
+                    return blank("UNKNOWN", ["X"], condition, unit=True, sample=row["sample"], assembly=row["assembly"])
+                return blank("PHYSICAL_VETO", ["TTL"], condition, unit=True, sample=row["sample"],
+                             assembly=row["assembly"])
+            return change
+
+        cases = {"KNOWN": ("DIFFERS", ["UNIT_FEASIBILITY"], (0, 31, 0)), "UNKNOWN": ("UNRESOLVED", [], (0, 0, 31)),
+                 "INFEASIBLE": ("AGREES", [], (31, 0, 0))}
+        for finer, (state, differs, counts) in cases.items():
+            with self.subTest(finer):
+                self.root = self.root / "next"
+                _, row = self.compared([Planned(passed=1)], narrow(finer))
+                units = row["units"]
+                self.assertEqual((row["state"], row["differs"], units["comparable"]), (state, differs, 1))
+                self.assertEqual((units["infeasible"], units["infeasible_on_one_side"], units["unresolved"]), counts)
+        self.root = self.root / "next"
+        _, row = self.compared([Planned(passed=1)], narrow("KNOWN"), {"max_flips": 31})
+        self.assertEqual(row["state"], "AGREES")  # only when the evaluator says so
+
+    def test_a_field_check_needs_other_directions_and_common_ones(self):
+        base = self.small(count=8)
+        turned = {**base, "profile": {**base["profile"], "azimuths_deg": [90, 0, 180, 270]}}
+        report, _ = self.sampled(fine=turned)
+        self.assertEqual((report["state"], report["not_comparable"]), ("UNRESOLVED", ["profile.azimuths_deg"]))
+        apart = {**base, "profile": {**base["profile"], "field_radii": [0.41, 0.99]}}
+        conditions = {"coarse": {**base, "profile": {**base["profile"], "field_radii": [0.4, 1]}}, "fine": apart}
+        self.root = self.root / "next"
+        _, row = self.compared([Planned(passed=4)], conditions=conditions)
+        self.assertEqual((row["state"], "NO_COMMON_DIRECTION" in row["open"]), ("UNRESOLVED", True))
 
     def test_a_veto_on_both_sides_is_settled_without_travel(self):
         row = self.fixed(Planned(passed=20))

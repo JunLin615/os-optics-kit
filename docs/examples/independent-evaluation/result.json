@@ -135,15 +135,15 @@
  },
  "cost": {
   "import": {
-   "cpu_us": 80,
-   "wall_us": 79,
+   "cpu_us": 82,
+   "wall_us": 82,
    "bytes_read": 5594
   },
-  "cpu_us": 4636,
-  "wall_us": 4635,
-  "reader_cpu_us": 1564,
-  "reader_wall_us": 1561,
-  "bytes_written": 55358,
+  "cpu_us": 13786,
+  "wall_us": 82521,
+  "reader_cpu_us": 5229,
+  "reader_wall_us": 73965,
+  "bytes_written": 55366,
   "attempts": 4,
   "interrupted_attempts": 0,
   "complete": true

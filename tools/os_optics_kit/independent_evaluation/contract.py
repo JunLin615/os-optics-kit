@@ -106,8 +106,8 @@ def _digest(value: Any, where: str) -> None:
 
 
 def foreign_word(name: str, words: frozenset[str] = FOREIGN) -> bool:
-    """``runId``, ``run-03`` and ``trial_arm`` are foreign, ``samples`` and ``armature`` are not."""
-    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    """``runId``, ``ARMName``, ``run-03`` and ``trial_arm`` are foreign, ``samples`` and ``armature`` are not."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name)
     return any(word.rstrip("0123456789").lower() in words for word in re.split(r"[^A-Za-z0-9]+", spaced))
 
 

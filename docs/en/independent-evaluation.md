@@ -48,8 +48,8 @@ The manifest states what is measured. This [example](../examples/independent-eva
 
 Unknown fields are refused. So are fields at any depth, conditions and keys named with a word of the study, such as
 `arm`, `run`, `team`, `membership`, `rank` or `score`. Names are published as you write them and the values of a
-condition are not searched, so choose neutral ones. A batch namespace is `development`, `validation` or `sealed`. One table cannot serve
-two namespaces of a task.
+condition are not searched, so choose neutral ones. A batch namespace is `development`, `validation` or `sealed`.
+One table cannot serve two namespaces of a task.
 
 ## Run
 
@@ -103,13 +103,14 @@ Project, no message of the reader and no other key.
 | `PHYSICAL_VETO` | `FAIL`: the design cannot exist or work, for example two bodies overlap |
 | `UNSUPPORTED`, `UNKNOWN`, `EXECUTION_ERROR` | `UNKNOWN` only |
 
-`numerical` says how far a reading can be trusted. A focus position counts as `measured` when its pupil grids agree, or
-when the profile has one grid only. Then `converged` is null. A position whose grids disagree counts as `unknown`, and
-one that was never tried as `unreached`.
+`numerical` says how far a reading can be trusted. A focus position counts as `measured` when its pupil grids agree,
+or when the profile has one grid only. Then `converged` is null. A position whose grids disagree counts as
+`unknown`, and one that was never tried as `unreached`.
 
 `target` is the stricter requirement on the nominal design. The track length is a property of the prescription, so
 one above `target_max_ttl_mm` of the profile is a `FAIL` even when the image could not be measured. The reading
-itself then stays `UNSUPPORTED` or `UNKNOWN`. Missing diffraction alone never fails a target.
+itself then stays `UNSUPPORTED` or `UNKNOWN`. Missing diffraction alone never fails a target. The default reader
+takes the track length from the imaging study named below. Without that study the length is unknown.
 
 A unit passes or fails only under its own draw (`sample`) and its own perturbed assembly (`assembly`). A veto without
 them, or with those of another unit, is recorded as an execution error and stays unknown.
@@ -126,9 +127,9 @@ positions that were planned, reached and measured.
 `cost` includes repeated attempts. `cpu_us` and `wall_us` cover the work on a design from step to step, with its
 checks and files. `reader_cpu_us` and `reader_wall_us` are the part spent in the reader. CPU time is that of the
 evaluating process and its ended child processes. `bytes_written` counts every record and evidence file as written.
-The time of writing a design's last record in a run, and the queue file and copied Projects, are not included. `import`
-is the first identification of the Project. A step that died with its process has no reading of its time, so
-`complete` is false. A shared evaluation shows its full cost in every document and counts once in `summary.json`.
+The time of writing a design's last record in a run, and the queue file and copied Projects, are not included.
+`import` is the first identification of the Project. A step that died with its process has no reading of its time,
+so `complete` is false. A shared evaluation shows its full cost in every document and counts once in `summary.json`.
 
 ## Check the sampling
 
@@ -137,14 +138,14 @@ table may name another profile digest, but its draws must be the same.
 
 | What differs | What must agree by default |
 | --- | --- |
-| `steps_per_side` | No changed decision, and 95% of the best MTF values within 0.005 |
+| `steps_per_side` | No changed decision, no unit with a usable position on one side only, and 95% of the best MTF values within 0.005 |
 | `field_radii`, `azimuths_deg` | At every common sensor position of every unit: common directions and the worst values over the field, within 0.005 in MTF and 0.01 in relative illumination |
 | `pupil_samples` | The same limits in every direction, at two really different densities |
 
 In all cases the nominal designs must agree in their decisions, in MTF and in relative illumination. For field and
-pupil checks no reading may exceed a limit, and no requirement other than MTF may change its answer at a position. The
-report gives the largest difference in distortion and how often the worst field moved. When several samplings differ
-at once, all their rules apply except the 95% allowance.
+pupil checks no reading may exceed a limit, and no requirement other than MTF may change its answer at a position.
+Two field samplings need directions in common. The report gives the largest difference in distortion and how often
+the worst field moved. When several samplings differ at once, all their rules apply except the 95% allowance.
 
 An unknown or missing value leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out
 agreement. So does any other difference between the conditions, which `not_comparable` names. `--policy` takes a JSON
@@ -154,10 +155,10 @@ file with other limits.
 
 A reader measures. It has `producer`, `configuration`, `identify(project, condition)`, `nominal(project, condition)`
 and `unit(project, condition, index)`. A reading holds the value in every direction at every position in `grid`, or
-null. Field and pupil checks need it. It stays in the evaluation folder. Every reading is checked before it is written: a pass without an MTF, a failure without evidence,
-a measured position without converged grids, or a focus position the condition does not allow is recorded as an
-execution error. Projects for which `identify` returns the same `prescription` share a measurement, so it must differ
-wherever a reading could.
+null. Field and pupil checks need it. It stays in the evaluation folder. Every reading is checked before it is
+written: a pass without an MTF, a failure without evidence, a measured position without converged grids, or a focus
+position the condition does not allow is recorded as an execution error. Projects for which `identify` returns the
+same `prescription` share a measurement, so it must differ wherever a reading could.
 
 The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
 optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging

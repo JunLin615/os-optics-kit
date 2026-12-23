@@ -2,8 +2,8 @@
 
 Two conditions may be compared when they differ in nothing else. What must agree depends on what differs:
 
-* focus steps: the decision of every unit, and the best MTF of a stated share of them. Each side has its own best
-  position, so a few may move more.
+* focus steps: the decision of every unit, whether it has a usable position at all, and the best MTF of a stated share
+  of them. Each side has its own best position, so a few may move more.
 * field directions or pupil density: at every common sensor position of every unit, each common direction and the
   worst values over all directions. No share is excused here, and no requirement other than MTF may change its answer
   at a position.
@@ -43,7 +43,8 @@ def varied(left: dict, right: dict) -> tuple[list[str], list[str]]:
     kinds, other = [], [k for k in ("task", "materials", "min_passes") if left[k] != right[k]]
     a, b = left["profile"], right["profile"]
     changed = {k for k in a.keys() | b.keys() if k not in a or k not in b or a[k] != b[k]}
-    if changed & set(_FIELDS) and None not in (directions_of(a), directions_of(b)):
+    places = [directions_of(p) for p in (a, b)]
+    if None not in places and set(places[0] or ()) != set(places[1] or ()):
         kinds.append("FIELDS")
         changed -= set(_FIELDS)
     if "pupil_samples" in changed:
@@ -105,6 +106,9 @@ class _Grids:
             return
         places = [{(d["r"], d["azimuth_deg"]): i for i, d in enumerate(row["grid"]["directions"])} for row in pair]
         common = [(places[0][p], places[1][p]) for p in places[0] if p in places[1]]
+        if not common:
+            self.open.add("NO_COMMON_DIRECTION")
+            return
         whole = len(common) == len(places[0]) == len(places[1])
         if any(pair[0]["grid"]["directions"][i]["axes"] != pair[1]["grid"]["directions"][j]["axes"] for i, j in common):
             self.open.add("AXES_DIFFER")
@@ -188,23 +192,29 @@ def _units(sides: list[dict], rows: list[dict], shared: list[str], fraction: flo
     if planned[0] != planned[1] or len(shared) != planned[0]:
         open_.append("UNITS_MISSING")
     counts = None
+    flips = 0
     if shared:
         counts = paired_counts(*({s: side[s]["outcome"] for s in shared} for side in rows))
-        if counts["gain"] + counts["loss"] > policy["max_flips"]:
+        flips = counts["gain"] + counts["loss"]
+        if flips > policy["max_flips"]:
             differs.append("UNIT_FLIPS")
         if counts["unknown"]:
             open_.append("UNITS_UNRESOLVED")
-    gaps, uncertain, infeasible = {}, 0, 0
+    gaps, uncertain, infeasible, one_sided = {}, 0, 0, 0
     for sample in shared:
         both = [side[sample] for side in rows]
         states = [_certainty(unit) for unit in both]
         values = [(unit["compensated"] or unit["original"])["values"]["min_mtf"] for unit in both]
-        if "INFEASIBLE" in states:
+        if states == ["INFEASIBLE", "INFEASIBLE"]:
             infeasible += 1
+        elif set(states) == {"INFEASIBLE", "KNOWN"}:  # one sampling found a usable position, the other proved none
+            one_sided += both[0]["outcome"] == both[1]["outcome"]  # else it is a flip already
         elif states != ["KNOWN", "KNOWN"] or None in values:
             uncertain += 1
         else:
             gaps[sample] = _delta(*values)
+    if one_sided and flips + one_sided > policy["max_flips"]:
+        differs.append("UNIT_FEASIBILITY")
     within = sum(g <= Decimal(str(policy["mtf_tolerance"])) for g in gaps.values())
     if not gaps:
         open_.append("NO_COMPARABLE_READING")
@@ -218,7 +228,7 @@ def _units(sides: list[dict], rows: list[dict], shared: list[str], fraction: flo
     if "UNKNOWN" not in gates and gates[0] != gates[1]:
         differs.append("ROBUST_GATE")
     return {"paired": len(shared), "planned": planned, "decisions": counts, "comparable": len(gaps), "within": within,
-            "infeasible": infeasible, "unresolved": uncertain,
+            "infeasible": infeasible, "infeasible_on_one_side": one_sided, "unresolved": uncertain,
             "largest_mtf_difference": float(max(gaps.values())) if gaps else None, "gates": gates}
 
 
