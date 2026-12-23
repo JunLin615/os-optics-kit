@@ -127,6 +127,12 @@ Use inline JSON, opaque IDs and previously accepted `--cause ID` values. Use `--
 candidate. A selection can cite its candidate. A replacement records the new `key` and the outgoing
 `replaced` key in the timeline.
 
+A host session whose current requirement has a team or host-led delivery needs a design post in it. Reviewers use
+only their review packet, the host only its own events, and other sessions nothing. Their other Kit commands are refused, also
+after the delivery has ended. To go on with other work, bind the session to another requirement, or run
+`requirement use` or `requirement new` once outside the host session. From another requirement, `requirement list` and the
+viewer still name a closed delivery, without its contents. The designer passes the `run_id` from the issue to the host.
+
 - `assign` takes `post`, `previous` (null on first assignment) and a fresh `instance`. `delegate` and
   `reassign` take `task_id` and `post`. `finish-task` names a live task. The task follows the post across
   replacement. The run ID, allowance and charges persist. End a live call before replacing its instance.

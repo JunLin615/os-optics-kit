@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
@@ -47,22 +48,38 @@ def guard_access(operation: str, *, evaluator_only: bool = False, opened: Callab
     places: list[Callable[[], store.TreeStore]] = [store.locate]
     if opened is not None or where:
         places.append(opened or (lambda: store.locate(**where)))
-    current = None
+    checked: Path | None = None
     for place in places:
         try:
             tree = place()
         except (wc.WorkflowError, TypeError):
             continue
-        if tree.root != current and (tree.root / NAME).exists() and read(tree.root / NAME).separated:
-            Portfolio._in(tree)._visible(operation, evaluator_only=evaluator_only)
-        current = tree.root
+        root = tree.root.resolve()
+        if root != checked:
+            _check(tree, operation, evaluator_only=evaluator_only)
+        checked = root
+
+
+def _check(tree: store.TreeStore, operation: str, *, evaluator_only: bool = False) -> None:
+    """Refuse a session that is no current designer of the separated delivery on this tree."""
+    if (tree.root / NAME).exists() and read(tree.root / NAME).separated:
+        Portfolio._in(tree)._visible(operation, evaluator_only=evaluator_only)
 
 
 class Portfolio:
     """Issue, edit and inspect a portfolio. Inputs to add and replace are ordinary node references."""
 
     def __init__(self, *, instance: str | None = None, **where: Any):
-        self._bind(store._open_tree(**where), instance)
+        tree = store._open_tree(**where)
+        # The methods below hold the rights in this delivery. A session with a delivery of its own, a reviewer for
+        # instance, must be a designer there before it opens a different one.
+        if host_actor():
+            own = None
+            with contextlib.suppress(wc.WorkflowError):
+                own = store.locate()
+            if own is not None and own.root.resolve() != tree.root.resolve():
+                _check(own, "portfolio")
+        self._bind(tree, instance)
 
     @classmethod
     def _in(cls, tree: store.TreeStore) -> Portfolio:
