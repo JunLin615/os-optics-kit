@@ -4,6 +4,9 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 import os
+import queue
+import time
+from unittest import mock
 
 import pytest
 
@@ -857,3 +860,113 @@ def test_the_access_check_of_measured_work_does_not_grow_with_the_ledger(tmp_pat
     document["events"][3]["args"]["job"] = "other"
     r.lead.path.write_text(wc.canonical_json(document))
     refuse("DELIVERY_CORRUPT", guard_delivery, "measure")
+
+
+def test_the_optical_history_holds_the_last_report_of_running_work(tmp_path):
+    commit(tmp_path)
+    r = Run(tmp_path)
+    r.job("done")
+    r.job("open")
+    for spent in range(1, 6):
+        r.receipt("done", spent, status="running")
+        r.receipt("open", spent, status="running")
+    r.receipt("done", 6)
+    r.lead.event("invite", {"review": "optics", "kind": "optical", "instance": "o"})
+    start(r.client("o"), "check")
+    packet = r.client("o").event("packet", {"review": "optics", "stage": "initial", "fresh": True})["packet"]
+    receipts = [(e["args"]["job"], e["args"]["status"], e["args"]["user_us"] + e["args"]["system_us"])
+                for e in packet["technical_history"] if e["action"] == "receipt"]
+    assert receipts == [("open", "running", 5), ("done", "succeeded", 6)]
+    replay(r.lead.ledger())
+
+
+def test_live_cases_of_a_team_delivery_are_closed_to_other_sessions(tmp_path, monkeypatch):
+    """One channel holds the runs of every requirement of a workspace."""
+    from os_optics_kit import design_scope, live_tool
+    from os_optics_kit.live import channel as live_channel, hub, provider, registry
+
+    open_id, team_id = (design_scope.create_requirement(tmp_path, name=n)["id"] for n in ("Open", "Team"))
+    commit(tmp_path, requirement=open_id)
+    node = commit(tmp_path, requirement=team_id)
+    lead = Portfolio(workspace=tmp_path, requirement=team_id, instance="lead")
+    lead.init(node, arm="Full")
+    channel = live_channel.workspace_channel(tmp_path)
+    elsewhere = tmp_path.parent / f"{tmp_path.name}-channel"  # a shared channel does not say whose workspace it serves
+    project = tmp_path / "lens-0.json"
+    data = project.read_bytes()
+    commit(tmp_path, 1, requirement=open_id)
+    moved = (tmp_path / "lens-1.json").read_bytes()
+
+    def run(where, case, design, content=data, session="lead"):
+        done = registry.register(where, case, project, content, design=design, session=session)
+        registry.AttemptWriter(where, case, done.version_id).begin(
+            {"design": design, "session": session, "project": project.as_posix()})
+
+    for where in (channel, elsewhere):
+        run(where, "mine", open_id, session="reader")
+        run(where, "team", team_id)
+        run(where, "team", team_id, moved)
+        run(where, "mixed", open_id)
+        run(where, "mixed", team_id)
+    line = {"schema": provider.COMMAND_SCHEMA, "t": time.time(), "label": "study", "session": "lead"}
+    commands = channel / provider.COMMANDS_FILE
+    commands.write_text("".join(json.dumps({**line, "design": d}) + "\n" for d in (open_id, team_id)))
+
+    def keys(where):
+        return {row["case_key"] for row in registry.case_list(where)["cases"]}
+
+    everything = {"mine", "team", "mixed"}
+    assert keys(channel) == keys(elsewhere) == everything  # outside a host nothing is closed
+    monkeypatch.setenv("DSH_SESSION_ID", "reader")
+    monkeypatch.setenv("DSH_OSO_DESIGN_ID", open_id)
+    monkeypatch.setenv("DSH_OSO_DESIGN_WORKSPACE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    before = lead.path.read_bytes()
+    assert keys(channel) == keys(elsewhere) == {"mine"}
+    home = mock.Mock()
+    home.state.subscribe.return_value = queue.Queue()
+    home.state.envelope.return_value = {}
+    viewer = hub.LiveHub(channel, home, stream_poll_interval=60)
+    monkeypatch.setattr(viewer, "_plan_locked", lambda: None)  # no scene is built: only what the hub tells
+    sent = queue.Queue()
+    viewer.subscribe(sent)
+    try:
+        viewer.poll_once()
+        state = viewer.state()
+        assert [case["case_key"] for case in state["cases"]] == ["mine"]
+        assert [each["design"] for each in state["commands"]] == [open_id]
+        assert all(key.startswith("mine/") for key in state["history"]["series"])
+        assert viewer.version_project("mine", "v1") == ("ok", data)
+        for case in ("team", "mixed"):
+            assert viewer.version_project(case, "v1") == ("CASE_NOT_FOUND", None)
+            assert viewer.attempt_session(case, 1)[0] == "CASE_NOT_FOUND"
+            assert viewer.case_doc(case) is viewer.resolve(case) is viewer.resolve(f"{case}/1") is None
+        assert {link["attempt_key"] for link in viewer.links()} == {"mine/1"}
+        heard = [sent.get_nowait()[1] for _ in range(sent.qsize())]
+        assert heard and {m.get("case_key", "mine") for m in heard} == {"mine"}
+        assert lead.path.read_bytes() == before  # a viewer attempts nothing, so nothing is recorded
+
+        # Naming a closed case is an attempt: it is refused, changes nothing and is recorded.
+        for argv in (["show", "team"], ["current", "team", "v1"]):
+            before = lead.path.read_bytes()
+            assert live_tool.main(["case", *argv, "--channel", str(channel)]) == 4
+            assert lead.path.read_bytes() != before
+        for where in (channel, elsewhere):
+            with pytest.raises(registry.LiveRunError) as refused:
+                run(where, "team", open_id, session="reader")
+            assert refused.value.code == "DELIVERY_DENIED"
+            assert registry.read_current(where, "team")["version_id"] == "v2"
+            assert registry.attempt_numbers(where, "team") == [1, 2]
+        run(channel, "mine", open_id, moved, session="reader")
+
+        # With a post the session sees them, and an open page hears of them.
+        monkeypatch.delenv("DSH_SESSION_ID")
+        lead.event("assign", {"post": "lens-designer", "previous": None, "instance": "reader"})
+        monkeypatch.setenv("DSH_SESSION_ID", "reader")
+        viewer.poll_once()
+        heard = [sent.get_nowait()[1] for _ in range(sent.qsize())]
+        assert {(m["kind"], m["case_key"]) for m in heard} >= {("case", "team"), ("attempt", "team")}
+        assert {case["case_key"] for case in viewer.state()["cases"]} == everything
+        assert keys(channel) == everything
+    finally:
+        viewer.close()

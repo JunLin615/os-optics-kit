@@ -54,6 +54,7 @@ from typing import Any
 from ..interop import json_safe
 from ..viewer.snapshot import TargetSpec
 from ..viewer.watcher import ViewerSession
+from .access import Access
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
@@ -555,6 +556,8 @@ class LiveHub:
         self._follower = ChannelFollower(self.channel)
         self._lock = threading.RLock()
         self._cases: dict[str, _Case] = {}
+        self._access = Access(self.channel)
+        self._withheld: set[str] = set()
         self._subscribers: set[queue.Queue[Any]] = set()
         self._live_seq = 0
         self._home_sub = home_session.state.subscribe()
@@ -628,8 +631,17 @@ class LiveHub:
         with self._lock:
             self._subscribers.discard(sub)
 
+    def _shown_locked(self) -> list[_Case]:
+        """The cases this viewer's session may see now (``live.access``): every reader of the hub goes through here."""
+        self._withheld = self._access.closed_tails(self._follower.cases)
+        return [case for case in self._cases.values() if case.key not in self._withheld]
+
+    def _shown_case_locked(self, case_key: str) -> _Case | None:
+        return next((case for case in self._shown_locked() if case.key == case_key), None)
+
     def state(self) -> dict[str, Any]:
         with self._lock:
+            shown = self._shown_locked()
             return json_safe({
                 "schema": LIVE_STATE_SCHEMA,
                 "schema_version": LIVE_STATE_SCHEMA_VERSION,
@@ -637,19 +649,19 @@ class LiveHub:
                 "server_time": time.time(),
                 "channel": self.channel.as_posix(),
                 "home": self._home_summary,
-                "cases": [case.as_dict() for case in sorted(self._cases.values(), key=lambda c: c.tail.order)],
-                "commands": list(self._commands),
-                "history": self._history_locked(),
+                "cases": [case.as_dict() for case in sorted(shown, key=lambda c: c.tail.order)],
+                "commands": [doc for doc in self._commands if not self._access.closed([doc])],
+                "history": self._history_locked(shown),
             })
 
-    def _history_locked(self) -> dict[str, Any]:
+    def _history_locked(self, shown: list[_Case]) -> dict[str, Any]:
         """The session's events per second, each attempt's of the last ``RETENTION_S``: ``{"bin_s": 1, "series":
         {attempt_key: [second, count, gap, count, ...]}}``, the seconds of the server's clock ascending, each after
         the first as the gap from the one before (only the seconds with events). The commands count from
         ``commands``."""
         since = int(time.time() - RETENTION_S)
         series: dict[str, list[int]] = {}
-        for case in self._cases.values():
+        for case in shown:
             for att in case.attempts.values():
                 flat: list[int] = []
                 last = None
@@ -676,7 +688,8 @@ class LiveHub:
             if doc is None or doc["t"] < since:
                 continue
             self._commands.append(doc)
-            self._emit_locked({"kind": "command", "command": doc})
+            if not self._access.closed([doc]):
+                self._emit_locked({"kind": "command", "command": doc})
         if len(self._commands) > COMMANDS_KEPT:
             del self._commands[:len(self._commands) - COMMANDS_KEPT]
 
@@ -685,7 +698,7 @@ class LiveHub:
         if not valid_case_key(case_key):
             return None
         with self._lock:
-            case = self._cases.get(case_key)
+            case = self._shown_case_locked(case_key)
             return json_safe(case.as_dict()) if case is not None else None
 
     def resolve(self, ref: str) -> tuple[str, int] | None:
@@ -700,13 +713,13 @@ class LiveHub:
                 case_key, _sep, number = ref.rpartition("/")
                 if not valid_case_key(case_key) or not _ATTEMPT_NUMBER.fullmatch(number):
                     return None
-                case = self._cases.get(case_key)
+                case = self._shown_case_locked(case_key)
                 return (case_key, int(number)) if case is not None and int(number) in case.attempts else None
             if not valid_case_key(ref):
                 return None
-            case = self._cases.get(ref)
+            case = self._shown_case_locked(ref)
             if case is None and valid_id(ref):
-                case = self._cases.get("~" + ref)
+                case = self._shown_case_locked("~" + ref)
             if case is None:
                 return None
             att = self._display_attempt(case)
@@ -720,7 +733,7 @@ class LiveHub:
         if not valid_case_key(case_key):
             return "CASE_NOT_FOUND", None, None
         with self._lock:
-            case = self._cases.get(case_key)
+            case = self._shown_case_locked(case_key)
             if case is None:
                 return "CASE_NOT_FOUND", None, None
             att = case.attempts.get(n)
@@ -741,7 +754,7 @@ class LiveHub:
         if not valid_case_key(case_key):
             return "CASE_NOT_FOUND", None
         with self._lock:
-            case = self._cases.get(case_key)
+            case = self._shown_case_locked(case_key)
             if case is None:
                 return "CASE_NOT_FOUND", None
             path = self._version_copy(case.tail, version_id) if valid_version_id(version_id) else None
@@ -761,7 +774,7 @@ class LiveHub:
                      "run_dir": att.run_dir, "end": att.end,
                      "finished_t": att.finished_t, "bound_sha256": att.bound_sha256,
                      "bound_document": att.bound_document}
-                    for case in self._cases.values() for att in case.attempts.values() if att.node_id == node_id]
+                    for case in self._shown_locked() for att in case.attempts.values() if att.node_id == node_id]
 
     def links(self) -> list[dict[str, Any]]:
         """Every attempt's owner and design-tree link: ``{"attempt_key", "session", "design", "solution",
@@ -769,11 +782,11 @@ class LiveHub:
         with self._lock:
             return [{"attempt_key": att.key, "session": _conversation(att.doc.get("session")), "design": att.design,
                      "solution": att.solution, "node_id": att.node_id}
-                    for case in self._cases.values() for att in case.attempts.values()]
+                    for case in self._shown_locked() for att in case.attempts.values()]
 
     def sessions(self) -> list[ViewerSession]:
         with self._lock:
-            return [att.session for case in self._cases.values() for att in case.attempts.values()
+            return [att.session for case in self._shown_locked() for att in case.attempts.values()
                     if att.session is not None]
 
     # -- polling ---------------------------------------------------------------------------------------------------
@@ -783,8 +796,16 @@ class LiveHub:
         with self._lock:
             if self._closed:
                 return
+            before = self._withheld
+            self._shown_locked()
             for event in events:
                 self._apply_locked(event)
+            for case_key in before - self._withheld:  # the session got a post: the page has not heard of these yet
+                if (case := self._cases.get(case_key)) is not None:
+                    case.emitted = None
+                    self._emit_case_locked(case)
+                    for att in case.attempts.values():
+                        self._emit_attempt_locked(att)
             self._poll_commands_locked()
             # A malformed line is counted without a message: the state shows the reader's count at once.
             for case in self._cases.values():
@@ -836,6 +857,8 @@ class LiveHub:
             self._plan_locked()
 
     def _emit_locked(self, message: dict[str, Any]) -> None:
+        if message.get("case_key") in self._withheld:
+            return
         self._live_seq += 1
         if not self._subscribers:
             return

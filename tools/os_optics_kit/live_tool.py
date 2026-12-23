@@ -85,7 +85,7 @@ any two Projects of one workspace. ``live case`` reads ``--channel DIR``, else t
 Exit codes: ``live run``: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input before anything
 started (missing Project, invalid id or name, SESSION_INVALID, --out-dir and the channel nested, PARENT_NOT_FOUND, PARENT_IS_SELF,
 VERSION_CONFLICT, BASE_NOT_REGISTERED, RUN_DIR_BUSY, USAGE, missing Engine), as a JSON error on stderr. ``live case``: 0, or 4 (CASE_NOT_FOUND,
-VERSION_NOT_FOUND, VERSION_ID_INVALID, USAGE).
+VERSION_NOT_FOUND, VERSION_ID_INVALID, USAGE, DELIVERY_DENIED: a team delivery closes the case to this session).
 """
 
 from __future__ import annotations
@@ -209,8 +209,9 @@ def _case(args: argparse.Namespace) -> int:
         if document is None and not args.case.startswith("~") and registry.legacy_stream(channel, args.case):
             document = registry.case_tree(channel, f"~{args.case}")  # a stream an earlier kit wrote
         if document is None:
+            known = [row["case_id"] for row in registry.case_list(channel)["cases"] if not row["legacy"]]
             raise LiveRunError("CASE_NOT_FOUND", f"the channel has no case {args.case!r}", case=args.case,
-                               channel=channel.as_posix(), cases=registry.list_case_ids(channel)[:50])
+                               channel=channel.as_posix(), cases=known[:50])
     else:
         agent = clean_name(args.agent, "--agent")
         if agent is None and (os.environ.get(AGENT_ENV) or "").strip():

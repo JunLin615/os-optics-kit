@@ -126,6 +126,9 @@ Project 保留目录数据的来源。仅修改数值的确定方式不会改变
 要做别的工作，可将会话绑定到另一个需求，或先在宿主会话之外运行一次 `requirement use` 或 `requirement new`。
 从其他需求查看时，`requirement list` 和查看器仍会列出这项交付的名称，但不显示内容。
 查看器不会因此在该交付中登记访问尝试，已经打开的树会继续显示。
+查看器和 `live case list` 不列出这项交付的实时运行，`live case show`、`live case current` 和
+`live run --case` 会拒绝访问。查看器按启动它的会话的权限显示内容，任何拿到地址的人都能看到，
+因此不要把设计者的查看器地址交给评审。
 设计者把初始化时得到的 `run_id` 交给计量宿主。
 
 - `assign` 需要 `post`、`previous`（首次任命时为 null）和全新的 `instance`。
@@ -167,7 +170,8 @@ Project 保留目录数据的来源。仅修改数值的确定方式不会改变
 ## 可选评审与独立评估
 
 初始化时用 `--public` 给出 `brief` 和 `constraints`。在 Full 组，`invite` 指定新 `instance`、
-`review` 和 `kind`。光学评审可查看冻结的技术历史。任务评审邀请还会冻结 `rules`、`explanations`、
+`review` 和 `kind`。光学评审可查看冻结的技术历史，仍在运行的作业只保留最近一次读数。
+任务评审邀请还会冻结 `rules`、`explanations`、
 `rank`（所有含测量值的回执 ID 的顺序）和当时的消耗。占用共享推理槽位后，用 `review`、
 `stage` 为 `initial`、`fresh` 为真请求 `packet`。宿主绑定的评审使用 `DSH_OSO_CONTEXT=fresh`。
 任务评审第一阶段只收到原始公开输入和以中性代号标注的数值读数。提交 `judgment` 时给出相同的评审、

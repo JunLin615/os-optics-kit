@@ -38,10 +38,15 @@ def _freeze(state: State, data: dict) -> None:
                                  "spent_us": state.spent}
     else:
         fields(data, "review kind instance")
+        events = [e for e in state.events if e["accepted"] and e["action"] in
+                  ("decision", "job", "receipt", "observe", "candidate", "retry", "cancel", "add", "replace",
+                   "restore")]
+        # A meter reports running work about once a second. Each report contains the one before, so the last says all.
+        last = {e["args"]["execution"]: e["id"] for e in events if e["action"] == "receipt"}
         initial["technical_history"] = [
             {"seq": e["seq"], "action": e["action"], "args": e["args"], "causes": e["causes"], "id": e["id"]}
-            for e in state.events if e["accepted"] and e["action"] in
-            ("decision", "job", "receipt", "observe", "candidate", "retry", "cancel", "add", "replace", "restore")]
+            for e in events if e["action"] != "receipt" or e["args"]["status"] != "running"
+            or last[e["args"]["execution"]] == e["id"]]
     state.instances.add(instance)
     visible = list(evidence) if kind == "mission" else [e["id"] for e in initial["technical_history"]]
     state.reviews[key] = {"kind": kind, "instance": instance, "cut_seq": len(state.events) - 1,
