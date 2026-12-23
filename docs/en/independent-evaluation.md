@@ -148,8 +148,9 @@ Two field samplings need directions in common. The report gives the largest diff
 the worst field moved. When several samplings differ at once, all their rules apply except the 95% allowance.
 
 An unknown or missing value leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out
-agreement. So does any other difference between the conditions, which `not_comparable` names. `--policy` takes a JSON
-file with other limits.
+agreement. So does any other difference between the conditions, which `not_comparable` names. Designs queued under
+one of the two conditions only are counted as `unpaired` and are not judged. `--policy` takes a JSON file with other
+limits.
 
 ## Readers
 

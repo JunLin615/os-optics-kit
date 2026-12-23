@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator
 import contextlib
 import functools
 import inspect
+import json
 import os
 from pathlib import Path
 import re
@@ -182,13 +183,18 @@ def _cleared(root: Path, key: str) -> tuple[bytes, list[str]]:
     return (folder / "project.json").read_bytes(), notices
 
 
-def _project(data: bytes, key: str) -> dict:
-    import json
+def _unique(pairs: list[tuple[str, Any]]) -> dict:
+    """The last value of a repeated key wins in JSON, so the first would be copied without having been checked."""
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("a key is repeated")
+    return dict(pairs)
 
+
+def _project(data: bytes, key: str) -> dict:
     try:
-        document = json.loads(data)
+        document = json.loads(data, object_pairs_hook=_unique)
     except ValueError as exc:
-        raise refuse("INPUT_INVALID", "a Project is not JSON", key=key) from exc
+        raise refuse("INPUT_INVALID", "a Project is not JSON, or repeats a key", key=key) from exc
     if not isinstance(document, dict):
         raise refuse("INPUT_INVALID", "a Project is a JSON object", key=key)
     check_json(document, "the Project")

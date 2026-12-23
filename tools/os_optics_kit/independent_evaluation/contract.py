@@ -374,6 +374,10 @@ def _grid(value: Any, row: dict, condition: dict, travel: dict | None) -> dict |
             stated = state["values"][name]
             _sound(stated == worst or name != "min_mtf" and None in (stated, worst),
                    f"the grid and the reading differ in {name}")
+    passes = [p for p in value["positions"] if p["outcome"] == "PASS"]
+    judged, position = named[-1]
+    _sound(row["outcome"] != "FAIL" or not passes, "a failure although a position of the grid passes")
+    _sound(judged["outcome"] != "PASS" or position["outcome"] == "PASS", "a pass at a position the grid does not pass")
     return value
 
 

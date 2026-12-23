@@ -581,6 +581,13 @@ class ReadingTests(Case):
             with self.subTest(name), self.assertRaises(contract.ReadingRefused):
                 check_reading(grid(change), condition, unit=True)
         self.assertEqual(len(good["grid"]["directions"]), 17)
+        dark = grid(lambda g: [p.update(outcome="FAIL", reasons=["ILLUMINATION"]) for p in g["positions"]])
+        moved = {**good["compensated"], "outcome": "FAIL", "reasons": ["MTF"]}
+        for name, row in {"a pass where the grid fails": dark,
+                          "a failure where the grid passes": {**good, "outcome": "FAIL", "reasons": ["MTF"],
+                                                              "compensated": moved}}.items():
+            with self.subTest(name), self.assertRaises(contract.ReadingRefused):
+                check_reading(row, condition, unit=True)
 
     def test_a_failure_needs_every_position(self):
         """Also when the best position is openly called unknown, and for positions that were never tried."""
@@ -741,8 +748,8 @@ class IsolationTests(Case):
             ("submitted_score", lambda p: p.update(submitted_score=0.5)),
             ("ARMName", lambda p: p.update(ARMName="x")),
             ("components[0].sessionId", lambda p: p["components"][0].update(sessionId="x")),
-            ("optical_models[0].model.search.seed", lambda p: p["optical_models"][0]["model"].update(
-                search={"seed": 3})),
+            ("optical_models[0].model.search.lineage", lambda p: p["optical_models"][0]["model"].update(
+                search={"lineage": 3})),
             ("components[0].custom_part.description", lambda p: p["components"][0].update(
                 custom_part={"custom_part_key": "x", "description": "best of trial 7"})),
             ("components[0].instance_id", lambda p: p["components"][0].update(instance_id="team-b-lamp")),
@@ -768,6 +775,19 @@ class IsolationTests(Case):
         for path in cases:
             with self.subTest(path.parent.name):
                 clearance.check_cleared(wc.read_json(path), "k")
+        clearance.check_cleared({"source_model": {"sampling": {"seed": 7}}}, "k")  # an extended source draws rays
+
+    def test_a_repeated_key_hides_nothing(self):
+        (key, _), = rehearsal.submissions(self.root / "in", 1).items()
+        path = self.root / "in" / key / "project.json"
+        path.write_text('{"note": "trial arm B1", "note": "", ' + path.read_text(encoding="utf-8").lstrip()[1:],
+                        encoding="utf-8")
+        reader = rehearsal.SyntheticReader({})
+        with patch.object(reader, "identify") as identify:
+            self.refused("INPUT_INVALID", ie.create, rehearsal.manifest({"c": self.small()}, [(key, "c")]),
+                         self.root / "in", self.root / "e", reader)
+        identify.assert_not_called()
+        self.assertFalse((self.root / "e").exists())
 
     def test_a_search_session_and_its_workspace_are_refused(self):
         folder, (key,), reader = self.queue({"c": self.small()}, [Planned()])
@@ -1039,6 +1059,7 @@ class CompareTests(Case):
         self.root = self.root / "next"
         _, row = self.compared([Planned(passed=1)], narrow("KNOWN"), {"max_flips": 31})
         self.assertEqual(row["state"], "AGREES")  # only when the evaluator says so
+        self.refused("BAD_ARGUMENT", ie.compare, self.root / "evaluation", "coarse", "fine", [])
 
     def test_a_field_check_needs_other_directions_and_common_ones(self):
         base = self.small(count=8)

@@ -30,6 +30,8 @@ _PUPIL = ("pupil_samples", "refinement", "sampling_qualification", "mtf_toleranc
 
 
 def _policy(value: dict | None) -> dict:
+    if value is not None and not isinstance(value, dict):
+        raise refuse("BAD_ARGUMENT", "a comparison policy is a JSON object")
     policy = {**POLICY, **(value or {})}
     good = (policy.keys() == POLICY.keys() and type(policy["max_flips"]) is int and policy["max_flips"] >= 0
             and all(number(policy[k]) and policy[k] >= 0 for k in policy) and 0 < policy["fraction"] <= 1)

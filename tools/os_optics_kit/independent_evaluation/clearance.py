@@ -15,9 +15,9 @@ from .. import workflow_common as wc
 from ..study.requests import valid_sample_id
 from .contract import FOREIGN, check_json, foreign_word, refuse
 
-#: Also no field of a Project. The manifest may use some of these words, for example the seed of a batch.
-ORIGIN = FOREIGN | frozenset(("agent", "agents", "author", "authors", "lineage", "parent", "parents", "seed", "seeds",
-                              "session", "sessions"))
+#: Also no field of a Project. The seed of a source is one: it decides which rays are drawn.
+ORIGIN = FOREIGN | frozenset(("agent", "agents", "author", "authors", "lineage", "parent", "parents", "session",
+                              "sessions"))
 
 
 def _foreign(value: Any, where: str) -> str | None:
