@@ -188,6 +188,9 @@ PRESENTATION_SOURCES = frozenset({
 PAGE_FILES = PACKAGE + "viewer/assets/"
 PAGE_READERS = re.compile(r"\bassets\b|(?:import|from) [^\n]*\bviewer\b|os_optics_kit\.viewer|\bview(?:er_tool)?['\"]")
 DEMO = "scripts/presentation_demo.py"
+# The demo's own definition (its step in ci.yml and the font of its Chinese 4K build), besides DEMO: a change to one builds
+# it, so the pull request that changes how it is built shows that it still builds.
+DEMO_DEFINITION = (".github/workflows/ci.yml", ".github/actions/cjk-font/")
 # The version moves in the pull request that prepares a release: the browser tests visit every state of their sweeps
 # (OS_OPTICS_KIT_VIEWER_SWEEP=full) and the demo is built.
 RELEASE_PREPARATION = PACKAGE + "_version.py"
@@ -810,6 +813,8 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         pure = PurePosixPath(path)
         top = pure.parts[0] if pure.parts else ""
         why = path
+        if path.startswith(DEMO_DEFINITION):
+            plan.demo = True
         if path in SHARED:
             plan.everything(why)
             continue
@@ -927,26 +932,35 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             if path.endswith(".py"):
                 plan.add("types", why)
             plan.add("package", why)
-            if DYNAMIC & set(modules):  # loaded by a name no import states: every consumer
+            # Deleted or moved away (a .py file the checkout no longer has): no module of the checkout is it any more,
+            # so nothing reaches it through the import graph. What still imports it stands in for it, and the test files
+            # that still name it are selected: they fail where the unit job may skip them before the import.
+            gone = set(modules) if path.endswith(".py") and not (repo.root / path).exists() else set()
+            importers = {module for module, names in repo.graph().items() if gone & names}
+            named = {rel for rel in repo.test_files() if gone & repo.roots(rel)} if gone else set()
+            affected = set(modules) | importers
+            if DYNAMIC & affected:  # loaded by a name no import states: every consumer
                 plan.all_tests(why)
                 plan.add("tools", why)
             else:
-                reaching = repo.tests_reaching(modules, distance=distance)
+                reaching = repo.tests_reaching(affected, distance=distance) | (named - BROWSER_TESTS)
                 page_file = path.startswith(PAGE_FILES)
                 if page_file:  # the server hands these files out; no Python code runs them
                     reaching = {rel for rel in reaching if PAGE_READERS.search(repo.text(rel)) or pure.name in repo.text(rel)}
                 plan.add_tests(reaching, why)
-                if plan.windows is not None and not page_file and set(modules) & repo.windows_modules():
+                if plan.windows is not None and not page_file and (
+                        affected & repo.windows_modules() or named & set(repo.windows_tests())):
                     plan.windows |= reaching & set(repo.windows_tests())
-                if not page_file and set(modules) & repo.check_reach():
+                if not page_file and affected & repo.check_reach():
                     plan.add("tools", why)
             if path in EVERY_CASE:
                 plan.add("cases", why)
                 plan.cases_all = True
-            _package_browser(plan, repo, path, set(modules), why)
-            if set(modules) & repo.command_closure(DIST_COMMANDS, feed=False):
+            plan.add_browser(named & BROWSER_TESTS, why)
+            _package_browser(plan, repo, path, affected, why)
+            if affected & repo.command_closure(DIST_COMMANDS, feed=False):
                 plan.add("dist", why)
-            if set(modules) & repo.command_closure(MAINS_COMMANDS, feed=False):
+            if affected & repo.command_closure(MAINS_COMMANDS, feed=False):
                 plan.add("mains", why)
             continue
         plan.everything(why)  # no rule knows this file

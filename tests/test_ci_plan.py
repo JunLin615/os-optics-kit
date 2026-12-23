@@ -180,6 +180,15 @@ class PlanTests(unittest.TestCase):
                 self.assertLessEqual(set(ci_plan.PRESENTATION_TESTS), self.browser_of(result)[0])
                 self.assertTrue(result["demo"])
         self.assertTrue(self.plan(ci_plan.DEMO)["demo"])
+        # the demo's step and its font: the change that alters how the demo is built builds it
+        for path in (".github/workflows/ci.yml", ".github/actions/cjk-font/install.sh",
+                     ".github/actions/cjk-font/action.yml"):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertTrue(self.plan(path)["demo"])
+        for path in ("scripts/ci_plan.py", "unknown.bin", ".github/workflows/codeql.yml"):
+            with self.subTest(path=path):
+                self.assertFalse(self.plan(path)["demo"])
 
     def test_a_release_preparation_visits_every_state_and_builds_the_demo(self):
         result = self.plan(ci_plan.RELEASE_PREPARATION)
@@ -275,6 +284,31 @@ class PlanTests(unittest.TestCase):
         self.assert_everything(everything, repo)
         self.assertEqual(everything["windows_files"].split(), sorted(repo.windows_tests()))
         self.assertIn(free, everything["windows_files"].split())
+
+    def test_a_deleted_or_moved_module_selects_the_tests_that_still_import_it(self):
+        """A module the checkout no longer has (deleted, or the old side of a move) is in no import graph: the test files
+        that still name it are selected, also ones the unit job skips before the import, and so are the tests of what
+        still imports it."""
+        gone = f"{ci_plan.PACKAGE}zz_gone_module.py"
+        probe, tree_probe = "tests/test_zz_gone_probe.py", "tests/test_tree_zz_gone_probe.py"
+        text = (f"import pytest\n\npytest.importorskip('os_optics')  # {ENGINE_MARKER}\n"
+                "from os_optics_kit import zz_gone_module\n\n\ndef test_x():\n    pass\n")
+        repo = _repository_with({probe: text, tree_probe: text})
+        self.assertFalse((ROOT / gone).exists())
+        result = ci_plan.outputs(ci_plan.plan_paths([gone], repo), repo, event="pull_request", paths=[gone])
+        self.assertTrue(result["run"]["tests"] and result["run"]["unit"] and result["run"]["types"])
+        self.assertLessEqual({probe, tree_probe}, set(result["test_files"].split()))
+        self.assertIn(tree_probe, result["windows_files"].split())
+        # sfr.py as if deleted: its own tests and those of the modules that import it
+        sfr = f"{ci_plan.PACKAGE}sfr.py"
+        importers = {module for module, names in self.repo.graph().items() if "sfr" in names}
+        exists = Path.exists
+        with patch.object(Path, "exists", lambda path: path != ROOT / sfr and exists(path)):
+            deleted = self.plan(sfr)
+        self.assertIn("tests/test_sfr.py", self.files_of(deleted))
+        self.assertLessEqual(self.repo.tests_reaching(importers, distance=ci_plan.NEAR) - ci_plan.BROWSER_TESTS
+                             - {rel for rel in self.repo.test_files() if not self.repo.needs_engine(rel)},
+                             self.files_of(deleted))
 
     def test_a_kit_module_selects_the_windows_tests_that_reach_it(self):
         """The design tree, what it imports and what a Windows test imports select those tests; a module further away does

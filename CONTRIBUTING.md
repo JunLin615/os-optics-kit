@@ -157,7 +157,8 @@ name (`--base REV`, default `HEAD`, for Markdown, `baseline.json` and the Live p
   `python -m pytest tests/test_live_path_reveal_browser.py tests/test_live_instruments_browser.py`.
 - A Kit module selects the test files that reach it within two imports (imports, the commands they run, the scripts
   they load), the jobs whose commands or checks import it and, for a module `cases verify` uses, every case. The push
-  that merges the change runs the test files that reach it at any distance. A test file that passes completely
+  that merges the change runs the test files that reach it at any distance. A deleted or moved-away module selects
+  the test files that still name it and those of the modules that still import it. A test file that passes completely
   without the Engine runs only in the unit job.
 - The code of the Viewer's pages (`viewer/`, `live/`) selects every viewer test, Figure Studio's page the figure tests,
   the code that draws figures and presentations the presentation tests and the presentation demo. Any other module the
@@ -196,7 +197,7 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | "Engine tests on Windows (design tree)": the selected `tests/test_tree_*.py` files, including the 8-process x 300-commit stress, with the selected Engine installed by the same runner on `windows-latest` | the same rules as the Engine tests, for the design-tree test files, with or without tests that need the Engine |
 | "Engine tools and pinned catalog": the tool workflows and catalog-dependent checks of the alignment runner | the Kit package, the runner, a case the runner reads |
 | "Verify cases": `cases verify` of the changed cases, or of every case after a change they all depend on | a case, or a file `cases verify` depends on |
-| "Browser, viewer and presentation (N of M)": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, in jobs of similar measured duration, and the presentation demo | the optical path and instrument checks for Live profile tuning; every viewer, figure or presentation test for a change to that code; the changed browser tests; a smoke for the other Kit modules the `edit`, `sweep`, `present`, `view` and `figure` commands import. The demo only for presentation code and a release preparation |
+| "Browser, viewer and presentation (N of M)": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, in jobs of similar measured duration, and the presentation demo | the optical path and instrument checks for Live profile tuning; every viewer, figure or presentation test for a change to that code; the changed browser tests; a smoke for the other Kit modules the `edit`, `sweep`, `present`, `view` and `figure` commands import. The demo only for presentation code, its own script, CI step or font, and a release preparation |
 | "Kit distributions with the selected Engine": the built wheel and source archive installed in empty environments trace a `.zmx`, `.len` and `.seq` | the Kit modules `import-prescription` and `summary` import, `scripts/check_prescription_dist.py` |
 | "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
 | CodeQL "Analyze (python)" and "Analyze (actions)" | on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
