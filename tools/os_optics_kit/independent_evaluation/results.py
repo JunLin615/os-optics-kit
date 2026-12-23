@@ -1,31 +1,20 @@
-"""One anonymous document per prescription and condition, and paired comparisons of two conditions.
+"""One anonymous document per prescription and condition.
 
 ``result`` keeps the nominal reading, every unit of the batch and their counts together for one prescription, so a
 nominal success of one design is never joined to the yield of another. It names keys, digests, values and codes only:
-no path, no text of a Project, no message of a reader. ``compare`` pairs the units two conditions share.
+no path, no text of a Project, no message of a reader. The value in every direction stays in the evaluation folder.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 from .. import workflow_common as wc
-from ..study.pairing import paired_counts
-from .contract import RESULT, number, refuse
-from .store import attempts, current, guard, load, pending, separate
+from .contract import POSITIONS, RESULT, joint, refuse
+from .store import attempts, current, guard, load, pending, record_path, separate
 
 SUMMARY = "os-optics-kit.independent-evaluation-summary.v1"
-COMPARISON = "os-optics-kit.independent-evaluation-comparison.v1"
-#: Agreement of two conditions, unless the evaluator states another rule.
-POLICY = {"max_flips": 0, "fraction": 0.95, "mtf_tolerance": 0.005, "illumination_tolerance": 0.01}
-
-
-def joint(*outcomes: str) -> str:
-    """FAIL when one fails, PASS when all pass, else UNKNOWN."""
-    return "FAIL" if "FAIL" in outcomes else "PASS" if outcomes and set(outcomes) == {"PASS"} else "UNKNOWN"
 
 
 def _count(outcomes: list[str], planned: int) -> dict:
@@ -56,13 +45,23 @@ def _robust(condition: dict, units: list[dict], nominal: dict | None) -> dict:
     return row
 
 
-def _cost(history: dict[str, list[dict]], imported: dict) -> dict:
-    """All finished attempts, repeats included. An attempt that died with its process has no reading of its cost."""
-    rows = [record for step in history.values() for record in step if record.get("cost", {}) is not None]
+COST = ("cpu_us", "wall_us", "reader_cpu_us", "reader_wall_us", "bytes_written", "attempts", "interrupted_attempts")
+
+
+def _cost(folder: Path, history: dict[str, list[dict]], imported: dict) -> dict:
+    """All finished attempts, repeats included. An attempt that died with its process has no reading of its time.
+
+    Time runs from step to step and ``reader`` is the part spent in the reader. Bytes are those of every record and
+    evidence file as it was written.
+    """
+    records = [record for step in history.values() for record in step]
+    rows = [r for r in records if r.get("cost", {}) is not None]
     finished = [r["cost"] for r in rows if r["state"] == "FINISHED"]
     lost = len(rows) - len(finished)
-    return {"import": imported, "cpu_us": sum(c["cpu_us"] for c in finished),
-            "wall_us": sum(c["wall_us"] for c in finished), "bytes_written": sum(c["bytes_written"] for c in finished),
+    written = sum(record_path(folder, r["job"], r["step"], r["attempt"]).stat().st_size for r in records)
+    return {"import": imported, **{k: sum(c[k] for c in finished) for k in ("cpu_us", "wall_us")},
+            **{"reader_" + k: sum(c["reader"][k] for c in finished) for k in ("cpu_us", "wall_us")},
+            "bytes_written": written + sum(c["bytes_before_record"] for c in finished),
             "attempts": len(rows), "interrupted_attempts": lost, "complete": lost == 0}
 
 
@@ -77,7 +76,17 @@ def _public(folder: Path, record: dict) -> dict:
     return {**record["reading"], "evidence_sha256": kept["sha256"] if kept else None}
 
 
-def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
+def _positions(condition: dict, rows: list[dict]) -> dict:
+    """Sensor positions of the whole evaluation. Those of a step not taken, or cut short, were not reached."""
+    travel, batch = condition["compensation"], condition["batch"]
+    planned = 1 + (batch["count"] if batch else 0) * (2 * travel["steps_per_side"] + 1 if travel else 1)
+    found = {k: sum(row["numerical"]["positions"][k] for row in rows) for k in POSITIONS[1:-1]}
+    reached = sum(found.values())
+    return {"planned": planned, "reached": reached, **found}
+
+
+def document(evaluation: dict, folder: Path, entry: dict, *, grid: bool = False) -> dict:
+    """``grid``: with the value in every direction, for ``compare``."""
     m = evaluation["manifest"]
     condition, job = m["conditions"][entry["condition"]], evaluation["jobs"][entry["job"]]
     history = attempts(folder, entry["job"])
@@ -87,9 +96,10 @@ def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
              if step != "nominal"]
     batch = condition["batch"]
     robust = _robust(condition, units, nominal) if batch else None
-    positions: Counter[str] = Counter()
-    for row in ([nominal] if nominal else []) + units:
-        positions.update(row["numerical"]["positions"])
+    rows = ([nominal] if nominal else []) + units
+    if not grid:
+        for row in rows:
+            del row["grid"]
     target = nominal["target"] if nominal else "UNKNOWN"
     gate = robust["gate"] if robust else "UNKNOWN"
     return {"schema": RESULT, "key": entry["key"], "condition": entry["condition"],
@@ -112,11 +122,11 @@ def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
                       "robust": gate, "delivery": joint(target, gate)},
             "coverage": {"units_measured": sum(u["status"] == "MEASURED" for u in units),
                          "units_planned": batch["count"] if batch else 0,
-                         "positions_measured": positions["measured"], "positions_reached": positions["planned"]},
-            "cost": _cost(history, entry["cost"]), "units": units}
+                         "positions": _positions(condition, rows)},
+            "cost": _cost(folder, history, entry["cost"]), "units": units}
 
 
-def _entry(evaluation: dict, key: str, condition: str) -> dict:
+def find_entry(evaluation: dict, key: str, condition: str) -> dict:
     for entry in evaluation["entries"]:
         if (entry["key"], entry["condition"]) == (key, condition):
             return entry
@@ -128,7 +138,7 @@ def result(folder: str | Path, key: str, condition: str) -> dict:
     folder = Path(folder)
     guard(folder)
     evaluation = load(folder)
-    return _result(evaluation, folder, _entry(evaluation, key, condition))
+    return document(evaluation, folder, find_entry(evaluation, key, condition))
 
 
 def export(folder: str | Path, out: str | Path) -> dict:
@@ -148,14 +158,13 @@ def export(folder: str | Path, out: str | Path) -> dict:
     costs: dict[str, dict] = {}
     files = {}
     for entry in evaluation["entries"]:
-        document = _result(evaluation, folder, entry)
-        states[document["state"]] += 1
-        costs[entry["job"]] = document["cost"]
+        made = document(evaluation, folder, entry)
+        states[made["state"]] += 1
+        costs[entry["job"]] = made["cost"]
         name = f"{entry['condition']}/{entry['key']}.json"
-        files[name] = wc.sha256_file(wc.write_json(target / name, document))
+        files[name] = wc.sha256_file(wc.write_json(target / name, made))
     first = evaluation["import_cost"]
-    total = {k: sum(c[k] for c in costs.values()) for k in ("cpu_us", "wall_us", "bytes_written", "attempts",
-                                                            "interrupted_attempts")}
+    total: dict = {k: sum(c[k] for c in costs.values()) for k in COST}
     total["complete"] = all(c["complete"] for c in costs.values())
     summary = {"schema": SUMMARY, "manifest_sha256": wc.canonical_digest(evaluation["manifest"]),
                "synthetic": evaluation["manifest"]["producer"]["kind"] == "synthetic", "entries": len(files),
@@ -164,127 +173,3 @@ def export(folder: str | Path, out: str | Path) -> dict:
     wc.write_json(target / "summary.json", summary)
     return {"status": "INCOMPLETE" if states["INCOMPLETE"] else "COMPLETED", "out": target.as_posix(),
             **{k: summary[k] for k in ("synthetic", "entries", "evaluations", "states")}}
-
-
-# ------------------------------------------------------------------------------------------------- comparison
-
-def _policy(value: dict | None) -> dict:
-    policy = {**POLICY, **(value or {})}
-    good = (policy.keys() == POLICY.keys() and type(policy["max_flips"]) is int and policy["max_flips"] >= 0
-            and all(number(policy[k]) and policy[k] >= 0 for k in policy) and 0 < policy["fraction"] <= 1)
-    if not good:
-        raise refuse("BAD_ARGUMENT", f"a comparison policy sets {sorted(POLICY)}")
-    return policy
-
-
-def _delta(a: float, b: float) -> Decimal:
-    return abs(Decimal(str(a)) - Decimal(str(b)))
-
-
-def _certainty(unit: dict) -> str:
-    """Whether the unit's best MTF is settled, impossible to have, or open."""
-    if unit["compensated"]:
-        return unit["compensated"]["certainty"]
-    if unit["status"] == "PHYSICAL_VETO":
-        return "INFEASIBLE"
-    return "KNOWN" if unit["status"] == "MEASURED" and unit["original"]["values"]["min_mtf"] is not None else "UNKNOWN"
-
-
-def _pair(left: dict, right: dict, policy: dict) -> dict:
-    """Two conditions of one prescription. A difference is certain, agreement needs every pair resolved."""
-    differs, open_ = [], []
-    a, b = left["nominal"], right["nominal"]
-    nominal: dict[str, Any] = {}
-    if a is None or b is None:
-        open_.append("NOMINAL_MISSING")
-    else:
-        for name in ("outcome", "target"):
-            if "UNKNOWN" in (a[name], b[name]):
-                open_.append("NOMINAL_UNRESOLVED")
-            elif a[name] != b[name]:
-                differs.append("NOMINAL_" + name.upper())
-        for name, key in (("min_mtf", "mtf_tolerance"), ("min_relative_illumination", "illumination_tolerance")):
-            pair = a["original"]["values"][name], b["original"]["values"][name]
-            if not a["status"] == b["status"] == "MEASURED":
-                continue
-            if None in pair:
-                open_.append("NOMINAL_UNRESOLVED")
-            else:
-                delta = _delta(*pair)
-                nominal[name] = float(delta)
-                if delta > Decimal(str(policy[key])):
-                    differs.append("NOMINAL_" + name.upper())
-    report: dict = {"nominal": nominal, "units": None}
-    if left["robust"] or right["robust"]:
-        rows = [{u["sample"]: u for u in side["units"] if u["sample"] is not None} for side in (left, right)]
-        shared = sorted(rows[0].keys() & rows[1].keys())
-        for sample in shared:
-            one, two = (side[sample]["assembly"] for side in rows)
-            if one is not None and two is not None and one != two:
-                raise refuse("PAIR_MISMATCH", "a shared sample names two assemblies", key=left["key"], sample=sample)
-        planned = [side["robust"]["counts"]["planned"] if side["robust"] else 0 for side in (left, right)]
-        if planned[0] != planned[1] or len(shared) != planned[0]:
-            open_.append("UNITS_MISSING")
-        flips = 0
-        counts = None
-        if shared:
-            counts = paired_counts(*({s: side[s]["outcome"] for s in shared} for side in rows))
-            flips = counts["gain"] + counts["loss"]
-            if counts["unknown"]:
-                open_.append("UNITS_UNRESOLVED")
-        if flips > policy["max_flips"]:
-            differs.append("UNIT_FLIPS")
-        gaps, uncertain, infeasible = {}, 0, 0
-        for sample in shared:
-            both = [side[sample] for side in rows]
-            states = [_certainty(unit) for unit in both]
-            values = [(unit["compensated"] or unit["original"])["values"]["min_mtf"] for unit in both]
-            if "INFEASIBLE" in states:
-                infeasible += 1
-            elif states != ["KNOWN", "KNOWN"] or None in values:
-                uncertain += 1
-            else:
-                gaps[sample] = _delta(*values)
-        within = sum(g <= Decimal(str(policy["mtf_tolerance"])) for g in gaps.values())
-        if not gaps:
-            open_.append("NO_COMPARABLE_READING")
-        # Units still open could all agree. Only a shortfall that survives them is a difference.
-        spare = max(planned) - len(shared) + uncertain
-        if gaps and within + spare < Decimal(str(policy["fraction"])) * (len(gaps) + spare):
-            differs.append("UNIT_MTF")
-        if uncertain:
-            open_.append("UNITS_UNRESOLVED")
-        gates = [side["robust"]["gate"] if side["robust"] else "UNKNOWN" for side in (left, right)]
-        if "UNKNOWN" not in gates and gates[0] != gates[1]:
-            differs.append("ROBUST_GATE")
-        report["units"] = {"paired": len(shared), "planned": planned, "decisions": counts, "comparable": len(gaps),
-                           "within": within, "infeasible": infeasible, "unresolved": uncertain,
-                           "largest_mtf_difference": float(max(gaps.values())) if gaps else None, "gates": gates}
-    elif "min_mtf" not in nominal:
-        open_.append("NO_COMPARABLE_READING")
-    state = "DIFFERS" if differs else "UNRESOLVED" if open_ else "AGREES"
-    return {"state": state, "differs": sorted(set(differs)), "open": sorted(set(open_)), **report}
-
-
-def compare(folder: str | Path, left: str, right: str, policy: dict | None = None) -> dict:
-    """Pair every prescription measured under both conditions, for a field, pupil or focus grid check.
-
-    ``AGREES`` needs no more decision flips than the policy allows, the stated fraction of comparable MTFs within the
-    tolerance, equal nominal and yield decisions, and nothing unresolved.
-    It is never given without a comparable reading.
-    """
-    folder = Path(folder)
-    guard(folder)
-    evaluation = load(folder)
-    rule = _policy(policy)
-    sides = [{e["key"]: e for e in evaluation["entries"] if e["condition"] == name} for name in (left, right)]
-    keys = sorted(sides[0].keys() & sides[1].keys())
-    if left == right or not keys:
-        raise refuse("PAIR_MISMATCH", "name two conditions that share a prescription")
-    rows = {key: _pair(_result(evaluation, folder, sides[0][key]), _result(evaluation, folder, sides[1][key]), rule)
-            for key in keys}
-    states = {row["state"] for row in rows.values()}
-    state = "DIFFERS" if "DIFFERS" in states else "UNRESOLVED" if "UNRESOLVED" in states else "AGREES"
-    return {"schema": COMPARISON, "state": state, "left": left, "right": right, "policy": rule,
-            "synthetic": evaluation["manifest"]["producer"]["kind"] == "synthetic",
-            "unpaired": len(sides[0].keys() ^ sides[1].keys()), "prescriptions": rows}

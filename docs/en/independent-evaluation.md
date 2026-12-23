@@ -21,8 +21,20 @@ prescriptions/<key>/project.json
 prescriptions/<key>/notice-<sha256>
 ```
 
-Any other file stops the import with `INPUT_NOT_CLEARED`. Keep the table that maps a key to a method, a run or a
-submission outside this folder. The evaluator never needs it. Copy the folder out of the design workspace first.
+Any other file stops the import with `INPUT_NOT_CLEARED`. So does a Project with a word of the study, such as `arm`,
+`run`, `team` or `score`, in a field name or in any text. The refusal names the field. All Projects are checked before
+a reader sees one and before anything is copied. Keep the table that maps a key to a method, a run or a submission
+outside this folder. The evaluator never needs it.
+
+Prepare each Project where it is exported:
+
+```bash
+python -m os_optics_kit.independent_evaluation clear project.json --key p01 --out prescriptions
+```
+
+`clear` writes neutral descriptions and part, model and state names and drops the search targets. The Engine must read
+the copy as the same calculation. Component ids and the attribution of materials stay as they are, so change a name
+there yourself if it is refused. The check knows words, not intentions: read the text and the notices before release.
 
 The manifest states what is measured. This [example](../examples/independent-evaluation/manifest.json) is complete:
 
@@ -35,8 +47,8 @@ The manifest states what is measured. This [example](../examples/independent-eva
 | `queue` | Rows of `key` and `condition`. A repeated row is measured once |
 
 Unknown fields are refused. So are fields at any depth, conditions and keys named with a word of the study, such as
-`arm`, `run`, `team`, `membership`, `rank` or `score`. Names are published as you write them and values are not
-searched, so choose neutral ones. A batch namespace is `development`, `validation` or `sealed`. One table cannot serve
+`arm`, `run`, `team`, `membership`, `rank` or `score`. Names are published as you write them and the values of a
+condition are not searched, so choose neutral ones. A batch namespace is `development`, `validation` or `sealed`. One table cannot serve
 two namespaces of a task.
 
 ## Run
@@ -66,6 +78,8 @@ differ, 4 that the command was refused.
 - **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After
   three cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the
   same limit. The error stands until a repetition finishes.
+- **Materials.** Before it continues a design, `run` has the reader identify it again. A material release that is
+  missing or no longer the declared one stops the run, and nothing is recorded.
 - **Early end.** A nominal design that fails, or that the reader does not support, ends the evaluation. Its units are
   reported as unknown, never as failed.
 - **Several processes** may work on one evaluation folder. Each takes designs no other process holds.
@@ -90,7 +104,15 @@ Project, no message of the reader and no other key.
 | `UNSUPPORTED`, `UNKNOWN`, `EXECUTION_ERROR` | `UNKNOWN` only |
 
 `numerical` says how far a reading can be trusted. A focus position counts as `measured` when its pupil grids agree, or
-when the profile has one grid only. Then `converged` is null. A position whose grids disagree counts as `unknown`.
+when the profile has one grid only. Then `converged` is null. A position whose grids disagree counts as `unknown`, and
+one that was never tried as `unreached`.
+
+`target` is the stricter requirement on the nominal design. The track length is a property of the prescription, so
+one above `target_max_ttl_mm` of the profile is a `FAIL` even when the image could not be measured. The reading
+itself then stays `UNSUPPORTED` or `UNKNOWN`. Missing diffraction alone never fails a target.
+
+A unit passes or fails only under its own draw (`sample`) and its own perturbed assembly (`assembly`). A veto without
+them, or with those of another unit, is recorded as an execution error and stays unknown.
 
 `robust.counts` always adds up: passed, failed and unknown make the planned number of units. `pass_bounds` is the
 smallest and largest yield the unknown units allow. With `min_passes` at 52 of 128, 52 passes with one unknown are a
@@ -98,21 +120,41 @@ smallest and largest yield the unknown units allow. With `min_passes` at 52 of 1
 yield of this one design. A design with the image quality and another with the yield never add up to a delivery.
 
 For every unit, `original` is the sensor position as built and `compensated` is the best position within the travel,
-with its shift, the worst field and direction, and whether the shift lies at the limit. `coverage` counts what was
-measured. `cost` holds CPU time, elapsed time and bytes, repeated attempts included. CPU time is that of the
-evaluating process and its ended child processes. A step that died with its process has no reading of its cost, so
+with its shift, the worst field and direction, and whether the shift lies at the limit. `coverage` counts the sensor
+positions that were planned, reached and measured.
+
+`cost` includes repeated attempts. `cpu_us` and `wall_us` cover the work on a design from step to step, with its
+checks and files. `reader_cpu_us` and `reader_wall_us` are the part spent in the reader. CPU time is that of the
+evaluating process and its ended child processes. `bytes_written` counts every record and evidence file as written.
+The time of writing a design's last record in a run, and the queue file and copied Projects, are not included. `import`
+is the first identification of the Project. A step that died with its process has no reading of its time, so
 `complete` is false. A shared evaluation shows its full cost in every document and counts once in `summary.json`.
 
-`compare` pairs two conditions of the same designs unit by unit, for example 4 and 8 focus steps per side. The default
-rule allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. The nominal designs
-must agree in their decisions, within 0.005 in MTF and within 0.01 in relative illumination. An unknown or missing
-value leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out agreement. `--policy` takes a
-JSON file with other limits.
+## Check the sampling
+
+`compare` pairs two conditions of the same designs unit by unit. They must differ in their sampling only. The error
+table may name another profile digest, but its draws must be the same.
+
+| What differs | What must agree by default |
+| --- | --- |
+| `steps_per_side` | No changed decision, and 95% of the best MTF values within 0.005 |
+| `field_radii`, `azimuths_deg` | At every common sensor position of every unit: common directions and the worst values over the field, within 0.005 in MTF and 0.01 in relative illumination |
+| `pupil_samples` | The same limits in every direction, at two really different densities |
+
+In all cases the nominal designs must agree in their decisions, in MTF and in relative illumination. For field and
+pupil checks no reading may exceed a limit, and no requirement other than MTF may change its answer at a position. The
+report gives the largest difference in distortion and how often the worst field moved. When several samplings differ
+at once, all their rules apply except the 95% allowance.
+
+An unknown or missing value leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out
+agreement. So does any other difference between the conditions, which `not_comparable` names. `--policy` takes a JSON
+file with other limits.
 
 ## Readers
 
-A reader measures. It has `producer`, `identify(project, condition)`, `nominal(project, condition)` and `unit(project,
-condition, index)`. Every reading is checked before it is written: a pass without an MTF, a failure without evidence,
+A reader measures. It has `producer`, `configuration`, `identify(project, condition)`, `nominal(project, condition)`
+and `unit(project, condition, index)`. A reading holds the value in every direction at every position in `grid`, or
+null. Field and pupil checks need it. It stays in the evaluation folder. Every reading is checked before it is written: a pass without an MTF, a failure without evidence,
 a measured position without converged grids, or a focus position the condition does not allow is recorded as an
 execution error. Projects for which `identify` returns the same `prescription` share a measurement, so it must differ
 wherever a reading could.
@@ -125,9 +167,10 @@ study (`os_optics_kit.study.imaging`), a material release in the condition, and 
 normalizes each wavelength separately. It hides lateral colour, so it is not used instead.
 
 Supply your own reader with `--reader MODULE:NAME`, a function called with the manifest's `producer`. The evaluation
-records the name and the source file digest of the reader and of the measurement function. The function must be
-defined at module level. An object with settings can state them as JSON in an attribute `configuration`, and a
-measuring object must. Imported modules are not followed and the `producer` is what the evaluator declares, so state
+records the name, the source file digest and the settings of the reader and of the measurement function. The function
+must be defined at module level. An object states every setting that can change a reading as JSON in its attribute
+`configuration`, or `{}` when it has none. Leave out counters and caches. A run with other settings is refused.
+Imported modules are not followed and the `producer` is what the evaluator declares, so state
 the version of a larger adapter there. For a rehearsal of the whole procedure with real Projects and invented
 readings, run:
 

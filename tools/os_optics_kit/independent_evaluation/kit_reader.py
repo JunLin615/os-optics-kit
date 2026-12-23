@@ -12,13 +12,12 @@ cannot show lateral colour.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from decimal import Decimal
 import importlib
 from types import SimpleNamespace
 from typing import Any
 
 from .. import geometry3d as geo, workflow_common as wc
-from .contract import CODE, blank
+from .contract import CODE, blank, too_long
 
 #: The interface of ``study.imaging`` this reader was written for.
 IMAGING_API = "os-optics-kit.common-plane.v1"
@@ -31,8 +30,13 @@ _GATES = {"efl": "EFL", "f_number": "F_NUMBER", "ttl": "TTL", "rear": "REAR_CLEA
           "transmission": "OBSTRUCTED", "convergence": "NOT_CONVERGED", "measurement": "MEASUREMENT_UNAVAILABLE",
           "execution": "EXECUTION_ERROR", "mtf": "MTF", "illumination": "ILLUMINATION", "distortion": "DISTORTION",
           "active_area": "ACTIVE_AREA", "glass": "GLASS_THICKNESS", "air": "AIR_GAP"}
-_STATUS = {"CONVERGED": "MEASURED", "PHYSICAL_VETO": "PHYSICAL_VETO", "UNSUPPORTED": "UNSUPPORTED",
+#: One pupil density gives MEASURED, several that agree CONVERGED.
+_STATUS = {"CONVERGED": "MEASURED", "MEASURED": "MEASURED", "PHYSICAL_VETO": "PHYSICAL_VETO", "UNSUPPORTED": "UNSUPPORTED",
            "EXECUTION_ERROR": "EXECUTION_ERROR", "UNKNOWN": "UNKNOWN"}
+
+
+#: The two directions of the MTF, in the order of a receipt: on the axis, then off it.
+_AXES = (("x", "y"), ("radial", "perpendicular"))
 
 
 def imaging() -> SimpleNamespace | None:
@@ -91,6 +95,9 @@ def _limits(project: dict) -> list[str]:
 
 class KitReader:
     """``measure(request) -> receipt`` answers one common-plane request (see the imaging study)."""
+
+    #: Everything else that decides a reading is the condition, the software or the measurement function.
+    configuration = {"imaging_api": IMAGING_API}
 
     def __init__(self, producer: Mapping[str, Any], *, measure: Callable[[dict], dict] | None = None) -> None:
         self.producer = producer
@@ -188,11 +195,11 @@ class KitReader:
         position = api.measurement.evaluate(assembly, 0.0, dict(self.producer), self._answer)
         state = _position(api, p, position)
         state["values"].update(values)
-        target = _target(p, position)
+        target = _target(p, position, state["values"])
         return {"status": _STATUS[position["status"]], "outcome": position["outcome"], "target": target,
                 "sample": assembly["sample_id"] if len(assembly["sample_id"]) == 64 else None,
                 "assembly": assembly["project_sha256"], "original": state, "numerical": _numerical([position]),
-                "reasons": state["reasons"], "detail": position["reason"], "evidence": position}
+                "grid": _grid(api, p, [position]), "reasons": state["reasons"], "detail": position["reason"], "evidence": position}
 
     def unit(self, project: dict, condition: dict, index: int) -> dict:
         api = self._imaging(condition)
@@ -207,7 +214,8 @@ class KitReader:
             position = api.measurement.evaluate(assembly, 0.0, dict(self.producer), self._answer)
             state = _position(api, p, position)
             return {**common, "status": _STATUS[position["status"]], "outcome": position["outcome"], "original": state,
-                    "compensated": None, "numerical": _numerical([position]), "reasons": state["reasons"],
+                    "compensated": None, "numerical": _numerical([position]), "grid": _grid(api, p, [position]),
+                    "reasons": state["reasons"],
                     "detail": position["reason"], "evidence": position}
         report = api.focus.focus(assembly, travel["steps_per_side"], dict(self.producer), self._answer)
         positions = {row["shift_mm"]: row for row in report["positions"]}
@@ -227,7 +235,8 @@ class KitReader:
         else:
             status = "MEASURED" if "MEASURED" in states else "PHYSICAL_VETO"
         return {**common, "status": status, "outcome": outcome, "original": original, "compensated": moved,
-                "numerical": _numerical(list(positions.values())), "reasons": codes,
+                "numerical": _numerical(list(positions.values())), "grid": _grid(api, p, list(positions.values())),
+                "reasons": codes,
                 "detail": "; ".join(report["reasons"]) or None, "evidence": report}
 
     def _assembly(self, api: SimpleNamespace, project: dict, condition: dict, index: int | None) -> tuple[Any, Any]:
@@ -279,9 +288,10 @@ def _paraxial(project: dict, wavelength_nm: Any) -> float | None:
 def _position(api: SimpleNamespace, profile: dict, row: dict) -> dict:
     """One sensor position of the imaging study in the evaluation's terms."""
     outcome = row["outcome"]
-    values = {"ttl_mm": float(row["ttl_mm"]), "rear_mm": float(row["rear_mm"]), "min_mtf": row["min_mtf"]}
+    lengths = {k: None if row[k] is None else float(row[k]) for k in ("ttl_mm", "rear_mm")}
+    values = {**lengths, "min_mtf": row["min_mtf"]}
     worst = None
-    if row["status"] == "CONVERGED":
+    if _STATUS[row["status"]] == "MEASURED":
         level = row["levels"][-1]
         raw = level["raw"]
         values.update(f_eff_mm=raw["f_eff_mm"], f_number=raw["f_number"],
@@ -294,18 +304,37 @@ def _position(api: SimpleNamespace, profile: dict, row: dict) -> dict:
             "reasons": [] if outcome == "PASS" else reasons(row["gates"], outcome)}
 
 
-def _target(profile: dict, row: dict) -> str:
-    """The stricter nominal requirement on the same reading: base requirements, MTF and track length.
+def _grid(api: SimpleNamespace, profile: dict, rows: list[dict]) -> dict:
+    """Every direction at every position, from the densest pupil of each measured one."""
+    positions = []
+    for row in rows:
+        state = {"MEASURED": "MEASURED", "PHYSICAL_VETO": "VETOED"}.get(_STATUS[row["status"]], "UNKNOWN")
+        level = row["levels"][-1] if state == "MEASURED" else None
+        fields = level["raw"]["fields"] if level else []
+        positions.append({
+            "shift_mm": row["shift_mm"], "state": state, "outcome": row["outcome"],
+            "reasons": [] if row["outcome"] == "PASS" else reasons(row["gates"], row["outcome"]),
+            "pupil_samples": level["samples"] if level else None, "mtf": [f["mtf"] for f in fields] if level else None,
+            **{k: [f[k] for f in fields] if level else None for k in ("relative_illumination", "distortion")}})
+    return {"directions": [{"field": f["id"], "r": f["r"], "azimuth_deg": f["azimuth_deg"], "axes": list(_AXES[f["r"] > 0])}
+                           for f in api.profile.fields(profile)], "positions": positions}
 
-    Without a measurement it stays unknown, even where the track length alone already misses it.
+
+def _target(profile: dict, row: dict, values: dict) -> str:
+    """The stricter nominal limits the profile declares, on the same reading: base requirements, MTF, track length.
+
+    The track length belongs to the prescription, so an excessive one misses the target whether or not the image could
+    be measured. Every other miss needs a measurement or a veto.
     """
+    if too_long(profile, values):
+        return "FAIL"
     if _STATUS[row["status"]] not in ("MEASURED", "PHYSICAL_VETO"):
         return "UNKNOWN"
-    if row["outcome"] == "FAIL" or Decimal(str(row["ttl_mm"])) > Decimal(str(profile["target_max_ttl_mm"])):
+    mtf, least = row["min_mtf"], profile.get("target_min_mtf")
+    if row["outcome"] == "FAIL" or None not in (mtf, least) and mtf < least:
         return "FAIL"
-    if row["min_mtf"] is not None and row["min_mtf"] < profile["target_min_mtf"]:
-        return "FAIL"
-    return "PASS" if row["outcome"] == "PASS" else "UNKNOWN"
+    unread = "target_max_ttl_mm" in profile and values["ttl_mm"] is None
+    return "PASS" if row["outcome"] == "PASS" and not unread else "UNKNOWN"
 
 
 def _numerical(positions: list[dict]) -> dict:
@@ -317,7 +346,7 @@ def _numerical(positions: list[dict]) -> dict:
     return {"converged": all(compared) if compared else None,
             "pupil_samples": sorted({level["samples"] for row in positions for level in row["levels"]}),
             "positions": {"planned": len(positions), "measured": measured, "vetoed": vetoed,
-                          "unknown": len(positions) - measured - vetoed}}
+                          "unknown": len(positions) - measured - vetoed, "unreached": 0}}
 
 
 reader = KitReader

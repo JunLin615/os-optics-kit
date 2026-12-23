@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ from tests.workflow_fixtures import ROOT, TempDir
 
 from os_optics_kit import independent_evaluation as ie, workflow_common as wc
 from os_optics_kit._filelock import open_lock, try_lock
-from os_optics_kit.independent_evaluation import __main__ as cli, contract, store
+from os_optics_kit.independent_evaluation import __main__ as cli, clearance, contract, store
 from os_optics_kit.independent_evaluation.contract import blank, check_reading
 
 EXAMPLE = ROOT / "docs" / "examples" / "independent-evaluation"
@@ -74,7 +75,7 @@ class QueueTests(Case):
                       "finer": self.small(steps=8), "catalog": {**base, "materials": other_materials},
                       "draws": {**base, "batch": {**base["batch"], "table": {**base["batch"]["table"], "seed": 9}}},
                       "task": {**base, "task": {"id": "wide", "revision": "2"}}}
-        folder, keys, reader = self.queue(conditions, [Planned(passed=2)] * 2,
+        folder, keys, reader = self.queue(conditions, [Planned(passed=2), Planned(passed=2, unknown=0)],
                                           rows=lambda keys: [(k, c) for c in conditions for k in keys] * 3)
         state = ie.run(folder, reader)
         # base, same and gate read one evaluation. Two designs, five different conditions.
@@ -258,16 +259,27 @@ class QueueTests(Case):
         reader.measure = example_reader
         self.refused("READER_MISMATCH", ie.run, folder, reader)
         wrapped = functools.wraps(example_reader)(lambda request, setting=1: {"setting": setting})
-        for hidden in (len, lambda request: {}, functools.partial(example_reader, {}), Other({}), reader.unit, wrapped):
+        for hidden in (len, lambda request: {}, functools.partial(example_reader, {}), Silent(), reader.unit, wrapped):
             reader.measure = hidden
             self.refused("READER_UNIDENTIFIED", ie.run, folder, reader)
         rows = []
         for setting in (1, 2):
-            reader.measure = Other({})
+            reader.measure = Silent()
             reader.measure.configuration = {"setting": setting}
             rows.append(store.made_by(reader)["measure"])
         self.assertEqual(rows[0]["source_sha256"], rows[1]["source_sha256"])
         self.assertNotEqual(rows[0]["configuration_sha256"], rows[1]["configuration_sha256"])
+
+    def test_a_run_continues_only_with_the_settings_of_its_reader(self):
+        folder, _, reader = self.queue({"c": self.small()}, [Planned(passed=4)])
+        ie.run(folder, reader, max_steps=2)
+        before = sorted((folder / "jobs").glob("*/steps/*"))
+        changed = rehearsal.SyntheticReader({digest: Planned(passed=0) for digest in reader.planned})
+        self.refused("READER_MISMATCH", ie.run, folder, changed)
+        self.assertEqual(sorted((folder / "jobs").glob("*/steps/*")), before)
+        self.refused("READER_UNIDENTIFIED", store.made_by, Silent())
+        # The same plans in a new object with another history of calls are the same reader.
+        self.assertEqual(ie.run(folder, rehearsal.SyntheticReader(dict(reader.planned)))["status"], "COMPLETED")
 
     def test_every_condition_reaches_the_check_of_the_reader(self):
         seen = []
@@ -282,6 +294,68 @@ class QueueTests(Case):
         ie.create(rehearsal.manifest(conditions, [(key, name) for name in conditions]), self.root / "in",
                   self.root / "e", Checking({}))
         self.assertEqual(sorted(seen), [1, 2])
+
+    def test_a_catalog_that_changed_or_went_missing_stops_the_next_step(self):
+        for i, code in enumerate(("CATALOG_MISMATCH", "CATALOG_UNAVAILABLE", None, "UNCHECKED")):
+            for done in (0, 2):  # between create and run, and on a resume
+                with self.subTest(code=code, done=done):
+                    self.root = self.root / f"{i}{done}"
+                    folder, _, reader = self.queue({"c": self.small()}, [Planned()])
+                    verified = {**reader.identify({}, {}), "materials_checked": True}
+                    self.root = self.root.parent
+                    evaluation = store.load(folder)
+                    for entry in evaluation["entries"]:
+                        entry["materials_checked"] = True
+                    item, = evaluation["jobs"].values()
+                    verified["prescription"] = item["prescription"]
+                    now = {**verified, "materials_checked": False} if code == "UNCHECKED" else {
+                        **verified, "prescription": "f" * 64}
+                    with patch.object(store, "load", lambda _: evaluation):
+                        with patch.object(reader, "identify", return_value=verified):
+                            ie.run(folder, reader, max_steps=done) if done else None
+                        files = sorted((folder / "jobs").glob("*/*/*"))
+                        calls = len(reader.calls)
+                        failure = {"side_effect": wc.WorkflowError(code, "no")} if code and "CAT" in code else {
+                            "return_value": now}
+                        with patch.object(reader, "identify", **failure):
+                            self.refused(code if code and "CAT" in code else "IDENTITY_CHANGED", ie.run, folder, reader)
+                        self.assertEqual((sorted((folder / "jobs").glob("*/*/*")), len(reader.calls)), (files, calls))
+                        with patch.object(reader, "identify", return_value=verified):
+                            self.assertEqual(ie.run(folder, reader)["status"], "COMPLETED")
+                            self.assertEqual(ie.run(folder, reader)["steps_done"], 0)
+
+    def test_cost_covers_the_work_around_a_reading_and_every_written_byte(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=2)}, [Planned()])
+        original = reader.unit
+        with patch.object(reader, "unit", lambda p, c, i: {**original(p, c, i), "evidence": {"raw": list(range(99))}}):
+            with patch.object(store, "_repeated", side_effect=lambda *_: time.sleep(0.02)):
+                ie.run(folder, reader)
+        cost = ie.result(folder, key, "c")["cost"]
+        self.assertGreater(cost["wall_us"], cost["reader_wall_us"] + 3 * 20_000 - 1)
+        self.assertGreaterEqual(cost["cpu_us"], cost["reader_cpu_us"])
+        records = [wc.read_json(p) for p in (folder / "jobs").glob("*/steps/*.json")]
+        started = [{k: v for k, v in r.items() if k not in ("reading", "detail", "evidence", "cost", "sha256")}
+                   for r in records]
+        begun = [{**r, "state": "STARTED"} for r in started]
+        on_disk = sum(p.stat().st_size for p in (folder / "jobs").glob("*/*/*.json"))
+        self.assertEqual(cost["bytes_written"], on_disk + sum(
+            len(wc.json_text({**r, "sha256": wc.canonical_digest(r)})) for r in begun))
+
+    def test_an_immediate_exception_reached_no_position(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=2)}, [Planned()])
+        with patch.object(reader, "nominal", side_effect=OSError), patch.object(reader, "unit", side_effect=OSError):
+            ie.run(folder, reader)
+        row = ie.result(folder, key, "c")
+        self.assertEqual(row["coverage"], {"units_measured": 0, "units_planned": 2, "positions": {
+            "planned": 19, "reached": 0, "measured": 0, "vetoed": 0, "unknown": 0}})
+        self.assertGreater(row["cost"]["bytes_written"], 0)
+
+    def test_coverage_plans_steps_that_were_not_taken(self):
+        folder, (key,), reader = self.queue({"c": self.small()}, [Planned(passed=2, unknown=1)])
+        ie.run(folder, reader, max_steps=4)
+        self.assertEqual(ie.result(folder, key, "c")["coverage"], {
+            "units_measured": 2, "units_planned": 4,
+            "positions": {"planned": 37, "reached": 28, "measured": 19, "vetoed": 0, "unknown": 9}})
 
     def test_a_missing_attempt_is_noticed(self):
         folder, (key,), reader = self.queue({"c": self.small(count=1)}, [Planned()])
@@ -340,6 +414,27 @@ class QueueTests(Case):
         self.assertEqual(ie.run(folder, reader, time_limit_s=3, clock=lambda: next(ticks))["steps_done"], 1)
 
 
+def two_grids(condition):
+    """The condition with two pupil densities that every reading has to compare."""
+    return {**condition, "profile": {**condition["profile"], "pupil_samples": [64, 128]}}
+
+
+def edited(row, edit):
+    """A reading whose grid was edited, and whose stated positions follow the edited grid."""
+    grid = deepcopy(row["grid"])
+    for position in grid["positions"]:
+        edit(grid["directions"], position)
+    states = [rehearsal.state(grid, position) for position in grid["positions"]]
+    row = {**row, "grid": grid, "original": states[len(states) // 2]}
+    if row.get("compensated"):
+        best = max(range(len(states)), key=lambda i: states[i]["values"]["min_mtf"])
+        mtf = states[best]["values"]["min_mtf"]
+        row["compensated"] = {**row["compensated"], **states[best], "best_mtf_bounds": [mtf, mtf],
+                              "shift_mm": grid["positions"][best]["shift_mm"], "at_limit": best in (0, len(states) - 1)}
+    judged = row.get("compensated") or row["original"]
+    return {**row, "outcome": judged["outcome"], "reasons": judged["reasons"]}
+
+
 class ReadingTests(Case):
     def test_a_confirmed_veto_fails_and_an_unknown_does_not(self):
         plans = [Planned(nominal="FAIL"), Planned(nominal="UNKNOWN", passed=4), Planned(target="FAIL", passed=4)]
@@ -375,10 +470,10 @@ class ReadingTests(Case):
         row = ie.result(folder, key, "c")
         self.assertEqual((row["state"], row["joint"]["delivery"]), ("COMPLETE", "UNKNOWN"))
         self.assertEqual(row["robust"]["unknown_by"], {"NOMINAL_UNSUPPORTED": 4})
-        self.assertEqual(row["coverage"]["positions_measured"], 0)
+        self.assertEqual(row["coverage"]["positions"]["reached"], 0)
 
     def test_a_reading_cannot_claim_more_than_its_status(self):
-        condition = self.small()
+        condition = two_grids(self.small())
         reader = rehearsal.SyntheticReader({})
         good, nominal = reader.unit({}, condition, 0), reader.nominal({}, condition)
         check_reading(good, condition, unit=True)
@@ -389,9 +484,9 @@ class ReadingTests(Case):
             "a pass without pupil samples": {**good, "numerical": {**good["numerical"], "pupil_samples": []}},
             "a failure with open positions": {**good, "outcome": "FAIL", "reasons": ["MTF"], "compensated": {
                 **moved, "outcome": "FAIL", "reasons": ["MTF"]}, "numerical": {**good["numerical"], "positions": {
-                    "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
+                    "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8, "unreached": 0}}},
             "an optimum with open positions": {**good, "numerical": {**good["numerical"], "positions": {
-                "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
+                "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8, "unreached": 0}}},
             "positions that did not converge": {**good, "numerical": {**good["numerical"], "converged": False}},
             "the same with an open optimum": {**good, "numerical": {**good["numerical"], "converged": False},
                                               "compensated": {**moved, "certainty": "UNKNOWN"}},
@@ -402,9 +497,10 @@ class ReadingTests(Case):
             "one density that converged": {**good, "numerical": {**good["numerical"], "pupil_samples": [64]}},
             "an original outcome of nothing": {**error, "original": {**error["original"], "outcome": "FAIL"}},
             "a veto of some positions": {**blank("PHYSICAL_VETO", ["X"], condition, unit=True), "numerical": {
-                **good["numerical"], "positions": {"planned": 9, "measured": 1, "vetoed": 8, "unknown": 0}}},
+                **good["numerical"], "positions": {"planned": 9, "measured": 1, "vetoed": 8, "unknown": 0,
+                                                  "unreached": 0}}},
             "a failure without evidence": {**blank("UNKNOWN", ["X"], condition, unit=True), "outcome": "FAIL"},
-            "a pass without an MTF": {**good, "compensated": {**moved, "values": {}}},
+            "a pass without an MTF": {**good, "compensated": {**moved, "values": {}}, "grid": None},
             "another position than allowed": {**good, "compensated": {**moved, "shift_mm": 0.05}},
             "beyond the travel": {**good, "compensated": {**moved, "shift_mm": 0.15}},
             "a wrong limit flag": {**good, "compensated": {**moved, "at_limit": True}},
@@ -416,7 +512,7 @@ class ReadingTests(Case):
             "an unknown quantity": {**good, "compensated": {**moved, "values": {"min_mtf": 0.3, "score": 1}}},
             "free text as a reason": {**good, "reasons": ["team Full"]},
             "an extra field": {**good, "rank": 1},
-            "missing positions": {**good, "numerical": rehearsal._numerical(5)},
+            "missing positions": {**good, "numerical": rehearsal._numerical(5, condition["profile"])},
             "passes unmoved, fails moved": {**good, "outcome": "FAIL", "reasons": ["MTF"], "original": {
                 **moved_out(moved), "outcome": "PASS", "reasons": []}, "compensated": {**moved, "outcome": "FAIL",
                                                                                       "reasons": ["MTF"]}},
@@ -443,8 +539,117 @@ class ReadingTests(Case):
         """A study may check its sampling with ``compare`` between two conditions instead of within a reading."""
         condition = self.small()
         nominal = rehearsal.SyntheticReader({}).nominal({}, condition)
-        single = {**nominal, "numerical": {**nominal["numerical"], "converged": None, "pupil_samples": [64]}}
-        self.assertEqual(check_reading(single, condition, unit=False)["outcome"], "PASS")
+        self.assertEqual((nominal["numerical"]["converged"], nominal["numerical"]["pupil_samples"]), (None, [64]))
+        self.assertEqual(check_reading(nominal, condition, unit=False)["outcome"], "PASS")
+        with self.assertRaises(contract.ReadingRefused):  # nor may a reading use a density the profile does not name
+            check_reading({**nominal, "numerical": {**nominal["numerical"], "pupil_samples": [128]}}, condition,
+                          unit=False)
+
+    def test_the_grid_must_hold_every_direction_and_agree_with_the_reading(self):
+        condition = self.small()
+        good = rehearsal.SyntheticReader({}).unit({}, condition, 0)
+        check_reading(good, condition, unit=True)
+        check_reading({**good, "grid": None}, condition, unit=True)
+
+        def grid(change):
+            made = deepcopy(good["grid"])
+            change(made)
+            return {**good, "grid": made}
+
+        def put(where, **values):
+            return lambda made: made["positions"][where].update(values)
+
+        veto = {"state": "VETOED", "outcome": "FAIL", "reasons": ["TTL"], "pupil_samples": None, "mtf": None,
+                "relative_illumination": None, "distortion": None}
+        bad = {
+            "a missing direction": lambda g: g["directions"].pop(),
+            "another direction than the profile's": lambda g: g["directions"][3].update(azimuth_deg=45),
+            "a missing position": lambda g: g["positions"].pop(),
+            "a repeated position": lambda g: g["positions"].append(g["positions"][0]),
+            "a position that is not allowed": put(0, shift_mm=0.001),
+            "a missing value": lambda g: g["positions"][2]["mtf"].pop(),
+            "an MTF above one": lambda g: g["positions"][2]["mtf"].__setitem__(0, [1.2, 0.5]),
+            "a lower value than the stated minimum": lambda g: g["positions"][6]["mtf"].__setitem__(1, [0.1, 0.5]),
+            "darker than stated": put(4, relative_illumination=[0.2] * 17),
+            "a veto the counts do not hold": put(0, **veto),
+            "another density than the reading's": put(0, pupil_samples=128),
+            "an original position with another outcome": put(4, outcome="UNKNOWN", reasons=["X"]),
+            "a veto with values": put(0, state="VETOED"),
+            "an extra field": put(0, note=1),
+        }
+        for name, change in bad.items():
+            with self.subTest(name), self.assertRaises(contract.ReadingRefused):
+                check_reading(grid(change), condition, unit=True)
+        self.assertEqual(len(good["grid"]["directions"]), 17)
+
+    def test_a_failure_needs_every_position(self):
+        """Also when the best position is openly called unknown, and for positions that were never tried."""
+        condition = self.small()
+        good = rehearsal.SyntheticReader({}).unit({}, condition, 0)
+        moved = {**good["compensated"], "outcome": "FAIL", "reasons": ["MTF"], "certainty": "UNKNOWN"}
+        failed = {**good, "outcome": "FAIL", "reasons": ["MTF"], "compensated": moved, "grid": None}
+        check_reading(failed, condition, unit=True)
+        for name in ("unknown", "unreached"):
+            counts = {**good["numerical"]["positions"], "measured": 8, name: 1}
+            with self.subTest(name), self.assertRaises(contract.ReadingRefused):
+                check_reading({**failed, "numerical": {**good["numerical"], "positions": counts}}, condition, unit=True)
+
+    def test_the_track_length_alone_misses_the_target_and_nothing_else_does(self):
+        base = self.small(min_passes=1)
+        condition = {**base, "profile": {**base["profile"], "target_max_ttl_mm": 95.1}}
+        cases = {95.10000001: "FAIL", 95.1: "UNKNOWN", 95: "UNKNOWN", None: "UNKNOWN"}
+        for i, (ttl, target) in enumerate(cases.items()):
+            with self.subTest(ttl=ttl):
+                absent = blank("UNSUPPORTED", ["DIFFRACTION_UNAVAILABLE"], condition, unit=False,
+                               values={"ttl_mm": ttl})
+                self.assertEqual(absent["target"], target)
+                other = {**absent, "target": "FAIL" if target == "UNKNOWN" else "UNKNOWN"}
+                self.assertRaises(contract.ReadingRefused, check_reading, other, condition, unit=False)
+                self.root = self.root / str(i)
+                folder, (key,), reader = self.queue({"c": condition}, [Planned()])
+                with patch.object(reader, "nominal", return_value=absent):
+                    ie.run(folder, reader)
+                row = ie.result(folder, key, "c")
+                self.assertEqual((row["nominal"]["status"], row["joint"]["nominal"], row["joint"]["nominal_target"],
+                                  row["joint"]["delivery"]), ("UNSUPPORTED", "UNKNOWN", target, target))
+        without = blank("UNSUPPORTED", ["X"], base, unit=False, values={"ttl_mm": 500})
+        self.assertEqual(check_reading(without, base, unit=False)["target"], "UNKNOWN")  # no limit was declared
+        nominal = rehearsal.SyntheticReader({}).nominal({}, condition)
+        nominal["original"]["values"]["ttl_mm"] = 95.2
+        self.assertRaises(contract.ReadingRefused, check_reading, nominal, condition, unit=False)
+
+    def batch_of_128(self, last):
+        """51 passes, 76 failures, and ``last(first unit's reading, sample, assembly)`` as the last unit."""
+        folder, (key,), reader = self.queue({"c": rehearsal.condition("wide", "sealed", 4)}, [Planned(passed=51)])
+        original = reader.unit
+
+        def unit(project, condition, index):
+            row = original(project, condition, index)
+            return row if index < 127 else last(condition, original(project, condition, 126), row)
+
+        with patch.object(reader, "unit", unit):
+            ie.run(folder, reader, durable=False)
+        row = ie.result(folder, key, "c")
+        return row["robust"]["pass_bounds"], row["robust"]["gate"], row["units"][-1]["reasons"]
+
+    def test_only_an_identified_veto_decides_a_unit(self):
+        def veto(**named):
+            return lambda condition, other, row: blank("PHYSICAL_VETO", ["TTL"], condition, unit=True, **{
+                k: (row if v == "own" else other)[k] for k, v in named.items()})
+
+        cases = {
+            "identified": (veto(sample="own", assembly="own"), ([51, 51], "FAIL", ["TTL"])),
+            "unidentified": (veto(), ([51, 52], "UNKNOWN", ["READING_INVALID"])),
+            "no assembly": (veto(sample="own"), ([51, 52], "UNKNOWN", ["READING_INVALID"])),
+            "no draw": (veto(assembly="own"), ([51, 52], "UNKNOWN", ["READING_INVALID"])),
+            "a draw used before": (veto(sample="other", assembly="own"), ([51, 52], "UNKNOWN", ["SAMPLE_REPEATED"])),
+            "an assembly used before": (veto(sample="own", assembly="other"),
+                                        ([51, 52], "UNKNOWN", ["ASSEMBLY_REPEATED"])),
+        }
+        for i, (name, (last, expected)) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.root = self.root / str(i)
+                self.assertEqual(self.batch_of_128(last), expected)
 
     def test_unsettled_units_decide_no_delivery(self):
         """Whatever a reader calls them, grids that disagree or were not compared pass and fail nothing."""
@@ -452,7 +657,7 @@ class ReadingTests(Case):
             with self.subTest(converged=converged, passed=passed):
                 self.root = self.root / str(i)
                 folder, (key,), reader = self.queue(
-                    {"c": {**self.small(count=4), "min_passes": 2}}, [Planned(passed=passed)])
+                    {"c": {**two_grids(self.small(count=4)), "min_passes": 2}}, [Planned(passed=passed)])
                 settled = reader.unit
 
                 def unit(project, condition, index, settled=settled, converged=converged):
@@ -527,6 +732,42 @@ class IsolationTests(Case):
         self.assertEqual(ie.result(self.root / "out", key, "c")["identity"]["notices"], [wc.sha256_bytes(notice)])
         self.refused("OUTPUT_IS_INPUT", ie.export, self.root / "out", self.root / "in" / "results")
 
+    def test_a_project_that_names_the_study_reaches_no_reader(self):
+        (key, project), = rehearsal.submissions(self.root / "in", 1).items()
+        reader = rehearsal.SyntheticReader({})
+        manifest = rehearsal.manifest({"c": self.small()}, [(key, "c")])
+        cases = [
+            ("arm", lambda p: p.update(arm="B1")),
+            ("submitted_score", lambda p: p.update(submitted_score=0.5)),
+            ("components[0].sessionId", lambda p: p["components"][0].update(sessionId="x")),
+            ("optical_models[0].model.search.seed", lambda p: p["optical_models"][0]["model"].update(
+                search={"seed": 3})),
+            ("components[0].custom_part.description", lambda p: p["components"][0].update(
+                custom_part={"custom_part_key": "x", "description": "best of trial 7"})),
+            ("components[0].instance_id", lambda p: p["components"][0].update(instance_id="team-b-lamp")),
+        ]
+        for i, (field, change) in enumerate(cases):
+            for name in (key, "unqueued"):  # an unqueued folder is checked as well
+                with self.subTest(field, name=name):
+                    bad = deepcopy(project)
+                    change(bad)
+                    wc.write_json(self.root / "in" / key / "project.json", project)
+                    wc.write_json(self.root / "in" / name / "project.json", bad)
+                    with patch.object(reader, "identify") as identify:
+                        error = self.refused("INPUT_NOT_CLEARED", ie.create, manifest, self.root / "in",
+                                             self.root / f"e{i}", reader)
+                    self.assertEqual((error.details["field"], error.details["key"]), (field, name))
+                    self.assertNotIn("trial 7", str(error))
+                    identify.assert_not_called()
+                    self.assertFalse((self.root / f"e{i}").exists())
+
+    def test_no_field_of_a_public_case_is_refused(self):
+        cases = sorted((ROOT / "cases").glob("*/project.json"))
+        self.assertGreater(len(cases), 10)
+        for path in cases:
+            with self.subTest(path.parent.name):
+                clearance.check_cleared(wc.read_json(path), "k")
+
     def test_a_search_session_and_its_workspace_are_refused(self):
         folder, (key,), reader = self.queue({"c": self.small()}, [Planned()])
         with patch.dict(os.environ, {"DSH_SESSION_ID": "team"}):
@@ -544,7 +785,7 @@ class IsolationTests(Case):
         (key, project), = rehearsal.submissions(self.root / "in", 1).items()
         keys, texts = [key, "p-other"], {}
         for i, name in enumerate(keys):
-            text = f"SECRET-ARM-{i}" * (i + 1)
+            text = f"SECRET-NOTE-{i}" * (i + 1)
             project["components"][0]["custom_part"] = {"custom_part_key": "x", "description": text}
             texts[name] = wc.sha256_file(wc.write_json(self.root / "in" / name / "project.json", project))
 
@@ -592,8 +833,8 @@ class CompareTests(Case):
         return {"coarse": rehearsal.condition("wide", "development", 4),
                 "fine": rehearsal.condition("wide", "development", 8)}
 
-    def compared(self, plans, change=None, policy=None):
-        folder, keys, reader = self.queue(self.conditions(), plans)
+    def compared(self, plans, change=None, policy=None, conditions=None):
+        folder, keys, reader = self.queue(conditions or self.conditions(), plans)
         original = reader.unit
 
         def unit(project, condition, index):
@@ -604,6 +845,105 @@ class CompareTests(Case):
             ie.run(folder, reader, durable=False)
         report = ie.compare(folder, "coarse", "fine", policy)
         return report, report["prescriptions"][keys[0]]
+
+    def sampled(self, change=None, *, fine=None, **sampling):
+        """17 directions and 64 pupil samples against another sampling. ``change`` edits unit 5 of the fine side."""
+        conditions = {"coarse": self.small(count=8), "fine": fine or rehearsal.condition(
+            "wide", "development", 4, count=8, **sampling)}
+
+        def unit(row, condition, index):
+            return change(row) if change and index == 5 and condition == conditions["fine"] else row
+
+        self.root = self.root / "next"
+        return self.compared([Planned(passed=4)], unit, conditions=conditions)
+
+    def test_more_field_directions_or_pupil_samples_that_agree(self):
+        report, row = self.sampled(fields=37)
+        self.assertEqual((report["state"], report["varied"]), ("AGREES", ["FIELDS"]))
+        # Nine positions of eight units and the nominal. The added field at 0.95 becomes the worst one.
+        self.assertEqual((row["grid"]["positions"], row["grid"]["worst_field_moved"]), (73, 73))
+        self.assertAlmostEqual(row["grid"]["largest_mtf_difference"], 0.001)
+        report, row = self.sampled(pupil=128)
+        self.assertEqual((report["state"], report["varied"], row["grid"]["worst_field_moved"]), ("AGREES", ["PUPIL"], 0))
+        report, _ = self.sampled(fine=rehearsal.condition("wide", "development", 8, count=8, fields=37, pupil=128))
+        self.assertEqual((report["state"], report["varied"]), ("AGREES", ["FIELDS", "FOCUS", "PUPIL"]))
+
+    def test_one_changed_direction_differs_although_every_minimum_agrees(self):
+        def brighter(directions, position):
+            i = next(i for i, d in enumerate(directions) if (d["r"], d["azimuth_deg"]) == (0.4, 90))
+            position["mtf"][i] = [position["mtf"][i][0] + 0.02, position["mtf"][i][1]]
+
+        def darker(directions, position):
+            position["relative_illumination"] = [0.55 if d["r"] == 1 else v for d, v in zip(
+                directions, position["relative_illumination"])]
+
+        def dip(directions, position):
+            i = next(i for i, d in enumerate(directions) if (d["r"], d["azimuth_deg"]) == (0.95, 90))
+            position["mtf"][i] = [max(0, min(map(min, position["mtf"])) - 0.02), position["mtf"][i][1]]
+
+        for kind, sampling in (("field", {"fields": 37}), ("pupil", {"pupil": 128})):
+            for name, edit, code in (("a direction that does not limit", brighter, "FIELD_MTF"),
+                                     ("illumination alone", darker, "FIELD_RELATIVE_ILLUMINATION")):
+                with self.subTest(name, kind=kind):
+                    _, row = self.sampled(lambda reading, edit=edit: edited(reading, edit), **sampling)
+                    self.assertEqual((row["state"], row["differs"]), ("DIFFERS", [code]))
+                    self.assertEqual(row["units"]["within"], 8)  # the best minima alone would agree
+        _, row = self.sampled(lambda reading: edited(reading, dip), fields=37)
+        self.assertEqual((row["state"], "FIELD_MTF" in row["differs"]), ("DIFFERS", True))
+
+    def test_another_requirement_that_changes_at_one_position_differs(self):
+        def dark(directions, position):
+            if position["shift_mm"] < 0:
+                position.update(outcome="FAIL", reasons=["ILLUMINATION", "MTF"])
+
+        _, row = self.sampled(lambda reading: edited(reading, dark), pupil=128)
+        self.assertEqual((row["state"], row["differs"]), ("DIFFERS", ["REQUIREMENTS"]))
+
+    def test_too_little_evidence_on_directions_is_unresolved(self):
+        def hide(name):
+            return lambda reading: edited(reading, lambda _, position: position.update({name: [
+                0.0] * 17 if name == "distortion" else position[name]}))
+
+        def unlit(reading):
+            row = deepcopy(reading)
+            for position in row["grid"]["positions"]:
+                position["relative_illumination"] = None
+            return row
+
+        self.assertEqual(self.sampled(hide("distortion"), pupil=128)[1]["state"], "AGREES")  # reported, no limit
+        _, row = self.sampled(lambda reading: {**reading, "grid": None}, pupil=128)
+        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["GRID_MISSING"]))
+        _, row = self.sampled(unlit, pupil=128)
+        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["RELATIVE_ILLUMINATION_MISSING"]))
+        dense = self.small(count=8)
+        dense["profile"] = {**dense["profile"], "pupil_samples": [32, 64]}  # ends at the density of the other side
+        _, row = self.sampled(fine=dense)
+        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["PUPIL_NOT_AS_STATED"]))
+
+    def test_conditions_that_differ_in_more_than_sampling_never_agree(self):
+        base = self.small(count=8)
+        cases = {
+            "materials": {"materials": {"version": "2026-01-01.1", "sha256": "a" * 64}},
+            "profile.chief_nm": {"profile": {**base["profile"], "chief_nm": 550}},
+            "compensation.half_stroke_um": {"compensation": {"half_stroke_um": 60, "steps_per_side": 4}},
+            "min_passes": {"min_passes": 2},
+            "task": {"task": {"id": "wide", "revision": "2"}},
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                report, row = self.sampled(fine={**rehearsal.condition("wide", "development", 4, count=8), **change})
+                self.assertEqual((report["not_comparable"], row["state"]), ([name], "UNRESOLVED"))
+                self.assertIn("CONDITIONS_NOT_COMPARABLE", row["open"])
+        report, _ = self.sampled(fine=self.small(count=8))
+        self.assertEqual((report["varied"], report["state"]), ([], "UNRESOLVED"))
+
+    def test_the_table_of_another_sampling_holds_the_same_draws(self):
+        """An error table names the digest of its profile. The draws do not depend on it."""
+        fine = rehearsal.condition("wide", "development", 4, count=8, pupil=128)
+        fine["batch"]["table"]["profile_sha256"] = "1" * 64
+        self.assertEqual(self.sampled(fine=fine)[0]["state"], "AGREES")
+        fine["batch"]["table"]["law"] = "another"
+        self.assertEqual(self.sampled(fine=fine)[0]["not_comparable"], ["batch"])
 
     def test_grids_that_agree(self):
         report, row = self.compared([Planned(passed=20)])
@@ -619,13 +959,14 @@ class CompareTests(Case):
         def flip(row, condition, index):
             if condition["compensation"]["steps_per_side"] == 8 and index == 0:
                 state = {**row["compensated"], "outcome": "FAIL", "reasons": ["MTF"]}
-                return {**row, "outcome": "FAIL", "reasons": ["MTF"], "compensated": state}
+                return {**row, "outcome": "FAIL", "reasons": ["MTF"], "compensated": state, "grid": None}
             return row
 
         def drift(row, condition, index):
             if condition["compensation"]["steps_per_side"] == 8 and index < 2:  # 30 of 32 within: below 95%
                 values = {**row["compensated"]["values"], "min_mtf": 0.31}
-                return {**row, "compensated": {**row["compensated"], "values": values, "best_mtf_bounds": [0.31, 0.31]}}
+                return {**row, "grid": None, "compensated": {**row["compensated"], "values": values,
+                                                             "best_mtf_bounds": [0.31, 0.31]}}
             return row
 
         _, row = self.compared([Planned(passed=20)], flip)
@@ -642,7 +983,8 @@ class CompareTests(Case):
         def drift(row, condition, index):
             if condition["compensation"]["steps_per_side"] == 8 and index == 0:
                 values = {**row["compensated"]["values"], "min_mtf": 0.31}
-                return {**row, "compensated": {**row["compensated"], "values": values, "best_mtf_bounds": [0.31, 0.31]}}
+                return {**row, "grid": None, "compensated": {**row["compensated"], "values": values,
+                                                             "best_mtf_bounds": [0.31, 0.31]}}
             return row
 
         _, row = self.compared([Planned(passed=10, unknown=22)], drift)  # 9 of 10 within, but 31 of 32 are possible
@@ -651,19 +993,17 @@ class CompareTests(Case):
     def fixed(self, plans, batch=True):
         """Two conditions without focus travel, for a check of the sampling itself."""
         conditions = {}
-        for name, density in (("coarse", 1), ("fine", 2)):
-            condition = {**self.small(count=20), "compensation": None, "profile": {"density": density}}
+        for name, pupil in (("coarse", 64), ("fine", 128)):
+            condition = {**rehearsal.condition("wide", "development", 4, count=20, pupil=pupil), "compensation": None}
             conditions[name] = condition if batch else {**condition, "batch": None, "min_passes": None}
 
         class Fixed(rehearsal.SyntheticReader):
             def unit(self, project, condition, index):
-                travel = {"half_stroke_um": 120, "steps_per_side": 1}
-                row = super().unit(project, {**condition, "compensation": travel}, index)
+                row = super().unit(project, condition, index)
                 if index == 0:
                     return blank("PHYSICAL_VETO", ["TTL"], condition, unit=True, sample=row["sample"],
                                  assembly=row["assembly"])
-                state = {**moved_out(row["compensated"]), "outcome": row["outcome"], "reasons": row["reasons"]}
-                return {**row, "original": state, "compensated": None, "numerical": rehearsal._numerical(1)}
+                return row
 
         projects = rehearsal.submissions(self.root / "in", 1)
         key, = projects
@@ -683,36 +1023,43 @@ class CompareTests(Case):
 
         def nominal(reader, project, condition):
             row = original(reader, project, condition)
-            return fine(row) if condition["profile"]["density"] == 2 else row
+            return fine(row) if condition["profile"]["pupil_samples"] == [128] else row
 
         with patch.object(rehearsal.SyntheticReader, "nominal", nominal):
             return self.fixed(Planned(), batch=False)
 
     def test_only_settled_nominal_readings_make_a_difference(self):
-        def low(row, **changes):
-            values = {**row["original"]["values"], "min_mtf": 0.1}
-            return {**row, "original": {**row["original"], "values": values}, **changes}
+        def low(directions, position):
+            position["mtf"][16] = [0.1, 0.1]
 
-        self.assertEqual(self.nominal_pair(low)["differs"], ["NOMINAL_MIN_MTF"])
-        open_ = {"outcome": "UNKNOWN", "target": "UNKNOWN", "reasons": ["X"]}
-        unread = {"converged": None, "pupil_samples": [], "positions": {
-            "planned": 1, "measured": 0, "vetoed": 0, "unknown": 1}}
-        for i, numerical in enumerate((unread, {**unread, "converged": False, "pupil_samples": [64, 128]})):
+        def lowered(row):
+            return {**edited(row, low), "outcome": "PASS"}
+
+        self.assertEqual(self.nominal_pair(lowered)["differs"], ["FIELD_MTF", "NOMINAL_MIN_MTF"])
+        open_ = {"outcome": "UNKNOWN", "reasons": ["X"]}
+        for i, levels in enumerate(([], [64, 128])):
             self.root = self.root / str(i)
 
-            def fine(row, numerical=numerical):
-                row = low(row, **open_, status="UNKNOWN", numerical=numerical)
-                return {**row, "original": {**row["original"], "outcome": "UNKNOWN", "reasons": ["X"]}}
+            def fine(row, levels=levels):
+                counts = {"planned": 1, "measured": 0, "vetoed": 0, "unknown": 1, "unreached": 0}
+                values = {**row["original"]["values"], "min_mtf": 0.1}
+                return {**row, **open_, "target": "UNKNOWN", "status": "UNKNOWN", "grid": None,
+                        "original": {**row["original"], **open_, "values": values},
+                        "numerical": {"converged": False if levels else None, "pupil_samples": levels, "positions": counts}}
 
             row = self.nominal_pair(fine)
             self.assertEqual((row["state"], row["differs"]), ("UNRESOLVED", []))
 
     def test_a_missing_nominal_value_prevents_agreement(self):
         def dark(row):
-            return {**row, "original": {**row["original"], "values": {"min_mtf": 0.45}}}
+            row = deepcopy(row)
+            row["original"]["values"] = {"min_mtf": row["original"]["values"]["min_mtf"]}
+            row["grid"]["positions"][0]["relative_illumination"] = None
+            return row
 
         row = self.nominal_pair(dark)
-        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["NOMINAL_UNRESOLVED"]))
+        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", [
+            "NOMINAL_UNRESOLVED", "RELATIVE_ILLUMINATION_MISSING"]))
 
     def test_one_draw_with_two_assemblies_is_refused(self):
         folder, _, reader = self.queue(self.conditions(), [Planned()])
@@ -789,6 +1136,10 @@ class CommandTests(Case):
         self.assertEqual((code, error["error"]["code"]), (4, "EVALUATION_MISSING"))
         code, row = self.call("software")
         self.assertEqual((code, set(row["software"])), (0, set(contract.SOFTWARE)))
+
+
+class Silent:
+    """An object that measures and does not state its settings."""
 
 
 def example_reader(producer, **_options):

@@ -4,14 +4,17 @@
 
 ``SyntheticReader`` answers from a table of planned outcomes. It traces nothing: every exported result says
 ``synthetic``, and its numbers predict nothing about the Projects. It rehearses the queue: repeated submissions, an
-interruption, batches of 32, 128 and 128 units, and the comparison of 4 with 8 focus steps per side.
+interruption, batches of 32, 128 and 128 units, and the checks of the sampling on development and validation units:
+4 with 8 focus steps per side, 17 with 37 field directions, and 64 with 128 pupil samples. Each condition has one
+pupil density, so no reading claims that two were compared.
 """
 
 from __future__ import annotations
 
 import argparse
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import functools
 import json
 from pathlib import Path
 import sys
@@ -25,6 +28,8 @@ UNDECLARED = {"engine_version": None, "engine_build_id": None, "kit_version": No
 #: Travel per side in micrometres, only to scale the synthetic shifts.
 TASKS = {"wide": 120, "compact": 12, "tele": 300}
 BATCHES = {"development": 32, "validation": 128, "sealed": 128}
+RADII = {17: [0, 0.4, 0.7, 0.85, 1], 37: [0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1]}
+AZIMUTHS = [0, 90, 180, 270]
 
 
 @dataclass(frozen=True)
@@ -37,12 +42,52 @@ class Planned:
     target: str = "PASS"
 
 
+@functools.lru_cache(maxsize=256)
+def readings(best: float, travel: tuple[float, int] | None, radii: tuple, density: int, moved: bool) -> dict:
+    """Invented values in every direction at every position, best half way along the positive travel."""
+    places = [(r, az) for r in radii for az in (AZIMUTHS if r else [0])]
+    half, steps = travel or (0, 1)
+    positions = []
+    for step in range(-steps, steps + 1) if travel else (0,):
+        x = step / steps if travel else 0.5
+        level = max(0.01, best * (1 - 4 * abs(x - 0.5) / 3) + (0.0005 if density > 64 else 0))
+        if moved and x == 0.375:  # the best position lies between two coarse steps
+            level = best + 0.002
+        rows = [[round(level + 0.1 * (1 - r) + (0.02 if az != 270 or axis else 0) - (0.006 if r == 0.95 else 0), 6)
+                 for axis in (0, 1)] for r, az in places]
+        good = min(map(min, rows)) >= 0.2
+        positions.append({"shift_mm": x * half / 1000 if travel else 0.0, "state": "MEASURED",
+                          "outcome": "PASS" if good else "FAIL", "reasons": [] if good else ["MTF"],
+                          "pupil_samples": density, "mtf": rows,
+                          "relative_illumination": [round(1 - 0.4 * r, 6) for r, _ in places],
+                          "distortion": [round(0.01 * r, 6) for r, _ in places]})
+    return {"directions": [{"field": f"f{i:03d}", "r": r, "azimuth_deg": az,
+                            "axes": ["radial", "perpendicular"] if r else ["x", "y"]}
+                           for i, (r, az) in enumerate(places)], "positions": positions}
+
+
+def state(grid: dict, position: dict) -> dict:
+    """What a reading says about one position of its grid."""
+    i, pair = min(enumerate(position["mtf"]), key=lambda row: min(row[1]))
+    place = grid["directions"][i]
+    return {"outcome": position["outcome"], "reasons": position["reasons"],
+            "values": {"min_mtf": min(pair), "ttl_mm": 95.0 + position["shift_mm"],
+                       "min_relative_illumination": min(position["relative_illumination"]),
+                       "max_distortion": max(position["distortion"])},
+            "worst": {**{k: place[k] for k in ("field", "r", "azimuth_deg")}, "axis": place["axes"][pair.index(min(pair))]}}
+
+
 class SyntheticReader:
     producer = SYNTHETIC
 
     def __init__(self, planned: dict[str, Planned]) -> None:
         self.planned = planned  # canonical digest of a Project -> its plan
         self.calls: list[tuple[str, int | None]] = []
+
+    @property
+    def configuration(self) -> dict:
+        """The plans decide every reading. The calls are only counted."""
+        return {"planned": {digest: asdict(plan) for digest, plan in self.planned.items()}}
 
     def identify(self, project: dict, condition: dict) -> dict:
         return {"prescription": wc.canonical_digest(project), "method": "PROJECT_BYTES", "physical_key": None,
@@ -58,45 +103,48 @@ class SyntheticReader:
         if plan.nominal != "PASS":
             status = "PHYSICAL_VETO" if plan.nominal == "FAIL" else "UNKNOWN"
             return blank(status, ["REHEARSED"], condition, unit=False, assembly=digest)
-        state = {"outcome": "PASS", "worst": WORST, "reasons": [],
-                 "values": {"min_mtf": 0.45, "ttl_mm": 95.0, "min_relative_illumination": 0.6}}
+        profile = condition["profile"]
+        grid = readings(0.45, None, tuple(profile["field_radii"]), profile["pupil_samples"][-1], False)
         return {"status": "MEASURED", "outcome": "PASS", "target": plan.target, "sample": None, "assembly": digest,
-                "original": state, "numerical": _numerical(1), "reasons": [], "detail": None, "evidence": None}
+                "original": state(grid, grid["positions"][0]), "numerical": _numerical(1, profile), "reasons": [],
+                "detail": None, "evidence": None, "grid": grid}
 
     def unit(self, project: dict, condition: dict, index: int) -> dict:
         digest, plan = self._plan(project, index)
-        table, travel = condition["batch"]["table"], condition["compensation"]
+        table, travel, profile = condition["batch"]["table"], condition["compensation"], condition["profile"]
         sample = wc.canonical_digest([table["name"], table["seed"], index])  # the paired draw, equal for every Project
         assembly = wc.canonical_digest([digest, sample])
         if plan.passed <= index < plan.passed + plan.unknown:
-            return blank("UNKNOWN", ["NOT_CONVERGED"], condition, unit=True, sample=sample, assembly=assembly)
-        good = index < plan.passed
-        n = travel["steps_per_side"]
-        # The best position lies between two coarse steps, so doubling the steps moves the reading slightly.
-        fine = 0.002 if n >= 8 and index % 3 == 0 else 0.0
-        moved = {"outcome": "PASS" if good else "FAIL", "worst": WORST, "reasons": [] if good else ["MTF"],
-                 "values": {"min_mtf": (0.30 if good else 0.12) + fine,
-                            "ttl_mm": 95.0 + travel["half_stroke_um"] / 2000},
-                 "shift_mm": travel["half_stroke_um"] / 2000, "certainty": "KNOWN", "at_limit": False}
-        mtf = moved["values"]["min_mtf"]
-        unmoved = {"outcome": "FAIL", "values": {"min_mtf": 0.10, "ttl_mm": 95.0}, "worst": WORST, "reasons": ["MTF"]}
-        return {"status": "MEASURED", "outcome": moved["outcome"], "sample": sample, "assembly": assembly,
-                "original": unmoved, "compensated": {**moved, "best_mtf_bounds": [mtf, mtf]},
-                "numerical": _numerical(2 * n + 1), "reasons": moved["reasons"], "detail": None, "evidence": None}
+            return blank("UNKNOWN", ["NOT_CONVERGED"], condition, unit=True, sample=sample, assembly=assembly,
+                         reached=True)
+        half = travel and (travel["half_stroke_um"], travel["steps_per_side"])
+        grid = readings(0.30 if index < plan.passed else 0.12, half, tuple(profile["field_radii"]),
+                        profile["pupil_samples"][-1], index % 3 == 0)
+        states = [state(grid, position) for position in grid["positions"]]
+        best = max(range(len(states)), key=lambda i: states[i]["values"]["min_mtf"])
+        original, judged, moved = states[len(states) // 2], states[best], None
+        if travel:
+            mtf, shift = judged["values"]["min_mtf"], grid["positions"][best]["shift_mm"]
+            moved = {**judged, "shift_mm": shift, "certainty": "KNOWN", "at_limit": best in (0, len(states) - 1),
+                     "best_mtf_bounds": [mtf, mtf]}
+        return {"status": "MEASURED", "outcome": judged["outcome"], "sample": sample, "assembly": assembly,
+                "original": original, "compensated": moved, "numerical": _numerical(len(states), profile),
+                "reasons": judged["reasons"], "detail": None, "evidence": None, "grid": grid}
 
 
-WORST = {"field": "f016", "r": 1, "azimuth_deg": 270, "axis": "radial"}
+def _numerical(positions: int, profile: dict) -> dict:
+    densities = profile["pupil_samples"]
+    return {"converged": True if len(densities) > 1 else None, "pupil_samples": densities, "positions": {
+        "planned": positions, "measured": positions, "vetoed": 0, "unknown": 0, "unreached": 0}}
 
 
-def _numerical(positions: int) -> dict:
-    return {"converged": True, "pupil_samples": [64, 128],
-            "positions": {"planned": positions, "measured": positions, "vetoed": 0, "unknown": 0}}
-
-
-def condition(task: str, namespace: str, steps: int, *, count: int | None = None) -> dict:
-    """One evaluator-owned condition. The profile is a placeholder that only identifies the rehearsal."""
+def condition(task: str, namespace: str, steps: int, *, count: int | None = None, fields: int = 17,
+              pupil: int = 64) -> dict:
+    """One evaluator-owned condition. The profile is a placeholder that holds the sampling only."""
     size = count or BATCHES[namespace]
-    return {"task": {"id": task, "revision": "rehearsal-1"}, "profile": {"schema": "rehearsal-profile", "task": task},
+    return {"task": {"id": task, "revision": "rehearsal-1"},
+            "profile": {"schema": "rehearsal-profile", "task": task, "field_radii": RADII[fields],
+                        "azimuths_deg": AZIMUTHS, "pupil_samples": [pupil]},
             "materials": None, "batch": {"namespace": namespace, "count": size, "table": {
                 "name": f"{task}-{namespace}", "namespace": namespace, "count": size,
                 "seed": 100 * sorted(TASKS).index(task) + sorted(BATCHES).index(namespace)}},
@@ -129,11 +177,14 @@ def rehearse(out: Path, tasks: list[str]) -> dict:
     reader = SyntheticReader({wc.canonical_digest(projects[k]): p for k, p in zip(keys, plans)})
     conditions, queue = {}, []
     for task in tasks:
-        for namespace, steps in (("development", 4), ("development", 8), ("validation", 4), ("validation", 8),
-                                 ("sealed", 4)):
-            name = f"{task}-{namespace}-n{steps}"
-            conditions[name] = condition(task, namespace, steps)
-            queue += [(key, name) for key in keys] * 2  # every design is submitted twice
+        for namespace in BATCHES:
+            made = {"n4": condition(task, namespace, 4)}
+            if namespace != "sealed":  # the sampling is settled before a sealed unit is read
+                made.update({"n8": condition(task, namespace, 8), "fields": condition(task, namespace, 4, fields=37),
+                             "pupil": condition(task, namespace, 4, pupil=128)})
+            for suffix, item in made.items():
+                conditions[f"{task}-{namespace}-{suffix}"] = item
+                queue += [(key, f"{task}-{namespace}-{suffix}") for key in keys] * 2  # every design is submitted twice
     folder = out / "evaluation"
     ie.create(manifest(conditions, queue), out / "prescriptions", folder, reader)
     first = ie.run(folder, reader, max_steps=100, durable=False)
@@ -144,12 +195,12 @@ def rehearse(out: Path, tasks: list[str]) -> dict:
         rows = [ie.result(folder, key, f"{task}-sealed-n4") for key in keys]
         gates[task] = [{"counts": r["robust"]["counts"], "gate": r["robust"]["gate"],
                         "delivery": r["joint"]["delivery"]} for r in rows]
-    checks = {f"{task}-{batch}": ie.compare(folder, f"{task}-{batch}-n4", f"{task}-{batch}-n8")["state"]
-              for task in tasks for batch in ("development", "validation")}
+    checks = {f"{task}-{batch}-{other}": ie.compare(folder, f"{task}-{batch}-n4", f"{task}-{batch}-{other}")["state"]
+              for task in tasks for batch in ("development", "validation") for other in ("n8", "fields", "pupil")}
     return {"status": last["status"], "synthetic": True, "first_run": first["steps_done"],
             "second_run": last["steps_done"],
             "reader_calls": len(reader.calls), "queued": last["queued"], "evaluations": last["evaluations"],
-            "exported": exported["entries"], "sealed": gates, "focus_steps_4_and_8": checks}
+            "exported": exported["entries"], "sealed": gates, "sampling_checks": checks}
 
 
 def main() -> int:

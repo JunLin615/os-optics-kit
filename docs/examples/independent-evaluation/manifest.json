@@ -21,7 +21,23 @@
    },
    "profile": {
     "schema": "rehearsal-profile",
-    "task": "wide"
+    "task": "wide",
+    "field_radii": [
+     0,
+     0.4,
+     0.7,
+     0.85,
+     1
+    ],
+    "azimuths_deg": [
+     0,
+     90,
+     180,
+     270
+    ],
+    "pupil_samples": [
+     64
+    ]
    },
    "materials": null,
    "batch": {
@@ -47,7 +63,23 @@
    },
    "profile": {
     "schema": "rehearsal-profile",
-    "task": "wide"
+    "task": "wide",
+    "field_radii": [
+     0,
+     0.4,
+     0.7,
+     0.85,
+     1
+    ],
+    "azimuths_deg": [
+     0,
+     90,
+     180,
+     270
+    ],
+    "pupil_samples": [
+     64
+    ]
    },
    "materials": null,
    "batch": {

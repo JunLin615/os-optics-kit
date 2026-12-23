@@ -1,6 +1,7 @@
 """Evaluate cleared native Projects under conditions the evaluator owns.
 
     python -m os_optics_kit.independent_evaluation software
+    python -m os_optics_kit.independent_evaluation clear PROJECT.json --key KEY --out prescriptions
     python -m os_optics_kit.independent_evaluation create MANIFEST.json --inputs prescriptions --out evaluation
     python -m os_optics_kit.independent_evaluation run evaluation [--max-steps N] [--time-limit-s S] [--retry-errors]
     python -m os_optics_kit.independent_evaluation status evaluation
@@ -45,6 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
                                formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("software", help="the installed software in the manifest's form")
+    clear = commands.add_parser("clear", help="write a Project with neutral descriptions to an input folder")
+    clear.add_argument("project", type=Path)
+    clear.add_argument("--key", required=True, help="opaque key of the prescription")
+    clear.add_argument("--out", type=Path, required=True, metavar="DIR", help="the folder of prescriptions")
     create = commands.add_parser("create", help="check the inputs and write a queue; measures nothing")
     create.add_argument("manifest", type=Path)
     create.add_argument("--inputs", type=Path, required=True, metavar="DIR", help="one folder per prescription key")
@@ -72,11 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run(argv: list[str] | None) -> dict:
-    from . import contract, results, store
+    from . import clearance, comparison, contract, results, store
 
     args = build_parser().parse_args(argv)
     if args.command == "software":
         return {"status": "COMPLETED", "software": store.software()}
+    if args.command == "clear":
+        return {"status": "COMPLETED", **clearance.write_cleared(args.project, args.key, args.out)}
     if args.command == "create":
         store.guard(args.inputs, args.out)
         manifest = contract.check_manifest(wc.read_json(args.manifest))
@@ -92,8 +99,8 @@ def _run(argv: list[str] | None) -> dict:
         return store.status(args.evaluation)
     if args.command == "export":
         return results.export(args.evaluation, args.out)
-    report = results.compare(args.evaluation, args.left, args.right,
-                             wc.read_json(args.policy) if args.policy else None)
+    report = comparison.compare(args.evaluation, args.left, args.right,
+                                wc.read_json(args.policy) if args.policy else None)
     return {"status": report["state"], **report}
 
 

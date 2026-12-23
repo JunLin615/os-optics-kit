@@ -11,7 +11,7 @@ from tests.test_independent_evaluation import Case, rehearsal
 from tests.workflow_fixtures import ROOT, requires_engine
 
 from os_optics_kit import independent_evaluation as ie, workflow_common as wc
-from os_optics_kit.independent_evaluation import kit_reader
+from os_optics_kit.independent_evaluation import clearance, kit_reader
 from os_optics_kit.independent_evaluation.contract import check_reading
 from os_optics_kit.independent_evaluation.kit_reader import KitReader
 
@@ -50,7 +50,8 @@ def position(shift, mtf, *, status="CONVERGED", ttl=95.0, gate=None):
     if status == "CONVERGED":
         gates["axis/x/mtf"] = "PASS" if mtf >= 0.2 else "FAIL"
         raw = {"f_eff_mm": 50.0, "f_number": 2.8, "fields": [
-            {"relative_illumination": 1.0, "distortion": 0.0}, {"relative_illumination": 0.6, "distortion": 0.01}]}
+            {"mtf": [mtf, mtf + 0.1], "relative_illumination": 1.0, "distortion": 0.0},
+            {"mtf": [mtf + 0.1, mtf + 0.2], "relative_illumination": 0.6, "distortion": 0.01}]}
         levels, comparisons = [{"samples": n, "raw": raw} for n in (64, 128)], [{"converged": True}]
     states = set(gates.values())
     outcome = "FAIL" if "FAIL" in states else "UNKNOWN" if "UNKNOWN" in states else "PASS"
@@ -89,7 +90,8 @@ class AdapterTests(Case):
             assemblies=space(assemble=lambda _, table, i: {"sample_id": f"{i:064x}" if table else "nominal",
                                                           "project_sha256": "b" * 64}),
             measurement=space(evaluate=lambda _, shift, source, answer: by_shift[shift]), focus=space(focus=focus),
-            profile=space(fields=lambda _: [{"id": "axis", "r": 0, "azimuth_deg": 0}]))
+            profile=space(fields=lambda _: [{"id": "axis", "r": 0, "azimuth_deg": 0},
+                                            {"id": "edge", "r": 1, "azimuth_deg": 90}]))
         for name, value in (("imaging", lambda: api), ("_paraxial", lambda *_: 50.0)):
             patcher = patch.object(kit_reader, name, value)
             patcher.start()
@@ -118,7 +120,11 @@ class AdapterTests(Case):
         self.assertEqual((unsupported["status"], unsupported["target"], unsupported["reasons"]),
                          ("UNSUPPORTED", "UNKNOWN", ["MEASUREMENT_UNAVAILABLE"]))
         too_long = position(0.0, None, status="UNSUPPORTED", ttl=95.01, gate={"measurement": "UNKNOWN"})
-        self.assertEqual(self.nominal(too_long)["target"], "UNKNOWN")
+        missed = self.nominal(too_long)  # the length is a fact of the prescription, the image stays unread
+        self.assertEqual((missed["status"], missed["outcome"], missed["target"]), ("UNSUPPORTED", "UNKNOWN", "FAIL"))
+        unread = self.nominal({**too_long, "ttl_mm": None})
+        self.assertEqual((unread["target"], unread["original"]["values"]["ttl_mm"]), ("UNKNOWN", None))
+        self.assertEqual(self.nominal({**position(0.0, 0.5), "ttl_mm": None})["target"], "UNKNOWN")
         veto = self.nominal(position(0.0, None, status="PHYSICAL_VETO", gate={"glass/lens": "FAIL"}))
         self.assertEqual((veto["status"], veto["target"], veto["reasons"]),
                          ("PHYSICAL_VETO", "FAIL", ["GLASS_THICKNESS"]))
@@ -129,7 +135,17 @@ class AdapterTests(Case):
         moved = row["compensated"]
         self.assertEqual((moved["shift_mm"], moved["at_limit"], moved["certainty"]), (0.012, True, "KNOWN"))
         self.assertEqual(row["numerical"], {"converged": True, "pupil_samples": [64, 128], "positions": {
-            "planned": 3, "measured": 3, "vetoed": 0, "unknown": 0}})
+            "planned": 3, "measured": 3, "vetoed": 0, "unknown": 0, "unreached": 0}})
+        self.assertEqual([d["axes"] for d in row["grid"]["directions"]], [["x", "y"], ["radial", "perpendicular"]])
+        self.assertEqual([(p["shift_mm"], p["pupil_samples"], p["mtf"][0][0]) for p in row["grid"]["positions"]],
+                         [(-0.012, 128, 0.1), (0.0, 128, 0.15), (0.012, 128, 0.3)])
+
+    def test_one_pupil_density_is_measured_without_a_claim_of_convergence(self):
+        single = {**position(0.0, 0.4), "status": "MEASURED", "comparisons": []}
+        single["levels"] = single["levels"][:1]
+        row = self.nominal(single)
+        self.assertEqual((row["status"], row["outcome"], row["target"]), ("MEASURED", "PASS", "PASS"))
+        self.assertEqual((row["numerical"]["converged"], row["numerical"]["pupil_samples"]), (None, [64]))
 
     def test_units_without_a_full_reading(self):
         open_ = position(0.012, None, status="UNKNOWN", gate={"convergence": "UNKNOWN"})
@@ -151,7 +167,8 @@ class AdapterTests(Case):
         unit = self.unit([position(-0.012, 0.1), position(0.0, 0.3), late_veto(0.012)])
         self.assertEqual((unit["status"], unit["outcome"], unit["compensated"]["certainty"]),
                          ("MEASURED", "PASS", "KNOWN"))
-        self.assertEqual(unit["numerical"]["positions"], {"planned": 3, "measured": 2, "vetoed": 1, "unknown": 0})
+        self.assertEqual(unit["numerical"]["positions"], {
+            "planned": 3, "measured": 2, "vetoed": 1, "unknown": 0, "unreached": 0})
         self.assertTrue(unit["numerical"]["converged"])
         blocked = self.unit([late_veto(s) for s in (-0.012, 0.0, 0.012)], optimum="INFEASIBLE")
         self.assertEqual((blocked["status"], blocked["outcome"]), ("PHYSICAL_VETO", "FAIL"))
@@ -218,6 +235,28 @@ class InstalledEngineTests(Case):
 
         reply = json_api.paraxial_analysis(self.project(), {"components": ["OBJ"], "wavelength_nm": 587.56})
         return reply["system"]["efl_mm"]
+
+    def test_clearing_keeps_the_calculation_and_drops_the_words(self):
+        project = self.project()
+        project["components"][0]["custom_part"] = {"custom_part_key": "run-3", "description": "winner of team B"}
+        before = deepcopy(project)
+        cleared = ie.clear(project)
+        self.assertEqual(project, before)
+        self.assertEqual(cleared["components"][0]["custom_part"],
+                         {"custom_part_key": "part-1", "description": "Component 1"})
+        self.assertEqual(cleared.get("targets", []), [])
+        aimless = {**before, "targets": []} if "targets" in before else before
+        self.assertEqual(wc.check(cleared)["engine_input_hash"], wc.check(aimless)["engine_input_hash"])
+        self.refused("INPUT_NOT_CLEARED", ie.clear, {**project, "arm": "B1"})
+        self.assertFalse(wc.check(ie.clear(self.overlapping()))["ok"])  # a veto is for the evaluation to state
+
+    def test_the_command_writes_a_cleared_prescription(self):
+        source = wc.write_json(self.root / "native.json", self.project())
+        made = clearance.write_cleared(source, "p1", self.root / "in")
+        self.assertEqual(made["project_sha256"], wc.sha256_file(self.root / "in" / "p1" / "project.json"))
+        clearance.check_cleared(wc.read_json(self.root / "in" / "p1" / "project.json"), "p1")
+        self.refused("OUTPUT_EXISTS", clearance.write_cleared, source, "p1", self.root / "in")
+        self.refused("BAD_ARGUMENT", clearance.write_cleared, source, "run-3", self.root / "in")
 
     def test_equal_physics_with_another_validity_is_measured_apart(self):
         """The Kit's physical digest leaves out the band a surface model is declared for. A measurement does not."""

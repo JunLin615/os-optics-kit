@@ -13,11 +13,17 @@ A manifest (``MANIFEST``) is written by the evaluator and holds nothing about th
 
 A reader (``Reader``) returns one reading for the nominal prescription and one per unit of the batch. ``check_reading``
 refuses a reading that claims more than its status supports: only ``MEASURED`` can pass, only ``MEASURED`` and
-``PHYSICAL_VETO`` can fail, and everything else is ``UNKNOWN`` with a reason.
+``PHYSICAL_VETO`` can fail, and everything else is ``UNKNOWN`` with a reason. Its ``grid`` holds the value in every
+direction at every sensor position, which a check of the field or pupil sampling needs::
+
+    {"directions": [{"field", "r", "azimuth_deg", "axes": [A, B]}],
+     "positions": [{"shift_mm", "state": "MEASURED" | "VETOED" | "UNKNOWN", "outcome", "reasons", "pupil_samples",
+                    "mtf": [[A, B]], "relative_illumination": [...], "distortion": [...]}]}
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
 import math
 import re
 from typing import Any, Mapping, Protocol
@@ -32,6 +38,7 @@ RESULT = "os-optics-kit.independent-evaluation-result.v1"
 OUTCOMES = ("PASS", "FAIL", "UNKNOWN")
 STATUS = ("MEASURED", "PHYSICAL_VETO", "UNSUPPORTED", "UNKNOWN", "EXECUTION_ERROR")
 CERTAINTY = ("KNOWN", "UNKNOWN", "INFEASIBLE")
+POSITIONS = ("planned", "measured", "vetoed", "unknown", "unreached")
 #: Reported physical values. A reader leaves out (or gives null for) what it did not measure.
 VALUES = ("min_mtf", "ttl_mm", "rear_mm", "f_eff_mm", "paraxial_efl_mm", "f_number", "min_relative_illumination",
           "max_distortion")
@@ -49,11 +56,13 @@ LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
 class Reader(Protocol):
     """What measures. ``producer`` states its origin and must equal the manifest's.
 
-    A reader that measures nothing must state ``synthetic``. The queue cannot check that statement. An object with
-    settings of its own can state them as JSON in ``configuration``. Their digest is then part of the evaluation.
+    A reader that measures nothing must state ``synthetic``. The queue cannot check that statement.
+    ``configuration`` states as JSON every setting that can change a reading, or ``{}`` when there is none. Its digest
+    is part of the evaluation. Leave out counters and caches.
     """
 
     producer: Mapping[str, Any]
+    configuration: Mapping[str, Any]
 
     def identify(self, project: dict, condition: dict) -> dict:
         """``{"prescription", "method", "physical_key", "project_hash", "engine_input_hash", "materials_checked"}``.
@@ -96,10 +105,10 @@ def _digest(value: Any, where: str) -> None:
     _need(isinstance(value, str) and HEX64.fullmatch(value), f"{where} must be 64 lowercase hex digits")
 
 
-def foreign_word(name: str) -> bool:
+def foreign_word(name: str, words: frozenset[str] = FOREIGN) -> bool:
     """``runId``, ``run-03`` and ``trial_arm`` are foreign, ``samples`` and ``armature`` are not."""
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
-    return any(word.rstrip("0123456789").lower() in FOREIGN for word in re.split(r"[^A-Za-z0-9]+", spaced))
+    return any(word.rstrip("0123456789").lower() in words for word in re.split(r"[^A-Za-z0-9]+", spaced))
 
 
 def check_json(value: Any, where: str, *, foreign: bool = False) -> None:
@@ -159,7 +168,7 @@ def _condition(name: str, value: Any) -> None:
     check_json(c, where, foreign=True)
 
 
-def _draws(batch: dict) -> str:
+def draws(batch: dict) -> str:
     """The table without its role, size and measuring profile: equal in two namespaces, one batch is used twice."""
     role = ("namespace", "count", "commitment_sha256", "profile_sha256")
     table = {k: v for k, v in batch["table"].items() if k not in role}
@@ -186,8 +195,8 @@ def check_manifest(value: Any) -> dict:
         _condition(name, condition)
         if condition["batch"]:
             role = condition["batch"]["namespace"]
-            draws = condition["task"]["id"], _draws(condition["batch"])
-            _need(used.setdefault(draws, role) == role, "one batch serves two namespaces", condition=name)
+            batch = condition["task"]["id"], draws(condition["batch"])
+            _need(used.setdefault(batch, role) == role, "one batch serves two namespaces", condition=name)
     _need(isinstance(m["queue"], list) and m["queue"], "the queue is empty")
     for row in m["queue"]:
         _exact(row, ("key", "condition"), "a queue row")
@@ -206,6 +215,28 @@ class ReadingRefused(Exception):
 def _sound(test: Any, message: str) -> None:
     if not test:
         raise ReadingRefused(message)
+
+
+def joint(*outcomes: str) -> str:
+    """FAIL when one fails, PASS when all pass, else UNKNOWN."""
+    return "FAIL" if "FAIL" in outcomes else "PASS" if outcomes and set(outcomes) == {"PASS"} else "UNKNOWN"
+
+
+def directions_of(profile: dict) -> list[tuple] | None:
+    """(r, azimuth) of every direction a profile asks for, the axis once, or None where it does not say so."""
+    radii, azimuths = profile.get("field_radii"), profile.get("azimuths_deg")
+    if not (isinstance(radii, list) and isinstance(azimuths, list) and all(number(v) for v in radii + azimuths)):
+        return None
+    return [(r, azimuth) for r in radii for azimuth in (azimuths if r else [0])]
+
+
+def step_of(shift_mm: float, travel: dict | None) -> int | None:
+    """The signed step of an allowed sensor position, or None."""
+    if travel is None:
+        return 0 if shift_mm == 0 else None
+    step = shift_mm * 1000 * travel["steps_per_side"] / travel["half_stroke_um"]
+    near = round(step)
+    return near if abs(step - near) <= 1e-6 and abs(near) <= travel["steps_per_side"] else None
 
 
 def _codes(value: Any) -> list[str]:
@@ -243,10 +274,9 @@ def _state(value: Any, *, compensated: dict | None = None) -> dict:
         _sound(certainty in CERTAINTY and type(value["at_limit"]) is bool, "unknown certainty")
         _sound(shift is None or number(shift), "the shift must be a number")
         if shift is not None:
-            step = shift * 1000 * compensated["steps_per_side"] / compensated["half_stroke_um"]
-            _sound(abs(step - round(step)) <= 1e-6 and abs(round(step)) <= compensated["steps_per_side"],
-                   "the shift is not one of the allowed positions")
-            _sound(value["at_limit"] == (abs(round(step)) == compensated["steps_per_side"]), "wrong travel limit flag")
+            step = step_of(shift, compensated)
+            _sound(step is not None, "the shift is not one of the allowed positions")
+            _sound(value["at_limit"] == (abs(step or 0) == compensated["steps_per_side"]), "wrong travel limit flag")
         _sound((shift is not None and mtf is not None) if certainty == "KNOWN" else
                (shift is None and row["outcome"] != "PASS") if certainty == "INFEASIBLE" else True,
                "the selected position and its certainty disagree")
@@ -264,10 +294,9 @@ def _numerical(value: Any) -> dict:
     _sound(value["converged"] is None or type(value["converged"]) is bool, "converged is true, false or null")
     levels, positions = value["pupil_samples"], value["positions"]
     _sound(isinstance(levels, list) and all(type(n) is int and n > 0 for n in levels), "invalid pupil samples")
-    names = {"planned", "measured", "vetoed", "unknown"}
-    _sound(isinstance(positions, dict) and positions.keys() == names
+    _sound(isinstance(positions, dict) and positions.keys() == set(POSITIONS)
            and all(type(n) is int and n >= 0 for n in positions.values())
-           and positions["planned"] == sum(positions[k] for k in names - {"planned"}), "position counts do not add up")
+           and positions["planned"] == sum(positions[k] for k in POSITIONS[1:]), "position counts do not add up")
     # A measured position is one whose grids agree. One that did not converge is unknown, and a veto needs no grid.
     _sound(value["converged"] is not False or positions["unknown"], "a position that did not converge is unknown")
     _sound(value["converged"] is None or len(set(levels)) > 1, "convergence compares two pupil densities")
@@ -277,9 +306,86 @@ def _numerical(value: Any) -> dict:
     return {"converged": value["converged"], "pupil_samples": levels, "positions": dict(positions)}
 
 
+def _list(value: Any, count: int, upper: float = math.inf) -> bool:
+    return isinstance(value, list) and len(value) == count and all(number(v) and 0 <= v <= upper for v in value)
+
+
+def _directions(value: Any, profile: dict) -> int:
+    _sound(isinstance(value, list) and value and all(
+        isinstance(d, dict) and d.keys() == {"field", "r", "azimuth_deg", "axes"} and isinstance(d["field"], str)
+        and LABEL.fullmatch(d["field"]) and number(d["r"]) and number(d["azimuth_deg"]) and isinstance(d["axes"], list)
+        and len(d["axes"]) == 2 and all(isinstance(a, str) and LABEL.fullmatch(a) for a in d["axes"])
+        for d in value), "a direction needs its field, radius, azimuth and two axes")
+    places = {(d["r"], d["azimuth_deg"]) for d in value}
+    _sound(len(places) == len({d["field"] for d in value}) == len(value), "a direction is repeated")
+    declared = directions_of(profile)
+    _sound(declared is None or places == set(declared), "the grid does not hold the directions of the profile")
+    return len(value)
+
+
+def _position(value: Any, count: int, levels: list[int]) -> None:
+    keys = {"shift_mm", "state", "outcome", "reasons", "pupil_samples", "mtf", "relative_illumination", "distortion"}
+    _sound(isinstance(value, dict) and value.keys() == keys and number(value["shift_mm"]),
+           "a grid position has missing or unknown fields")
+    _sound(value["outcome"] in {"MEASURED": OUTCOMES, "VETOED": ("FAIL",), "UNKNOWN": ("UNKNOWN",)}.get(
+        value["state"], ()), "the state of a position cannot establish its outcome")
+    _sound(bool(_codes(value["reasons"])) != (value["outcome"] == "PASS"), "a position other than PASS needs a reason")
+    if value["state"] == "MEASURED":
+        _sound(value["pupil_samples"] in levels, "a measured position needs its pupil density")
+        _sound(isinstance(value["mtf"], list) and len(value["mtf"]) == count
+               and all(_list(pair, 2, 1) for pair in value["mtf"]), "a measured position needs both MTFs everywhere")
+        _sound(all(value[k] is None or _list(value[k], count) for k in ("relative_illumination", "distortion")),
+               "illumination and distortion are given for every direction or not at all")
+    else:
+        _sound(all(value[k] is None for k in ("pupil_samples", "mtf", "relative_illumination", "distortion")),
+               "only a measured position has values")
+
+
+def extremes(position: dict) -> dict:
+    """The worst values over all directions of one measured position."""
+    dim, bent = position["relative_illumination"], position["distortion"]
+    return {"min_mtf": min(min(pair) for pair in position["mtf"]) if position["mtf"] else None,
+            "min_relative_illumination": min(dim) if dim else None, "max_distortion": max(bent) if bent else None}
+
+
+def _grid(value: Any, row: dict, condition: dict, travel: dict | None) -> dict | None:
+    """Every direction at every position, equal to what the reading says about the positions it names."""
+    if value is None:
+        return None
+    _sound(isinstance(value, dict) and value.keys() == {"directions", "positions"}
+           and isinstance(value["positions"], list), "the grid has missing or unknown fields")
+    count = _directions(value["directions"], condition["profile"])
+    for position in value["positions"]:
+        _position(position, count, row["numerical"]["pupil_samples"])
+    side = travel["steps_per_side"] if travel else 0
+    at = {step_of(p["shift_mm"], travel): p for p in value["positions"]}
+    _sound(len(value["positions"]) == len(at) and at.keys() == set(range(-side, side + 1)),
+           "the grid needs every allowed position once")
+    states = [p["state"] for p in value["positions"]]
+    held = row["numerical"]["positions"]
+    _sound([states.count(s) for s in ("MEASURED", "VETOED", "UNKNOWN")]
+           == [held[k] for k in ("measured", "vetoed", "unknown")], "the grid and the position counts differ")
+    _sound(at[0]["outcome"] == row["original"]["outcome"], "the grid and the original position differ")
+    named = [(row["original"], at[0])]
+    if travel and row["compensated"]["shift_mm"] is not None:
+        named.append((row["compensated"], at[step_of(row["compensated"]["shift_mm"], travel)]))
+    for state, position in named:
+        for name, worst in extremes(position).items():
+            stated = state["values"][name]
+            _sound(stated == worst or name != "min_mtf" and None in (stated, worst),
+                   f"the grid and the reading differ in {name}")
+    return value
+
+
+def too_long(profile: dict, values: dict) -> bool:
+    """The track length alone rules the target out. It needs no imaging."""
+    limit, ttl = profile.get("target_max_ttl_mm"), values.get("ttl_mm")
+    return number(limit) and ttl is not None and Decimal(str(ttl)) > Decimal(str(limit))
+
+
 def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     """The reading without its private ``detail`` and ``evidence``, or ``ReadingRefused``."""
-    keys = {"status", "outcome", "sample", "assembly", "original", "numerical", "reasons", "detail", "evidence"}
+    keys = {"status", "outcome", "sample", "assembly", "original", "numerical", "reasons", "detail", "evidence", "grid"}
     keys.add("compensated" if unit else "target")
     _sound(isinstance(value, dict) and value.keys() == keys, "a reading has missing or unknown fields")
     status, outcome = value["status"], value["outcome"]
@@ -292,8 +398,11 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     row: dict = {"status": status, "outcome": outcome, "reasons": _codes(value["reasons"]), "sample": value["sample"],
                  "assembly": value["assembly"], "original": _state(value["original"]),
                  "numerical": _numerical(value["numerical"])}
-    counts = row["numerical"]["positions"]
-    _sound(outcome != "FAIL" or not counts["unknown"], "a failure needs every position decided")
+    counts, declared = row["numerical"]["positions"], condition["profile"].get("pupil_samples")
+    _sound(not isinstance(declared, list) or all(n in declared for n in row["numerical"]["pupil_samples"]),
+           "the profile does not hold this pupil density")
+    undecided = counts["unknown"] + counts["unreached"]
+    _sound(outcome != "FAIL" or not undecided, "a failure needs every position decided")
     _sound(status != "PHYSICAL_VETO" or counts["vetoed"] == counts["planned"], "a veto must cover every position")
     _sound(status != "MEASURED" or counts["measured"], "a measurement needs a measured position")
     _sound(row["original"]["outcome"] == "UNKNOWN" or counts["measured"] + counts["vetoed"],
@@ -305,13 +414,15 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     _sound((status == "MEASURED") == (counts["measured"] > 0) or outcome == "UNKNOWN",
            "a decided reading must agree with its measured positions")
     judged = row["original"]
+    travel = condition["compensation"] if unit else None
     if unit:
-        travel = condition["compensation"]
+        _sound(outcome == "UNKNOWN" or row["sample"] is not None and row["assembly"] is not None,
+               "a decided unit needs its sample and its assembly")
         _sound((value["compensated"] is None) == (travel is None), "the reading ignores the compensation condition")
         row["compensated"] = _state(value["compensated"], compensated=travel) if travel else None
         judged = row["compensated"] or judged
         if travel and judged["certainty"] != "UNKNOWN":
-            _sound(not counts["unknown"], "a settled optimum needs every position decided")
+            _sound(not undecided, "a settled optimum needs every position decided")
             _sound(judged["certainty"] == "INFEASIBLE" or status == "MEASURED", "a settled optimum needs a measurement")
         _sound(row["sample"] is not None or status != "MEASURED", "a measured unit needs its sample")
         _sound(counts["planned"] == (2 * travel["steps_per_side"] + 1 if travel else 1), "wrong number of positions")
@@ -320,20 +431,24 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     else:
         target = value["target"]
         _sound(target in OUTCOMES, "the nominal reading needs a target outcome")
-        _sound(target == "UNKNOWN" or status in ("MEASURED", "PHYSICAL_VETO"),
-               "without a measurement the target is unknown")
+        long = too_long(condition["profile"], row["original"]["values"])
+        _sound(target == "FAIL" if long else target == "UNKNOWN" or status in ("MEASURED", "PHYSICAL_VETO"),
+               "without a measurement only an excessive track length decides the target")
         _sound(target != "PASS" or outcome == "PASS", "the target includes the base requirements")
         _sound(target == "FAIL" or outcome != "FAIL", "a failed prescription misses its target")
         _sound(counts["planned"] == 1, "the nominal sensor is fixed")
         row["target"] = target
     _sound(judged["outcome"] == outcome, "the outcome differs from the judged position")
+    row["grid"] = _grid(value["grid"], row, condition, travel)
     return row
 
 
 def blank(status: str, reasons: list[str], condition: dict, *, unit: bool, detail: str | None = None,
           sample: str | None = None, assembly: str | None = None, values: dict | None = None,
-          evidence: dict | None = None) -> dict:
-    """A reading without a measurement: a veto (``PHYSICAL_VETO``, FAIL) or an honest UNKNOWN."""
+          evidence: dict | None = None, reached: bool = False) -> dict:
+    """A reading without a measurement: a veto (``PHYSICAL_VETO``, FAIL) or an honest UNKNOWN.
+
+    ``reached``: every position was tried and none gave an answer. Otherwise none was tried."""
     outcome = "FAIL" if status == "PHYSICAL_VETO" else "UNKNOWN"
     travel = condition["compensation"] if unit else None
     planned = 2 * travel["steps_per_side"] + 1 if travel else 1
@@ -342,9 +457,10 @@ def blank(status: str, reasons: list[str], condition: dict, *, unit: bool, detai
     row: dict = {"status": status, "outcome": outcome, "reasons": reasons, "sample": sample, "assembly": assembly,
                  "original": state, "detail": detail, "evidence": evidence,
                  "numerical": {"converged": None, "pupil_samples": [], "positions": {
-                     "planned": planned, "measured": 0, "vetoed": veto, "unknown": planned - veto}}}
+                     "planned": planned, "measured": 0, "vetoed": veto, "unknown": planned - veto if reached else 0,
+                     "unreached": 0 if reached else planned - veto}}, "grid": None}
     if not unit:
-        return {**row, "target": outcome}
+        return {**row, "target": "FAIL" if too_long(condition["profile"], values or {}) else outcome}
     moved = {**state, "values": {}, "shift_mm": None, "certainty": "INFEASIBLE" if veto else "UNKNOWN",
              "at_limit": False, "best_mtf_bounds": [None, None if veto else 1.0]}
     return {**row, "compensated": moved if travel else None}
