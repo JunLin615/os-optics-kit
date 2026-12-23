@@ -7,6 +7,63 @@ Project, generates paired assemblies, checks Engine receipts and applies caller-
 Engine owns the rays, diffraction, transmission and projected pupil. A quick read, a spot radius and
 an older MTF normalized by each line's own DC cannot establish common-plane acceptance.
 
+## Use one operation on its own
+
+Each operation needs only its own settings. A single measurement needs this profile, saved as `run-bench/bench.json`. It
+has no batch, grid, pass count or limit. Its 128 pupil samples are measured as given.
+
+```json
+{"schema": "os-optics-kit.imaging-task.v1", "task": "bench", "wavelengths_nm": [486.13, 587.56, 656.27],
+ "incident_weights": [0.25, 0.5, 0.25], "chief_nm": 587.56, "field_radii": [0, 1], "azimuths_deg": [0, 90],
+ "image_sign": 1, "pupil_samples": [128], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50}
+```
+
+```sh
+os-optics-kit study imaging import docs/farema/optics/probe.json --profiles run-bench/bench.json \
+  --out run-bench/design.json
+os-optics-kit study imaging assemble run-bench/design.json --out run-bench/lens.json
+os-optics-kit study imaging request run-bench/lens.json --samples 128 --producer run-bench/producer.json \
+  --out run-bench/request.json
+os-optics-kit study imaging evaluate run-bench/lens.json --producer run-bench/producer.json \
+  --receipts run-bench/receipts --out run-bench/reading.json
+os-optics-kit study imaging focus run-bench/lens.json --shifts-mm -0.08 0.011 0.05 \
+  --producer run-bench/producer.json --receipts run-bench/receipts --out run-bench/focus.json
+os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.json --mtf-tolerance 0.005 \
+  --illumination-tolerance 0.01 --out run-bench/agreement.json
+```
+
+`run-bench/producer.json` names the producer, and `run-bench/receipts` holds one receipt per request hash
+([Exchange one position](#exchange-one-position)). Pass `--samples 64 128` or `--settings FILE` to `evaluate` or `focus`
+to sample the same lens another way. `denser.json` is such a second reading.
+
+Add a group to the profile only for the operation that uses it.
+
+| Add | To |
+| --- | --- |
+| Any of `base_min_mtf`, `min_illumination`, `max_distortion`, `f_number`, `efl_relative_tolerance`, `base_max_ttl_mm`, `min_rear_mm`, `min_glass_mm`, `min_air_mm`, `target_min_mtf`, `target_max_ttl_mm` | decide that limit. An absent limit gives no gate and is listed in `limits_not_declared`. With none, the outcome is `NOT_ASSESSED`. `null` keeps an illumination, distortion or focal length decision open. `min_glass_mm` can be `{"default": 0.35, "MATERIAL": 0.2}`. |
+| Two or more `pupil_samples` with `mtf_tolerance` and `illumination_tolerance` | compare densities. `refinement` is `adaptive` (stop at the first agreeing pair) or `all` (measure every density and decide on the last pair). |
+| `sigma` | make manufactured assemblies. Give radius as `radius_fraction` or `radius_mm` and thickness as `thickness_fraction` or `thickness_mm`, in any mix. Leave out an error that does not apply. |
+| `stop_position`: `independent` or `proportional` | give the stop its own air error on each side, or keep its fraction of the air gap. A coplanar stop follows its vertex. |
+| `first_order`: `as_built` or `centered` | take focal length and F-number from the assembly, or from the same axial stack without decenters and tilts. Distortion uses the same focal length. |
+| `losses`: `{"interfaces": false, "bulk": false}` | leave out surface or glass losses. Clipping always counts. |
+| `materials`, `temperature_c`, `--catalog-version` | restrict the glasses, check the temperature, or compare glass data with a catalog release. A sequential file always needs the release. |
+| `half_stroke_um` | limit the sensor travel and allow `--n`. `--shifts-mm` takes any distinct signed moves, with or without zero. |
+| `samples`, `min_passes`, `grid` | run a study: batch sizes, a pass count and nested focus grids. |
+
+One density gives the status `MEASURED` and `convergence: NOT_CHECKED`. Its limits are decided at that density. If
+earlier evidence qualified the setting, name it in `sampling_qualification` as
+`{"basis": "...", "evidence_sha256": "..."}`. Kit repeats that record and does not check it. Convergence stays
+`NOT_CHECKED`. Only an agreeing pair of densities gives `CONVERGED`. A reading the producer could not resolve stays
+`UNKNOWN`, and a proven obstruction or invalid solid still fails.
+
+`agreement` compares two positions or two focus results of one lens and draw. Common fields are compared one by one.
+Different field sets are compared by their worst MTF, illumination and distortion. Focus results can use any two sets of
+moves. It reports the differences, exceeded tolerances and changed decisions, and `UNKNOWN` without common evidence.
+
+Two example files show complete studies. [v0.4](../farema/optics-v0.4.json) has 17 fields, one fixed density of 64 and
+nine focus positions, with calibration pending. [v0.3](../farema/optics-v0.3.json) has 33 fields and refines up to 513
+samples. They are data for one client. The rest of this page follows v0.3.
+
 ## Run a small consumer example
 
 Use a source checkout with the public catalog snapshot `2026-10-28.1` installed. Use a fresh output
@@ -78,7 +135,7 @@ and grid policy are data. No study has been certified.
 - The adapter uses an infinity object, air at 20 °C, a flat +Z detector, one physical stop and
   separate round optical bodies, with one model per cemented group. Supported surfaces are planes,
   spheres, conics and even aspheres through A16. Split groups at air gaps. Use one configuration.
-  The nominal detector stays fixed. Component-relative sensors and angular acceptance below 90°
+  A nominal lens qualifies only at its own detector plane. Component-relative sensors and angular acceptance below 90°
   are unsupported. On finite sensors, each measured chief must land in the active area, including
   any offset and excluding a central obstruction. Manufacture starts from a centered stack. Engine checks
   solid validity and overlap. Kit uses its continuous section bounds for glass, air and rear
@@ -89,8 +146,8 @@ and grid policy are data. No study has been certified.
   name, seed, zero-based unit, error type, object-side group ordinal, within-group member and axis.
   Use `--ordinals` with a JSON map from instance ID to increasing positive slot number to leave holes
   for missing groups. Use the same map for nominal and every manufactured copy.
-- `assemble` without a table or unit yields the nominal assembly. Curved radii get signed fractional
-  errors. A cemented interface moves once. Glass thicknesses and air spaces propagate downstream.
+- `assemble` without a table or unit yields the nominal assembly. A positive radius error lengthens a radius of
+  either sign. A fraction and an absolute error share their standard draw. A cemented interface moves once. Glass thicknesses and air spaces propagate downstream.
   Each group moves in X and Y and tilts about the first vertex, first about design X then Y, in
   radians. Absolute sensor Z has its own draw. Derive the final gap from that sensor.
 - Keep evaluation in a separate evaluator workspace. `commit-sealed` takes the design, `--name` and
@@ -131,12 +188,12 @@ Keep `UNSUPPORTED`, `UNKNOWN` and `EXECUTION_ERROR` separate and include a reaso
 A missing receipt is an input error. An explicit unknown is evidence. The full comparison tries
 129, 257 and, when needed, 513 samples. Every adjacent MTF change must be at most .005 and every
 relative illumination change at most .01, without a gate crossing. An unresolved last pair gives
-unknown. A quick request with `--quick 0 .5 .8 1` takes only the first density and cannot qualify.
+unknown. A quick request with `--quick 0 .5 .8 1` reads those field radii at any one density and cannot qualify.
 
 ## Focus, collect and compare
 
-1. Run `focus` on the nominal assembly with no `--n`. For every unit, use `--n N` and provide
-   receipts for `j a / n`, including zero, with `j` from `−n` to `n`. Convert the half-stroke
+1. Run `focus` on the nominal assembly with no moves for its own plane. For every unit, use `--n N` and provide
+   receipts for `j a / n`, including zero, with `j` from `−n` to `n`, or `--shifts-mm` with your own moves. Convert the half-stroke
    `a` from µm to mm once. Positive moves lengthen the track. Recheck geometry and all gates
    at each move. Every field, color and direction shares one plane.
 2. Inspect `uncompensated`, `selected`, `outcome`, `optimum`, `best_mtf_bounds` and `positions`.
@@ -149,20 +206,21 @@ unknown. A quick request with `--quick 0 .5 .8 1` takes only the first density a
 3. Use `collect DESIGN NOMINAL UNIT... --out DIR/lens.json` once per lens. It regenerates draws,
    requests and gates from raw receipts one unit at a time. Keep the raw files. The compact table
    preserves their position digests. `qualify DESIGN DIR/lens.json` checks one nominal design and
-   one complete validation or sealed batch. The pass-count interval is [passes, passes + unknowns].
+   one complete batch. Use draws that no design choice used for a yield claim. The pass-count interval is [passes, passes + unknowns].
    With a threshold of 52, counts 52, 51 and 51 with one unknown give pass, fail and unknown.
 4. Put the three development tables in one directory at `n=64`. `compare DESIGN DEV_DIR` takes
    its task from DESIGN and compares nested `n=4,8,16,32` against 64 on identical units.
    Per design allow at most one pass disagreement and require at least 95% of comparable best
    MTFs within .005. Inspect the reasons for infeasible pairs. `VALIDATE` requests the smallest
    qualifying grid. Append `--validation DIR` for each fresh 128-unit batch measured at twice
-   the requested n. Qualification and joint delivery must stay unchanged. Escalation needs
+   the requested n, or on the next grid of the list. Each grid must be a multiple of the one before
+   it because one fine reading supplies the coarser grids. Qualification and joint delivery must stay unchanged. Escalation needs
    a fresh name and seed. `REVIEW` means unresolved evidence or no qualifying grid.
    `COMPARED` describes only the supplied evidence, including its producer.
 
 All commands require a new `--out` file. Exit 0 denotes a completed operation or a pass, 1 a
 confirmed failure, 2 an unknown or incomplete decision, 3 an unsupported model and 4 an error.
-A completed import or a single measured level makes no acceptance decision. See the
+A completed import or a consumed receipt makes no acceptance decision. See the
 [bounded exchange](../../scripts/imaging_probe.py), [timing driver](../../scripts/imaging_benchmark.py)
 and [delivery guide](delivery.md) for the producer, resource and independent evaluation boundaries.
 

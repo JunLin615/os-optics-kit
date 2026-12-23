@@ -1,20 +1,22 @@
 # Fixed-plane imaging evidence
 
-Use `os-optics-kit study imaging --help` for the portable stages. Write each output to a new file.
+Use `os-optics-kit study imaging --help` for the portable stages. Each stage works alone. Write each output to a new file.
+A profile needs only wavelengths, weights, fields, focal scale, frequency and pupil samples. Add limits, assembly errors,
+travel, batches or grids only when the user asks for that operation. `docs/farema/optics-v0.4.json` and `optics-v0.3.json`
+are examples of complete studies, not defaults.
 
-1. `import` the native Project or sequential file with a task profile and an exact installed public catalog.
+1. `import` the native Project or sequential file with a profile. Add an exact catalog version to compare glass data.
    Check millimetres, group boundaries, sensor position, clear apertures and the physical stop.
-2. `batch` binds a task, namespace, name and seed. Use `assemble` with no batch for nominal or with a
-   zero-based unit for a manufactured assembly. Keep evaluator commitments out of search and calibration.
-3. `request` binds one actual sensor shift in mm and one pupil density to an identified producer.
-   Require incident-power weights and complex transfers on the same sensor. Preserve obstruction,
-   numerical uncertainty, missing capability and execution failures separately.
-4. Use `consume` to check one receipt. `focus` reads receipts named by request hash, compares adjacent
-   densities and selects one setting per unit. Inspect the zero command, pass certainty, optimum
-   certainty and exclusion coverage. A measured pass at one position does not establish an optimum.
-5. Use `collect` with the design, nominal result and all unit files to replay each receipt. Run
-   `compare` on directories of collected designs. Validate on fresh paired units. `qualify` checks
-   that one nominal design also meets the required pass count.
+2. `assemble` with no batch gives the nominal lens. For manufactured units, `batch` binds a task, namespace, name and seed.
+   Keep evaluator commitments out of search and calibration.
+3. `request` binds one sensor shift in mm and one pupil density to an identified producer. Preserve obstruction, numerical
+   uncertainty, missing capability and execution failures separately. `consume` checks one receipt.
+4. `evaluate` decides one position and `focus` several, with `--n` or any `--shifts-mm`. Both read receipts named by request
+   hash. One density gives `MEASURED` with convergence `NOT_CHECKED`: say so. Only agreeing densities give `CONVERGED`.
+   Inspect the outcome, optimum certainty, undeclared limits and exclusion coverage.
+5. `agreement` compares two densities, field sets or focus grids of one lens.
+6. For a study, `collect` replays the design, nominal result and all unit files. `compare` checks nested focus grids on
+   directories of collected designs. `qualify` checks the nominal design and the pass count.
 
 A quick read, synthetic record or legacy per-line MTF cannot establish physical acceptance.
 The acquisition side must provide the declared model. Never fill unsupported fields with a geometric proxy.
