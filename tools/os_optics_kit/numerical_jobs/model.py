@@ -56,6 +56,12 @@ def seconds(value: Any, name: str) -> float:
     return float(value)
 
 
+def inputs_sha256(paths: Sequence[str | Path]) -> str:
+    """The digest of one input file, or of the ordered digests of several."""
+    digests = [wc.sha256_file(path) for path in paths]
+    return digests[0] if len(digests) == 1 else wc.canonical_digest(digests)
+
+
 @dataclass(frozen=True)
 class Limits:
     """Independent limits of one run.
@@ -87,11 +93,12 @@ class Limits:
 
 @dataclass(frozen=True)
 class JobRequest:
-    """One authorized execution request. ``argv``, ``cwd`` and ``env`` stay local and never enter a receipt.
+    """One authorized execution request. ``argv``, ``cwd``, ``env`` and ``inputs`` stay local and never enter a receipt.
 
     ``result`` names the file the command writes in its own directory (``$OS_OPTICS_JOB_DIR``), or ``stdout``.
     ``remaining_us`` and ``deadline_us`` (run-relative) limit this job alone. ``temporary_exits`` lists exit codes that
-    report a temporary condition."""
+    report a temporary condition. ``inputs`` names the files behind ``input_sha256``. The runner then compares them again
+    before it admits the job and before it releases the command."""
 
     run_id: str
     job: str
@@ -106,6 +113,7 @@ class JobRequest:
     cwd: str | Path | None = None
     env: Mapping[str, str] = field(default_factory=dict)
     temporary_exits: Sequence[int] = (TEMPORARY_EXIT,)
+    inputs: Sequence[str | Path] = ()
 
     def __post_init__(self):
         token(self.run_id, "run_id")
@@ -130,8 +138,11 @@ class JobRequest:
         if not all(isinstance(word, str) and "\0" not in word for item in self.env.items() for word in item) or any(
                 not name or "=" in name for name in self.env):
             raise refuse("BAD_ARGUMENT", "env maps variable names to strings")
+        if isinstance(self.inputs, (str, bytes, Path)):
+            raise refuse("BAD_ARGUMENT", "inputs must be a list of files")
         object.__setattr__(self, "argv", tuple(self.argv))
         object.__setattr__(self, "env", dict(self.env))
+        object.__setattr__(self, "inputs", tuple(Path(path).resolve() for path in self.inputs))
         object.__setattr__(self, "temporary_exits", tuple(sorted(set(self.temporary_exits))))
         object.__setattr__(self, "cwd", None if self.cwd is None else str(Path(self.cwd).resolve()))
 
@@ -145,6 +156,13 @@ class JobRequest:
         if unknown or missing:
             raise refuse("REQUEST_UNSUPPORTED", "unexpected or missing request fields", unknown=unknown, missing=missing)
         return cls(argv=argv, **{k: v for k, v in document.items() if k != "schema"}, **local)
+
+    def input_changed(self) -> bool:
+        """Whether the named input files no longer are the ones the request was made for."""
+        try:
+            return bool(self.inputs) and inputs_sha256(self.inputs) != self.input_sha256
+        except OSError:
+            return True
 
     def digest(self) -> str:
         """What a repeated submission or a retry must keep. Allowances may differ."""

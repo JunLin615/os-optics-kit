@@ -23,7 +23,7 @@ from .model import END, MODES, RECEIPT_SCHEMA, STOP_REASONS, JobRequest, Limits,
 P = ParamSpec("P")
 T = TypeVar("T")
 FILE = "meter.sqlite"
-_VERSION = 1
+_VERSION = 2
 #: Without a boot identity, clocks that disagree by more than this are taken for a restart of the machine.
 _CLOCK_SLACK_US = 5_000_000
 _TABLES = """
@@ -36,10 +36,13 @@ CREATE TABLE execution (execution TEXT PRIMARY KEY, job TEXT NOT NULL, attempt I
   boundary TEXT NOT NULL, accepted INTEGER NOT NULL, coverage TEXT NOT NULL, quota TEXT NOT NULL, leaf TEXT,
   status TEXT NOT NULL, started_us INTEGER, wall_us INTEGER NOT NULL DEFAULT 0, user_us INTEGER NOT NULL DEFAULT 0,
   system_us INTEGER NOT NULL DEFAULT 0, receipt_us INTEGER, end_reason TEXT, reason TEXT, exit_code INTEGER,
-  lossy INTEGER NOT NULL DEFAULT 0, complete INTEGER, source TEXT, result_sha256 TEXT, UNIQUE (job, attempt));
+  lossy INTEGER NOT NULL DEFAULT 0, measured INTEGER, complete INTEGER, source TEXT, result_sha256 TEXT,
+  ended_spent_us INTEGER, UNIQUE (job, attempt));
 CREATE TABLE receipt (seq INTEGER PRIMARY KEY AUTOINCREMENT, execution TEXT NOT NULL, at_us INTEGER NOT NULL,
   document TEXT NOT NULL);
 """
+#: Executions whose CPU time is not known: incomplete ones, also before they are reconciled.
+_UNKNOWN = "(complete = 0 OR complete IS NULL AND (measured = 0 OR lossy = 1))"
 
 
 def boot_id() -> str | None:
@@ -103,10 +106,12 @@ class Meter:
         accepted = [mode for mode in MODES if mode == "strict" or mode in accept]
         state = Path(state).resolve()
         now, utc = time.monotonic_ns(), time.time_ns()
-        origin = now if origin_ns is None else integer(origin_ns, "origin_ns")
-        if origin > now:
-            raise refuse("BAD_ARGUMENT", "origin_ns lies in the future")
+        origin = now if origin_ns is None else origin_ns
+        if type(origin) is not int or not 0 <= origin <= now:
+            raise refuse("BAD_ARGUMENT", "origin_ns must be an earlier reading of time.monotonic_ns()")
         private_mkdir(state, parents=True, exist_ok=True)
+        for name in ("results", "staging"):
+            private_mkdir(state / name, exist_ok=True)
         if not (state / FILE).exists():
             # Prepared under a private name, so another client sees the complete run or none.
             draft = state / f".{FILE}.{uuid.uuid4().hex}"
@@ -145,25 +150,31 @@ class Meter:
 
     # ------------------------------------------------------------------------------------------- admission
 
-    def admit(self, request: JobRequest, *, owner: str, boundary: str, coverage: str) -> dict:
-        """Reserve one execution, or return the one an identical request already has. ``new`` tells which."""
+    def admit(self, request: JobRequest, *, owner: str, boundary: str, coverage: str, required: str | None = None) -> dict:
+        """Reserve one execution, or return the one an identical request already has. ``new`` tells which.
+
+        ``required`` is the weakest boundary the caller accepts for an earlier execution."""
         self._reached()  # kept also when the admission is refused
-        return self._admit(request, owner, boundary, coverage)
+        return self._admit(request, owner, boundary, coverage, required)
 
     @_transaction(durable=False)
     def _reached(self, db: sqlite3.Connection) -> None:
         _observe(db, _run(db))
 
     @_transaction()
-    def _admit(self, db: sqlite3.Connection, request: JobRequest, owner: str, boundary: str, coverage: str) -> dict:
+    def _admit(self, db: sqlite3.Connection, request: JobRequest, owner: str, boundary: str, coverage: str,
+               required: str | None) -> dict:
         earlier = _existing(db, request)
         if earlier is not None:
+            if required is not None and MODES.index(earlier["boundary"]) < MODES.index(required):
+                raise refuse("BOUNDARY_MISMATCH", "this job and attempt already ran in a weaker boundary",
+                             execution=earlier["execution"], boundary=earlier["boundary"], required=required)
             return {**earlier, "new": False}
         run = _run(db)
         now = _now_us(db, run)
         if run["stop"]:
             raise refuse("RUN_STOPPED", "the run has reached its first stop", first_stop=json.loads(run["stop"]))
-        unknown = [r["execution"] for r in db.execute("SELECT execution FROM execution WHERE complete = 0").fetchall()]
+        unknown = _unknown(db)
         if unknown:
             raise refuse("SPEND_UNKNOWN", "settle the CPU time of these executions first", executions=unknown)
         if request.attempt > 1:
@@ -191,10 +202,15 @@ class Meter:
         return {**_execution(db, execution), "allowance_us": allowance, "new": True}
 
     @_transaction()
-    def started(self, db: sqlite3.Connection, execution: str, *, leaf: str | None, quota: str) -> dict:
-        """Record the boundary and start time. The command runs only after this record exists."""
-        db.execute("UPDATE execution SET leaf = ?, quota = ?, started_us = ? WHERE execution = ?",
-                   (leaf, quota, _now_us(db, _run(db)), execution))
+    def started(self, db: sqlite3.Connection, execution: str, *, leaf: str | None, quota: str, valid: bool = True) -> dict:
+        """Record the boundary, and the start time unless the job must not start any more: it was cancelled, a limit or
+        the first stop was reached while it was prepared, or it is not ``valid``. The command is released only after a
+        start time is recorded here."""
+        run, row = _run(db), _execution(db, execution)
+        stop, now = _observe(db, run), _now_us(db, run)
+        reason = _limited(row, stop, 0, now) or row["end_reason"]
+        db.execute("UPDATE execution SET leaf = ?, quota = ?, end_reason = ?, started_us = ? WHERE execution = ?",
+                   (leaf, quota, reason, now if valid and reason is None else None, execution))
         return _execution(db, execution)
 
     # ------------------------------------------------------------------------------------------- measurement
@@ -207,6 +223,7 @@ class Meter:
         ``lossy`` means that CPU time is being discarded unseen. No budget can hold then, so the job ends."""
         run, row = _run(db), _execution(db, execution)
         now = _now_us(db, run)
+        _observe(db, run)  # a reading after the elapsed limit does not show what was spent by then
         _charge(db, row, live, now)
         if lossy:
             db.execute("UPDATE execution SET lossy = 1 WHERE execution = ?", (execution,))
@@ -224,22 +241,26 @@ class Meter:
         return row["end_reason"]
 
     @_transaction()
-    def finish(self, db: sqlite3.Connection, execution: str, outcome: dict, *, has_output: bool, result_sha256: str | None,
-               publish: Callable[[], None]) -> dict:
-        """Reconcile one execution once, and publish its result only inside every limit."""
+    def measured(self, db: sqlite3.Connection, execution: str, outcome: dict) -> None:
+        """Charge the final counters of an ended job at once. Its result can take a while to copy, and every other job is
+        judged against this spend meanwhile."""
+        run, row = _run(db), _execution(db, execution)
+        _measure(db, run, row, outcome, _now_us(db, run))
+
+    @_transaction()
+    def finish(self, db: sqlite3.Connection, execution: str, outcome: dict, *, has_output: bool,
+               result_sha256: str | None = None, staged: Path | None = None) -> dict:
+        """Reconcile one execution once, and accept its result only inside every limit. ``staged`` is a private copy with
+        the digest ``result_sha256``. ``publish`` makes an accepted one visible after this is committed."""
         run, row = _run(db), _execution(db, execution)
         if row["status"] in END:
             return row
         now = _now_us(db, run)
-        high = row["user_us"] + row["system_us"]
-        final = (outcome["user_us"], outcome["system_us"])
-        # A parent that discards its children's times leaves less than the live readings already saw.
-        lost = high - sum(final) > 20_000
-        complete = bool(outcome["complete"]) and not lost and not row["lossy"]
         end = _ended_us(run, row, outcome, now)
-        _charge(db, row, final, end)
+        _measure(db, run, row, outcome, now)
         stop = _observe(db, run)
         row = _execution(db, execution)
+        complete = bool(row["measured"])
         spent, code, cause = row["user_us"] + row["system_us"], outcome["exit"], outcome["cause"]
         limited = _limited(row, stop, spent, end)
         requested = row["end_reason"]
@@ -247,7 +268,8 @@ class Meter:
         status, reason = "failed", cause
         if cause in ("term", "kill"):
             status, reason = "cancelled", requested or limited or "terminated"
-        elif (cause in ("owner_lost", "not_released") or cause == "exit" and not own_fault) and (requested or limited):
+        elif (cause in ("owner_lost", "not_released", "input_changed") or cause == "exit" and not own_fault) and (
+                requested or limited):
             status, reason = "cancelled", requested or limited
         elif not complete:
             reason = "cpu_incomplete"
@@ -262,22 +284,52 @@ class Meter:
             reason = "exit" if cause == "exit" else cause
             if temporary and not has_output:
                 status = "transient"
-        if status == "succeeded":
-            publish()
+        if status == "succeeded" and _unknown(db):  # nobody can tell whether the budget still holds
+            status, reason = "transient", "spend_unknown"
+        if status == "succeeded" and staged is not None:
+            os.replace(staged, self._held(execution))
+            wc.sync_directory(self.state / "staging")
         db.execute("UPDATE execution SET status = ?, reason = ?, exit_code = ?, complete = ?, source = 'measured',"
-                   " result_sha256 = ? WHERE execution = ?",
-                   (status, reason, code, int(complete), result_sha256 if status == "succeeded" else None, execution))
+                   " result_sha256 = ?, ended_spent_us = ? WHERE execution = ?",
+                   (status, reason, code, int(complete), result_sha256 if status == "succeeded" else None, _spent(db),
+                    execution))
         row = _execution(db, execution)
         _emit(db, row, now)
         return row
 
-    @_transaction()
-    def settle(self, db: sqlite3.Connection, execution: str, user_us: int, system_us: int) -> dict:
+    def _held(self, execution: str) -> Path:
+        """Where a result waits outside the view of other strict jobs while its execution is not accepted."""
+        return self.state / "staging" / execution
+
+    @_transaction(durable=False)
+    def publish(self, db: sqlite3.Connection, execution: str) -> dict:
+        """Move the held result of a succeeded execution to the visible ones, or delete that of a rejected one.
+
+        Only committed decisions count here. Any client can repeat this after an interruption."""
+        row = _execution(db, execution)
+        try:
+            if row["status"] == "succeeded" and row["result_sha256"]:
+                os.replace(self._held(execution), self.state / "results" / row["result_sha256"])
+            elif row["status"] in END:
+                os.unlink(self._held(execution))
+        except FileNotFoundError:
+            pass  # done before
+        return row
+
+    def settle(self, execution: str, user_us: int, system_us: int) -> dict:
         """The host attests the CPU time of a finished execution, from its own evidence.
 
-        For a measurement that is incomplete, or that comes from a boundary this run does not accept."""
+        For a measurement that is incomplete, or that comes from a boundary this run does not accept. A result that the
+        corrected time puts outside a limit is withdrawn. One whose own time is attested already stays."""
         integer(user_us, "user_us")
         integer(system_us, "system_us")
+        row, withdrawn = self._settle(execution, user_us, system_us)
+        for rejected in withdrawn:
+            self.publish(rejected)
+        return row
+
+    @_transaction()
+    def _settle(self, db: sqlite3.Connection, execution: str, user_us: int, system_us: int) -> tuple[dict, list[str]]:
         run, row = _run(db), _execution(db, execution)
         if row["complete"] is None:
             raise refuse("JOB_RUNNING", "this execution is not finished")
@@ -286,12 +338,36 @@ class Meter:
         if user_us < row["user_us"] or system_us < row["system_us"]:
             raise refuse("SPEND_INVALID", "a counter cannot fall below what was already measured",
                          user_us=row["user_us"], system_us=row["system_us"])
+        _observe(db, run)
         db.execute("UPDATE execution SET user_us = ?, system_us = ?, complete = 1, source = 'host'"
                    " WHERE execution = ?", (user_us, system_us, execution))
+        # The missing time was already spent when this execution, and every later one, was judged.
+        db.execute("UPDATE execution SET ended_spent_us = ended_spent_us + ? WHERE ended_spent_us >= ?",
+                   (user_us + system_us - row["user_us"] - row["system_us"], row["ended_spent_us"]))
         _observe(db, run)
-        row = _execution(db, execution)
-        _emit(db, row, _now_us(db, run))
-        return row
+        withdrawn = []
+        for found in db.execute("SELECT * FROM execution WHERE status = 'succeeded' AND"
+                                " (execution = ? OR accepted = 0 AND source != 'host')", (execution,)).fetchall():
+            reason = ("run_stopped" if found["ended_spent_us"] >= run["budget_us"] else
+                      _limited(dict(found), None, found["user_us"] + found["system_us"], 0))
+            if reason:
+                self._withdraw(db, dict(found), reason)
+                withdrawn.append(found["execution"])
+        now = _now_us(db, run)
+        for changed in dict.fromkeys([*withdrawn, execution]):
+            _emit(db, _execution(db, changed), now)
+        return _execution(db, execution), withdrawn
+
+    def _withdraw(self, db: sqlite3.Connection, row: dict, reason: str) -> None:
+        """Take an accepted result back. ``publish`` returns it if this transaction fails and deletes it otherwise."""
+        db.execute("UPDATE execution SET status = 'cancelled', reason = ?, result_sha256 = NULL WHERE execution = ?",
+                   (reason, row["execution"]))
+        if db.execute("SELECT 1 FROM execution WHERE status = 'succeeded' AND result_sha256 = ?",
+                      (row["result_sha256"],)).fetchone() is None:
+            try:
+                os.replace(self.state / "results" / row["result_sha256"], self._held(row["execution"]))
+            except FileNotFoundError:
+                pass  # not visible yet
 
     # ------------------------------------------------------------------------------------------- control
 
@@ -338,7 +414,7 @@ class Meter:
         rows = [dict(r) for r in db.execute("SELECT * FROM execution ORDER BY rowid").fetchall()]
         user, system = sum(r["user_us"] for r in rows), sum(r["system_us"] for r in rows)
         spent, live = user + system, [r["execution"] for r in rows if r["status"] == "running"]
-        unknown = [r["execution"] for r in rows if r["complete"] == 0]
+        unknown = _unknown(db)
         return {"run_id": run["run_id"], "state": "stopped" if stop else "open", "first_stop": stop,
                 "budget_us": run["budget_us"], "spent_us": spent, "user_us": user, "system_us": system,
                 "remaining_us": max(0, run["budget_us"] - spent), "overrun_us": max(0, spent - run["budget_us"]),
@@ -378,6 +454,10 @@ def _existing(db: sqlite3.Connection, request: JobRequest) -> dict | None:
     if row is not None and row["request_sha256"] != request.digest():
         raise refuse("JOB_CONFLICT", "this job and attempt already belong to a different request")
     return None if row is None else dict(row)
+
+
+def _unknown(db: sqlite3.Connection) -> list[str]:
+    return [r[0] for r in db.execute(f"SELECT execution FROM execution WHERE {_UNKNOWN} ORDER BY rowid").fetchall()]
 
 
 def _spent(db: sqlite3.Connection) -> int:
@@ -429,8 +509,25 @@ def _charge(db: sqlite3.Connection, row: dict, counters: tuple[int, int] | None,
                " WHERE execution = ?", (user, system, wall, row["execution"]))
 
 
+def _measure(db: sqlite3.Connection, run: dict, row: dict, outcome: dict, now: int) -> None:
+    """Charge the final counters of one execution once and record whether they are complete."""
+    if row["measured"] is not None or row["status"] in END:
+        return
+    final, end = (outcome["user_us"], outcome["system_us"]), _ended_us(run, row, outcome, now)
+    # A parent that discards its children's times leaves less than the live readings already saw.
+    lost = row["user_us"] + row["system_us"] - sum(final) > 20_000
+    if run["wall_limit_us"] is not None and end > run["wall_limit_us"]:
+        _observe(db, run)  # part of this time was spent after the elapsed limit
+    _charge(db, row, final, end)
+    db.execute("UPDATE execution SET measured = ? WHERE execution = ?",
+               (int(bool(outcome["complete"]) and not lost and not row["lossy"]), row["execution"]))
+    _observe(db, run)
+
+
 def _observe(db: sqlite3.Connection, run: dict, decision: str | None = None) -> dict | None:
-    """The first stop of the run, recorded now when a limit is reached or the host decided to end it."""
+    """The first stop of the run, recorded now when a limit is reached or the host decided to end it.
+
+    ``spent_us`` is what was measured by then. While a job still ran, that is a lower bound, and ``spend`` says so."""
     current = db.execute("SELECT stop FROM run").fetchone()[0]
     if current:
         return json.loads(current)
@@ -442,8 +539,11 @@ def _observe(db: sqlite3.Connection, run: dict, decision: str | None = None) -> 
     # Elapsed time crosses its limit at a known moment. A decision taken later cannot have come first.
     passed = "wall" in limits and now > run["wall_limit_us"]
     reason = "hard_boundary" if passed or limits and decision != "fatal_fault" else decision
+    live = db.execute("SELECT 1 FROM execution WHERE status = 'running' AND started_us IS NOT NULL"
+                      " AND measured IS NULL").fetchone()
+    known = "cpu" in limits or live is None and not _unknown(db)
     stop = {"reason": reason, "limits": limits, "at_us": run["wall_limit_us"] if "wall" in limits else now,
-            "observed_us": now, "spent_us": min(spent, run["budget_us"])}
+            "observed_us": now, "spent_us": min(spent, run["budget_us"]), "spend": "settled" if known else "lower_bound"}
     db.execute("UPDATE run SET stop = ?", (json.dumps(stop),))
     return stop
 

@@ -45,6 +45,10 @@ with Runner.create("run-cpu-python", "demo", Limits(budget_us=60_000_000, cores=
 command-line clients can use one run directory at the same time. They share its balance and its first stop. Keep the
 directory on a local disk and outside the workspace of the team it measures.
 
+`--input` hashes the files once more before the job is admitted, also after waiting for cores, and before the command is
+released. Changed files are refused with `INPUT_CHANGED`, or end the job as `failed` with `input_changed` before the
+command starts. In Python, name the files in `inputs`. With `--input-sha256` or `input_sha256` alone, nothing is compared.
+
 ## Limits
 
 | Limit | Set by | When it is reached |
@@ -62,7 +66,10 @@ CPU controller, and `quota` then reads `enforced`. A rate quota slows a job down
 
 The first limit reached becomes `first_stop` and never changes. From then on nothing is admitted and no result is
 published, including that of a job which ended by itself in the meantime. Running jobs are killed and reconciled.
-Their late CPU time still counts: `spent_us` keeps the full amount and `overrun_us` the part above the budget. Counters
+Their late CPU time still counts: `spent_us` keeps the full amount and `overrun_us` the part above the budget. A job that
+was cancelled or reached a limit while it was prepared never starts. `first_stop.spent_us` is what was measured by the
+stop. When a job was still running at the elapsed limit or at a host decision, `first_stop.spend` reads `lower_bound`,
+because the exact amount at that moment is not known. Counters
 are read about 20 times a second, so expect an overrun of that order for each core in use. The client that started a job
 reads its counters and applies the limits. While that client is suspended, for example with Ctrl-Z, its jobs continue
 without them, and the overrun is recorded when it resumes.
@@ -76,8 +83,10 @@ without them, and the overrun is recorded when it resumes.
 | `strict` | The same leaf | The job also runs in a bubblewrap sandbox without cgroup access, host processes, network or service sockets, so it cannot leave the leaf |
 
 `auto`, the default, uses `cgroup` when it is available and `local` otherwise. A named boundary is never downgraded. If
-this process cannot prove it, the request ends with `BOUNDARY_UNAVAILABLE` and the missing parts. `probe` shows them in
-advance and runs a short self-test:
+this process cannot prove it, the request ends with `BOUNDARY_UNAVAILABLE` and the missing parts. A repeated request does
+not return an execution from a weaker boundary than the one it names. It is refused with `BOUNDARY_MISMATCH`. On Linux
+every boundary needs process file descriptors and the list of child processes in `/proc`, to end detached work. A
+container may block them. `probe` shows missing parts in advance and runs a short self-test:
 
 ```sh
 python -m os_optics_kit.numerical_jobs probe
@@ -121,7 +130,8 @@ first execution. A different request under the same job and attempt is refused.
 If a client dies, its supervisor ends the job at once and writes the final CPU time. The next client reconciles it, or
 use `recover`. The balance, the limits and the clock of the run continue. When a measurement is lost, for example
 because the supervisor itself was killed, `spend` reads `lower_bound` and new jobs are refused with `SPEND_UNKNOWN`
-until the host supplies the figures with `settle`. In `local`, first check that no process of that job is still running.
+until the host supplies the figures with `settle`. A job that ends meanwhile publishes nothing and becomes `transient`
+with the reason `spend_unknown`, so it can be repeated after `settle`. In `local`, first check that no process of that job is still running.
 Only those seen in the last reading could be ended.
 
 ## Hand receipts to a host
@@ -137,6 +147,9 @@ one has `reconciled` true once its CPU time is complete. `verified` is true only
 it created the run: `strict` always, others with `init --accept`. The clients that run jobs cannot change this. Accept
 `local` only for commands you trust. A finished job of another boundary stays unverified, and the ledger does not take
 it, until the host attests its CPU time with `settle`. In Python, `ledger_receipts` refuses to pass over such a job.
+When the attested time puts a result outside the budget or the limit of its job, the job becomes `cancelled` and the
+result is withdrawn. So are later unattested results that no longer fit the budget. A result whose own receipt was already
+verified stays.
 
 Give one adapter the task of submitting receipts, and keep the last `seq` as its cursor. With `--actor` each receipt is
 an observation event. `--ndjson` prints one per line and nothing else.

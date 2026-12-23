@@ -232,6 +232,9 @@ def examine(mode: str, cgroup: str | Path | None = None) -> tuple[Boundary | Non
         raise refuse("BAD_ARGUMENT", f"boundary must be auto or one of {', '.join(MODES)}")
     if os.name != "posix":
         return None, ["PLATFORM"]
+    gaps = supervisor.gaps() if supervisor.LINUX else []
+    if gaps:
+        return None, gaps
     if mode == "local":
         return Boundary("local"), []
     root, gaps = _cgroup(cgroup)

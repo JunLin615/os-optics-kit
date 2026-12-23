@@ -37,14 +37,20 @@ def admit(meter, req=None, mode="strict"):
 
 
 def finish(meter, row, result, **options):
-    options = {"has_output": False, "result_sha256": None, "publish": lambda: None, **options}
-    return meter.finish(row["execution"], result, **options)
+    return meter.finish(row["execution"], result, **{"has_output": False, **options})
+
+
+def visible(meter, row):
+    return (meter.state / "results" / wc.sha256_bytes(row["execution"].encode())).exists()
 
 
 def published(meter, row, result):
-    done = []
-    row = finish(meter, row, result, has_output=True, result_sha256="b" * 64, publish=lambda: done.append(True))
-    return row, bool(done)
+    staged = meter.state / "staging" / f"{row['execution']}.tmp"
+    staged.write_bytes(b"result")
+    row = finish(meter, row, result, has_output=True, result_sha256=wc.sha256_bytes(row["execution"].encode()), staged=staged)
+    assert not visible(meter, row)  # nothing is visible before the decision is committed
+    meter.publish(row["execution"])
+    return row, visible(meter, row)
 
 
 def code_of(action):
@@ -111,6 +117,18 @@ def test_the_first_boundary_freezes_admission_and_publication_and_keeps_the_over
     assert code_of(lambda: admit(meter, request("d"))) == "RUN_STOPPED"
 
 
+def test_the_time_of_an_ended_job_counts_before_its_result_is_copied(new):
+    meter = new(budget=100_000)
+    a, b = admit(meter, request("a")), admit(meter, request("b"))
+    meter.sample(a["execution"], (60_000, 0), receipt_every_us=0)
+    ended = outcome(105_000, 0)
+    meter.measured(a["execution"], ended)  # a slow copy starts here
+    row, out = published(meter, b, outcome(10_000, 0))
+    assert (row["status"], row["reason"], out) == ("cancelled", "run_stopped", False)
+    assert published(meter, a, ended)[0]["reason"] == "run_stopped"
+    assert (meter.status()["spent_us"], meter.status()["overrun_us"]) == (115_000, 15_000)
+
+
 def test_a_terminal_counter_that_reaches_the_budget_publishes_nothing(new):
     meter = new(budget=1000)
     row, out = published(meter, admit(meter), outcome(900, 100))
@@ -138,11 +156,29 @@ def test_elapsed_time_and_cores_are_separate_from_the_cpu_budget(new):
     meter = new(wall=1_000_000, cores=2)
     row = admit(meter, request(cores=2))
     assert code_of(lambda: admit(meter, request("other"))) == "CAPACITY_BUSY"
+    assert meter.sample(row["execution"], (5, 0), receipt_every_us=0) is None
     time.sleep(1.0)
-    assert meter.sample(row["execution"], (5, 0), receipt_every_us=0) == "run_stopped"
+    assert meter.sample(row["execution"], (999_999, 0), receipt_every_us=0) == "run_stopped"
     stop = meter.status()["first_stop"]
-    assert (stop["limits"], stop["at_us"], stop["spent_us"]) == (["wall"], 1_000_000, 5)
+    # The late reading does not show what was spent by the cutoff. It still counts in the end.
+    assert (stop["limits"], stop["at_us"], stop["spent_us"], stop["spend"]) == (["wall"], 1_000_000, 5, "lower_bound")
     assert stop["observed_us"] >= 1_000_000
+    finish(meter, row, outcome(1_200_000, 0, cause="kill", code=-9))
+    assert (meter.status()["spent_us"], meter.status()["first_stop"]) == (1_200_000, stop)
+
+
+@pytest.mark.parametrize("before, spent, spend", [(True, 40_000, "settled"), (False, 0, "lower_bound")])
+def test_a_job_reconciled_after_the_elapsed_limit_counts_there_only_if_it_ended_before(new, before, spent, spend):
+    meter = new(wall=200_000)
+    row = admit(meter)
+    if not before:
+        time.sleep(0.25)
+    ended = {"ended_ns": time.monotonic_ns(), "ended_utc_ns": time.time_ns()}
+    time.sleep(0.25)
+    assert finish(meter, row, outcome(40_000, 0, **ended))["reason"] == "run_stopped"
+    stop = meter.status()["first_stop"]
+    assert (stop["at_us"], stop["spent_us"], stop["spend"]) == (200_000, spent, spend)
+    assert meter.status()["spent_us"] == 40_000
 
 
 def test_the_wall_limit_is_noticed_without_a_running_job(new):
@@ -184,6 +220,18 @@ def test_only_a_reconciled_failure_without_output_is_transient(new, result, outp
     assert (row["status"], row["reason"]) == (status, reason)
 
 
+def test_an_earlier_execution_has_to_satisfy_the_named_boundary(new):
+    meter = new()
+    row, _ = published(meter, admit(meter, mode="cgroup"), outcome(1, 0))
+
+    def again(required):
+        return meter.admit(request(), owner="x", boundary=required or "local", coverage="cgroup", required=required)
+
+    for enough in (None, "local", "cgroup"):
+        assert again(enough)["execution"] == row["execution"]
+    assert code_of(lambda: again("strict")) == "BOUNDARY_MISMATCH"
+
+
 def test_unknown_spend_blocks_admission_until_the_host_settles_it(new):
     meter = new()
     row = admit(meter)
@@ -200,6 +248,57 @@ def test_unknown_spend_blocks_admission_until_the_host_settles_it(new):
     last = meter.receipts()[-1]
     assert (last["args"]["reconciled"], last["args"]["verified"], last["evidence"]["source"]) == (True, True, "host")
     assert meter.status()["spent_us"] == 160 and admit(meter, request("next"))
+
+
+@pytest.mark.parametrize("state", ["reconciled", "ended", "discarding"])
+def test_a_running_job_publishes_nothing_while_other_spend_is_unknown(new, state):
+    meter = new()
+    lost, row = admit(meter, request("lost")), admit(meter, request("b"))
+    broken = outcome(100, 10, complete=0)
+    if state == "reconciled":
+        finish(meter, lost, broken)
+    elif state == "ended":
+        meter.measured(lost["execution"], broken)
+    else:
+        assert meter.sample(lost["execution"], (1, 0), receipt_every_us=0, lossy=True) == "cpu_uncountable"
+    assert meter.status()["unsettled"] == [lost["execution"]]
+    done, out = published(meter, row, outcome(5, 0))
+    assert (done["status"], done["reason"], done["result_sha256"], out) == ("transient", "spend_unknown", None, False)
+    finish(meter, lost, broken)
+    assert code_of(lambda: admit(meter, request("b", attempt=2))) == "SPEND_UNKNOWN"
+    meter.settle(lost["execution"], 200, 20)
+    assert published(meter, admit(meter, request("b", attempt=2)), outcome(5, 0))[1]
+
+
+def test_a_correction_beyond_the_budget_withdraws_what_it_makes_ineligible(new):
+    meter = new(budget=100_000)
+    rows = {}
+    for name, mode, spent in (("early", "local", 5_000), ("wrong", "local", 80_000), ("later", "local", 5_000),
+                              ("sure", "strict", 1_000)):
+        rows[name], out = published(meter, admit(meter, request(name), mode=mode), outcome(spent, 0))
+        assert out
+    meter.settle(rows["wrong"]["execution"], 100_000, 0)
+    now = {name: meter.execution(row["execution"]) for name, row in rows.items()}
+    assert [(name, row["status"], row["reason"], visible(meter, row)) for name, row in now.items()] == [
+        ("early", "succeeded", None, True), ("wrong", "cancelled", "run_stopped", False),
+        ("later", "cancelled", "run_stopped", False),
+        ("sure", "succeeded", None, True)]  # the ledger already has its verified receipt
+    assert not list((meter.state / "staging").iterdir())
+    meter.settle(rows["later"]["execution"], 5_000, 0)
+    meter.settle(rows["early"]["execution"], 5_000, 0)
+    last = {r["job"]: (r["status"], "result_sha256" in r) for r in ledger_receipts(meter.receipts())}
+    assert last == {"sure": ("succeeded", True), "wrong": ("cancelled", False), "later": ("cancelled", False),
+                    "early": ("succeeded", True)}
+    assert meter.status()["first_stop"]["limits"] == ["cpu"] and meter.status()["overrun_us"] == 11_000
+
+
+def test_a_correction_beyond_the_limit_of_the_job_withdraws_its_result_only(new):
+    meter = new()
+    row, out = published(meter, admit(meter, request(remaining_us=100), mode="local"), outcome(90, 0))
+    assert out
+    done = meter.settle(row["execution"], 100, 0)
+    assert (done["status"], done["reason"], visible(meter, row)) == ("cancelled", "job_cpu_limit", False)
+    assert meter.status()["first_stop"] is None
 
 
 def test_a_final_counter_below_the_live_readings_is_incomplete(new):
@@ -281,7 +380,15 @@ def test_a_run_keeps_its_limits_and_the_host_clock(new, tmp_path):
     assert new(origin_ns=origin).status()["wall_us"] >= 3_000_000
     assert new().status()["wall_us"] >= 3_000_000
     assert code_of(lambda: new(budget=2_000_000)) == "RUN_EXISTS"
+    for bad in (-1, 1.5, True, time.monotonic_ns() + 10**12):
+        assert code_of(lambda: new(origin_ns=bad)) == "BAD_ARGUMENT"
     assert code_of(lambda: meters.Meter(tmp_path / "none")) == "RUN_MISSING"
+
+
+def test_a_machine_that_is_up_for_months_can_state_its_clock(new, monkeypatch):
+    now = 200 * 86_400 * 10**9
+    monkeypatch.setattr(meters.time, "monotonic_ns", lambda: now)
+    assert new(origin_ns=now - 3_000_000_000).status()["wall_us"] == 3_000_000
 
 
 def test_manifests_and_requests_are_checked():
@@ -294,7 +401,7 @@ def test_manifests_and_requests_are_checked():
     assert JobRequest.from_document(shared, ["x"]).remaining_us == 5
     assert code_of(lambda: JobRequest.from_document({**shared, "argv": ["x"]}, ["x"])) == "REQUEST_UNSUPPORTED"
     for bad in ({"kind": "chat"}, {"input_sha256": "A" * 64}, {"job": "../x"}, {"argv": "true"}, {"argv": []},
-                {"attempt": 0}, {"env": {"N": 4}}, {"cores": True}, {"result": "../x"}, {"remaining_us": 1.5}):
+                {"attempt": 0}, {"env": {"N": 4}}, {"cores": True}, {"result": "../x"}, {"remaining_us": 1.5}, {"inputs": "file"}):
         assert code_of(lambda: request(**bad)) == "BAD_ARGUMENT"
 
 

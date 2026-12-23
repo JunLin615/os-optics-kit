@@ -56,12 +56,32 @@ def _stat(pid: int) -> list[str] | None:
 def _children(pid: int) -> list[int]:
     found: list[int] = []
     try:
-        for task in os.listdir(f"/proc/{pid}/task"):
+        tasks = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        return found  # the process ended
+    for task in tasks:
+        try:
             with open(f"/proc/{pid}/task/{task}/children", encoding="ascii") as handle:
                 found += map(int, handle.read().split())
-    except OSError:
-        pass  # the process ended
+        except OSError:
+            pass  # this thread ended
     return found
+
+
+def gaps() -> list[str]:
+    """What this Linux process lacks to find and end every descendant. A container or an old kernel may refuse it."""
+    missing = []
+    try:
+        handle = os.pidfd_open(os.getpid())  # type: ignore[attr-defined,unused-ignore]
+        try:
+            signal.pidfd_send_signal(handle, 0)  # type: ignore[attr-defined,unused-ignore]
+        finally:
+            os.close(handle)
+    except (AttributeError, OSError):
+        missing.append("PIDFD_UNAVAILABLE")
+    if not os.path.exists("/proc/thread-self/children"):
+        missing.append("PROC_CHILDREN_MISSING")
+    return missing
 
 
 def _discards_children(pid: int) -> bool:

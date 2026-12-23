@@ -7,11 +7,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.numerical_jobs import Limits, Runner, runner as runners
+from os_optics_kit.numerical_jobs import Limits, Runner, boundary as bounds, runner as runners
 from tests.numerical_jobs_fixtures import alive, bound, folder, job, linux, spent, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
@@ -255,6 +256,89 @@ def test_a_full_disk_leaves_no_partial_result(start, monkeypatch):
         assert later.wait(row["execution"], 20)["status"] == "succeeded"
 
 
+@linux
+def test_the_full_time_of_a_job_is_charged_before_its_result_is_copied(start, monkeypatch):
+    seen, real = [], runners._stage
+
+    def stage(source, target):
+        value = real(source, target)
+        # A strict job can read the folder of the results, so no copy may wait there.
+        seen.append((runner.status()["spent_us"], list((runner.state / "results").iterdir())))
+        return value
+
+    monkeypatch.setattr(runners, "_stage", stage)
+    with start(sample_s=60.0) as runner:  # no live reading at all
+        row = runner.run(job("a", "burn(0.2); print(1)"), 20)
+        assert row["status"] == "succeeded" and seen == [(spent(row), [])] and spent(row) >= 200_000
+
+
+@pytest.mark.parametrize("event, status, reason", [
+    ("cancel", "cancelled", "cancel_requested"), ("stop", "cancelled", "run_stopped"),
+    ("deadline", "cancelled", "job_deadline"), ("input", "failed", "input_changed")])
+def test_a_command_is_not_released_after_its_permission_ended(start, tmp_path, monkeypatch, event, status, reason):
+    source, marker = tmp_path / "input", tmp_path / "ran"
+    source.write_text("1")
+    reached, resume, prepare = threading.Event(), threading.Event(), bounds.Boundary.prepare
+
+    def paused(self, *args, **options):
+        reached.set()
+        assert resume.wait(20)
+        return prepare(self, *args, **options)
+
+    with start() as runner:
+        monkeypatch.setattr(bounds.Boundary, "prepare", paused)
+        due = runner.status()["wall_us"] + 300_000 if event == "deadline" else None
+        row = runner.submit(job("a", "", argv=["touch", str(marker)], inputs=[source], deadline_us=due,
+                                input_sha256=wc.sha256_file(source)))
+        assert reached.wait(20)
+        if event == "cancel":
+            runner.cancel("a")
+        elif event == "stop":
+            runner.stop("authority_ended")
+        elif event == "input":
+            source.write_text("2")
+        else:
+            until(lambda: runner.status()["wall_us"] >= due)
+        resume.set()
+        done = runner.wait(row["execution"], 20)
+        assert (done["status"], done["reason"], done["started_us"], spent(done)) == (status, reason, None, 0)
+        assert not marker.exists() and runner.status()["spend"] == "settled"
+
+
+DENY = """
+import ctypes, os, sys
+class Step(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_ushort), ("yes", ctypes.c_ubyte), ("no", ctypes.c_ubyte), ("k", ctypes.c_uint)]
+class Program(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_ushort), ("steps", ctypes.POINTER(Step))]
+steps = (Step * 4)(Step(0x20, 0, 0, 0), Step(0x15, 0, 1, int(sys.argv[3])), Step(0x06, 0, 0, 0x50001), Step(0x06, 0, 0, 0x7fff0000))
+libc = ctypes.CDLL(None)
+if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(Program(4, steps)), 0, 0):
+    raise SystemExit(77)
+from os_optics_kit.numerical_jobs import JobRequest, Runner, capabilities
+from os_optics_kit.workflow_common import WorkflowError
+detached = "import os, sys, time\\nif os.fork() == 0:\\n    os.setsid(); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+try:
+    with Runner(sys.argv[1], boundary="local", grace_s=0.3) as runner:
+        runner.run(JobRequest("demo", "a", "external", "a" * 64, [sys.executable, "-c", detached, sys.argv[2]]), 5)
+except WorkflowError as exc:
+    print(exc.code, *exc.details["gaps"], capabilities()["local"]["available"])
+"""
+
+
+@linux
+@pytest.mark.parametrize("call", [434, 424], ids=["pidfd_open", "pidfd_send_signal"])
+def test_no_job_starts_where_a_detached_worker_could_not_be_ended(start, tmp_path, call):
+    worker = tmp_path / "worker"
+    with start() as runner:
+        done = subprocess.run([sys.executable, "-c", DENY, str(runner.state), str(worker), str(call)], capture_output=True,
+                              text=True, timeout=60)
+        if done.returncode == 77:
+            pytest.skip("this system installs no seccomp filter")
+        assert (done.stdout, done.stderr) == ("BOUNDARY_UNAVAILABLE PIDFD_UNAVAILABLE False\n", "")
+        assert not worker.exists() and not runner.status()["executions"]
+
+
 def test_a_result_that_is_no_file_fails_the_job_only(start):
     with start() as runner:
         made = "folder = os.environ['OS_OPTICS_JOB_DIR'] + '/out'; {}; burn(0.02)"
@@ -311,6 +395,18 @@ print(json.dumps([sorted(os.listdir(state)), os.listdir(state + "/executions"), 
         row = runner.run(job("second", look, argv=[*request.argv, *paths]))
         seen, executions, text = json.loads(runner.result(row["execution"]).read_text())
         assert (seen, executions, text) == (["executions", "results"], [row["execution"]], "data\n")
+
+
+@linux
+def test_a_strict_runner_does_not_return_the_result_of_a_weaker_one(start):
+    limits = bound("strict")
+    with start() as weak, Runner(weak.state, **limits) as strict:
+        row = weak.run(job("a", "print(1)"), 20)
+        with pytest.raises(wc.WorkflowError) as error:
+            strict.run(job("a", "print(1)"), 20)
+        assert (error.value.code, error.value.details["execution"]) == ("BOUNDARY_MISMATCH", row["execution"])
+        with Runner(weak.state) as automatic:
+            assert automatic.run(job("a", "print(1)"), 20) == row
 
 
 @linux

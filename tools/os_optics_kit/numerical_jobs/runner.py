@@ -77,7 +77,8 @@ class Runner:
         self.grace_s, self.sample_s = seconds(grace_s, "grace_s"), seconds(sample_s, "sample_s")
         self.receipt_us = round(seconds(receipt_s, "receipt_s") * 1e6)
         self.boundary = bounds.select(boundary, cgroup)
-        for name in ("executions", "control", "results", "owners"):
+        self._required = None if boundary == "auto" else boundary
+        for name in ("executions", "control", "results", "staging", "owners"):
             private_mkdir(self.state / name, exist_ok=True)
         self.owner, self._process = uuid.uuid4().hex, os.getpid()
         self._jobs: dict[str, threading.Thread] = {}
@@ -86,10 +87,15 @@ class Runner:
         self._closed = False
         self._calls: queue.SimpleQueue[tuple[Callable[[], Any], queue.SimpleQueue]] = queue.SimpleQueue()
         self._lifeline = open(_filelock.open_lock(self._owner_file(self.owner), mode=0o600), "r+b", buffering=0)
-        _filelock.try_lock(self._lifeline.fileno())
-        _lifelines.add(self._lifeline)
-        _open_runners.add(self)
-        threading.Thread(target=self._serve, name=f"runner-{self.owner}", daemon=True).start()
+        try:
+            _filelock.try_lock(self._lifeline.fileno())
+            _lifelines.add(self._lifeline)
+            threading.Thread(target=self._serve, name=f"runner-{self.owner}", daemon=True).start()
+            _open_runners.add(self)
+        except BaseException:  # the system may have no thread left
+            self._disown(remove=True)
+            self._calls.put((lambda: None, queue.SimpleQueue()))  # ends the thread of an interrupted start
+            raise
         with contextlib.ExitStack() as interrupted:
             interrupted.push(self)
             self.recover()
@@ -156,7 +162,10 @@ class Runner:
     # ------------------------------------------------------------------------------------------- jobs
 
     def submit(self, request: JobRequest) -> dict:
-        """Start one job and return its execution at once. An identical repeated request returns the first execution."""
+        """Start one job and return its execution at once. An identical repeated request returns the first execution,
+        unless that one ran in a weaker boundary than the one this runner was asked for."""
+        if request.input_changed():
+            raise refuse("INPUT_CHANGED", "the input files do not match the digest of the request")
         return self._call(lambda: self._submit(request))
 
     def _submit(self, request: JobRequest) -> dict:
@@ -179,7 +188,8 @@ class Runner:
         return public(row)
 
     def _admit(self, request: JobRequest) -> dict:
-        return self.meter.admit(request, owner=self.owner, boundary=self.boundary.mode, coverage=self.boundary.coverage)
+        return self.meter.admit(request, owner=self.owner, boundary=self.boundary.mode, coverage=self.boundary.coverage,
+                                required=self._required)
 
     def owns(self, execution: str) -> bool:
         """Whether this runner started the execution."""
@@ -215,7 +225,7 @@ class Runner:
 
     def result(self, execution: str) -> Path:
         """The published result file of a succeeded execution."""
-        value = self.meter.execution(execution)["result_sha256"]
+        value = self.meter.publish(execution)["result_sha256"]  # an interruption may have left it unpublished
         if value is None:
             raise refuse("RESULT_MISSING", "this execution published no result")
         return self.state / "results" / value
@@ -245,10 +255,13 @@ class Runner:
                 self.meter.request_cancel(execution=row["execution"])
         for job in self._jobs.values():
             job.join()
-        left = [row for row in self.meter.running() if row["owner"] == self.owner]
+        self._disown(remove=not any(row["owner"] == self.owner for row in self.meter.running()))
+
+    def _disown(self, *, remove: bool) -> None:
+        """Give up the owner lock. Its file stays while a job still names this owner."""
         _lifelines.discard(self._lifeline)
         self._lifeline.close()
-        if not left:
+        if remove:
             self._owner_file(self.owner).unlink(missing_ok=True)
         _open_runners.discard(self)
         self._closed = True
@@ -290,27 +303,42 @@ class Runner:
         members: dict[int, supervisor.Member] = {}
         _lifelines.add(process.stdin)
         with process.stdin as control:
-            row = self.meter.started(execution, leaf=launch.leaf, quota=launch.quota)
-            _tell(control, b"go\n")
-            asked = None
-            while True:
-                try:
-                    process.wait(self.sample_s)
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-                live = self.boundary.live(process.pid, launch.leaf, members)
-                if live is not None:
-                    members = live.members or members
-                reason = self.meter.sample(execution, None if live is None else live[:2],
-                                           receipt_every_us=self.receipt_us, lossy=live is not None and live.lossy)
-                if reason not in (None, asked):
-                    _tell(control, b"term\n" if reason == "cancel_requested" else b"kill\n")
-                    asked = reason
-                if asked:  # a local job can stop its supervisor
-                    process.send_signal(signal.SIGCONT)
+            changed = request.input_changed()
+            row = self.meter.started(execution, leaf=launch.leaf, quota=launch.quota, valid=not changed)
+            if row["started_us"] is not None:
+                members = self._watch(execution, launch, process, control)
         _lifelines.discard(control)
-        self._finish(row, _read_outcome(outcome) or self._abandoned(row, members))
+        process.wait()  # a supervisor that was not told to go ends with its lifeline
+        found: dict | None = {**_NOT_RELEASED, "cause": "input_changed"} if changed else _read_outcome(outcome)
+        if found is None:
+            found = _NOT_RELEASED if row["started_us"] is None else self._abandoned(row, members)
+        self.meter.measured(execution, found)
+        if _clean(found):
+            self._recover()  # the last work of a dead client counts before a result is accepted
+        self._finish(row, found)
+
+    def _watch(self, execution: str, launch: bounds.Launch, process: subprocess.Popen[bytes],
+               control: Any) -> dict[int, supervisor.Member]:
+        """Release the command and apply the limits until its supervisor ends. Returns the members of the last reading."""
+        members: dict[int, supervisor.Member] = {}
+        _tell(control, b"go\n")
+        asked = None
+        while True:
+            try:
+                process.wait(self.sample_s)
+                return members
+            except subprocess.TimeoutExpired:
+                pass
+            live = self.boundary.live(process.pid, launch.leaf, members)
+            if live is not None:
+                members = live.members or members
+            reason = self.meter.sample(execution, None if live is None else live[:2],
+                                       receipt_every_us=self.receipt_us, lossy=live is not None and live.lossy)
+            if reason not in (None, asked):
+                _tell(control, b"term\n" if reason == "cancel_requested" else b"kill\n")
+                asked = reason
+            if asked:  # a local job can stop its supervisor
+                process.send_signal(signal.SIGCONT)
 
     def _abandoned(self, row: dict, members: dict[int, supervisor.Member] | None = None) -> dict:
         """The supervisor ended without an outcome. A cgroup still counts exactly. Otherwise the spend is unknown, and
@@ -341,14 +369,14 @@ class Runner:
             has_output = False
         except OSError:
             has_output = True  # unreadable is not the same as absent
-        staged, value = self.state / "results" / f".{execution}.{uuid.uuid4().hex}.tmp", None
+        staged, value = self.state / "staging" / f"{execution}.{uuid.uuid4().hex}.tmp", None
         try:
-            if outcome["cause"] == "exit" and outcome["exit"] == 0 and has_output:
+            if _clean(outcome) and has_output:
                 value = _stage(produced, staged)
-            done = self.meter.finish(execution, outcome, has_output=has_output, result_sha256=value,
-                                     publish=lambda: os.replace(staged, self.state / "results" / str(value)))
+            done = self.meter.finish(execution, outcome, has_output=has_output, result_sha256=value, staged=staged)
         finally:
             staged.unlink(missing_ok=True)
+        self.meter.publish(execution)
         bounds.remove_leaf(row["leaf"])
         return done
 
@@ -359,7 +387,7 @@ class Runner:
         return self._call(self._recover)
 
     def _recover(self) -> list[str]:
-        settled = []
+        ended = []
         for row in self.meter.running():
             outcome = self.state / "control" / f"{row['execution']}.json"
             if row["owner"] == self.owner or not self._owner_gone(row["owner"], outcome):
@@ -372,9 +400,15 @@ class Runner:
                 time.sleep(0.05)
             if found is None and row["started_us"] is None:  # the command was never released
                 found = _NOT_RELEASED
-            self._finish(row, found or self._abandoned(row))
-            settled.append(row["execution"])
-        return settled
+            found = found or self._abandoned(row)
+            self.meter.measured(row["execution"], found)
+            ended.append((row, found))
+        for row, found in ended:  # every one is charged before the first result is accepted
+            self._finish(row, found)
+        for path in list((self.state / "staging").iterdir()):  # what an interrupted client left there
+            if self.meter.publish(path.name.partition(".")[0])["status"] in END and path.suffix:
+                path.unlink(missing_ok=True)
+        return [row["execution"] for row, _ in ended]
 
     def _owner_gone(self, owner: str, outcome: Path) -> bool:
         """Whether the owner's lock is free. A missing lock file proves nothing, so then only ended work counts."""
@@ -389,6 +423,10 @@ class Runner:
             return False
         finally:
             os.close(handle)
+
+
+def _clean(outcome: dict) -> bool:
+    return outcome["cause"] == "exit" and outcome["exit"] == 0
 
 
 def _tell(control: Any, message: bytes) -> None:

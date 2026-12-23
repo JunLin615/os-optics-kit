@@ -14,7 +14,7 @@ import pytest
 
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.numerical_jobs import Limits, Runner, ledger_receipts, meter as meters
-from tests.numerical_jobs_fixtures import SHA, alive, cli, client, folder, job, linux, spent, supervisor_of, until
+from tests.numerical_jobs_fixtures import CLI, SHA, alive, cli, client, folder, job, linux, spent, supervisor_of, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
 
@@ -73,24 +73,31 @@ def test_late_recovery_keeps_the_time_the_job_really_took(start, monkeypatch):
         assert runner.status()["executions"][0]["wall_us"] <= now
 
 
-def test_two_clients_recover_an_interrupted_publication_once(start, monkeypatch):
+@pytest.mark.parametrize("moment, stopped", [("before the commit", False), ("before the commit", True),
+                                             ("after the commit", False)])
+def test_clients_recover_an_interrupted_publication_once(start, monkeypatch, moment, stopped):
     first = start()
-    finish = meters.Meter.finish
 
-    def interrupted(self, execution, outcome, *, publish, **options):
-        def crash():
-            publish()
-            raise KeyboardInterrupt("before the commit")
-        return finish(self, execution, outcome, publish=crash, **options)
+    def crash(*_):
+        raise KeyboardInterrupt(moment)
 
-    monkeypatch.setattr(meters.Meter, "finish", interrupted)
-    row = first.submit(job("a", "print('x' * 300000)"))
-    with pytest.raises(KeyboardInterrupt):
-        first.wait(row["execution"], 20)
-    with pytest.raises(KeyboardInterrupt):
-        first.close()
-    monkeypatch.setattr(meters.Meter, "finish", finish)
-    assert meters.Meter(first.state).status()["running"] == [row["execution"]]
+    with monkeypatch.context() as patched:
+        if moment == "before the commit":  # the private copy is complete
+            patched.setattr(meters.wc, "sync_directory", crash)
+        else:
+            patched.setattr(meters.Meter, "publish", crash)
+        row = first.submit(job("a", "print('x' * 300000)"))
+        with pytest.raises(KeyboardInterrupt):
+            first.wait(row["execution"], 20)
+            raise KeyboardInterrupt  # a committed success is returned
+        with pytest.raises(KeyboardInterrupt):
+            first.close()
+    results, staging = first.state / "results", first.state / "staging"
+    assert not list(results.iterdir()) and [p.name for p in staging.iterdir()] == [row["execution"]]
+    meter = meters.Meter(first.state)
+    assert meter.status()["running"] == ([row["execution"]] if moment == "before the commit" else [])
+    if stopped:
+        meter.stop("closed")
     runners, errors = [], []
 
     def open_runner():
@@ -106,12 +113,41 @@ def test_two_clients_recover_an_interrupted_publication_once(start, monkeypatch)
         thread.join()
     assert not errors
     done = runners[0].wait(row["execution"], 20)
-    assert done["status"] == "succeeded"
-    assert wc.sha256_file(runners[0].result(row["execution"])) == done["result_sha256"]
-    assert len([r for r in runners[0].receipts() if r["args"]["status"] == "succeeded"]) == 1
-    assert [p.name for p in (first.state / "results").iterdir()] == [done["result_sha256"]]
+    if stopped:
+        assert (done["status"], done["reason"], done["result_sha256"]) == ("cancelled", "run_stopped", None)
+        assert not list(results.iterdir())
+    else:
+        assert done["status"] == "succeeded"
+        assert wc.sha256_file(runners[0].result(row["execution"])) == done["result_sha256"]
+        assert len([r for r in runners[0].receipts() if r["args"]["status"] == "succeeded"]) == 1
+        assert [p.name for p in results.iterdir()] == [done["result_sha256"]]
+    assert not list(staging.iterdir())
     for runner in runners:
         runner.close()
+
+
+@linux
+def test_the_last_work_of_a_dead_client_counts_before_a_result_is_published(start):
+    host = """
+import sys, time
+from os_optics_kit.numerical_jobs import JobRequest, Runner
+runner = Runner(sys.argv[1], boundary="local", sample_s=60)
+row = runner.submit(JobRequest("demo", "a", "external", "a" * 64, [sys.executable, "-c", sys.argv[2]]))
+output = runner.state / "executions" / row["execution"] / "stdout"
+while not (output.exists() and output.read_text()):
+    time.sleep(0.02)
+print("up", flush=True)
+time.sleep(60)
+"""
+    burn = "import time\nwhile time.process_time() < 0.5: pass\nprint(1, flush=True); time.sleep(60)"
+    with start(budget=450_000) as runner:
+        with subprocess.Popen([sys.executable, "-c", host, str(runner.state), burn], stdout=subprocess.PIPE) as client_:
+            row = runner.submit(job("b", "time.sleep(1.5); print(1)"))
+            assert client_.stdout.readline() and runner.status()["first_stop"] is None  # nothing was read yet
+            client_.kill()
+        done = runner.wait(row["execution"], 20)
+        assert (done["status"], done["reason"], done["result_sha256"]) == ("cancelled", "run_stopped", None)
+        assert runner.status()["spent_us"] >= 500_000 and not list((runner.state / "results").iterdir())
 
 
 @linux
@@ -258,6 +294,27 @@ for name in sys.argv[3:]:
             assert [r["status"] for r in rows] == ["succeeded", "cancelled" if hook else "transient"][:len(wanted)]
 
 
+def test_a_runner_whose_thread_cannot_start_leaves_nothing_behind(start):
+    host = """
+import sys, threading
+from os_optics_kit.numerical_jobs import Runner
+start = threading.Thread.start
+def refuse(thread):
+    if thread.name.startswith("runner-"):
+        raise RuntimeError("can't start new thread")
+    start(thread)
+threading.Thread.start = refuse
+try:
+    Runner(sys.argv[1], boundary="local")
+except RuntimeError:
+    print("refused")
+"""
+    with start() as runner:
+        done = subprocess.run([sys.executable, "-c", host, str(runner.state)], capture_output=True, text=True, timeout=30)
+        assert (done.returncode, done.stdout, done.stderr) == (0, "refused\n", "")
+        assert [p.name for p in (runner.state / "owners").iterdir()] == [f"{runner.owner}.lock"]
+
+
 def test_an_interrupted_transaction_releases_the_meter(start):
     with start() as runner:
         meter = runner.meter
@@ -337,3 +394,19 @@ def test_an_interrupted_client_reconciles_its_job(start):
         out, _ = process.communicate(timeout=30)
         assert process.returncode == 3 and json.loads(out)["reason"] == "cancel_requested"
         assert runner.status()["spend"] == "settled"
+
+
+def test_a_queued_request_refuses_an_input_that_changed_meanwhile(start, tmp_path):
+    source, marker = tmp_path / "input.json", tmp_path / "ran"
+    source.write_text("1")
+    with start(cores=1) as runner:
+        holder = runner.submit(job("holder", "time.sleep(60)"))
+        queued = subprocess.Popen([*CLI, "run", str(runner.state), "--job", "a", "--kind", "external", "--input", str(source),
+                                   "--boundary", "local", "--wait-s", "30", "--", "touch", str(marker)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        until(lambda: len(list((runner.state / "owners").iterdir())) == 2)
+        source.write_text("2")
+        runner.cancel(execution=holder["execution"])
+        _, err = queued.communicate(timeout=30)
+        assert (queued.returncode, json.loads(err)["error"]["code"]) == (4, "INPUT_CHANGED")
+        assert not marker.exists() and [e["job"] for e in runner.status()["executions"]] == ["holder"]

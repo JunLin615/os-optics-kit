@@ -21,7 +21,7 @@ from typing import Any
 from .. import workflow_common as wc
 from . import boundary as bounds
 from .meter import Meter
-from .model import KINDS, STOP_REASONS, JobRequest, Limits, refuse
+from .model import KINDS, STOP_REASONS, JobRequest, Limits, inputs_sha256, refuse
 from .receipts import event
 from .runner import Runner
 
@@ -102,13 +102,10 @@ def _init(args: Any) -> dict:
 
 def _request(args: Any, run_id: str) -> JobRequest:
     argv = args.argv[1:] if args.argv[0] == "--" else args.argv
-    local = {"cores": args.cores, "result": args.result, "cwd": args.cwd}
+    local = {"cores": args.cores, "result": args.result, "cwd": args.cwd, "inputs": args.input or ()}
     named = {"job": args.job, "kind": args.kind, "attempt": args.attempt, "input_sha256": args.input_sha256,
              "remaining_us": args.remaining_us, "deadline_us": args.deadline_us}
-    hashed = None
-    if args.input:
-        digests = [wc.sha256_file(path) for path in args.input]
-        hashed = digests[0] if len(digests) == 1 else wc.canonical_digest(digests)
+    hashed = inputs_sha256(args.input) if args.input else None
     if args.request:
         if any(v is not None for v in named.values()):
             raise refuse("BAD_ARGUMENT", "the request already states the job")
@@ -134,13 +131,14 @@ def _run(args: Any) -> dict:
     with Runner(args.state, boundary=args.boundary, cgroup=args.cgroup, grace_s=args.grace_s) as runner:
         due = time.monotonic() + args.wait_s
         while True:
+            began = time.monotonic()
             try:
                 row = runner.submit(request)
                 break
             except wc.WorkflowError as exc:
                 if exc.code != "CAPACITY_BUSY" or interrupted or time.monotonic() >= due:
                     raise
-            time.sleep(0.1)
+            time.sleep(max(0.1, 5 * (time.monotonic() - began)))  # large inputs are hashed again each time
         while row["status"] == "running":
             if interrupted:
                 if not runner.owns(row["execution"]):  # another client's job goes on
