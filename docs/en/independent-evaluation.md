@@ -73,8 +73,10 @@ differ, 4 that the command was refused.
   except `min_passes`, and the design. Two submissions of one design share it. Another material release, batch or
   focus grid is measured apart, and so is the same lens declared for another wavelength band. Documents with the same
   `evaluation` share one measurement.
-- **Same design.** Names inside a Project do not matter to the default reader, which compares digests of physical
-  data. With a catalog product among the parts, only Projects with the same Engine project hash share, and a renamed
+- **Same design.** The names of parts, models and states do not matter to the default reader, which compares digests
+  of physical data. The name of a glass does: the material release is searched by it. A lens whose glass has another
+  name or other data than the release is `UNKNOWN` with `PRESCRIPTION_REFUSED` and never speaks for an equal lens with
+  the right one. With a catalog product among the parts, only Projects with the same Engine project hash share, and a renamed
   copy is measured again. `identity.method` says which was used.
 - **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After
   three cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the
@@ -107,6 +109,8 @@ python -m os_optics_kit.independent_evaluation run evaluation --measure os_optic
 
 - `prescriptions` can be a copy of the folder that `os-optics-kit node portfolio export --projects` writes under that
   name. Leave its `ledger.json` and `membership.json` with the analyst. Its keys are `PHYSICAL`.
+  Exports of several runs can hold different Projects under one key, for example with another declared band. When you
+  merge such exports, give each Project its own `OPAQUE` key.
 - `producer` in the manifest is the content of `producer.json`. A request that names another Engine build is not
   measured and ends as `EXECUTION_ERROR`.
 - `profile` is a task of the imaging study, complete with `sigma` for a batch. `materials` names a catalog release and

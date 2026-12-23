@@ -52,7 +52,7 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 `create` 只做检查，不测量。`run` 先测名义设计，再逐件测量批次，每一步写一条记录。`run` 必须使用与 `create` 相同的 `--reader` 和 `--measure`，否则以 `READER_MISMATCH` 拒绝。退出码 2 表示还有步骤未完成（或比较未决），1 表示两个条件有差异，4 表示命令被拒绝。
 
 - **共用测量。** 一次评估的身份由软件、来源、读取器、除 `min_passes` 以外的全部条件和设计共同决定。同一设计提交两次，共用一次评估。换了材料库版本、批次或调焦网格则分开测量，同一镜头声明了不同的适用波段时也分开测量。`evaluation` 相同的文件共用同一次测量。
-- **同一设计。** 默认读取器比较物理数据的摘要，因此 Project 内部的名称不影响共用。元件中含有目录产品时，只有引擎项目哈希相同的 Project 才共用，改过名称的副本会再测一次。`identity.method` 写明采用的方式。
+- **同一设计。** 默认读取器比较物理数据的摘要，因此零件、模型和状态的名称不影响共用。玻璃的名称则有影响，因为材料库按名称查找。玻璃的名称或数据与材料库不符的镜头记为 `UNKNOWN`，原因是 `PRESCRIPTION_REFUSED`，它不会代表玻璃名称正确的同一镜头。元件中含有目录产品时，只有引擎项目哈希相同的 Project 才共用，改过名称的副本会再测一次。`identity.method` 写明采用的方式。
 - **重新开始。** 再次运行同一条命令即可。已完成的步骤保留，被打断的步骤重新测量。连续三次被打断后记为未知。`--retry-errors` 重做以错误结束的步骤，次数上限相同。重做完成之前，原来的错误记录仍然有效。
 - **材料。** `run` 继续处理某个设计之前，会让读取器重新识别它。材料库版本缺失，或不再是清单声明的那一份时，运行停止，不写任何记录。
 - **提前结束。** 名义设计不合格，或读取器不支持该设计时，评估到此结束。各件记为未知，不记为不合格。
@@ -72,7 +72,7 @@ python -m os_optics_kit.independent_evaluation create manifest.json --inputs pre
 python -m os_optics_kit.independent_evaluation run evaluation --measure os_optics_kit.study.imaging.acquire:measure
 ```
 
-- `prescriptions` 可以直接复制 `os-optics-kit node portfolio export --projects` 写出的同名文件夹。同时写出的 `ledger.json` 和 `membership.json` 留给分析者。它的键为 `PHYSICAL`。
+- `prescriptions` 可以直接复制 `os-optics-kit node portfolio export --projects` 写出的同名文件夹。同时写出的 `ledger.json` 和 `membership.json` 留给分析者。它的键为 `PHYSICAL`。多次运行的导出中，同一个键下的 Project 可能不同，例如声明的波段不同。合并这类导出时，请给每个 Project 单独的 `OPAQUE` 键。
 - 清单中的 `producer` 就是 `producer.json` 的内容。请求写明的引擎构建与本机不符时不会测量，记为 `EXECUTION_ERROR`。
 - `profile` 是成像研究的一项任务，有批次时要写明 `sigma`。`materials` 写明材料库版本及其摘要。
 - `batch.table` 是 `study imaging batch` 为该配置写出的表。采样不同的条件要各自按自己的配置生成误差表，并使用相同的命名空间、名称、种子和件数，这样各件才能配对。

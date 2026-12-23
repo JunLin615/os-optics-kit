@@ -11,6 +11,7 @@ per-line MTF of a run is not used in their place: it normalizes every colour by 
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 import importlib
 from types import SimpleNamespace
@@ -22,6 +23,8 @@ from .contract import CODE, blank, shift_of, step_of, too_long
 #: The interface of ``study.imaging`` this reader was written for.
 IMAGING_API = "os-optics-kit.common-plane.v1"
 _PACKAGE = "os_optics_kit.study.imaging"
+#: Words about a glass. The imaging study does not compare them with the release.
+NOT_COMPARED = ("material_id", "display_name", "basis", "copied_from", "status", "identity")
 _MODULES = ("assemblies", "focus", "geometry", "measurement", "prescription", "profile")
 #: Gate names of the imaging study -> reason codes. The part before a slash may name a field or a body and is dropped.
 _GATES = {"efl": "EFL", "f_number": "F_NUMBER", "ttl": "TTL", "rear": "REAR_CLEARANCE",
@@ -84,21 +87,36 @@ def verdict(row: Mapping[str, Any]) -> tuple[str, list[str]]:
 
 
 def _limits(project: dict) -> list[str]:
-    """What the Kit's physical digest leaves out although it can decide whether a Project is measured."""
-    found = []
+    """What the Kit's physical digest leaves out although it can decide whether a Project is measured.
+
+    These are the declared bands and computation limits, bodies that share one model, and each glass in use under its
+    own name: the imaging study looks a glass up in the release by that name and compares the data stated with it."""
+    shared = Counter(c.get("optical_model_id") for c in project["components"])
+    found = [wc.canonical_digest(["shared_model", n]) for name, n in shared.items() if name is not None and n > 1]
+    glasses = {m["material_id"]: m for m in project.get("model_materials") or []}
+    used: set[str] = set()
 
     def walk(value: Any) -> None:
         if isinstance(value, dict):
             for key, item in value.items():
                 if key in ("valid_band_nm", "compute_budget", "numerical_settings"):
                     found.append(wc.canonical_digest([key, item]))
+                if key == "media" and isinstance(item, list):
+                    used.update(m for m in item if m in glasses)
                 walk(item)
         elif isinstance(value, list):
             for item in value:
                 walk(item)
 
     walk(project)
+    found += [wc.canonical_digest(["glass", name, {k: v for k, v in glasses[name].items() if k not in NOT_COMPARED}])
+              for name in used]
     return sorted(found)
+
+
+def _refused_glass(error: wc.WorkflowError) -> bool:
+    """This Project states other data for a glass than the release. That says nothing about the release or the queue."""
+    return error.code == "CATALOG_MISMATCH" and "material" in error.details
 
 
 class KitReader:
@@ -135,7 +153,7 @@ class KitReader:
                 self._prescription(project, condition)
                 row["materials_checked"] = True
             except wc.WorkflowError as exc:
-                if exc.code == "CATALOG_MISMATCH":
+                if exc.code == "CATALOG_MISMATCH" and not _refused_glass(exc):
                     raise
         return row
 
@@ -260,11 +278,11 @@ class KitReader:
         try:
             prescription = self._prescription(project, condition)
         except wc.WorkflowError as exc:
-            if exc.code not in ("IMAGING_UNSUPPORTED", "IMAGING_INVALID"):
+            if exc.code not in ("IMAGING_UNSUPPORTED", "IMAGING_INVALID") and not _refused_glass(exc):
                 raise
-            status, code = (("UNSUPPORTED", "PRESCRIPTION_UNSUPPORTED") if exc.code == "IMAGING_UNSUPPORTED" else
-                            ("UNKNOWN", "PRESCRIPTION_REFUSED"))
-            return None, blank(status, [code], condition, unit=unit, detail=f"{exc} {exc.details or ''}".strip())
+            status, codes = (("UNSUPPORTED", ["PRESCRIPTION_UNSUPPORTED"]) if exc.code == "IMAGING_UNSUPPORTED" else
+                             ("UNKNOWN", ["PRESCRIPTION_REFUSED", *([exc.code] if _refused_glass(exc) else [])]))
+            return None, blank(status, codes, condition, unit=unit, detail=f"{exc} {exc.details or ''}".strip())
         table = condition["batch"]["table"] if unit else None
         return api.assemblies.assemble(prescription, table, index), None
 

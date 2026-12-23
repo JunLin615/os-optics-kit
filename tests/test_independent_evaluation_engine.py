@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import importlib
+import json
 import unittest
 from unittest.mock import patch
 
@@ -215,6 +216,13 @@ BENCH = {"schema": "os-optics-kit.imaging-task.v1", "task": "bench", "wavelength
 CATALOG = "2026-12-03.1"
 
 
+def unanswered(request):
+    """A measurement function that is asked and has no reading."""
+    spec = request["labels"]["imaging"]
+    return {**{k: spec[k] for k in ("api", "model", "producer", "units", "pupil_samples")}, "seconds": 0.0,
+            "request_hash": request["request_hash"], "status": "UNKNOWN", "reason": "asked"}
+
+
 @requires_engine
 class ImagingStudyTests(Case):
     """The reader on the Kit's own common-plane study, with invented receipts and with the installed Engine."""
@@ -263,6 +271,34 @@ class ImagingStudyTests(Case):
         self.assertEqual([u["sample"] for u in found["free"]["units"]], [u["sample"] for u in found["limited"]["units"]])
         report = ie.compare(self.root / "e", "free", "travel")
         self.assertEqual((report["state"], report["not_comparable"]), ("UNRESOLVED", ["profile.half_stroke_um"]))
+
+    def test_a_glass_under_another_name_does_not_speak_for_the_lens(self):
+        """The release knows a glass by its name. A copy with another name or other data is refused by itself."""
+        good = wc.read_json(self.root / "in" / "p1" / "project.json")
+        name = good["model_materials"][0]["material_id"]
+        sha = lambda document: wc.sha256_bytes(wc.json_text(document).encode())  # noqa: E731
+        copies = [json.loads(json.dumps(good).replace(json.dumps(name), f'"GLASS-{i}"')) for i in range(40)]
+        # The Project with the smaller digest speaks for equal ones, so try a copy on either side of the original.
+        before, after = (next(c for c in copies if (sha(c) < sha(good)) is side) for side in (True, False))
+        altered, words = deepcopy(good), deepcopy(good)
+        altered["model_materials"][0]["dispersion"]["b"][0] = "1.1"
+        words["model_materials"][0]["display_name"] = "another word"
+        documents = {"p1": good, "p2": before, "p3": after, "p4": altered, "p5": words}
+        for key, document in documents.items():
+            wc.write_json(self.root / "in" / key / "project.json", document)
+        condition = {**self.condition(), "batch": None, "compensation": None, "min_passes": None}
+        manifest = {**rehearsal.manifest({"n": condition}, [(key, "n") for key in documents]), "producer": PRODUCER,
+                    "software": ie.software(), "keys": "OPAQUE"}
+        reader = KitReader(PRODUCER, measure=unanswered)
+        ie.create(manifest, self.root / "in", self.root / "e", reader)
+        ie.run(self.root / "e", reader)
+        found = {key: ie.result(self.root / "e", key, "n") for key in documents}
+        self.assertEqual({key: (row["nominal"]["reasons"], row["checks"]["materials"]) for key, row in found.items()}, {
+            "p1": (["MEASUREMENT_UNAVAILABLE"], "VERIFIED"), "p5": (["MEASUREMENT_UNAVAILABLE"], "VERIFIED"),
+            "p2": (["PRESCRIPTION_REFUSED"], "UNCHECKED"), "p3": (["PRESCRIPTION_REFUSED"], "UNCHECKED"),
+            "p4": (["CATALOG_MISMATCH", "PRESCRIPTION_REFUSED"], "UNCHECKED")})
+        self.assertEqual(len({found[key]["identity"]["physical_key"] for key in ("p1", "p2", "p3", "p5")}), 1)
+        self.assertEqual(found["p1"]["evaluation"], found["p5"]["evaluation"])
 
     def test_the_installed_engine_measures_through_the_public_function(self):
         """One real lens, one assembly and three sensor positions. Too coarse to qualify anything."""
