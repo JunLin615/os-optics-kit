@@ -83,8 +83,9 @@ def _coverage(counts: dict, item: dict, result: dict, plan: dict, requests: set[
         quick = item["action"] == "quick"
         shift = 0.0 if quick else row.get("shift_mm")
         if row.get("status") in ("MEASURED", "CONVERGED"):
+            fixed = len(profile["pupil_samples"]) == 1
             require(shift in remaining and [level["samples"] for level in levels] == profile["pupil_samples"][:len(levels)]
-                    and ((quick and row["status"] == "MEASURED" and len(levels) == 1) or
+                    and (((quick or fixed) and row["status"] == "MEASURED" and len(levels) == 1) or
                          (not quick and row["status"] == "CONVERGED" and len(levels) >= 2 and
                           row.get("comparisons") and row["comparisons"][-1]["converged"]))
                     and all(level["status"] == "MEASURED" for level in levels[-2:]),

@@ -15,9 +15,9 @@ from ... import geometry3d as geo, workflow_common as wc
 from ...design_scope import guard_delivery
 from ...field_geometry import inside_aperture
 from .. import aggregate, requests
-from .assemblies import sample_id, shifted, verify_assembly, verify_table
-from .geometry import geometry, joint
-from .profile import check_profile, fields, finite, positive, require
+from .assemblies import centered, sample_id, shifted, verify_assembly, verify_table
+from .geometry import geometry, joint, verdict
+from .profile import LIMITS, check_profile, fields, finite, needs, positive, require, unchecked, with_settings
 
 API = "os-optics-kit.common-plane.v1"
 POSITION = "os-optics-kit.imaging-position.v1"
@@ -25,7 +25,7 @@ MODEL = {"otf": "TRANSMITTED_DC_COMPLEX_V1", "pixel_response": "NONE", "referenc
          "irradiance": "PROJECTED_VISIBLE_PUPIL", "radiance": "UNIFORM", "object": "INFINITY"}
 UNITS = {"length": "mm", "wavelength": "nm_vacuum", "frequency": "cycles/mm", "field": "rad",
          "azimuth": "deg", "temperature": "degC", "irradiance_per_radiance": "sr",
-         "dc": "transmitted/incident", "transmitted": "mm2", "mtf": "1", "distortion": "1", "relative_illumination": "1"}
+         "dc": "transmitted/incident", "mtf": "1", "distortion": "1", "relative_illumination": "1"}
 LOST = ("clipped", "occulted", "missed", "reflected", "absorbed", "total_internal_reflection", "turned_back")
 STATUS = ("MEASURED", "UNSUPPORTED", "OBSTRUCTED", "UNKNOWN", "EXECUTION_ERROR")
 
@@ -59,27 +59,49 @@ def _coordinates(project: dict, profile: dict) -> tuple[dict, list[dict]]:
     return plane, requested
 
 
-def request(assembly: dict, shift_mm: float, samples: int, source: dict, *, quick: list[float] | None = None) -> dict:
-    """A study request whose hash covers the native input and every measurement setting."""
+def _model(profile: dict) -> dict:
+    """The declared physics. Losses are named only when the profile chooses them."""
+    return {**MODEL, **({"losses": profile["losses"]} if "losses" in profile else {})}
+
+
+def _first_order(project: dict, profile: dict) -> dict:
+    """The system that defines focal length and F-number. Absent, both are measured on the assembly as built."""
+    if profile.get("first_order", "as_built") == "as_built":
+        return {}
+    return {"first_order": {"definition": "CENTERED_AXIAL", "project": centered(project)}}
+
+
+def request(assembly: dict, shift_mm: float, samples: int, source: dict, *, quick: list[float] | None = None,
+            settings: dict | None = None) -> dict:
+    """One measurement at any pupil density. Its hash covers the native input and every measurement setting.
+
+    ``settings`` replaces sampling fields of the profile for this call. ``quick`` marks a reading of selected field radii
+    that never enters an acceptance decision."""
     guard_delivery("request")
     verify_assembly(assembly)
     p = assembly["profile"]
-    require(finite(shift_mm) and abs(Decimal(str(shift_mm))) * 1000 <= Decimal(str(p["half_stroke_um"])),
+    chosen = with_settings(p, settings)
+    require(finite(shift_mm), "invalid sensor shift")
+    # The same rounded endpoint as focus.offsets
+    require("half_stroke_um" not in p or abs(shift_mm) <= float(Decimal(str(p["half_stroke_um"])) / 1000),
             "actuator outside travel")
     shift_mm = float(shift_mm) if shift_mm else 0.0
-    require(type(samples) is int and samples in p["pupil_samples"], "unknown pupil density")
+    require(type(samples) is int and samples > 0, "pupil density must be a positive integer")
     require(source == producer(**source), "invalid producer")
     project = shifted(assembly, shift_mm)
     if quick is not None:
-        require(samples == p["pupil_samples"][0] and isinstance(quick, list) and quick
+        require(isinstance(quick, list) and quick
                 and all(finite(v) and 0 <= v <= 1 for v in quick) and sorted(set(quick)) == quick and quick[0] == 0,
-                "quick reads use ordered radii and the first pupil density")
-    sensor, directions = _coordinates(project, {**p, "field_radii": quick} if quick is not None else p)
-    spec = {"api": API, "model": MODEL.copy(), "units": UNITS.copy(), "producer": source, "prescription": assembly["key"],
+                "quick reads use ordered radii from the axis")
+        quick = [float(v) if v else 0.0 for v in quick]  # equal radii must give one request hash
+        chosen = {**chosen, "field_radii": quick}
+    sensor, directions = _coordinates(project, chosen)
+    spec = {"api": API, "model": _model(p), "units": UNITS.copy(), "producer": source, "prescription": assembly["key"],
             "project_sha256": wc.canonical_digest(project), "catalog": assembly["catalog"],
             "profile": p, "batch": assembly["batch"], "unit": assembly["unit"], "sample_id": assembly["sample_id"],
             "assembly_sha256": assembly["assembly_sha256"], "sensor": sensor, "fields": directions,
-            "pupil_samples": samples, "shift_mm": shift_mm, "quick": quick is not None}
+            "pupil_samples": samples, "shift_mm": shift_mm, "quick": quick is not None,
+            **({"settings": settings} if settings is not None else {}), **_first_order(project, p)}
     sample = requests.make_request(assembly["sample_id"], project,
                                    labels={requests.EVALUATION_LABEL: wc.canonical_digest(spec), "imaging": spec})
     sample["labels"]["focus_lock"] = aggregate.focus_lock(
@@ -100,11 +122,12 @@ def _match(value: Any, vector: Sequence[float]) -> bool:
     return _vector(value, len(vector)) and all(_close(a, b) for a, b in zip(value, vector, strict=True))
 
 
-def _spectrum(row: dict, p: dict, area: float) -> float:
+def _spectrum(row: dict, p: dict, area: float | None) -> float:
     """Verify normalization of the reported complex contributions. No propagation or pupil model here.
 
-    ``dc`` is the transmitted area over ``area``, one incident reference for every color, field and density. Dividing by
-    a color's own clear area instead would hide clipping that differs between colors.
+    A producer that states ``area``, one incident reference for every color, field and density, also gives each color's
+    transmitted area. ``dc`` is their ratio. Dividing by a color's own clear area would hide clipping that differs
+    between colors.
     """
     lines, weights = row["lines"], p["incident_weights"]
     require(isinstance(lines, list) and [c["wavelength_nm"] for c in lines] == p["wavelengths_nm"],
@@ -114,7 +137,8 @@ def _spectrum(row: dict, p: dict, area: float) -> float:
         require(finite(c["dc"]) and 0 <= c["dc"] <= 1 + 1e-10
                 and finite(c["projected_sr"]) and 0 <= c["projected_sr"] <= math.pi + 1e-10,
                 "expected passive per-unit incident DC and projected spectral irradiance")
-        require(finite(c["transmitted_mm2"]) and _close(c["transmitted_mm2"], c["dc"] * area),
+        require(area is None and "transmitted_mm2" not in c or area is not None and
+                finite(c["transmitted_mm2"]) and _close(c["transmitted_mm2"], c["dc"] * area),
                 "DC differs from the transmitted area over the common incident area", field=row["id"])
         if c["dc"] == 0 and c["otf"] is None:
             continue
@@ -146,13 +170,15 @@ def _quantities(spec: dict, payload: dict) -> dict:
     efl, fno = payload["f_eff_mm"], payload["f_number"]
     require(positive(efl) and positive(fno), "provide measured effective focal length and F-number")
     require(payload["sensor"] == plane and payload["chief_nm"] == p["chief_nm"], "sensor or chief line mismatch")
-    f0, tolerance = Decimal(str(p["f0_mm"])), p["efl_relative_tolerance"]
-    efl_gate = "UNKNOWN" if tolerance is None else (
-        "PASS" if abs(Decimal(str(efl)) - f0) <= f0 * Decimal(str(tolerance)) else "FAIL")
-    gates = {"efl": efl_gate,
-             "f_number": "PASS" if p["f_number"][0] <= fno <= p["f_number"][1] else "FAIL"}
-    area = payload["incident_area_mm2"]
-    require(positive(area), "one incident reference area required")
+    gates: dict[str, str] = {}
+    if "efl_relative_tolerance" in p:
+        f0, tolerance = Decimal(str(p["f0_mm"])), p["efl_relative_tolerance"]
+        gates["efl"] = "UNKNOWN" if tolerance is None else (
+            "PASS" if abs(Decimal(str(efl)) - f0) <= f0 * Decimal(str(tolerance)) else "FAIL")
+    if "f_number" in p:
+        gates["f_number"] = "PASS" if p["f_number"][0] <= fno <= p["f_number"][1] else "FAIL"
+    area = payload.get("incident_area_mm2")
+    require(area is None or positive(area), "the incident reference area must be positive")
     irradiances = [_spectrum(row, p, area) for row in rows]
     require(positive(irradiances[0]), "the assembly needs a positive axis reference")
     readings: dict[str, float] = {}
@@ -176,15 +202,19 @@ def _quantities(spec: dict, payload: dict) -> dict:
                 "illumination or vector distortion mismatch", field=key)
         diagnostics.append({"id": key, "error_uv_mm": error, "irradiance_sr": irradiance})
         readings[key + "/illumination"] = row["relative_illumination"]
-        gates[key + "/illumination"] = _limit(row["relative_illumination"], p["min_illumination"])
-        gates[key + "/distortion"] = _limit(row["distortion"], p["max_distortion"], maximum=True)
+        if "min_illumination" in p:
+            gates[key + "/illumination"] = _limit(row["relative_illumination"], p["min_illumination"])
+        if "max_distortion" in p:
+            gates[key + "/distortion"] = _limit(row["distortion"], p["max_distortion"], maximum=True)
         for axis, value in zip(f["axes"], row["mtf"], strict=True):
             name = key + "/" + axis
             readings[name] = value
-            gates[name + "/mtf"] = _limit(value, p["base_min_mtf"])
+            if "base_min_mtf" in p:
+                gates[name + "/mtf"] = _limit(value, p["base_min_mtf"])
     limiting = min((k for k in readings if not k.endswith("/illumination")), key=readings.__getitem__)
     return {"gates": gates, "readings": readings, "limiting": limiting, "min_mtf": readings[limiting],
-            "diagnostics": diagnostics, "target_mtf": _limit(readings[limiting], p["target_min_mtf"])}
+            "diagnostics": diagnostics,
+            "target_mtf": _limit(readings[limiting], p["target_min_mtf"]) if "target_min_mtf" in p else None}
 
 
 def _surfaces(project: dict) -> set[str]:
@@ -208,30 +238,36 @@ def consume(sample: dict, raw: dict) -> dict:
     spec = labels["imaging"]
     lock = aggregate.focus_lock(sample["sample_id"], spec["assembly_sha256"], {"name": "infinity", "distance_mm": None},
                                 spec["shift_mm"], request_hash=sample["request_hash"])
-    require(spec["api"] == API and spec["model"] == MODEL and spec["units"] == UNITS and labels["focus_lock"] == lock
+    p = check_profile(spec["profile"])
+    require(spec["api"] == API and spec["model"] == _model(p) and spec["units"] == UNITS and labels["focus_lock"] == lock
             and spec["sample_id"] == sample["sample_id"] and labels[requests.EVALUATION_LABEL] == wc.canonical_digest(spec)
             and wc.canonical_digest(sample["project"]) == spec["project_sha256"], "measurement request changed")
-    p = check_profile(spec["profile"])
     if spec["batch"] is None:
-        require(spec["unit"] is None and spec["sample_id"] == "nominal" and spec["shift_mm"] == 0,
-                "invalid nominal sensor or sample")
+        require(spec["unit"] is None and spec["sample_id"] == "nominal", "invalid nominal sample")
     else:
         verify_table(p, spec["batch"])
         require(sample_id(spec["batch"], spec["unit"]) == spec["sample_id"], "sample address differs")
-    radii = sorted({f["r"] for f in spec["fields"]}) if spec["quick"] else p["field_radii"]
-    plane, directions = _coordinates(sample["project"], {**p, "field_radii": radii})
+    chosen = with_settings(p, spec.get("settings"))
+    if spec["quick"]:
+        chosen = {**chosen, "field_radii": sorted({f["r"] for f in spec["fields"]})}
+    radii = chosen["field_radii"]
+    plane, directions = _coordinates(sample["project"], chosen)
+    first_order = _first_order(sample["project"], p)
     require(spec["sensor"] == plane and spec["fields"] == directions and radii and radii[0] == 0 and radii[-1] <= 1
-            and spec["pupil_samples"] in (p["pupil_samples"][:1] if spec["quick"] else p["pupil_samples"])
+            and type(spec["pupil_samples"]) is int and spec["pupil_samples"] > 0
+            and spec.get("first_order") == first_order.get("first_order")
             and spec["producer"] == producer(**spec["producer"]), "request coordinates, model or sampling differ")
     try:
         require(isinstance(raw, dict) and raw["request_hash"] == sample["request_hash"]
-                and raw["api"] == API and raw["producer"] == spec["producer"] and raw["model"] == MODEL
+                and raw["api"] == API and raw["producer"] == spec["producer"] and raw["model"] == spec["model"]
                 and raw["units"] == UNITS and raw["pupil_samples"] == spec["pupil_samples"],
                 "producer or request mismatch")
         status = raw["status"]
         require(status in STATUS and finite(raw["seconds"]) and raw["seconds"] >= 0, "status and elapsed time required")
         facts: dict = {}
         if status == "MEASURED":
+            require("first_order" not in spec or raw["first_order"] == spec["first_order"]["definition"],
+                    "focal length and F-number follow another definition")
             for row in raw["fields"]:
                 require(isinstance(row["lost_rays"], dict) and
                         all(reason in LOST and type(n) is int and n >= 0 for reason, n in row["lost_rays"].items()),
@@ -253,8 +289,10 @@ def consume(sample: dict, raw: dict) -> dict:
             "receipt_sha256": wc.canonical_digest(raw), **facts}
 
 
-def compare_levels(before: dict, after: dict, profile: dict) -> dict:
-    """Check each reading and each decision, including shifts of the limiting direction."""
+def compare_levels(before: dict, after: dict, tolerances: dict) -> dict:
+    """Check each reading and each decision, including shifts of the limiting direction.
+
+    ``tolerances`` is a profile or a mapping with ``mtf_tolerance`` and ``illumination_tolerance``."""
     readings, previous = after["readings"], before["readings"]
     require(readings.keys() == previous.keys() and before["gates"].keys() == after["gates"].keys(),
             "different readings between sampling levels")
@@ -264,7 +302,7 @@ def compare_levels(before: dict, after: dict, profile: dict) -> dict:
         key = "illumination_tolerance" if name.endswith("/illumination") else "mtf_tolerance"
         delta = abs(Decimal(str(value)) - Decimal(str(previous[name])))
         differences[name] = float(delta)
-        if delta > Decimal(str(profile[key])):
+        if delta > Decimal(str(tolerances[key])):
             violations.append(name)
     flips = [name for name, gate in after["gates"].items() if gate != before["gates"][name]]
     if before["target_mtf"] != after["target_mtf"]:
@@ -273,32 +311,55 @@ def compare_levels(before: dict, after: dict, profile: dict) -> dict:
             "flips": flips, "converged": not (violations or flips)}
 
 
-def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[dict], dict]) -> dict:
-    """Evaluate every direction at one fixed sensor position, refining unresolved adjacent pairs."""
+def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[dict], dict], *,
+             settings: dict | None = None) -> dict:
+    """Evaluate every direction at one fixed sensor position.
+
+    With one pupil density the reading is final and its status is MEASURED, with convergence recorded as NOT_CHECKED.
+    With several, adjacent densities are compared and only an agreeing pair gives CONVERGED. ``adaptive`` refinement stops
+    at the first such pair. ``all`` measures every density and decides on the last pair.
+    """
     guard_delivery("evaluate")
     p = assembly["profile"]
-    first = request(assembly, shift_mm, p["pupil_samples"][0], source)
+    chosen = with_settings(p, settings)
+    densities = chosen["pupil_samples"]
+    fixed = unchecked(chosen)
+    if not fixed:
+        needs(chosen, "a comparison of pupil densities", "mtf_tolerance", "illumination_tolerance")
+    inspect_all = chosen.get("refinement") == "all"
+    first = request(assembly, shift_mm, densities[0], source, settings=settings)
+    shift_mm = first["labels"]["imaging"]["shift_mm"]  # equal numbers give one record
     mechanical = geometry(first["project"], p, order=assembly["order"])
     gates = dict(mechanical["gates"])
     levels: list[dict] = []
     comparisons: list[dict] = []
+    # Absent limits were not applied. An outcome speaks only for the limits the profile declares.
+    unlimited = sorted(LIMITS - p.keys())
     result = {"schema": POSITION, "profile_sha256": assembly["profile_sha256"], "ordinals": assembly["ordinals"],
               "batch": assembly["batch"], "unit": assembly["unit"],
               "key": assembly["key"], "catalog": assembly["catalog"],
               "sample_id": assembly["sample_id"], "assembly_sha256": assembly["assembly_sha256"],
               "shift_mm": shift_mm, "producer": source, "geometry": mechanical, "gates": gates,
               "ttl_mm": mechanical["ttl_mm"], "rear_mm": mechanical["rear_mm"],
-              "levels": levels, "comparisons": comparisons, "min_mtf": None, "limiting": None}
+              "levels": levels, "comparisons": comparisons, "min_mtf": None, "limiting": None,
+              **({"settings": settings} if settings is not None else {}), **fixed,
+              **({"limits_not_declared": unlimited} if unlimited else {})}
 
     def finish(status: str, reason: str | None) -> dict:
         other = {k: g for k, g in gates.items() if not k.endswith("/mtf")}
-        row = {**result, "status": status, "outcome": joint(gates), "admissible": joint(other), "reason": reason}
+        row = {**result, "status": status, "outcome": verdict(gates, p), "admissible": joint(other), "reason": reason}
         return {**row, "position_sha256": wc.canonical_digest(row)}
+
+    def accept(status: str, level: dict) -> dict:
+        gates.update(level["gates"])
+        result.update(min_mtf=level["min_mtf"], limiting=level["limiting"])
+        reason = next((k for k, v in gates.items() if v == "FAIL"), None)
+        return finish(status, reason or next((k for k, v in gates.items() if v == "UNKNOWN"), None))
 
     if mechanical["outcome"] == "FAIL":
         return finish("PHYSICAL_VETO", next(k for k, v in gates.items() if v == "FAIL"))
-    for i, density in enumerate(p["pupil_samples"]):
-        sample = request(assembly, shift_mm, density, source) if i else first
+    for i, density in enumerate(densities):
+        sample = request(assembly, shift_mm, density, source, settings=settings) if i else first
         try:
             raw = measure(sample)
         except (RuntimeError, OSError) as exc:
@@ -315,14 +376,11 @@ def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[d
         if level["status"] in ("UNSUPPORTED", "EXECUTION_ERROR"):
             gates["measurement"] = "UNKNOWN"
             return finish(level["status"], raw["reason"])
+        if fixed and level["status"] == "MEASURED":
+            return accept("MEASURED", level)
         if i and level["status"] == levels[-2]["status"] == "MEASURED":
-            comparisons.append(compare_levels(levels[-2], level, p))
-            if comparisons[-1]["converged"]:
-                gates.update(level["gates"])
-                result.update(min_mtf=level["min_mtf"], limiting=level["limiting"])
-                reason = next((k for k, v in gates.items() if v == "FAIL"), None)
-                if not reason:
-                    reason = next((k for k, v in gates.items() if v == "UNKNOWN"), None)
-                return finish("CONVERGED", reason)
-    gates["convergence"] = "UNKNOWN"
+            comparisons.append(compare_levels(levels[-2], level, chosen))
+            if comparisons[-1]["converged"] and (not inspect_all or density == densities[-1]):
+                return accept("CONVERGED", level)
+    gates["measurement" if fixed else "convergence"] = "UNKNOWN"
     return finish("UNKNOWN", levels[-1]["raw"].get("reason", "PUPIL_REFINEMENT_UNRESOLVED"))

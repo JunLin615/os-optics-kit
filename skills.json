@@ -102,8 +102,8 @@
       "requires": "none",
       "path": "contrib/contrib-tool.md",
       "pages": [],
-      "tokens": 871,
-      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
+      "tokens": 897,
+      "sha256": "4f91ad554f9356830c1c6880276cbb5f3e1c3e510df7537cbf35fdb00b2a9158"
     },
     {
       "name": "delivery",
@@ -673,8 +673,8 @@
     },
     {
       "path": "contrib/contrib-tool.md",
-      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb",
-      "tokens": 871
+      "sha256": "4f91ad554f9356830c1c6880276cbb5f3e1c3e510df7537cbf35fdb00b2a9158",
+      "tokens": 897
     },
     {
       "path": "contributed.md",
@@ -693,8 +693,8 @@
     },
     {
       "path": "guides/delivery/imaging.md",
-      "sha256": "f36ae0eb0a1bad9925bbe9baba9a0364da9e9fc243fc965a5f8d2af187c539ba",
-      "tokens": 395
+      "sha256": "132f5259459c3dc6c753430a0ae955f749709df4c3cabd697e440c9c4c42d89f",
+      "tokens": 474
     },
     {
       "path": "guides/knowledge.md",

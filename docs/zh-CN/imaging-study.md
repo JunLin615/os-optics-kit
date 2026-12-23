@@ -6,6 +6,58 @@
 生成配对的装配样本，检查引擎回执，应用调用方给定的限值。光线、衍射、透过率和出瞳投影由
 Engine 计算。快速读数、光斑半径和逐谱线按各自直流分量归一化的旧版 MTF 都不能证明共面验收通过。
 
+## 单独使用一项操作
+
+每项操作只需要自己的设置。单次测量用下面这份配置即可，保存为 `run-bench/bench.json`。其中没有批次、网格、
+通过数或限值，按给定的 128 个光瞳采样直接测量。
+
+```json
+{"schema": "os-optics-kit.imaging-task.v1", "task": "bench", "wavelengths_nm": [486.13, 587.56, 656.27],
+ "incident_weights": [0.25, 0.5, 0.25], "chief_nm": 587.56, "field_radii": [0, 1], "azimuths_deg": [0, 90],
+ "image_sign": 1, "pupil_samples": [128], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50}
+```
+
+```sh
+os-optics-kit study imaging import docs/farema/optics/probe.json --profiles run-bench/bench.json \
+  --out run-bench/design.json
+os-optics-kit study imaging assemble run-bench/design.json --out run-bench/lens.json
+os-optics-kit study imaging request run-bench/lens.json --samples 128 --producer run-bench/producer.json \
+  --out run-bench/request.json
+os-optics-kit study imaging evaluate run-bench/lens.json --producer run-bench/producer.json \
+  --receipts run-bench/receipts --out run-bench/reading.json
+os-optics-kit study imaging focus run-bench/lens.json --shifts-mm -0.08 0.011 0.05 \
+  --producer run-bench/producer.json --receipts run-bench/receipts --out run-bench/focus.json
+os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.json --mtf-tolerance 0.005 \
+  --illumination-tolerance 0.01 --out run-bench/agreement.json
+```
+
+`run-bench/producer.json` 标明测量方，`run-bench/receipts` 按请求哈希存放回执（见[交换一个位置的测量](#交换一个位置的测量)）。
+`evaluate` 和 `focus` 可用 `--samples 64 128` 或 `--settings FILE` 对同一镜头改用其他采样。`denser.json` 就是这样的第二次读数。
+
+只有用到某项操作时，才在配置中加入对应的字段。
+
+| 加入 | 用途 |
+| --- | --- |
+| `base_min_mtf`、`min_illumination`、`max_distortion`、`f_number`、`efl_relative_tolerance`、`base_max_ttl_mm`、`min_rear_mm`、`min_glass_mm`、`min_air_mm`、`target_min_mtf`、`target_max_ttl_mm` 中的任意几项 | 判断该限值。未给出的限值不产生判定，列在 `limits_not_declared` 中。一项都没有时，结果为 `NOT_ASSESSED`。照度、畸变和焦距限值可设为 `null`，表示尚未确定。`min_glass_mm` 可写成 `{"default": 0.35, "材料": 0.2}`。 |
+| 两个以上 `pupil_samples`，加上 `mtf_tolerance` 和 `illumination_tolerance` | 比较采样密度。`refinement` 取 `adaptive`（首对一致即停）或 `all`（测完全部密度，以最后一对为准）。 |
+| `sigma` | 生成制造装配。半径用 `radius_fraction` 或 `radius_mm`，厚度用 `thickness_fraction` 或 `thickness_mm`，可任意搭配。不适用的误差可以省略。 |
+| `stop_position`：`independent` 或 `proportional` | 光阑两侧各有独立的空气间隔误差，或在间隔中保持原来的比例。与顶点共面的光阑随该顶点移动。 |
+| `first_order`：`as_built` 或 `centered` | 焦距和 F 数取自实际装配，或取自去除偏心和倾斜后的同一轴向系统。畸变使用同一焦距。 |
+| `losses`：`{"interfaces": false, "bulk": false}` | 不计界面损耗或玻璃体损耗。截光始终计入。 |
+| `materials`、`temperature_c`、`--catalog-version` | 限定材料、核对温度，或将玻璃数据与某个目录版本比较。序列文件必须给出目录版本。 |
+| `half_stroke_um` | 限制像面行程，并可使用 `--n`。`--shifts-mm` 接受任意互不相同的带符号位移，可以不含零位。 |
+| `samples`、`min_passes`、`grid` | 运行完整研究，分别给出批次大小、通过数门槛和嵌套调焦网格。 |
+
+单一密度的状态为 `MEASURED`，并标明 `convergence: NOT_CHECKED`，限值按该密度的读数判断。如果此前的证据已验证这一设置，
+可在 `sampling_qualification` 中写明 `{"basis": "...", "evidence_sha256": "..."}`。Kit 原样记录，不核对其内容，收敛状态仍为
+`NOT_CHECKED`。只有两个密度一致时才给出 `CONVERGED`。测量方未能解决的读数仍为 `UNKNOWN`，已证实的遮挡或无效实体仍判失败。
+
+`agreement` 比较同一镜头、同一次抽样的两个位置或两份调焦结果。视场相同时逐点比较，视场集合不同时比较最差的 MTF、照度和畸变。
+两份调焦结果可以使用任意两组位移。它列出差值、超出的误差限和改变的判定。没有共同证据时为 `UNKNOWN`。
+
+两个示例文件给出了完整的研究设置。[v0.4](../farema/optics-v0.4.json) 用 17 个视场、单一密度 64 和九个调焦位置，尚待定标。
+[v0.3](../farema/optics-v0.3.json) 用 33 个视场，最多加密到 513 采样。它们只是某个使用者的数据。本页其余部分以 v0.3 为例。
+
 ## 运行一个小型消费端示例
 
 从源码工作区运行，事先安装公共目录快照 `2026-10-28.1`，使用新输出目录。
@@ -71,7 +123,7 @@ os-optics-kit study imaging focus run-optical/unit.json --n 1 --producer run-opt
   一次比较中所有样本都必须使用同一目录快照。
 - 适配器采用无穷远物体、20 °C 空气、平面法向为 +Z 的探测器、一个物理光阑以及独立的圆形光学体，
   每个胶合组使用一个模型。支持平面、球面、圆锥面和最高 A16 的偶次非球面。
-  在空气间隔处分组，使用一个配置。标称探测器保持不动。不支持附着在组件上的探测器或小于 90° 的
+  在空气间隔处分组，使用一个配置。标称镜头只在自身的像面位置参加合格判定。不支持附着在组件上的探测器或小于 90° 的
   接收半角。如果探测器有边界，每条主光线都须落在有效区域内，计入偏移并排除中央遮挡。
   从居中系统开始施加制造误差。
   Engine 检查实体有效性和重叠。Kit 用连续截面界检查玻璃厚度、空气间隔和后部间隙。
@@ -81,7 +133,7 @@ os-optics-kit study imaging focus run-optical/unit.json --n 1 --producer run-opt
   地址包括任务、命名空间、批次名、种子、从零开始的样本编号、误差类型、从物侧起的组序号、
   组内成员和轴。`--ordinals` 接受 JSON 映射，将实例 ID 映射到递增的正整数槽位，
   可为缺少的组留空位。标称处方及其所有装配件使用同一映射。
-- 不给出批次和样本号时，`assemble` 生成标称装配。曲面半径按带符号的值施加相对误差。
+- 不给出批次和样本号时，`assemble` 生成标称装配。正的半径误差使正负半径的绝对值都变大。相对误差和绝对误差共用同一个标准抽样值。
   共享胶合界面只改一次。玻璃厚度和空气间隙的误差向像侧传递。每组沿 X 和 Y 偏心，
   绕第一顶点先按设计 X 轴再按 Y 轴倾斜，单位为弧度。传感器的绝对 Z 位置独立抽样，
   最后一段间隙由该位置推导。
@@ -119,12 +171,12 @@ Kit 在两个方向上都按 `abs(sum(w D H) / sum(w D))` 核对所报模值。
 `OBSTRUCTED` 需要独立的物理否决证据，包含表面、视场和依据。缺失回执是输入错误。
 明确的未知结果属于证据。完整比较尝试 129、257，必要时再取 513。
 相邻级别的每个 MTF 变化不得超过 .005，每个相对照度变化不得超过 .01，且不可跨越判定门槛。
-到最后一对仍未解决时判为未知。`--quick 0 .5 .8 1` 只采首个密度，不能用于验收。
+到最后一对仍未解决时判为未知。`--quick 0 .5 .8 1` 以任一密度只读取这些视场半径，不能用于验收。
 
 ## 调焦、收集和比较
 
-1. 对标称装配运行 `focus`，省略 `--n`。各装配样本使用 `--n N`，按 `j a / n` 提供回执。
-   `j` 从 `−n` 到 `n`，包含零。半行程 `a` 从 µm 到 mm 只转换一次。正向移动增加总长。
+1. 对标称装配运行 `focus`，省略位移参数，即在原像面测量。各装配样本使用 `--n N`，按 `j a / n` 提供回执。
+   `j` 从 `−n` 到 `n`，包含零。也可用 `--shifts-mm` 给出自选位移。半行程 `a` 从 µm 到 mm 只转换一次。正向移动增加总长。
    每个位置重新检查几何和全部约束。所有视场、颜色和方向共享同一个平面。
 2. 检查 `uncompensated`、`selected`、`outcome`、`optimum`、`best_mtf_bounds` 和 `positions`。
    在满足其他基本约束的位置中，选择最小 MTF 最大的设置。相同时先取绝对位移较小者，
@@ -134,17 +186,18 @@ Kit 在两个方向上都按 `abs(sum(w D H) / sum(w D))` 核对所报模值。
    覆盖率和缺失数随比例一起报告，不改变良率。
 3. 每个设计执行一次 `collect DESIGN NOMINAL UNIT... --out DIR/lens.json`。从原始回执逐件重建抽样、
    请求和约束判定。保留原始文件。紧凑表保存各位置的摘要。`qualify DESIGN DIR/lens.json` 检查
-   同一标称设计和一个完整验证或封存批次。通过数区间为 [已通过，已通过 + 未知]。
+   同一标称设计和一个完整批次。要给出良率结论，应使用未参与任何设计选择的抽样。通过数区间为 [已通过，已通过 + 未知]。
    门槛为 52 时，52 次、51 次以及 51 次加 1 个未知分别给出通过、失败和未知。
 4. 将三个开发设计在 `n=64` 的表放进同一目录。`compare DESIGN DEV_DIR` 从 DESIGN 读取任务，
    在相同样本上比较嵌套的 `n=4,8,16,32` 和 64。每个设计最多允许一个通过判定不一致，
    至少 95% 的可比最优 MTF 差值不超过 .005。检查不可行样本的原因。`VALIDATE` 给出最小合格网格。
-   每个新验证批次使用 128 个样本，以建议 n 的两倍测量，追加一次 `--validation DIR`。
+   每个新验证批次使用 128 个样本，以建议 n 的两倍（即列表中的下一档）测量，追加一次 `--validation DIR`。
+   较粗网格的读数取自较密网格，因此每一档须是前一档的整数倍。
    通过数资格和联合交付判定均不得改变。升级时需要新的批次名和种子。
    `REVIEW` 表示证据尚未解决或没有合格网格。`COMPARED` 只描述所提供的证据及其测量方。
 
 所有命令均要求 `--out` 指向新文件。退出码 0 表示操作完成或通过，1 表示确认失败，
-2 表示未知或判定不完整，3 表示模型不支持，4 表示错误。完成导入或取得单个密度的读数都不能判定验收。
+2 表示未知或判定不完整，3 表示模型不支持，4 表示错误。完成导入或核对一份回执都不能判定验收。
 有关测量方、资源和独立评估边界，见[小规模交换示例](../../scripts/imaging_probe.py)、
 [计时程序](../../scripts/imaging_benchmark.py)和[交付指南](delivery.md)。
 

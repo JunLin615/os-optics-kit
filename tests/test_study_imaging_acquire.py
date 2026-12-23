@@ -9,14 +9,18 @@ import pytest
 from os_optics_kit import cli, workflow_common as wc
 from os_optics_kit.study.imaging import acquire
 from os_optics_kit.study.imaging.assemblies import assemble, batch
+from os_optics_kit.study.imaging.comparison import compare
+from os_optics_kit.study.imaging.focus import focus
 from os_optics_kit.study.imaging.measurement import consume, evaluate, producer, request
 from os_optics_kit.study.imaging.prescription import import_prescription
 from scripts.common_plane_fixture import FIXTURE, SYNTHETIC
 from scripts.imaging_exchange import engine_spectral, obstruction_request, rotated
 from tests.test_study_assemblies import PROBE, PROFILES, need_snapshot
+from tests.test_study_imaging_independent import ALONE
 from tests.workflow_fixtures import HAS_ENGINE, invoke
 
 VERSION = "2026-12-03.1"
+BENCH = {**ALONE, "f0_mm": 22.27, "height_mm": 2, "azimuths_deg": [0]}
 pytestmark = pytest.mark.skipif(not (HAS_ENGINE and acquire.supported()),
                                 reason="needs an Engine with the public sensor-imaging report")
 
@@ -87,7 +91,7 @@ def test_refinement_and_a_turned_copy_agree(unit, source):
 def test_common_sensor_shift_moves_the_real_measurement(unit, source):
     still, moved = (acquire.measure(request(unit, z, 33, source)) for z in (0, 0.12))
     assert moved["sensor"]["origin_mm"][2] - still["sensor"]["origin_mm"][2] == pytest.approx(0.12, abs=1e-12)
-    assert moved["f_eff_mm"] == still["f_eff_mm"]
+    assert moved["f_eff_mm"] == pytest.approx(still["f_eff_mm"], abs=1e-9)
     assert moved["fields"][1]["chief_uv_mm"][0] > still["fields"][1]["chief_uv_mm"][0]
     assert moved["fields"][0]["mtf"] != still["fields"][0]["mtf"]
 
@@ -148,6 +152,7 @@ def test_a_report_for_other_axes_sensor_or_losses_is_refused(answer):
     change(("fields", 1, "meridional_axis_uv"), [math.sqrt(.5)] * 2)
     change(("fields", 1, "direction"), [0, 0, 1])
     change(("model", "throughput", "bulk"), False)
+    change(("model", "throughput", "clipping"), False)
     change(("schema_version",), "2.0")
     damaged = deepcopy(raw)
     damaged["fields"][1]["lines"][0]["transmitted_mm2"] *= 1.01
@@ -175,3 +180,59 @@ def test_command_measures_and_focus_fills_missing_receipts(unit, source, tmp_pat
     done = run(*arguments, "--measure", out="focus.json", expected=0)
     assert done["outcome"] == "PASS" and len(done["positions"]) == 3
     assert run(*arguments, out="replayed.json", expected=0) == done
+
+
+def test_one_real_density_is_measured_and_never_called_converged(source):
+    """A profile with nothing but the measurement, at 128 samples, through evaluation and uneven focus moves."""
+    need_snapshot(VERSION)
+    d = import_prescription(PROBE.with_suffix(".zmx"), BENCH, VERSION)
+    lens = assemble(d)
+    asked = []
+
+    def read(sample):
+        asked.append(acquire.engine_request(sample))
+        return acquire.measure(sample)
+
+    r = evaluate(lens, 0, source, read)
+    assert asked[0]["pupil_samples"] == [128] and "convergence" not in asked[0]
+    assert (r["status"], r["convergence"], r["outcome"]) == ("MEASURED", "NOT_CHECKED", "NOT_ASSESSED")
+    assert 0 < r["min_mtf"] < 1 and "converged" not in wc.canonical_json(r).lower()
+    f = focus(lens, None, source, read, shifts_mm=[-.09, .02], settings={"pupil_samples": [32]})
+    assert f["convergence"] == "NOT_CHECKED" and f["optimum"] == "KNOWN" and f["uncompensated"] is None
+    assert len({row["min_mtf"] for row in f["positions"]}) == 2
+    pair = evaluate(lens, 0, source, acquire.measure,
+                    settings={"pupil_samples": [96, 128], "mtf_tolerance": .02, "illumination_tolerance": .02})
+    assert pair["status"] == "CONVERGED" and pair["min_mtf"] == r["min_mtf"]
+    assert compare(r, pair, mtf_tolerance=0, illumination_tolerance=0)["outcome"] == "PASS"
+
+
+def test_ideal_losses_and_the_centered_reference_reach_the_engine(source):
+    need_snapshot(VERSION)
+    sigma = {"decenter_mm": .02, "tilt_rad": .004, "radius_mm": .02, "thickness_fraction": .001}
+    units = {}
+    for name, extra in (("built", {}), ("chosen", {"first_order": "centered", "losses": {"interfaces": False, "bulk": False}})):
+        p = {**BENCH, "sigma": sigma, "pupil_samples": [32], **extra}
+        d = import_prescription(PROBE.with_suffix(".zmx"), p, VERSION)
+        units[name] = assemble(d, batch(p, "search", "real", 4, count=1), 0)
+    assert units["built"]["project"] == units["chosen"]["project"]
+    built, chosen = (request(unit, 0, 32, source) for unit in units.values())
+    a, b = (acquire.measure(sample) for sample in (built, chosen))
+    assert consume(built, a)["status"] == consume(chosen, b)["status"] == "MEASURED"
+    assert b["first_order"] == "CENTERED_AXIAL" and "first_order" not in a
+    # Without losses every color transmits its clipped area. With them it transmits less.
+    for lossy, ideal in zip(a["fields"], b["fields"], strict=True):
+        assert all(x["dc"] < y["dc"] for x, y in zip(lossy["lines"], ideal["lines"], strict=True))
+        assert lossy["chief_uv_mm"] == ideal["chief_uv_mm"]
+    # The centered focal length is an independent paraxial value of the stack without decenters and tilts.
+    from os_optics.local import json_api
+
+    reference = chosen["labels"]["imaging"]["first_order"]["project"]
+    paraxial = json_api.paraxial_analysis(reference, {"components": ["L1", "L2"], "wavelength_nm": BENCH["chief_nm"]})
+    assert b["f_eff_mm"] == pytest.approx(paraxial["system"]["efl_mm"], abs=1e-6)
+    assert abs(a["f_eff_mm"] - b["f_eff_mm"]) > 1e-6
+    # A report for the other reference or the other losses never answers this request.
+    lossless = json_api.sensor_imaging(chosen["project"], acquire.engine_request(chosen))
+    centered = json_api.sensor_imaging(reference, acquire.centered_request(chosen))
+    for sample, options in ((chosen, {}), (chosen, {"centered": centered}), (built, {})):
+        with pytest.raises(wc.WorkflowError):
+            acquire.receipt(sample, lossless, 0.0, **options)

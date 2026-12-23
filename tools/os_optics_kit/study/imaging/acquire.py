@@ -61,8 +61,14 @@ def supported() -> bool:
     return hasattr(json_api, "sensor_imaging")
 
 
-def engine_request(sample: dict) -> dict:
-    """The Engine request for one Kit request: one sensor position and one pupil density, with each colour's terms."""
+def _losses(profile: dict) -> dict:
+    return profile.get("losses", {"interfaces": True, "bulk": True})
+
+
+def engine_request(sample: dict, *, focal_length_mm: float | None = None) -> dict:
+    """The Engine request for one Kit request: one sensor position and one pupil density, with each colour's terms.
+
+    ``focal_length_mm`` is the centered system's, when the profile measures distortion against that one."""
     spec = sample["labels"]["imaging"]
     p, plane = spec["profile"], spec["sensor"]
     rows = []
@@ -75,9 +81,20 @@ def engine_request(sample: dict) -> dict:
                          for nm, w in zip(p["wavelengths_nm"], p["incident_weights"], strict=True)],
             "reference_wavelength_nm": p["chief_nm"], "optical_axis": [0, 0, 1], "azimuth_axis": [1, 0, 0],
             "fields": rows, "frequencies_cyc_per_mm": [p["frequency_cyc_per_mm"]],
+            # One density and no tolerance: the Engine reports the reading. Kit compares densities when asked to.
             "pupil_samples": [spec["pupil_samples"]], "colour_evidence": True,
-            # Required by the Engine and without effect at one density. Kit compares the densities itself.
-            "convergence": {"mtf_absolute": 0.005, "relative_illumination_absolute": 0.01}}
+            "interface_loss": _losses(p)["interfaces"], "bulk_loss": _losses(p)["bulk"],
+            **({} if focal_length_mm is None else {"prescribed_focal_length_mm": focal_length_mm})}
+
+
+def centered_request(sample: dict) -> dict:
+    """Focal length and F-number of the centered system. Both come from traced rays near the axis and at the stop's rim,
+    so no transfer, illumination or pupil density enters."""
+    full = engine_request(sample)
+    keep = ("schema_version", "observation_id", "spectrum", "reference_wavelength_nm", "optical_axis", "azimuth_axis",
+            "interface_loss", "bulk_loss")
+    return {**{k: full[k] for k in keep}, "fields": full["fields"][:1], "mtf": False, "relative_illumination": False,
+            "pupil_samples": [16]}
 
 
 def _near(a: Any, b: Any, tolerance: float = 1e-9) -> bool:
@@ -116,7 +133,7 @@ def _blocked(report: dict) -> dict | None:
     return None
 
 
-def _row(field: dict, traced: dict, seen: dict, spec: dict) -> dict:
+def _row(field: dict, traced: dict, seen: dict, spec: dict, reference: str) -> dict:
     """One field in the Kit's axes. A reversed axis conjugates the transfer and leaves its modulus."""
     samples, plane, name = spec["pupil_samples"], spec["sensor"], field["id"]
     require(traced["field_id"] == seen["field_id"] == name and _near(traced["direction"], field["direction"]),
@@ -149,8 +166,8 @@ def _row(field: dict, traced: dict, seen: dict, spec: dict) -> dict:
     # Zero by convention on the axis, where the Engine leaves the ratio undefined.
     distortion = 0.0
     if field["r"]:
-        _stated(seen["distortion"]["measured_focal_length"], f"{name} distortion")
-        distortion = seen["distortion"]["measured_focal_length"]["magnitude"]
+        _stated(seen["distortion"][reference], f"{name} distortion")
+        distortion = seen["distortion"][reference]["magnitude"]
     return {"id": name, "basis_uv": field["basis_uv"], "direction": traced["direction"], "chief_uv_mm": chief,
             "point_xyz_mm": [o + chief[0] * u + chief[1] * v
                              for o, u, v in zip(plane["origin_mm"], plane["u"], plane["v"], strict=True)],
@@ -159,20 +176,30 @@ def _row(field: dict, traced: dict, seen: dict, spec: dict) -> dict:
             "distortion": distortion, "lost_rays": {k: n for k, n in lost.items() if n}}
 
 
-def receipt(sample: dict, report: dict, seconds: float) -> dict:
-    """Map one Engine report to the receipt of ``sample``. Raises for a report that answers another request."""
+def _refusal(report: dict) -> dict:
+    error = report["error"]
+    text = error.get("message") or "; ".join(f"{p['code']}: {p['message']}" for p in error.get("problems", []))
+    return {"status": "UNSUPPORTED" if error["code"] in SCOPE else "EXECUTION_ERROR", "reason": f"{error['code']}: {text}"}
+
+
+def receipt(sample: dict, report: dict, seconds: float, *, centered: dict | None = None) -> dict:
+    """Map one Engine report to the receipt of ``sample``. Raises for a report that answers another request.
+
+    ``centered`` is the Engine report on the request's centered project, when the profile takes its focal length there."""
     spec = sample["labels"]["imaging"]
-    plane = spec["sensor"]
+    plane, reference = spec["sensor"], spec.get("first_order")
+    require((reference is None) == (centered is None), "the focal length needs exactly the reference of the request")
     base = {**{k: spec[k] for k in ("api", "model", "producer", "units", "pupil_samples")},
-            "request_hash": sample["request_hash"], "seconds": seconds}
-    if not report.get("ok"):
-        error = report["error"]
-        text = error.get("message") or "; ".join(f"{p['code']}: {p['message']}" for p in error.get("problems", []))
-        status = "UNSUPPORTED" if error["code"] in SCOPE else "EXECUTION_ERROR"
-        return {**base, "status": status, "reason": f"{error['code']}: {text}"}
-    require((report["schema"], report["schema_version"]) == SCHEMA, "unknown Engine report version")
-    require(report["model"]["throughput"] == {"interfaces": True, "bulk": True, "clipping": True},
-            "Engine report leaves out losses")
+            "request_hash": sample["request_hash"], "seconds": seconds,
+            **({} if reference is None else {"first_order": reference["definition"]})}
+    for answer in (report, centered):
+        if answer is None:
+            continue
+        if not answer.get("ok"):
+            return {**base, **_refusal(answer)}
+        require((answer["schema"], answer["schema_version"]) == SCHEMA, "unknown Engine report version")
+        require(answer["model"]["throughput"] == {**_losses(spec["profile"]), "clipping": True},
+                "Engine losses differ from the request")
     sensor = report["sensor"]
     require(_near(sensor["origin_mm"], plane["origin_mm"]) and _near(sensor["u_axis"], plane["u"])
             and _near(sensor["v_axis"], plane["v"]), "Engine sensor frame differs from the request")
@@ -184,11 +211,17 @@ def receipt(sample: dict, report: dict, seconds: float) -> dict:
     if proof is not None:
         return {**base, "status": "OBSTRUCTED", "reason": f"{proof['field']}: FIELD_BLOCKED at {proof['surface']}",
                 "proof": proof}
+    first_order = report if centered is None else centered
     try:
+        focal = _stated(first_order["focal_length"], "focal length")
+        require(centered is None or report["sensor_request"]["prescribed_focal_length_mm"] == focal,
+                "distortion follows another focal length")
+        kind = "measured_focal_length" if centered is None else "prescribed_focal_length"
         return {**base, "status": "MEASURED", "sensor": plane, "chief_nm": report["sensor_request"]["reference_wavelength_nm"],
-                "f_eff_mm": _stated(report["focal_length"], "focal length"),
-                "f_number": _stated(report["f_number"], "F-number"), "incident_area_mm2": report["incident_area_mm2"],
-                "fields": [_row(*rows, spec) for rows in zip(spec["fields"], report["fields"], position["fields"], strict=True)]}
+                "f_eff_mm": focal, "f_number": _stated(first_order["f_number"], "F-number"),
+                "incident_area_mm2": report["incident_area_mm2"],
+                "fields": [_row(*rows, spec, kind)
+                           for rows in zip(spec["fields"], report["fields"], position["fields"], strict=True)]}
     except _Withheld as exc:
         return {**base, "status": exc.status, "reason": str(exc)}
 
@@ -208,5 +241,10 @@ def measure(sample: dict) -> dict:
                 "request_hash": sample["request_hash"], "seconds": 0.0, "status": "UNSUPPORTED",
                 "reason": "this Engine has no public sensor-imaging report"}
     start = time.perf_counter()
-    report = json_api.sensor_imaging(sample["project"], engine_request(sample))
-    return receipt(sample, report, time.perf_counter() - start)
+    centered = focal = None
+    if "first_order" in sample["labels"]["imaging"]:
+        centered = json_api.sensor_imaging(sample["labels"]["imaging"]["first_order"]["project"], centered_request(sample))
+        if centered.get("ok"):
+            focal = centered["focal_length"]["value"]
+    report = json_api.sensor_imaging(sample["project"], engine_request(sample, focal_length_mm=focal))
+    return receipt(sample, report, time.perf_counter() - start, centered=centered)
