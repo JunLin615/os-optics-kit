@@ -66,6 +66,19 @@ def _check(tree: store.TreeStore, operation: str, *, evaluator_only: bool = Fals
         Portfolio._in(tree)._visible(operation, evaluator_only=evaluator_only)
 
 
+def closed(tree: store.TreeStore) -> bool:
+    """Whether the delivery on this tree keeps the current session out. For a reader that chooses among several trees:
+    nothing was attempted, so nothing is recorded."""
+    if not host_actor() or not (tree.root / NAME).exists():
+        return False
+    try:
+        portfolio = Portfolio._in(tree)
+        state = portfolio._state()
+    except wc.WorkflowError:
+        return True
+    return state.separated and portfolio._outside(state)
+
+
 class Portfolio:
     """Issue, edit and inspect a portfolio. Inputs to add and replace are ordinary node references."""
 
@@ -226,12 +239,15 @@ class Portfolio:
     def close(self, *, expect: int, spent_us: int | None = None, causes: tuple[str, ...] = ()) -> dict:
         return self._write("close", expect=expect, spent_us=spent_us, causes=causes)
 
+    def _outside(self, state: State) -> bool:
+        session = (host_actor() or {}).get("session")
+        return (session is None and state.config.get("meter") == "host"
+                or session != self.instance and (self._bound or session is not None)
+                or state.role(self.instance) not in state.posts)
+
     def _visible(self, operation: str = "history", *, evaluator_only: bool = False) -> State:
         state = self._state()
-        session = (host_actor() or {}).get("session")
-        if (evaluator_only or session is None and state.config.get("meter") == "host"
-                or session != self.instance and (self._bound or session is not None)
-                or state.role(self.instance) not in state.posts):
+        if evaluator_only or self._outside(state):
             self._write("access", operation=operation)
             raise wc.WorkflowError("DELIVERY_DENIED", "not a current designer")
         return state

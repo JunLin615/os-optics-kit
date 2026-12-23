@@ -512,6 +512,36 @@ def test_readers_check_the_delivery_they_open(tmp_path, monkeypatch):
     assert requirement_tool.list_requirements(workspace=tmp_path)["history"] == {"nodes": 1}
 
 
+@pytest.mark.parametrize("place", ["newest", "wide"])
+def test_the_viewer_passes_over_a_closed_delivery_to_the_sessions_open_tree(tmp_path, monkeypatch, place):
+    """Without a current.json, as under a host, the viewer would open the workspace-wide or the newest tree first."""
+    from os_optics_kit import design_scope, viewer_tool
+    from os_optics_kit.viewer import tree_source
+
+    for name in ("Open", "Newer"):
+        design_scope.create_requirement(tmp_path, name=name)
+    names = [doc["id"] for doc in design_scope.list_designs(tmp_path)]  # oldest first
+    team = names[1] if place == "newest" else None
+    for name in [names[0], team]:
+        node = commit(tmp_path, requirement=name)
+    design_scope.current_path(tmp_path).unlink(missing_ok=True)
+    lead = Portfolio(workspace=tmp_path, requirement=team, instance="lead")
+    lead.init(node, arm="B1")
+    before = lead.path.read_bytes()
+    monkeypatch.setenv("DSH_SESSION_ID", "solo")
+    monkeypatch.setenv("DSH_OSO_DESIGN_ID", names[0])
+    monkeypatch.setenv("DSH_OSO_DESIGN_WORKSPACE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert tree_source.workspace_tree(tmp_path)[1] == names[0]
+    assert viewer_tool._tree_workspace(str(tmp_path), None) == tmp_path.resolve()
+    source = tree_source.open_workspace_tree(tmp_path)
+    source.close()
+    assert source.design == names[0] and lead.path.read_bytes() == before
+    monkeypatch.setenv("DSH_SESSION_ID", "lead")
+    monkeypatch.delenv("DSH_OSO_DESIGN_ID")
+    assert tree_source.workspace_tree(tmp_path)[1] == team
+
+
 def test_live_records_no_access_attempt_of_its_own(tmp_path, monkeypatch):
     from os_optics_kit import design_scope
     from os_optics_kit.live import record
@@ -729,6 +759,8 @@ def test_measured_engine_children_outside_kit(tmp_path):
                                              ({"hard": True, "pending": True}, "hard_boundary"),
                                              ({"authority_ended": True, "waiting": True}, "authority_ended"),
                                              ({"returned": True}, "other_return")])
+
+
 def test_boundary_precedence(tmp_path, flags, expected):
     commit(tmp_path)
     r = Run(tmp_path)
