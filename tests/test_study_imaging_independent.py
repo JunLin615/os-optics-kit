@@ -22,6 +22,7 @@ from os_optics_kit.study.imaging.grids import calibrate
 from os_optics_kit.study.imaging.measurement import consume, evaluate, request
 from os_optics_kit.study.imaging.prescription import layout
 from os_optics_kit.study.imaging.profile import PROFILE, check_profile
+from os_optics_kit.study.imaging.workload import manifest, replay_cycles
 from scripts.common_plane_fixture import FIXTURE, SYNTHETIC, envelope, measured, nested
 from tests.test_study_assemblies import PROBE, VERSION, engine, fixture, need_snapshot
 from tests.test_study_common_plane import design
@@ -401,6 +402,14 @@ def test_radius_and_thickness_errors_choose_their_units_independently(radius, th
     assert [e["standard"] for e in a["errors"]] == [e["standard"] for e in paired["errors"]]
 
 
+def test_the_truncation_of_normal_draws_is_a_setting():
+    wide, narrow = (lens({**ALONE, "sigma": {"air_mm": .1}, **extra}) for extra in ({}, {"truncate_sigma": .5}))
+    draws = [[assemble(d, batch(d["profile"], "search", "tails", 1, count=60), i)["errors"][0]["standard"]
+              for i in range(60)] for d in (wide, narrow)]
+    assert max(map(abs, draws[0])) > 1 and max(map(abs, draws[1])) < .5
+    assert all((a > 0) == (b > 0) for a, b in zip(*draws))  # same address, same side
+
+
 def test_a_radius_error_cannot_reverse_a_surface():
     d = lens({**ALONE, "sigma": {"radius_mm": 1000}})
     with pytest.raises(wc.WorkflowError, match="reverses"):
@@ -491,6 +500,23 @@ def test_the_v04_example_is_data_beside_the_unchanged_v03_example(name, n_fields
     old = task_profile(ROOT / "docs/farema/optics-v0.3.json", name)
     assert len(fields(old)) == 33 and old["pupil_samples"] == [129, 257, 513] and "thickness_mm" in old["sigma"]
     assert task_profile(p) == p  # one profile alone is a valid source
+
+
+@engine
+def test_timing_counts_a_fixed_density_as_measured_without_a_second_level(tmp_path):
+    p = task_profile(V4, "wide-angle")
+    plan = manifest(p, wc.read_json(ROOT / "docs/farema/optics/benchmark-v0.3.json"), "validation", smoke=True)
+    plan.update(n=1, producer=SYNTHETIC)
+
+    def worker(item):
+        d = lens(p)
+        d["project"]["optical_models"][1]["model"]["surfaces"][0]["radius_mm"] = item["radius_mm"]
+        d["key"] = physical_key(d["project"], d["catalog"])
+        return {"status": "UNIT", **focus(assemble(d, plan["table"], item["unit"]), 1, SYNTHETIC, measured)}
+
+    report = replay_cycles(plan, tmp_path / "out", worker)
+    assert report["cycles"][0]["optical"] == {"planned_positions": 6, "measured_positions": 6, "physical_vetoes": 0,
+                                              "calls": 6, "pupil_levels": {"64": 6}}
 
 
 @engine

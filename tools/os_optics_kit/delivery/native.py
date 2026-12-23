@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-from typing import Any
 
 from .. import workflow_common as wc
 from ..tree import nodes, store
+from .identity import physical_key
 
 
 def catalog_identity(document: dict) -> dict | None:
@@ -51,79 +51,6 @@ def checked(document: dict, files: dict | None = None) -> tuple[dict, dict | Non
             c.get("optical_model_id") or c.get("product") for c in project["components"]):
         raise wc.WorkflowError("PROJECT_INCOMPLETE", "delivery needs optics, illumination and a detector")
     return report, catalog
-
-
-def physical_key(document: dict, catalog: dict | None) -> str:
-    """Digest the normalized Project's physical data. Keep the complete original as a different identity.
-
-    Resolve part references for ordinary sequential prescriptions. Exclude computation controls,
-    acceptance targets, display text and file names of content-addressed patterns.
-    """
-    def physical(value: Any) -> Any:
-        if isinstance(value, dict):
-            result = {k: physical(v) for k, v in value.items() if not (k == "basis" and isinstance(v, str)) and k not in (
-                "display_name", "description", "label", "custom_part_key", "file_name", "targets",
-                "compute_budget", "numerical_settings", "retained_dofs")}
-            # Catalog FactStatus describes how a value was established. Keep it in the native
-            # Project and its hash, but count the same glass, band and surfaces only once.
-            if result.get("status") in ("SPECIFIED", "DERIVED", "DESIGN_BASIS", "NOMINAL", "TYPICAL", "DECLARED"):
-                del result["status"]
-            # Sequential importers may state either the requested spectrum or the full range
-            # of the same glass. This is the sequence model's scope. Keep material and coating
-            # bands here, and retain every scope limit for lowering and measurement requests.
-            if result.get("model_kind") == "SURFACE_SEQUENCE" and result.get("media"):
-                result.pop("valid_band_nm", None)
-            # Engine uses the rotation, independent of quaternion sign and magnitude. Dividing by the
-            # signed largest component avoids overflow and gives q and -q the same representation.
-            if "quaternion_wxyz" in result:
-                q = result["quaternion_wxyz"]
-                pivot = max(q, key=abs)
-                result["quaternion_wxyz"] = [x / pivot if x else 0.0 for x in q]
-            return result
-        if isinstance(value, list):
-            return [physical(v) for v in value]
-        if isinstance(value, float) and value == 0:
-            return 0.0
-        return value
-
-    data = physical(document)
-    models = {model["model_id"]: model for model in data.get("optical_models", [])}
-    if (not data.get("configurations") and not data.get("model_coatings") and
-            not any(sensor.get("device_instance_id") for sensor in data["observations"]) and
-            all(m["model"]["model_kind"] in ("SURFACE_SEQUENCE", "APERTURE_STOP", "IDEAL_THIN_LENS")
-                for m in models.values())):
-        # Neutralize local labels and serialization order while keeping the physical stop on its actual face.
-        aperture = data.get("system_aperture", {})
-        stop = aperture.get("stop_surface_id")
-        for component in data["components"]:
-            cid = component.pop("instance_id")
-            mid = component.pop("optical_model_id", None)
-            if mid is None:
-                continue
-            definition = deepcopy(models[mid])
-            definition.pop("model_id")
-            model = definition.pop("model")
-            if model["model_kind"] == "APERTURE_STOP" and stop == f"{cid}/stop":
-                model["is_stop"] = True
-                aperture.pop("stop_surface_id")
-            for face in model.get("surfaces", []):
-                sid = face.pop("surface_id")
-                if stop == f"{cid}/{sid}":
-                    face["is_stop"] = True
-                    aperture.pop("stop_surface_id")
-            component["model"] = model
-            if definition:
-                component["model_properties"] = definition
-        data.pop("optical_models", None)
-        for sensor in data["observations"]:
-            sensor.pop("observation_id")
-        for name in ("observations", "components", "model_materials", "materials"):
-            if name in data:
-                data[name].sort(key=wc.canonical_json)
-    # Only products depend on an external release. For a self-contained prescription the embedded
-    # material data define the lens. The evaluator's comparison catalog belongs to each measurement.
-    pinned = catalog if any(c.get("product") for c in document["components"]) else None
-    return wc.canonical_digest({"schema": "os-optics-kit.prescription.v1", "catalog": pinned, "project": data})
 
 
 def read_node(tree: store.TreeStore, node_id: str) -> tuple[dict, dict, dict[str, bytes]]:

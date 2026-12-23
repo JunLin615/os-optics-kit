@@ -429,6 +429,17 @@ def test_live_meter_cannot_be_claimed_by_name_or_assume_an_idle_scheduler(tmp_pa
     assert study_budget(delivery=designer.ledger())["status"] == "DESCRIBED"
 
 
+def test_a_delivery_without_a_budget_is_audited_without_a_margin(tmp_path):
+    from os_optics_kit.study import study_budget
+
+    root = commit(tmp_path)
+    portfolio = Portfolio(workspace=tmp_path, instance="designer")
+    portfolio.init(root)
+    audit = study_budget(delivery=portfolio.ledger())
+    assert (audit["status"], audit["budget_us"], audit["remaining_us"]) == ("INCOMPLETE", None, None)
+    assert audit["core"]["quota_min"] is None and audit["core"]["remaining_min"] is None
+
+
 @pytest.mark.parametrize("scheduler_pending", [None, True])
 def test_live_host_can_settle_after_hitting_the_exact_boundary(tmp_path, monkeypatch, scheduler_pending):
     from os_optics_kit.study import study_budget

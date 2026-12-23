@@ -73,8 +73,9 @@ class State:
 
     def initialize(self, config: dict, actor: str) -> None:
         token(config["task"])
-        integer(config["capacity"], 1)
-        integer(config["budget_us"], 1)
+        for limit in ("capacity", "budget_us"):
+            if config[limit] is not None:
+                integer(config[limit], 1)
         fields(config, "arm task capacity budget_us run_id farema", "host meter public")
         token(config["run_id"])
         self.config = config
@@ -83,6 +84,7 @@ class State:
         self.posts[self.owner] = actor
         self.instances.add(actor)
         if config.get("host"):
+            require(config["budget_us"] is not None, "BUDGET_MISSING", "a host meters against a CPU budget")
             host = token(config["host"])
             require(host != actor and config["meter"] in ("host", "synthetic"),
                     "DELIVERY_INVALID", "bind a separate meter")
@@ -117,10 +119,9 @@ class State:
 
     def edit(self, action: str, args: dict, seq: int) -> None:
         fields(args, {
-            "init": "config candidate spent_us", "add": "candidate expect spent_us",
-            "replace": "key candidate expect spent_us", "restore": "key expect spent_us",
-            "remove": "key expect spent_us", "close": "expect spent_us",
-        }[action])
+            "init": "config candidate", "add": "candidate expect", "replace": "key candidate expect",
+            "restore": "key expect", "remove": "key expect", "close": "expect",
+        }[action], "spent_us")
         if action != "init":
             require(integer(args["expect"]) == self.revision, "REVISION_CHANGED",
                     "read the latest portfolio before trying again", actual=self.revision)
@@ -141,7 +142,8 @@ class State:
             digest(member["node_id"])
             digest(member["project_hash"])
             require(key not in self.active, "DUPLICATE_PRESCRIPTION", "this prescription is already active", key=key)
-            require(len(updated) < self.config["capacity"], "PORTFOLIO_FULL", "use replace or remove at capacity")
+            capacity = self.config["capacity"]
+            require(capacity is None or len(updated) < capacity, "PORTFOLIO_FULL", "use replace or remove at capacity")
             updated.insert(index, key)
             self.retained[key] = member
         if action == "close":
@@ -172,9 +174,13 @@ class State:
                 require(call and call["instance"] == actor and "ended" not in call,
                         "DELIVERY_DENIED", "not this instance's active call")
             if action in EDITS:
-                spent = integer(args["spent_us"])
-                require(self.spent <= spent < self.config["budget_us"] and (seq or spent == 0)
-                        and (not self.config.get("host") or spent == self.spent),
+                budget, host = self.config["budget_us"], self.config.get("host")
+                require("spent_us" in args or budget is None, "SPEND_INVALID", "give the cumulative optical CPU reading")
+                spent = integer(args.get("spent_us", self.spent))
+                # Without a host the closing reading is the only record of an overrun.
+                final = action == "close" and not host
+                require(self.spent <= spent and (budget is None or spent < budget or final) and (seq or spent == 0)
+                        and (not host or spent == self.spent),
                         "SPEND_INVALID", "use the current optical CPU reading before the hard boundary")
                 self.spent = spent
                 for c in causes:
@@ -203,7 +209,8 @@ class State:
             if self.stop and self.stop_spent is None:
                 # A final counter can arrive beyond the limit. Keep the entire charge in spent_us
                 # and take the membership cut at the first boundary of the original allowance.
-                self.stop_spent = min(self.spent, self.config["budget_us"])
+                budget = self.config["budget_us"]
+                self.stop_spent = self.spent if budget is None else min(self.spent, budget)
         else:
             token(rejection)
             if rejection == "HOST_SESSION_REQUIRED":
@@ -268,16 +275,20 @@ class State:
                 "tasks": self.tasks, "calls": self.calls, "jobs": self.jobs, "reviews": delivery_review.audit(self),
                 "stop_spent": self.stop_spent, "scheduler": self.scheduler, "external_pending": self.external_pending}
 
-    def snapshots(self, cuts: tuple[int, ...]) -> dict:
-        """Exact integer cuts. Zero always means issue, even if there were later edits at zero."""
+    def snapshots(self, cuts: tuple[int, ...] | None = None) -> dict:
+        """Exact integer cuts, by default 50 and 100. Zero always means issue, even if there were later edits at zero."""
         budget = self.config["budget_us"]
+        if budget is None:
+            require(not cuts, "BUDGET_MISSING", "percentage cuts need a CPU budget")
+            return {}
         views = {}
-        for cut in (0, *cuts):
+        for cut in (0, *((50, 100) if cuts is None else cuts)):
             require(integer(cut) <= 100, "DELIVERY_INVALID", "percentages must be between 0 and 100")
             item = next(v for v in reversed(self.versions) if v["spent"] * 100 <= budget * cut)
             if cut == 0:
                 item = self.versions[0]
-            if not self.stop and self.spent * 100 < budget * cut:
+            # While open, another edit can still land at the current reading and change this cut.
+            if cut and not self.stop and self.spent * 100 <= budget * cut:
                 views[str(cut)] = {"state": "unknown", "keys": None}
             else:
                 views[str(cut)] = {"state": "active" if item["keys"] else "empty", **item}
@@ -303,7 +314,7 @@ def fold(document: dict) -> State:
     return state
 
 
-def replay(document: dict, *, cuts: tuple[int, ...] = (50, 100), head: str | None = None) -> dict:
+def replay(document: dict, *, cuts: tuple[int, ...] | None = None, head: str | None = None) -> dict:
     """Replay exported evidence without a workspace, Engine, or evaluation."""
     from ..design_scope import guard_delivery
 

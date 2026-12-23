@@ -21,9 +21,9 @@ def register(commands, shared) -> None:
         if name in ("init", "add", "replace"):
             parser.add_argument("ref", help="a tree node or solution")
         if name == "init":
-            parser.add_argument("--capacity", type=int, required=True)
-            parser.add_argument("--task", required=True)
-            parser.add_argument("--budget-us", type=int, required=True)
+            parser.add_argument("--capacity", type=int, help="largest number of active designs (default: no limit)")
+            parser.add_argument("--task", default="delivery", help="short name of the task")
+            parser.add_argument("--budget-us", type=int, help="optical CPU allowance in microseconds (default: none)")
             parser.add_argument("--arm", default="B0", choices=("B0", "B1", "Full"))
             parser.add_argument("--host", help="separate host instance authorized to submit resource receipts")
             parser.add_argument("--meter", choices=("manual", "host", "synthetic"), default="manual")
@@ -35,10 +35,12 @@ def register(commands, shared) -> None:
             parser.add_argument("--cause", dest="causes", action="append", default=[])
         elif name in EDITS:
             parser.add_argument("--expect", type=int, required=True, help="last observed portfolio revision")
-            parser.add_argument("--spent-us", type=int, required=True, help="cumulative optical CPU in microseconds")
+            parser.add_argument("--spent-us", type=int,
+                                help="cumulative optical CPU in microseconds, required under a budget")
             parser.add_argument("--cause", dest="causes", action="append", default=[])
         if name in ("snapshot", "export", "replay"):
-            parser.add_argument("--cuts", nargs="+", type=int, default=[50, 100])
+            parser.add_argument("--cuts", nargs="+", type=int,
+                                help="percentages of the CPU budget (default: 50 100)")
         if name == "export":
             parser.add_argument("--out", required=True)
             parser.add_argument("--projects", action="store_true", help="separate anonymous native measurement queue")
@@ -49,12 +51,12 @@ def register(commands, shared) -> None:
 
 def dispatch(args: argparse.Namespace, where: dict) -> dict:
     if args.action == "replay":
-        return replay(wc.read_json(args.ledger), head=args.head, cuts=tuple(args.cuts))
+        return replay(wc.read_json(args.ledger), head=args.head, cuts=args.cuts and tuple(args.cuts))
     portfolio = Portfolio(instance=args.instance, **where)
     if args.action == "event":
         return portfolio.event(args.operation, args.data, ref=args.ref, causes=args.causes)
     if args.action == "snapshot":
-        return portfolio.snapshot(*args.cuts)
+        return portfolio.snapshot(*args.cuts or ())
     fields = {k: v for k, v in vars(args).items()
               if k not in ("command", "action", "workspace", "requirement", "instance")}
     return getattr(portfolio, args.action)(**fields)

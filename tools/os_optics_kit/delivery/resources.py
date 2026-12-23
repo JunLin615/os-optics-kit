@@ -138,6 +138,8 @@ def work(state: State, action: str, actor: str, data: dict, causes: list[str]) -
 def intervals(state: State) -> list[dict]:
     """Exact and bracketed CPU cuts. An absent step is never imputed. Equal readings use event order."""
     budget = state.config["budget_us"]
+    if budget is None:
+        return []
     trace = [e for e in state.events if e["accepted"] and e["action"] in ("init", "receipt")]
     results = []
     for pct in range(1, 101):

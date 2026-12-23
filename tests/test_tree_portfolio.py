@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
 import pytest
 
-from os_optics_kit import tree, workflow_common as wc
+from os_optics_kit import cli, tree, workflow_common as wc
 from os_optics_kit.delivery import Portfolio, replay
+from os_optics_kit.delivery import identity
 from os_optics_kit.delivery.native import anonymous_project, checked, physical_key
 from scripts import delivery_replay
 from tests.workflow_fixtures import ENGINE_MISSING, HAS_ENGINE, ROOT
@@ -239,3 +242,218 @@ def test_catalog_fact_provenance_cannot_occupy_a_second_slot(tmp_path):
     narrow = tree.commit(wc.write_json(tmp_path / "narrow.json", project), workspace=tmp_path)["node_id"]
     refuse("DUPLICATE_PRESCRIPTION", client.add, narrow, expect=0, spent_us=1)
     assert client.list()["keys"] == issued["after"]
+
+
+def case(name):
+    return wc.read_json(ROOT / f"cases/{name}/project.json")
+
+
+def renamed(value, names):
+    """Replace whole strings, and the parts of a stop reference such as OBJ/L2-S1."""
+    if isinstance(value, dict):
+        return {k: renamed(v, names) for k, v in value.items()}
+    if isinstance(value, list):
+        return [renamed(v, names) for v in value]
+    if isinstance(value, str) and "/" in value:
+        part, face = value.split("/", 1)
+        member, dash, surface = face.rpartition("-")
+        return f"{names.get(part, part)}/{names.get(member, member)}{dash}{surface}"
+    return names.get(value, value) if isinstance(value, str) else value
+
+
+LISTS = ("components", "observations", "optical_models", "model_materials", "model_coatings", "configurations")
+
+
+def reversed_lists(doc):
+    return {k: v[::-1] if k in LISTS else v for k, v in doc.items()}
+
+
+@pytest.mark.parametrize("name", ["sonnar-telephoto-lens", "achromatic-imaging", "three-group-zoom",
+                                  "cylindrical-light-sheet", "midwave-infrared-imager"])
+def test_local_names_and_list_order_never_make_a_second_lens(name):
+    doc = case(name)
+    ids = {item[key] for table, key in zip(LISTS, ("instance_id", "observation_id", "model_id", "material_id",
+                                                   "coating_id", "configuration_id")) for item in doc.get(table) or []}
+    ids |= {m["member_id"] for u in doc.get("optical_models") or [] for m in u["model"].get("members", [])}
+    # Reverse the alphabetical order too: the Engine sorts some of its lists by local ID.
+    names = {old: f"Q{len(ids) - i:03}" for i, old in enumerate(sorted(ids))}
+    doc["targets"] = []
+    alias = reversed_lists(renamed(doc, names))
+    for unit in alias.get("optical_models") or []:
+        unit["model"].get("members", []).reverse()
+    key = physical_key(doc, None)
+    assert physical_key(alias, None) == key
+    assert physical_key(checked(alias)[0]["project"], None) == key
+
+
+def test_unused_definitions_and_stated_defaults_do_not_count():
+    from os_optics import local
+
+    doc = case("achromatic-imaging")
+    key = physical_key(doc, None)
+    spare = deepcopy(doc)
+    spare["model_materials"].append({**doc["model_materials"][0], "material_id": "SPARE", "valid_band_nm": {
+        "min_nm": "500", "max_nm": "600", "status": "SPECIFIED"}})
+    spare["optical_models"].append({"model_id": "spare", "model": {
+        **doc["optical_models"][0]["model"], "media": ["SPARE", "SPARE"],
+        "valid_band_nm": {"min_nm": "500", "max_nm": "600", "status": "SPECIFIED"}}})
+    assert checked(spare)[0]["ok"] and physical_key(spare, None) == key
+    assert physical_key({**doc, "design_intent": "LAB_ASSEMBLY"}, None) == key
+    assert physical_key({**doc, "design_intent": "OPTICAL_SYSTEM"}, None) != key
+    bare = {k: v for k, v in doc.items() if k != "environment"}
+    default = local.load_project(bare).effective_environment.model_dump(mode="json")
+    assert physical_key(bare, None) == physical_key({**bare, "environment": default}, None) != key
+
+
+def test_physically_different_projects_keep_different_keys():
+    doc = case("achromatic-imaging")
+    lens = doc["components"][1]
+    twin = deepcopy(lens)
+    twin.update(instance_id="TWIN")
+    twin["nominal_pose"]["position_mm"] = [20.0, 0.0, 0.0]
+    doc["components"].append(twin)
+    pair = physical_key(doc, None)
+
+    def changed(edit):
+        other = deepcopy(doc)
+        edit(other)
+        return physical_key(other, None)
+
+    def stop(surface):
+        aperture = {"kind": "FLOAT_BY_STOP", "object_conjugate": "INFINITE", "primary_wavelength_nm": 587.56,
+                    "stop_surface_id": surface}
+        return lambda d: d.update(system_aperture=aperture)
+
+    def state(**poses):
+        return {"configuration_id": "-".join(poses), "component_poses": [
+            {"instance_id": k, "nominal_pose": {**lens["nominal_pose"], "position_mm": [x, 0.0, 0.0]}}
+            for k, x in poses.items()]}
+
+    keys = [pair, changed(lambda d: d["components"].pop()),
+            changed(lambda d: d["components"][2]["nominal_pose"].update(position_mm=[21.0, 0.0, 0.0])),
+            *(changed(stop(s)) for s in ("OBJ/S1", "OBJ/S2", "TWIN/S1")),
+            *(changed(lambda d, c=c: d["observations"][0].update(device_instance_id=c)) for c in ("OBJ", "TWIN", "SRC")),
+            *(changed(lambda d, s=s: d.update(configurations=s)) for s in (
+                [state(OBJ=1.0)], [state(TWIN=1.0)], [state(OBJ=1.0, TWIN=30.0)], [state(OBJ=1.0), state(TWIN=30.0)]))]
+    assert len(set(keys)) == len(keys)
+    # Coincident sources differ only in what the configurations do to them.
+    doc["components"].append({**deepcopy(doc["components"][0]), "instance_id": "SRC2"})
+    one = changed(lambda d: d.update(configurations=[state(SRC=-20.0), {**state(SRC=-30.0), "configuration_id": "b"}]))
+    both = changed(lambda d: d.update(configurations=[state(SRC=-20.0), state(SRC2=-30.0)]))
+    swapped = changed(lambda d: d.update(configurations=[state(SRC2=-20.0), state(SRC=-30.0)]))
+    assert one != both == swapped
+
+
+def test_stop_inside_a_compound_and_the_listed_order_it_depends_on():
+    from os_optics.local.system_aperture import system_aperture_analysis
+
+    doc = case("sonnar-telephoto-lens")
+    doc["targets"] = []
+    doc["system_aperture"] = {"kind": "FLOAT_BY_STOP", "object_conjugate": "INFINITE",
+                              "primary_wavelength_nm": 587.56, "stop_surface_id": "SN/L4-S1"}
+    key = physical_key(doc, None)
+    assert physical_key(renamed(doc, {"SN": "Z", "L4": "A4", "L5": "Z5"}), None) == key
+    for other in ("SN/L4-S2", "SN/L3-S1"):
+        changed = {**doc, "system_aperture": {**doc["system_aperture"], "stop_surface_id": other}}
+        assert physical_key(changed, None) != key
+    # The Engine follows the optics in listed order to image a floating stop.
+    probe = wc.read_json(ROOT / "docs/farema/optics/probe.json")
+    probe["system_aperture"] = {**doc["system_aperture"], "stop_surface_id": "L2/S1"}
+    other = reversed_lists(probe)
+    source = next(c["instance_id"] for c in probe["components"] if c["optical_role"] == "source")
+    pupils = [system_aperture_analysis(d, source_id=source)["entrance_pupil_radius_mm"] for d in (probe, other)]
+    assert abs(pupils[0] - pupils[1]) > .1 and physical_key(probe, None) != physical_key(other, None)
+
+
+def test_key_without_the_engine_and_every_reference_the_engine_declares():
+    from os_optics.local import ProjectDocumentV2
+
+    probe = wc.read_json(ROOT / "docs/farema/optics/probe.json")
+    key = physical_key(probe, None)
+    bare = {k: v for k, v in probe.items() if k != "environment"}
+    with patch.dict(sys.modules, {"os_optics": None}):
+        assert physical_key(probe, None) == key
+        refuse("ENGINE_NOT_INSTALLED", physical_key, bare, None)
+    refuse("PROJECT_INCOMPLETE", physical_key, {**probe, "components": [{}]}, None)
+    # A new Engine field that names a local object needs a decision here, or renaming would change the key.
+    fields = {k for d in ProjectDocumentV2.model_json_schema()["$defs"].values() for k in d.get("properties", {})
+              if k.endswith(("_id", "_ids")) or k in ("media", "medium") or k.startswith("medium_")}
+    known = {*identity.MEDIA, *identity.PARTS, "observation_id", "optical_model_id", "model_id", "coating_id",
+             "member_id", "configuration_id", "stop_surface_id"}
+    outside = {"surface_id", "port_id", "option_id", "target_id", "source_id", "source_id_b", "configuration_ids"}
+    assert fields <= known | outside, fields - known - outside
+
+
+def test_manual_overrun_closes_with_the_true_reading_and_cuts_at_the_allowance(tmp_path):
+    first, second = commit(tmp_path), commit(tmp_path, 1)
+    p = Portfolio(workspace=tmp_path)
+    seed = p.init(first, task="manual", capacity=2, budget_us=100)["after"][0]
+    both = p.add(second, expect=0, spent_us=60)["after"]
+    for spent in (100, 130):
+        refuse("SPEND_INVALID", p.remove, seed, expect=1, spent_us=spent)
+    refuse("SPEND_INVALID", p.close, expect=1, spent_us=59)
+    refuse("SPEND_INVALID", p.close, expect=1)
+    assert p.close(expect=1, spent_us=130)["stop"] == "closed"
+    p.export(tmp_path / "closed")
+    joined = wc.read_json(tmp_path / "closed/membership.json")
+    assert (joined["spent_us"], joined["stop_spent"]) == (130, 100)
+    assert joined["snapshots"]["50"]["keys"] == [seed] and joined["snapshots"]["100"]["keys"] == both
+    assert replay(p.ledger())["snapshots"] == joined["snapshots"]
+
+
+def test_open_cut_at_the_current_reading_is_not_settled(tmp_path):
+    first, second = commit(tmp_path), commit(tmp_path, 1)
+    p = Portfolio(workspace=tmp_path)
+    seed = p.init(first, capacity=2, budget_us=100)["after"][0]
+    both = p.add(second, expect=0, spent_us=50)["after"]
+    views = p.snapshot(0, 49, 50)["snapshots"]
+    assert views["0"]["keys"] == views["49"]["keys"] == [seed]
+    assert views["50"] == {"state": "unknown", "keys": None}
+    p.remove(seed, expect=1, spent_us=50)
+    p.close(expect=2, spent_us=50)
+    assert p.snapshot(50)["snapshots"]["50"]["keys"] == both[1:]
+
+
+@pytest.mark.parametrize("interface", ["python", "cli"])
+def test_editable_set_without_capacity_budget_or_cuts(tmp_path, capsys, interface):
+    refs = [commit(tmp_path, x) for x in range(3)]
+    p = Portfolio(workspace=tmp_path)
+
+    def run(action, *refs, **options):
+        if interface == "python":
+            return getattr(p, action)(*refs, **options)
+        flags = [str(v) for k, item in options.items() for v in (
+            [f"--{k}"] if item is True else [f"--{k}", item])]
+        assert cli.main(["node", "portfolio", action, *refs, *flags, "--workspace", str(tmp_path)]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    seed = run("init", refs[0])["after"][0]
+    run("add", refs[1], expect=0)
+    run("remove", seed, expect=1)
+    run("add", refs[2], expect=2)
+    state = run("list")
+    assert len(state["keys"]) == 2 and state["capacity"] is None and state["budget_us"] is None
+    out = run("export", out=str(tmp_path / "open"), projects=True)
+    assert out["projects"] == 2 and out["snapshots"] == {} and run("snapshot")["snapshots"] == {}
+    refuse("BUDGET_MISSING", p.snapshot, 50)
+    run("restore", seed, expect=3)
+    assert len(run("list")["keys"]) == 3 and run("close", expect=4)["stop"] == "closed"
+    view = replay(p.ledger())
+    assert len(view["versions"]) == 6 and view["cpu_intervals"] == [] and view["stop_spent"] == 0
+
+
+def test_budget_and_capacity_are_independent_options(tmp_path):
+    refs = [commit(tmp_path / "a", x) for x in range(2)]
+    limited = Portfolio(workspace=tmp_path / "a")
+    limited.init(refs[0], capacity=1)
+    refuse("PORTFOLIO_FULL", limited.add, refs[1], expect=0)
+    # A reading can still be recorded, and it still cannot run backwards.
+    limited.remove(limited.list()["keys"][0], expect=0, spent_us=10)
+    refuse("SPEND_INVALID", limited.add, refs[1], expect=1, spent_us=9)
+    refs = [commit(tmp_path / "b", x) for x in range(2)]
+    metered = Portfolio(workspace=tmp_path / "b")
+    refuse("BUDGET_MISSING", metered.init, refs[0], host="meter", meter="synthetic")
+    metered.init(refs[0], budget_us=10)
+    refuse("SPEND_INVALID", metered.add, refs[1], expect=0)
+    refuse("DELIVERY_OPEN", metered.export, tmp_path / "early")
+    assert len(metered.add(refs[1], expect=0, spent_us=1)["after"]) == 2
