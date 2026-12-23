@@ -60,6 +60,7 @@ os-optics-kit contrib tool --refresh contrib-tool-power-budget-csv --open-pr
 
 - Generated tests cover import, registration, `--help` (with and without the engine) and doctests; add tests of the
   helper's real behaviour before submitting.
+- Require only the inputs of the selected operation. Keep the rules of one study in an optional preset.
 - The reference page: at most 900 tokens; sections When to use, When not to use, Inputs, Outputs, Minimal example,
   Limits, Version.
 - The command name must be new; tools never import cases.

@@ -7,6 +7,33 @@ repository. You open them from your own fork with your own GitHub account, by ha
 Engine problems (the `os-optics` commands, simulation results, the optical catalog) go to the
 [os-optics issue tracker](https://github.com/JunLin615/os-optics/issues).
 
+## Design for independent use and composition
+
+Expose the full range of supported operations and make meaningful parameters selectable.
+Let callers use each operation independently and combine compatible operations freely.
+Keep application choices in optional, versioned presets. A study or competition can require
+a particular workflow for its own results. General tools must remain usable without that preset.
+
+Keep measurement, sampling, convergence checks, tolerance draws, focus search and acceptance
+decisions independently usable. Require inputs only for the selected operations. For example,
+a user can request a single pupil density without configuring a refinement study. A comparison
+needs enough samples for its method. A nested grid algorithm may require specific spacing.
+Apply each restriction only where its physical or mathematical justification holds.
+
+Keep measured values, numerical evidence and acceptance decisions distinct. Record units,
+settings and checks actually performed. Report unchecked convergence honestly and preserve
+unknowns. A qualified sampling plan can support acceptance under a chosen policy without
+claiming a convergence check on each new measurement.
+
+A change to a shared tool passes review when all of these hold:
+
+- Each operation runs with only its own inputs. A test uses one without the preset's other settings.
+- A test runs a valid combination that differs from the preset, next to the preset itself.
+- Every restriction that remains names its physical, mathematical or model reason. Study rules live in the preset.
+- Python and the CLI give the same result where both exist.
+- Defaults and saved records keep their results.
+- No output reports a check, such as convergence, that the call did not make.
+
 ## Issues and pull requests
 
 Write issues and pull requests in Chinese or English. An issue states:
