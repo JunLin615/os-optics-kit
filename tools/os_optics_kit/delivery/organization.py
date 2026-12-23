@@ -12,14 +12,17 @@ ROSTER = {"assign", "delegate", "reassign", "finish-task", "call-start", "call-e
 RESERVED = {"host", "designer", "mission", "optical"}
 
 
+def _open(state: State, role: str | None, post: str) -> None:
+    require(post in state.posts or role == state.owner and state.rights["reorganize"] and post not in RESERVED,
+            "DELIVERY_DENIED", "only the lead of a reorganizable team can add a post")
+
+
 def change(state: State, action: str, actor: str, data: dict, available_us: int) -> None:
     role = state.role(actor)
     if action == "assign":
         fields(data, "post previous instance")
         post, new = token(data["post"]), token(data["instance"])
-        if post not in state.posts:
-            require(role == state.owner and state.rights["reorganize"] and post not in RESERVED,
-                    "DELIVERY_DENIED", "only the lead of a reorganizable team can add a post")
+        _open(state, role, post)
         require(data["previous"] == state.posts.get(post), "POST_CHANGED", "name the current instance being replaced")
         require(new not in state.instances, "INSTANCE_USED", "a successor must be a fresh instance")
         require(not any(c["instance"] == data["previous"] and "ended" not in c for c in state.calls.values()),
@@ -29,12 +32,13 @@ def change(state: State, action: str, actor: str, data: dict, available_us: int)
     elif action in ("delegate", "reassign"):
         fields(data, "task_id post")
         name, post = token(data["task_id"]), token(data["post"])
-        require(post in state.posts, "DELIVERY_DENIED", "no such design post")
+        _open(state, role, post)
         if action == "delegate":
             require(name not in state.tasks, "TASK_EXISTS", "a persistent task already has this ID")
         else:
             require(state.rights["reorganize"] and name in state.tasks and not state.tasks[name]["done"],
                     "DELIVERY_DENIED", "only a reorganizable team can move a live task")
+        state.posts.setdefault(post, None)  # a task may come before the first instance of a new post
         state.tasks[name] = {"post": post, "done": False}
     elif action == "finish-task":
         fields(data, "task_id")

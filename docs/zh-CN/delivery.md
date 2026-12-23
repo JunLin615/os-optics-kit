@@ -129,7 +129,7 @@ Project 保留目录数据的来源。仅修改数值的确定方式不会改变
 设计者把初始化时得到的 `run_id` 交给计量宿主。
 
 - `assign` 需要 `post`、`previous`（首次任命时为 null）和全新的 `instance`。
-  `delegate` 和 `reassign` 使用 `task_id` 和 `post`。`finish-task` 指明尚未完成的任务。
+  `delegate` 和 `reassign` 使用 `task_id` 和 `post`。在 Full 中，负责人可以在新岗位首次 `assign` 之前就把任务交给它。`finish-task` 指明尚未完成的任务。
   实例更替时任务随岗位保留，运行 ID、预算和消耗延续。更替前先结束在途推理调用。
 - `call-start` 使用 `call`、`model`、`started_us`，可选 `task_id` 和 `inputs`（已见输入的摘要）。
   `call-end` 使用 `call`、`ended_us` 和 `provider_us`，缺少供应方时间时填 null。

@@ -136,8 +136,9 @@ viewer still name a closed delivery, without its contents. The viewer records no
 keeps the trees it already has open. The designer passes the `run_id` from the issue to the host.
 
 - `assign` takes `post`, `previous` (null on first assignment) and a fresh `instance`. `delegate` and
-  `reassign` take `task_id` and `post`. `finish-task` names a live task. The task follows the post across
-  replacement. The run ID, allowance and charges persist. End a live call before replacing its instance.
+  `reassign` take `task_id` and `post`. In Full, the lead can give a task to a new post before its first
+  `assign`. `finish-task` names a live task. The task follows the post across replacement. The run ID,
+  allowance and charges persist. End a live call before replacing its instance.
 - `call-start` takes `call`, `model`, `started_us` and optional `task_id` and `inputs` (observed input
   digests). `call-end` takes `call`, `ended_us` and `provider_us`, null if unavailable. Teams share four
   slots including reviewers. Use one monotonic time base and order starts by time. Name the active

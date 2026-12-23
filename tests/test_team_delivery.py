@@ -157,6 +157,7 @@ def test_fixed_posts_tasks_and_full_reassignment(tmp_path):
         end(person, str(i))
     for name in ("shape", "compare"):
         r.lead.event("delegate", {"task_id": name, "post": "lens-designer"})
+    refuse("DELIVERY_DENIED", r.lead.event, "delegate", {"task_id": "other", "post": "other"})
     refuse("DELIVERY_DENIED", r.lead.event, "reassign", {"task_id": "shape", "post": "assembly-verifier"})
     successor = r.assign("lens-designer", "two", "lens-designer-1")
     assert successor.list()["tasks"] == people[1].list()["tasks"]
@@ -176,6 +177,19 @@ def test_fixed_posts_tasks_and_full_reassignment(tmp_path):
     f.lead.event("delegate", {"task_id": "shape", "post": "lead"})
     f.lead.event("reassign", {"task_id": "shape", "post": "analyst"})
     analyst.event("finish-task", {"task_id": "shape"})
+    # A task may name a new post before its first instance. The order of cause and effect is then delegate, assign.
+    for post in ("designer", "mission"):
+        refuse("DELIVERY_DENIED", f.lead.event, "delegate", {"task_id": "heat", "post": post})
+    refuse("DELIVERY_DENIED", analyst.event, "delegate", {"task_id": "heat", "post": "thermal"})
+    refuse("DELIVERY_DENIED", f.lead.event, "reassign", {"task_id": "unknown", "post": "thermal"})
+    assert "thermal" not in f.lead.list()["roles"]
+    asked = f.lead.event("delegate", {"task_id": "heat", "post": "thermal"})
+    assert f.lead.list()["roles"]["thermal"] is None
+    f.host.event("assign", {"post": "thermal", "previous": None, "instance": "warm"}, causes=(asked["id"],))
+    f.client("warm").event("finish-task", {"task_id": "heat"})
+    f.lead.event("delegate", {"task_id": "cool", "post": "lead"})
+    f.lead.event("reassign", {"task_id": "cool", "post": "airflow"})
+    f.assign("airflow", "wind").event("finish-task", {"task_id": "cool"})
     f.lead.close(expect=0, spent_us=0)
     assert not f.lead.list()["reviews"]
 
