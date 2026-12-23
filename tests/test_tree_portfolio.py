@@ -72,8 +72,6 @@ def test_equal_spend_empty_history_authority_and_atomicity(tmp_path):
     p = Portfolio(workspace=tmp_path, instance="writer")
     issued = p.init(first, task="a", capacity=1, budget_us=100)
     seed = issued["after"][0]
-    other = Portfolio(workspace=tmp_path, instance="someone")
-    refuse("DELIVERY_DENIED", other.close, expect=0, spent_us=0)
     refuse("PORTFOLIO_FULL", p.add, second, expect=0, spent_us=0)
     refuse("DUPLICATE_PRESCRIPTION", p.replace, seed, first, expect=0, spent_us=0)
     assert p.list()["revision"] == 0

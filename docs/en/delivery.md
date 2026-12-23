@@ -31,6 +31,10 @@ Each option of `init` works without the others, except that a host needs a budge
 Without a budget, `export` writes the active designs at any time and `snapshots` stays empty, because a
 percentage has nothing to refer to. The rest of this page adds a budget.
 
+Without a host or a team arm there is one designer, whichever session does the work. Any session can read and edit the
+set, and the ledger records which one did. The set restricts no other command. Separate actors and
+reviewer isolation start with `--host`, `--arm B1` or `--arm Full`.
+
 ## Start from one removable seed
 
 In a source checkout with Kit and Engine available, use a new workspace. This example has two slots and
@@ -84,8 +88,8 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 | `export --out DIR --projects` | Write the ledger, analyst membership and separate prescription queue to a new directory. Close a budgeted run first |
 
 For each edit after issue, including closure, supply `--expect REVISION`. Under a budget add
-`--spent-us CUMULATIVE_CPU` in integer microseconds. Use the same `--workspace` and optional `--requirement`. Only the sole designer
-or lead can edit. The tree lock serializes resolution and publication. Read `list` again after
+`--spent-us CUMULATIVE_CPU` in integer microseconds. Use the same `--workspace` and optional `--requirement`. With separate actors, only the
+designer or lead can edit. The tree lock serializes resolution and publication. Read `list` again after
 `REVISION_CHANGED`. A rejected operation has exit 4, an error code and, when recorded, an event ID.
 It changes neither membership nor revision. At equal CPU the later accepted sequence wins. The zero
 reference always stays the issue-time seed. While a run is open, a cut is unknown (`keys: null`) until
