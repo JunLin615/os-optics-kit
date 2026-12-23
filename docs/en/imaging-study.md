@@ -10,12 +10,14 @@ an older MTF normalized by each line's own DC cannot establish common-plane acce
 ## Use one operation on its own
 
 Each operation needs only its own settings. A single measurement needs this profile, saved as `run-bench/bench.json`. It
-has no batch, grid, pass count or limit. Its 128 pupil samples are measured as given.
+has no batch, grid, pass count or limit. Its 128 pupil samples are measured as given. Glass loss is left out,
+because the example Project has no transmittance data.
 
 ```json
 {"schema": "os-optics-kit.imaging-task.v1", "task": "bench", "wavelengths_nm": [486.13, 587.56, 656.27],
  "incident_weights": [0.25, 0.5, 0.25], "chief_nm": 587.56, "field_radii": [0, 1], "azimuths_deg": [0, 90],
- "image_sign": 1, "pupil_samples": [128], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50}
+ "image_sign": 1, "pupil_samples": [128], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50,
+ "losses": {"interfaces": true, "bulk": false}}
 ```
 
 ```sh
@@ -215,7 +217,7 @@ different answers. With `first_order: centered` a second request reads the focal
 The measurement covers refractive lenses with plane, spherical, conic or even aspheric faces and a physical stop, tilts and
 decenters included ([Engine sensor imaging](https://github.com/JunLin615/os-optics/blob/main/docs/engine/SENSOR_IMAGING.md)). Anything else, or an
 Engine without that report, gives `UNSUPPORTED`. Glass loss needs transmittance data in the Project's catalog. Without
-it the reading stays unknown unless the profile sets `bulk` to `false`. Time grows with the square of the density: a
+it the status is `UNSUPPORTED` and the outcome `UNKNOWN`, unless the profile sets `bulk` to `false`. Time grows with the square of the density: a
 33-field lens takes about half a minute at 129 samples and several minutes at 513.
 
 A stop on a lens surface is the one named in the Project's `system_aperture.stop_surface_id`. Set `image_sign` to -1 for a

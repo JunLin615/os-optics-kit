@@ -3,7 +3,8 @@
 Use `os-optics-kit study imaging --help` for the portable stages. Each stage works alone. Write each output to a new file.
 A profile needs only wavelengths, weights, fields, focal scale, frequency and pupil samples. Add limits, assembly errors,
 travel, batches or grids only when the user asks for that operation. `docs/farema/optics-v0.4.json` and `optics-v0.3.json`
-are examples of complete studies, not defaults.
+in the kit repository are examples of complete studies, not defaults. `evaluate` and `focus` exit 0 for a pass, 1 for a
+missed limit, 2 undecided and 3 unsupported. All four are readings.
 
 1. `import` the native Project or sequential file with a profile. Add an exact catalog version to compare glass data.
    Check millimetres, group boundaries, sensor position, clear apertures and the physical stop.

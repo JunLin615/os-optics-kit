@@ -9,12 +9,13 @@ Engine 计算。快速读数、光斑半径和逐谱线按各自直流分量归�
 ## 单独使用一项操作
 
 每项操作只需要自己的设置。单次测量用下面这份配置即可，保存为 `run-bench/bench.json`。其中没有批次、网格、
-通过数或限值，按给定的 128 个光瞳采样直接测量。
+通过数或限值，按给定的 128 个光瞳采样直接测量。示例 Project 没有透过率数据，因此不计玻璃体损耗。
 
 ```json
 {"schema": "os-optics-kit.imaging-task.v1", "task": "bench", "wavelengths_nm": [486.13, 587.56, 656.27],
  "incident_weights": [0.25, 0.5, 0.25], "chief_nm": 587.56, "field_radii": [0, 1], "azimuths_deg": [0, 90],
- "image_sign": 1, "pupil_samples": [128], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50}
+ "image_sign": 1, "pupil_samples": [128], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50,
+ "losses": {"interfaces": true, "bulk": false}}
 ```
 
 ```sh
@@ -196,7 +197,7 @@ Kit 对结果改名，检查坐标系、视场、波长和损耗设置，并用�
 
 测量适用于带物理光阑的折射镜头，表面可为平面、球面、圆锥面或偶次非球面，倾斜和偏心也在范围内
 （见 [Engine 传感器成像](https://github.com/JunLin615/os-optics/blob/main/docs/engine/SENSOR_IMAGING.md)）。超出范围或 Engine 没有该报告时结果为 `UNSUPPORTED`。玻璃损耗需要 Project 目录中的透过率数据。
-缺少数据时读数保持未知，除非配置把 `bulk` 设为 `false`。耗时随采样密度的平方增长。33 个视场的镜头在 129 时约需半分钟，
+缺少数据时状态为 `UNSUPPORTED`，结论为 `UNKNOWN`，除非配置把 `bulk` 设为 `false`。耗时随采样密度的平方增长。33 个视场的镜头在 129 时约需半分钟，
 在 513 时需要数分钟。
 
 光阑位于透镜表面时，以 Project 的 `system_aperture.stop_surface_id` 所指表面为准。中继镜头的像与景物同向时，把 `image_sign`

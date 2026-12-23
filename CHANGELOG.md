@@ -14,7 +14,7 @@ that are not in a release yet come first, under "Unreleased".
   assembly errors, comparisons and pass counts each work alone with their own settings. One pupil density gives
   a reading marked as unchecked for convergence. Two example study profiles are included as data.
   `--measure` takes the readings from an installed Engine that has sensor imaging, and other producers can still
-  supply receipts.
+  supply receipts. The air gap between tilted lenses is proven ring by ring when their Z ranges come close.
 - Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
   with a review criterion for contributions.
 - [Run numerical jobs under one CPU budget](docs/en/numerical-jobs.md) with `os-optics-kit jobs`. It measures each
