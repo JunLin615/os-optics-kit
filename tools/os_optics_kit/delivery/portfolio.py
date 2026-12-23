@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -36,7 +35,9 @@ def pins(tree: store.TreeStore) -> list[str]:
 
 
 def guard_access(operation: str, *, evaluator_only: bool = False, **where: Any) -> None:
-    """Check a host-bound session in the current requirement before opening user-supplied inputs."""
+    """Check a host-bound session in the current requirement before opening user-supplied inputs.
+
+    A portfolio without a host or a team separates nobody, so it restricts no other command."""
     if not host_actor():
         return
     # A caller can give a different workspace to the Python tree API. Check the session's current
@@ -49,7 +50,7 @@ def guard_access(operation: str, *, evaluator_only: bool = False, **where: Any) 
             if exc.code == "TREE_NOT_FOUND":
                 continue
             raise
-        if tree.root != current and (tree.root / NAME).exists():
+        if tree.root != current and (tree.root / NAME).exists() and read(tree.root / NAME).separated:
             Portfolio(**scope)._visible(operation, evaluator_only=evaluator_only)
         current = tree.root
 
@@ -154,7 +155,7 @@ class Portfolio:
                         attempt["attempted_key"] = attempted
                 attempt["request_sha256"] = wc.canonical_digest([action, submitted, causes, ref])
                 body = state.apply(action, attempt, session or self.instance, [], rejected.code)
-            event = state.append(body, datetime.now(timezone(timedelta(hours=3))).isoformat())
+            event = state.append(body, wc.utc_now())
             wc.write_text_atomic(self.path, wc.canonical_json(state.document()) + "\n", durable=True)
             if rejected is not None:
                 rejected.details["event_id"] = event["id"]

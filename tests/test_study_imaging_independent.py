@@ -236,6 +236,30 @@ def test_a_nominal_lens_can_be_checked_through_focus_but_qualifies_only_at_its_o
         qualify(p, other, units, t)
 
 
+@engine
+@pytest.mark.parametrize("target", [{"target_min_mtf": .38}, {"target_max_ttl_mm": 5}])
+def test_a_target_alone_never_passes_a_position_or_a_unit(target):
+    p = check_profile({**ALONE, **target, "half_stroke_um": 100, "sigma": {"air_mm": .001}, "min_passes": 1})
+    d = lens(p)
+
+    def read(sample):
+        return measured(sample, mtf=(.05, .05))
+
+    nominal = evaluate(assemble(d), 0, SYNTHETIC, read)
+    assert nominal["outcome"] == "NOT_ASSESSED" and nominal["status"] == "MEASURED"
+    t = batch(p, "search", "target", 3, count=1)
+    units = [focus(assemble(d, t, 0), 1, SYNTHETIC, read)]
+    assert units[0]["outcome"] != "PASS"
+    with pytest.raises(wc.WorkflowError, match="every unit is judged on"):
+        qualify(p, nominal, units, t)
+    # With a limit for the units, the target still decides the nominal lens.
+    p = check_profile({**p, "base_min_mtf": .01})
+    d = lens(p)
+    t = batch(p, "search", "target", 3, count=1)
+    q = qualify(p, evaluate(assemble(d), 0, SYNTHETIC, read), [focus(assemble(d, t, 0), 1, SYNTHETIC, read)], t)
+    assert (q["count_gate"], q["nominal_target"], q["joint"]) == ("PASS", "FAIL", "FAIL")
+
+
 # Qualification of one fixed setting -------------------------------------------------------------------------------------
 
 @engine
@@ -256,6 +280,9 @@ def test_a_qualified_fixed_density_supports_a_pass_count_and_still_reports_unche
     assert all(len(row["levels"]) == 1 for unit in units for row in unit["positions"])
     q = qualify(p, evaluate(assemble(d), 0, SYNTHETIC, measured), units, t)
     assert q["joint"] == "PASS" and q["convergence"] == "NOT_CHECKED" and q["sampling_qualification"] == record
+    # The record covers its own fields and density only.
+    wider = evaluate(assemble(d), 0, SYNTHETIC, measured, settings={"field_radii": [0, .5, 1]})
+    assert wider["sampling_qualification"] is None and wider["convergence"] == "NOT_CHECKED"
 
 
 @engine
@@ -410,8 +437,9 @@ def test_the_truncation_of_normal_draws_is_a_setting():
     assert all((a > 0) == (b > 0) for a, b in zip(*draws))  # same address, same side
 
 
-def test_a_radius_error_cannot_reverse_a_surface():
-    d = lens({**ALONE, "sigma": {"radius_mm": 1000}})
+@pytest.mark.parametrize("sigma", [{"radius_mm": 1000}, {"radius_fraction": 5}])
+def test_a_radius_error_cannot_reverse_a_surface(sigma):
+    d = lens({**ALONE, "sigma": sigma})
     with pytest.raises(wc.WorkflowError, match="reverses"):
         for unit in range(8):
             assemble(d, batch(d["profile"], "search", "flip", 1, count=8), unit)

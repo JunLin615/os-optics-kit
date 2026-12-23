@@ -21,8 +21,9 @@ SIGMA = {"radius_fraction", "radius_mm", "thickness_fraction", "thickness_mm", "
          "sensor_mm"}
 #: Limits that a study can also declare as null, which leaves their decision open.
 OPEN_LIMITS = {"min_illumination", "max_distortion", "efl_relative_tolerance"}
-LIMITS = OPEN_LIMITS | {"f_number", "base_min_mtf", "target_min_mtf", "base_max_ttl_mm", "target_max_ttl_mm",
-                        "min_rear_mm", "min_glass_mm", "min_air_mm"}
+#: What every position is judged on. Targets judge the nominal lens in ``qualify`` and never decide a position.
+POSITION_LIMITS = OPEN_LIMITS | {"f_number", "base_min_mtf", "base_max_ttl_mm", "min_rear_mm", "min_glass_mm", "min_air_mm"}
+LIMITS = POSITION_LIMITS | {"target_min_mtf", "target_max_ttl_mm"}
 POSITIVE = {"f0_mm", "height_mm", "frequency_cyc_per_mm", "base_max_ttl_mm", "target_max_ttl_mm", "half_stroke_um", "truncate_sigma"}
 NONNEGATIVE = {"base_min_mtf", "target_min_mtf", "min_air_mm", "min_rear_mm", "mtf_tolerance", "illumination_tolerance"}
 #: Each choice's first entry applies when the key is absent.
@@ -151,14 +152,15 @@ def _check_study(p: dict) -> None:
 
 
 def with_settings(profile: dict, settings: dict | None) -> dict:
-    """The profile with the sampling one call selects. A new density list drops the profile's own refinement choice."""
+    """The profile with the sampling one call selects. A new density list drops the profile's own refinement choice.
+
+    A qualification covers the settings it was made for, so other settings need their own."""
     if settings is None:
         return profile
     require(isinstance(settings, dict) and settings and settings.keys() <= SETTINGS, "unknown sampling setting",
             allowed=sorted(SETTINGS))
-    base = profile
-    if "pupil_samples" in settings:
-        base = {k: v for k, v in profile.items() if k not in ("refinement", "sampling_qualification")}
+    dropped = {"sampling_qualification"} | ({"refinement"} if "pupil_samples" in settings else set())
+    base = {k: v for k, v in profile.items() if k not in dropped}
     return check_profile({**base, **settings})
 
 

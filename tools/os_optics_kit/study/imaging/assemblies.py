@@ -93,11 +93,13 @@ def _draws(sample: str, sigma: dict, truncate: float, errors: list[dict]):
 
 def _bend(radius: Decimal, ordinal: int, member: int, sigma: dict, delta) -> Decimal:
     """A positive error lengthens the radius of either sign, as a fraction or in mm."""
-    if "radius_mm" not in sigma:
-        return radius * (1 + Decimal(str(delta("radius_fraction", ordinal, member, "r"))))
-    error = Decimal(str(delta("radius_mm", ordinal, member, "r")))
-    require(abs(radius) + error > 0, "a radius error reverses the curvature", ordinal=ordinal, member=member)
-    return radius + error.copy_sign(error * radius)
+    if "radius_mm" in sigma:
+        error = Decimal(str(delta("radius_mm", ordinal, member, "r")))
+        result = radius + error.copy_sign(error * radius)
+    else:
+        result = radius * (1 + Decimal(str(delta("radius_fraction", ordinal, member, "r"))))
+    require(result * radius > 0, "a radius error reverses the curvature", ordinal=ordinal, member=member)
+    return result
 
 
 def _follow(z: float, before: tuple[float, float] | None, after: tuple[float, float]) -> float:

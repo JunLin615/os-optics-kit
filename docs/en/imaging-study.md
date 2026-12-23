@@ -35,13 +35,15 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 `run-bench/producer.json` names the producer, and `run-bench/receipts` holds one receipt per request hash
 ([Exchange one position](#exchange-one-position)). An Engine with sensor imaging can fill it
 ([Measure with the installed Engine](#measure-with-the-installed-engine)). Pass `--samples 64 128` or
-`--settings FILE` to `evaluate` or `focus` to sample the same lens another way. `denser.json` is such a second reading.
+`--settings FILE` to `evaluate` or `focus` to sample the same lens another way. The profile's `sampling_qualification`
+does not carry over to other settings. `denser.json` is such a second reading.
 
 Add a group to the profile only for the operation that uses it.
 
 | Add | To |
 | --- | --- |
-| Any of `base_min_mtf`, `min_illumination`, `max_distortion`, `f_number`, `efl_relative_tolerance`, `base_max_ttl_mm`, `min_rear_mm`, `min_glass_mm`, `min_air_mm`, `target_min_mtf`, `target_max_ttl_mm` | decide that limit. An absent limit gives no gate and is listed in `limits_not_declared`. With none, the outcome is `NOT_ASSESSED`. `null` keeps an illumination, distortion or focal length decision open. `min_glass_mm` can be `{"default": 0.35, "MATERIAL": 0.2}`. |
+| Any of `base_min_mtf`, `min_illumination`, `max_distortion`, `f_number`, `efl_relative_tolerance`, `base_max_ttl_mm`, `min_rear_mm`, `min_glass_mm`, `min_air_mm` | decide that limit. An absent limit gives no gate and is listed in `limits_not_declared`. With none, the outcome is `NOT_ASSESSED`. `null` keeps an illumination, distortion or focal length decision open. `min_glass_mm` can be `{"default": 0.35, "MATERIAL": 0.2}`. |
+| `target_min_mtf`, `target_max_ttl_mm` | set a stricter goal for the nominal lens in `qualify`. They never decide a position. Each level reports `target_mtf` beside its outcome. |
 | Two or more `pupil_samples` with `mtf_tolerance` and `illumination_tolerance` | compare densities. `refinement` is `adaptive` (stop at the first agreeing pair) or `all` (measure every density and decide on the last pair). |
 | `sigma` | make manufactured assemblies. Give radius as `radius_fraction` or `radius_mm` and thickness as `thickness_fraction` or `thickness_mm`, in any mix. Leave out an error that does not apply. `truncate_sigma` (3 when absent) sets where the normal draws end. |
 | `stop_position`: `independent` or `proportional` | give the stop its own air error on each side, or keep its fraction of the air gap. A coplanar stop follows its vertex. |

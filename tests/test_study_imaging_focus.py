@@ -174,7 +174,7 @@ def test_no_grid_without_comparable_pairs_no_sealed_tuning_or_unresolved_grade()
     no_nominal = nested(p, t, 8)
     no_nominal["designs"][0]["nominal"].update(outcome="UNKNOWN", admissible="UNKNOWN", min_mtf=None)
     assert calibrate(p, no_nominal)["state"] == "REVIEW"
-    forged = nested(p, t, 8)
+    forged = deepcopy(nested(p, t, 8))
     forged["producer"].update(kind="engine", revision="a" * 40, wheel_sha256="b" * 64)
     with pytest.raises(wc.WorkflowError, match="synthetic producer"):
         calibrate(p, forged)

@@ -440,6 +440,31 @@ def test_a_delivery_without_a_budget_is_audited_without_a_margin(tmp_path):
     assert audit["core"]["quota_min"] is None and audit["core"]["remaining_min"] is None
 
 
+def test_a_plain_set_locks_no_session_out_of_the_kit_or_the_set(tmp_path, monkeypatch):
+    from os_optics_kit import cli
+    from tests.workflow_fixtures import invoke
+
+    first, second = commit(tmp_path), commit(tmp_path, .01)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    Portfolio().init(first)
+    monkeypatch.setenv("DSH_SESSION_ID", "two")
+
+    def usable():
+        for argv in (["skills", "index", "--check"], ["node", "status"], ["node", "show", first], ["node", "portfolio", "list"]):
+            code, out, err = invoke(cli.main, argv)
+            assert code == 0 and out, (argv, err)
+        assert replay(Portfolio().ledger())["roles"] == {"designer": "one"}
+
+    usable()
+    added = Portfolio().add(second, expect=0)
+    assert (added["role"], added["instance"]) == ("designer", "two")
+    Portfolio().close(expect=1)
+    usable()
+    assert [e["action"] for e in Portfolio().ledger()["events"]] == ["init", "add", "close"]
+    refuse("DELIVERY_CLOSED", Portfolio().remove, added["after"][0], expect=2)
+
+
 @pytest.mark.parametrize("scheduler_pending", [None, True])
 def test_live_host_can_settle_after_hitting_the_exact_boundary(tmp_path, monkeypatch, scheduler_pending):
     from os_optics_kit.study import study_budget

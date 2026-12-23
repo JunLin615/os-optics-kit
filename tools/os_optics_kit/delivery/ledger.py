@@ -57,7 +57,15 @@ class State:
     def reconciled(self) -> bool:
         return not observations.pending(self) and self.external_pending is False and self.scheduler != "unknown"
 
+    @property
+    def separated(self) -> bool:
+        """Whether the caller asked for separate actors, with a host or a team. Otherwise there is one designer, whichever
+        session does the work, and nobody to keep out."""
+        return bool(self.config.get("host")) or self.config["arm"] != "B0"
+
     def role(self, instance: str) -> str | None:
+        if self.config and not self.separated:
+            return self.owner
         if instance == self.config.get("host"):
             return "host"
         for review in self.reviews.values():

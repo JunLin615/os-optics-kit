@@ -41,6 +41,7 @@ def test_cannot_relabel_a_design_or_assembly_between_import_and_measurement():
         assemble(d, t, 0)
 
 
+@engine
 def test_equal_numbers_give_one_request_and_every_focus_endpoint_is_within_travel():
     from os_optics_kit.study.imaging.focus import offsets
 

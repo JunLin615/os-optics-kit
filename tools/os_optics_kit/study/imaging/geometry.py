@@ -10,7 +10,7 @@ from ... import workflow_common as wc
 from ...design_scope import guard_delivery
 from ...cad import lens_model, lens_source
 from .prescription import dimensions, layout
-from .profile import LIMITS, require
+from .profile import POSITION_LIMITS, require
 
 
 def joint(gates: dict) -> str:
@@ -18,9 +18,9 @@ def joint(gates: dict) -> str:
 
 
 def verdict(gates: dict, profile: dict) -> str:
-    """The joint outcome of the checks that ran. Without any declared limit there is nothing to accept."""
+    """The joint outcome of the checks that ran. Without a declared limit on a position there is nothing to accept."""
     outcome = joint(gates)
-    return "NOT_ASSESSED" if outcome == "PASS" and not LIMITS & profile.keys() else outcome
+    return "NOT_ASSESSED" if outcome == "PASS" and not POSITION_LIMITS & profile.keys() else outcome
 
 
 def _numbers(data: Any) -> Any:

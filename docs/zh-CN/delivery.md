@@ -30,6 +30,9 @@ os-optics-kit node portfolio export --out run-set/designs --projects --workspace
 未设预算时，`export` 可随时写出在用的设计。百分比没有参照，因此 `snapshots` 为空。
 以下各节的例子都设有预算。
 
+不设宿主或团队时只有一位设计者，不论由哪个会话操作。任何会话都可以读取和编辑这组设计，记录中会注明是哪一个。
+这组设计不限制其他命令。使用 `--host`、`--arm B1` 或 `--arm Full` 后，才区分操作者并隔离评审。
+
 ## 从一个可移除的初始设计开始
 
 在已安装 Kit 和 Engine 的源码工作区中选一个新目录。这个例子用两个槽位和一秒**示例**
@@ -83,7 +86,7 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 | `export --out DIR --projects` | 在新目录中分别写入记录、供分析的成员关系和处方队列。设有预算时须先关闭 |
 
 初始化后的每次编辑和关闭都要给出 `--expect REVISION`。设有预算时还要给出
-`--spent-us CUMULATIVE_CPU`，单位为整数微秒。沿用同一个 `--workspace` 和可选的 `--requirement`。仅单人设计者或负责人可以编辑。
+`--spent-us CUMULATIVE_CPU`，单位为整数微秒。沿用同一个 `--workspace` 和可选的 `--requirement`。区分操作者时，仅设计者或负责人可以编辑。
 树锁将解析和发布串行化。收到 `REVISION_CHANGED` 后重新读取 `list`。被拒的操作返回退出码 4
 和错误码，已经入账时还会返回事件 ID。拒绝不改变成员或版本号。同一 CPU 读数按成功提交的顺序
 取最后一项。零点始终使用最初发放的设计。运行中，CPU 读数越过截点之前该截点为未知（`keys: null`），
