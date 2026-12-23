@@ -15,7 +15,7 @@ Every command's output is kept in OUT_DIR/steps/ and listed in OUT_DIR/transcrip
 Two kinds of quoted facts:
 
 - STABLE: facts of fixed record revisions (the chosen record's revision 1 and its native Project bytes, the
-  reference's revision 2) and what the engine and kit compute from those bytes. A different value fails the run.
+  reference's revision 3) and what the engine and kit compute from those bytes. A different value fails the run.
 - VOLATILE: facts that depend on the whole collection (snapshot, search totals, the chosen record's rank and outcome,
   the listed candidates, the compared rows). A different value is reported in `drift`; it does not fail the run.
 
@@ -41,7 +41,7 @@ import time
 CHOSEN = "lens-42d6d39d6c43"  # 35 mm f/1 full-frame retrofocus lens
 CHOSEN_SHA256 = "f8aac8295255fba6a150247ef5260e8b8372631fda1c5cb3c9fbc77efda4150c"
 REFERENCE = "lens-713cf6863c44"  # 35.06 mm f/1.24 full-frame wide angle (US20250258361A1, Numerical Example 3)
-REFERENCE_SHA256 = "9aaa4eec99cd194c9bda06613274777e527ae1581a5dbec47f4bb743bb5e9c2e"
+REFERENCE_SHA256 = "b21a13dda10b81b3d2eb59048a6e7573b8397cdfc1605f55d12d5ff6b6a5d304"
 COMPARED = (CHOSEN, "lens-a121a83626ae", "lens-6748f12b47ea", "lens-fe4a8c8dea8c")
 #: the PEP 639 license file of the os-optics-lens distribution that names each record's attribution and notices
 ATTRIBUTIONS = "licenses/attributions.json"
@@ -127,22 +127,22 @@ STABLE = {
     "edit.describe_ids": ["Objective", "AxialSource", "Sensor"],
     "targets.focus_d": "MET",
     "targets.focus_d_value_mm": AtMost(0.05),
-    "reference.revision": 2,
+    "reference.revision": 3,
     "reference.publication": "US20250258361A1",
     "reference.original_reference": {"type": "patent", "reference": "US20250258361A1",
                                      "locator": "Numerical Example 3"},
     "reference.native_project_sha256": REFERENCE_SHA256,
     "reference.members": ["L1", "L2", "L3", "L4", "L5", "STOP", "L6", "L7", "L8", "L9", "L10", "L11", "L12"],
     "reference.effective_focal_length_mm": Near(35.0635, 1e-3),
-    "reference.entrance_pupil_f_number": Near(1.3034, 1e-3),
+    "reference.entrance_pupil_f_number": Near(1.24, 1e-3),
     "reference.final_powered_vertex_to_sensor_mm": Near(17.7164, 1e-3),
     "reference.vertex_to_sensor_includes_cover_glass": False,
     "reference.total_track_mm": Near(125.7864, 1e-3),
     "reference.sampling_wavelengths_nm": [587.72],
 }
-#: facts that depend on the whole collection (snapshot 5bbbd918fdb9d13b): a change is reported as drift only
+#: facts that depend on the whole collection (snapshot ffcd27bef4b16065): a change is reported as drift only
 VOLATILE = {
-    "lens_snapshot.id": "5bbbd918fdb9d13b",
+    "lens_snapshot.id": "ffcd27bef4b16065",
     "lens_snapshot.records": 2803,
     "image_circle_records": 2,
     "specification.total": {"evaluated": 944, "MATCH": 0, "UNCONFIRMED": 29, "DOES_NOT_MATCH": 915},
@@ -162,7 +162,7 @@ VOLATILE = {
         "comparable": True, "missing": [1], "values": [144.34, None, 103.67, 102.53]},
     "compare.spectrum.sampling_wavelengths_nm": {
         "comparable": True, "missing": [1],
-        "values": [[486.27, 587.72, 656.45], None, [486.13, 587.56, 656.27], [486.13, 587.56, 656.27]]},
+        "values": [[486.27, 587.72, 656.45], None, [486.27, 587.72, 656.45], [486.27, 587.72, 656.45]]},
 }
 
 

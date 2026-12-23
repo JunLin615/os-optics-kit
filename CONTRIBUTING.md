@@ -141,12 +141,19 @@ The first job of `ci.yml`, "Plan checks" (`scripts/ci_plan.py`), lists the files
 --name-only` from the base of the pull request or the push) and applies the table above to them: it
 selects the jobs, the Engine test files and the cases the change reaches, and writes each selected job with the file
 that selected it to its summary. `python scripts/ci_plan.py paths FILE...` shows the same selection for files you
-name (`--base REV`, default `HEAD`, for the Markdown and `baseline.json` comparison). In detail:
+name (`--base REV`, default `HEAD`, for Markdown, `baseline.json` and the Live profiles). In detail:
 
 - A change to ordinary prose selects no job. In any Markdown page only changed code counts: a changed fenced line
   selects the unit job (`tests/test_documented_commands.py`), a changed install line the repository checks, a changed
   `os-optics-kit modulator analyze` line or `studies.md` example the Engine test that runs it; prose around code,
   case pages and skill pages run no Engine job (skill pages and case pages still run the repository checks).
+- Live uses two profiles under `tools/os_optics_kit/viewer/assets/`. Edit `live-appearance.json` for optical scenes
+  and `live-instruments.json` for charts, history and flow indicators. When only valid numeric gains change in
+  either or both files, CI checks the profiles and both distributions and tests optical paths and instruments
+  in Chrome in both themes with the selected Engine. A missing base, a structural change, an invalid value or
+  any other changed file keeps the usual selection. For the focused browser checks, set
+  `OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1` and run
+  `python -m pytest tests/test_live_path_reveal_browser.py tests/test_live_instruments_browser.py`.
 - A Kit module selects the test files that reach it (imports, the commands they run, the scripts they load), the
   jobs whose commands or checks import it and, for a module `cases verify` uses, every case. A test file that passes
   completely without the Engine runs only in the unit job.
@@ -170,7 +177,7 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | Job | Selected by |
 | --- | --- |
 | Lint (`ruff`) and types (`mypy`) | Python files; `mypy` for the Kit package |
-| Unit tests without the engine, on each Python version in `baseline.json` | every file except ordinary prose; also `AGENT_GUIDE.md` and a document whose fenced code changed |
+| Unit tests without the engine, on each Python version in `baseline.json` | all changes except ordinary prose and tuning Live profile values alone, including `AGENT_GUIDE.md` and changed fenced code |
 | "Repository, skills and cases": `scripts/check_repo.py` (Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs), `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every file except ordinary prose; also a document whose install line changed |
 | "Build and install the package": wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | the Kit package, cases, skills, templates and packaging files |
 | "Engine candidate gate" and "Engine under test": select Engine `main` (built once into one wheel shared by every Engine job) or, for a change to the Engine baseline, the published release | any Engine job below |
@@ -178,7 +185,7 @@ that selects them ([In CI](docs/engine-alignment.md#in-ci)).
 | "Engine tests on Windows (design tree)": the selected `tests/test_tree_*.py` files, including the 8-process x 300-commit stress, with the selected Engine installed by the same runner on `windows-latest` | the same rules as the Engine tests, for the design-tree test files, with or without tests that need the Engine |
 | "Engine tools and pinned catalog": the tool workflows and catalog-dependent checks of the alignment runner | the Kit package, the runner, a case the runner reads |
 | "Verify cases": `cases verify` of the changed cases, or of every case after a change they all depend on | a case, or a file `cases verify` depends on |
-| "Browser, viewer and presentation": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, and the presentation demo | the Kit modules the `edit`, `sweep`, `present` and `view` commands import, the browser tests, the `beam-expander` case |
+| "Browser, viewer and presentation": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, and the presentation demo | only the optical path and instrument checks for Live profile tuning, otherwise the full job for Kit modules the `edit`, `sweep`, `present` and `view` commands import, the browser tests or the `beam-expander` case |
 | "Kit distributions with the selected Engine": the built wheel and source archive installed in empty environments trace a `.zmx`, `.len` and `.seq` | the Kit modules `import-prescription` and `summary` import, `scripts/check_prescription_dist.py` |
 | "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
 | CodeQL "Analyze (python)" and "Analyze (actions)" | on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |

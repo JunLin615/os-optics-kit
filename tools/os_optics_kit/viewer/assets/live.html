@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/assets/live-workspace.css">
 <link rel="stylesheet" href="/assets/live-embedded.css">
 <link rel="stylesheet" href="/assets/live-tree.css">
+<link rel="stylesheet" href="/assets/figure-entry.css">
 </head>
 <body>
 <div id="live-app">
@@ -33,7 +34,11 @@
     <section class="dp dp-rate"><header class="dp-h"><b>03</b><span data-i18n="rate">rate</span><em data-i18n="ev/s">ev/s</em></header><div class="rate-body"><div class="rate-v" id="rate-v"><b>0</b><span id="rate-n"></span></div><canvas id="rate" class="rate"></canvas></div></section>
     <section class="dp dp-nums"><div id="nums" class="nums"></div></section>
   </footer>
-  <section id="hist" class="dp hist" aria-label="Session history" data-i18n-aria="Session history"><b class="hist-n">04</b><canvas id="hist-cv" class="hist-cv" role="img"></canvas><span id="hist-span" class="hist-span"></span><div id="hist-tip" class="hist-tip" role="tooltip" hidden></div></section>
+  <section id="hist" class="dp hist" aria-label="Session history" data-i18n-aria="Session history">
+    <header class="dp-h"><b class="hist-n">04</b><span data-i18n="Session history">Session history</span></header>
+    <canvas id="hist-cv" class="hist-cv" role="img"></canvas>
+    <span id="hist-span" class="hist-span"></span><div id="hist-tip" class="hist-tip" role="tooltip" hidden></div>
+  </section>
   <canvas id="flows" class="flows"></canvas>
   <div id="brand" class="brand">
     <div class="brand-row"><span class="brand-name">OS Optics</span><span class="brand-dot" aria-hidden="true">·</span><a class="brand-gh" href="https://github.com/JunLin615/os-optics" target="_blank" rel="noopener noreferrer">GitHub</a></div>
@@ -44,11 +49,17 @@
     <nav id="tabs" class="tabs" aria-label="Design cases" data-i18n-aria="Design cases"><div id="tabs-track" class="tabs-track" role="group"></div></nav>
     <button id="earlier" class="earlier" type="button" aria-haspopup="dialog" aria-controls="earlier-list" aria-expanded="false" hidden></button>
     <div class="top-end">
+      <button type="button" id="open-figure" class="auto figure-entry" aria-haspopup="dialog" disabled hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+          <rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m6 15 4-4 3 3 5-6"/>
+        </svg>
+        <span>Figure</span>
+      </button>
       <button id="camdir" class="camdir" type="button"></button>
       <select id="scopesel" class="auto scopesel" title="What the page shows" aria-label="What the page shows" hidden></select>
       <button id="convonly" class="auto convonly" type="button" aria-pressed="false" hidden></button>
       <button id="treebtn" class="auto treebtn" type="button" aria-haspopup="dialog" aria-controls="dtree" aria-expanded="false" title="Design tree" data-i18n-title="Design tree" data-i18n="TREE" hidden>TREE</button>
-      <button id="diagbtn" class="auto diagbtn" type="button" aria-controls="status" aria-expanded="false" hidden></button>
+      <button id="diagbtn" class="auto diagbtn" type="button" aria-controls="status hist" aria-expanded="false" hidden></button>
       <button id="auto" class="auto on" type="button" title="Automatic selection (Escape)" data-i18n-title="Automatic selection (Escape)" data-i18n="AUTO">AUTO</button>
       <span class="onair" id="onair"><i></i><span data-i18n="LIVE">LIVE</span></span>
       <button id="langbtn" class="auto langbtn" type="button" hidden></button>
@@ -94,6 +105,7 @@
 <script src="/assets/live-flows.js"></script>
 <script src="/assets/live-history.js"></script>
 <script src="/assets/live-tree.js"></script>
+<script src="/assets/figure-launcher.js"></script>
 <script src="/assets/live.js"></script>
 </body>
 </html>

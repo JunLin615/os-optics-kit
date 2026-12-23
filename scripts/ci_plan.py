@@ -13,8 +13,8 @@ consumers are the tests, alignment checks and jobs that name it, the commands th
 the cases `cases verify` checks. Ordinary prose selects no job. A file no rule knows, a shared input (the Engine
 baseline, pyproject.toml, the CI definition) and a change that cannot be listed (no base, an unknown base commit)
 select every job and every case. Writes ``python``, ``newest``, ``run`` (job key -> true/false, JSON), ``test_groups``,
-``test_files``, ``windows_files``, ``cases_all``, ``cases`` and ``tree`` to $GITHUB_OUTPUT and the reasons to
-$GITHUB_STEP_SUMMARY.
+``test_files``, ``windows_files``, ``cases_all``, ``cases`` and ``tree``, with ``appearance_only`` to $GITHUB_OUTPUT
+and the reasons to $GITHUB_STEP_SUMMARY.
 
 ``result`` accepts the run only when "Plan checks" succeeded and every job the plan selected succeeded: a selected job
 that is missing, skipped, cancelled or failed fails it, and so does any job that failed. Standard library only: the
@@ -41,6 +41,9 @@ except ImportError:  # run as a script: scripts/ is on sys.path
 ROOT = Path(__file__).resolve().parents[1]
 EVENTS = ("pull_request", "push")
 PACKAGE = "tools/os_optics_kit/"
+LIVE_APPEARANCE = PACKAGE + "viewer/assets/live-appearance.json"
+LIVE_INSTRUMENTS = PACKAGE + "viewer/assets/live-instruments.json"
+LIVE_PROFILES = frozenset({LIVE_APPEARANCE, LIVE_INSTRUMENTS})
 
 # Plan keys and the ci.yml jobs each runs. "engine" is the gate plus the one Engine every Engine job installs.
 JOBS = {
@@ -78,6 +81,8 @@ TEST_GROUPS: tuple[tuple[str, ...], ...] = (
 # The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them (there they
 # would only skip). Every tests/*_browser.py file belongs here, and the job's pytest steps name each of them.
 BROWSER_TESTS = frozenset({
+    "tests/test_figure_browser.py",
+    "tests/test_figure_output_browser.py",
     "tests/test_render_browser.py",
     "tests/test_viewer_browser.py",
     "tests/test_viewer_classic_theme_browser.py",
@@ -86,6 +91,8 @@ BROWSER_TESTS = frozenset({
     "tests/test_live_design_scope_browser.py",
     "tests/test_live_requirement_page_browser.py",
     "tests/test_live_history_browser.py",
+    "tests/test_live_path_reveal_browser.py",
+    "tests/test_live_instruments_browser.py",
     "tests/test_viewer_inspect_browser.py",
     "tests/test_present.py",
     "tests/test_present_gallery.py",
@@ -98,7 +105,7 @@ BROWSER_TESTS = frozenset({
 WINDOWS_TESTS = ("tests/test_tree_*.py",)
 # Other inputs of the browser job: the presentation demo copies this case and runs these commands.
 BROWSER_INPUTS = ("cases/beam-expander/",)
-BROWSER_COMMANDS = ("edit", "sweep", "present", "view")
+BROWSER_COMMANDS = ("edit", "sweep", "present", "view", "figure")
 # The distribution job traces prescriptions through these commands of both installed distributions and screens the
 # imported Project with the packaged DFX profile.
 DIST_COMMANDS = ("import-prescription", "summary", "dfx")
@@ -190,6 +197,7 @@ class Plan:
         self.jobs: dict[str, str] = {}
         self.tests: set[str] | None = set()  # None: every test file
         self.cases_all = False
+        self.appearance_only = False
         self.reasons_cases: list[str] = []
 
     def add(self, key: str, reason: str) -> None:
@@ -208,6 +216,7 @@ class Plan:
         self.add("tests", reason)
 
     def everything(self, reason: str) -> None:
+        self.appearance_only = False
         for key in JOBS:
             self.add(key, reason)
         self.all_tests(reason)
@@ -583,6 +592,24 @@ def _examples(plan: Plan, path: str, code: list[tuple[str, str]], why: str) -> N
         plan.add("repository", why + " (an install line: pins and retired names)")
 
 
+def _appearance_values_only(path: str, old: str | None, new: str) -> bool:
+    """Require both revisions to satisfy the exact same Live schema, including numeric ranges."""
+    if not old or path not in LIVE_PROFILES:
+        return False
+    # Only planning a profile change needs the validator. CI result runs from a sparse checkout.
+    try:
+        from scripts import check_repo
+    except ImportError:  # run as a script
+        import check_repo
+    problems = check_repo.Problems()
+    try:
+        before = check_repo.read_live_profile(path, old, problems)
+        after = check_repo.read_live_profile(path, new, problems)
+    except (ValueError, RecursionError):
+        return False
+    return not problems.items and before != after
+
+
 def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_request", base_texts=None) -> Plan:
     """Select the jobs for the changed ``paths``; ``None`` (the change could not be listed) selects everything."""
     repo = repo or Repository()
@@ -591,6 +618,15 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         plan.everything("the change could not be listed")
         return plan
     base_texts = base_texts or {}
+    # Any additional file, missing base, invalid entry or structural edit keeps the usual coverage.
+    if paths and set(paths) <= LIVE_PROFILES and all(
+        not (repo.root / path).is_symlink() and _appearance_values_only(path, base_texts.get(path), repo.text(path))
+        for path in paths
+    ):
+        plan.appearance_only = True
+        for key in ("repository", "package", "browser"):
+            plan.add(key, ", ".join(paths) + " (values only: Live rays and instruments in Chrome)")
+        return plan
     browser_closure = None
     case_names = existing_cases(repo.root)
     tests_available = set(repo.test_files())
@@ -854,6 +890,7 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
         jobs.setdefault("engine", jobs["cases"])
     return {
         "run": {key: key in jobs for key in JOBS},
+        "appearance_only": plan.appearance_only,
         "reasons": {key: jobs[key] for key in JOBS if key in jobs},
         "test_groups": selected_groups,
         "test_files": test_files,
@@ -884,7 +921,7 @@ def changed_paths(root: Path, base: str | None, head: str | None) -> list[str] |
 def _base_texts(root: Path, base: str | None, paths) -> dict:
     texts = {}
     for path in paths or ():
-        if (path.endswith(".md") or path == "baseline.json") and base:
+        if base and (path.endswith(".md") or path == "baseline.json" or path in LIVE_PROFILES):
             try:
                 texts[path] = _git(root, "show", f"{base}:{path}")
             except (subprocess.CalledProcessError, OSError, UnicodeDecodeError):
@@ -932,6 +969,7 @@ def command_plan(args) -> int:
     tree = _git(repo.root, "rev-parse", "HEAD^{tree}").strip()
     _append("GITHUB_OUTPUT", f"python={json.dumps(versions)}\nnewest={versions[-1]}\n"
                              f"run={json.dumps(result['run'], separators=(',', ':'))}\n"
+                             f"appearance_only={json.dumps(result['appearance_only'])}\n"
                              f"test_groups={json.dumps(result['test_groups'])}\n"
                              f"test_files={result['test_files']}\n"
                              f"windows_files={result['windows_files']}\n"
@@ -1062,8 +1100,8 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("head", nargs="?")
     paths = sub.add_parser("paths", help="the plan for these changed paths")
     paths.add_argument("--event", choices=EVENTS, default="pull_request")
-    paths.add_argument("--base", default="HEAD", help="the revision the working tree's Markdown and baseline.json "
-                                                     "are compared with ('' for none: all their code counts)")
+    paths.add_argument("--base", default="HEAD", help="compare Markdown, baseline.json and Live profiles with "
+                                                     "this revision ('' for none: all their code counts)")
     paths.add_argument("paths", nargs="*")
     pytest = sub.add_parser("pytest-args", help="--ignore options for one installed-Engine test group, or for "
                                                 "exactly the listed test files (no --group)")

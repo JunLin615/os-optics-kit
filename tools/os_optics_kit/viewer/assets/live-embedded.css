@@ -122,6 +122,8 @@
     scroll-snap-type: y proximity;
   }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .status > .dp { scroll-snap-align: start; }
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .status > .dp-act { padding-left: 0; }
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .status > .dp-act::before { display: none; }
 }
 
 /* ---------------------------------------------------------------- the close-up's caption: the case's whole name */

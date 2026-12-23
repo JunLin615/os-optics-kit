@@ -33,6 +33,22 @@ that are not in a release yet come first, under "Unreleased".
 - Preserve the evidence behind design methods and reviews. Reports can verify a portable evidence package.
   Case proposals retain failed predictions. [Presentations](docs/en/presentation.md) can show recorded
   ancestry, same-scale sections and measured curve envelopes.
+- Live follows the traced polylines through reflections, prisms and splitters. The travelling front, the
+  follow camera and the detector marks share the same distance along each branch. A folded bench waits for
+  traced rays, while a straight bench can show a subdued preview during a run.
+- Live renders coated glass, retaining rings, individual supports and table contact shadows in both themes.
+  It limits repeated light on common paths and at the detector. A virtual observation used exclusively by
+  secondary rays is omitted from the main-path view. The Engine records and displayed measurements are unchanged.
+- The workspace opens with the full stage. **Diagnostics** shows session history (04) together with the
+  commands, activity and rate panels. Light presentation uses a continuous deck. Progress travels around the
+  optical bench in presentation mode.
+- A sampled pupil can now show a waist between optical surfaces. Reflections meet on their projected
+  footprints, even where a ray continues in another branch. The viewer loads independent display settings
+  for both themes from `live-appearance.json`. Dashboard traces, fills, rate bars, grids and task animations
+  use `live-instruments.json`. Numeric adjustments alone run focused CI checks.
+- In the [figure studio](docs/en/viewer.md#figure-studio), turn the result on screen into a paper figure,
+  a diagram for an article or aligned transparent video layers. Edit labels, compare orthogonal sections
+  and enlarge traced ray crossings. Reuse the layout on new results or run `os-optics-kit figure` in batch.
 
 Some measurements require matching capabilities in the installed Engine. The commands describe missing
 support or unavailable values. Existing offline workflows do not require commercial software.

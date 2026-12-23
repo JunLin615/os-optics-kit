@@ -29,7 +29,14 @@ _LAYOUT_JS = """() => { const r = e => { const b = document.getElementById(e).ge
   const cv = document.getElementById('hist-cv'), g = cv.getContext('2d');
   const d = g.getImageData(0, 0, cv.width, cv.height).data; let ink = 0;
   for (let i = 3; i < d.length; i += 4) if (d[i] > 40) ink++;
-  return {hist: r('hist'), status: r('status'), seats: r('seats'), results: r('results'), W: innerWidth, H: innerHeight, ink: ink,
+  // The middle of this session is a pause. A fill closed diagonally back to the first burst paints across it.
+  const gap = g.getImageData(Math.floor(cv.width / 2), Math.floor(cv.height * 0.78), 1, 1).data[3];
+  const panels = [...document.querySelectorAll('#status .dp, #hist')].map(e => {
+    const cs = getComputedStyle(e);
+    return {shadow: cs.boxShadow, outline: parseFloat(cs.borderTopWidth), width: e.clientWidth, scroll: e.scrollWidth};
+  });
+  return {hist: r('hist'), plot: r('hist-cv'), label: r('hist-span'), stage: r('stage-cell'),
+          status: r('status'), seats: r('seats'), results: r('results'), W: innerWidth, H: innerHeight, ink, gap, panels,
           span: document.getElementById('hist-span').textContent}; }"""
 _NOTES_JS = """() => Array.from(document.querySelectorAll('.seat')).flatMap(s => Array.from(s.querySelectorAll('.run'))
   .filter(r => r.querySelector('.rn').textContent).map(r => { const n = r.querySelector('.rn');
@@ -168,6 +175,14 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                     assert lay["hist"]["t"] >= max(lay["seats"]["b"], lay["results"]["b"]) - 1, (where, lay)
                     assert 0 <= lay["hist"]["l"] and lay["hist"]["r"] <= lay["W"] and lay["hist"]["b"] <= lay["H"], lay
                     assert 40 <= lay["hist"]["h"] <= 48 and lay["ink"] > 100, (where, lay)
+                    assert lay["plot"]["r"] < lay["label"]["l"] < lay["label"]["r"] <= lay["hist"]["r"], (where, lay)
+                    if width >= 1280:
+                        assert lay["gap"] < 35, (where, lay["gap"])
+                    assert all(p["width"] > 0 and p["scroll"] <= p["width"] + 1 for p in lay["panels"]), (where, lay)
+                    if theme == "light":
+                        assert all(p["shadow"] == "none" and not p["outline"] for p in lay["panels"]), (where, lay)
+                    names = page.evaluate("() => window.__live.panels.traceNames")
+                    assert len(names) == 3 and all(n["whole"] and n["within"] for n in names), (where, names)
                     # the activity is a smoothed curve over time slots of about 5 px, not one column per pixel
                     assert h["bins"]["n"] == max(24, min(320, int(h["width"] / 5 + 0.5))), (where, h["bins"], h["width"])
                     page.screenshot(path=str(shots / f"history-{width}-{lang.split('-')[0]}-{theme}.png"))
@@ -256,16 +271,55 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_timeout(1300)
             assert "空闲 2.0 h" in page.evaluate(_HIST_JS)["label"]
+            page.set_viewport_size({"width": 420, "height": 760})
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            lay = page.evaluate(_LAYOUT_JS)
+            assert lay["plot"]["w"] > 120 and lay["plot"]["r"] < lay["label"]["l"], lay
+            page.screenshot(path=str(shots / "history-idle-420-zh.png"))
             page.evaluate("() => window.OSOPrefs.locale.set('en')")
             assert not errors, errors
         finally:
             browser.close()
 
 
-def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
-    """Embedded (the workspace layout), at a 420 px pane beside the chat and a 1280 px window, Dark and Light, English
-    and Chinese: the strip is an 88 px row across the frame under the stage's cell, above the closed drawer, inside the
-    frame, drawn, spanning the whole session."""
+def test_result_labels_follow_the_language_but_case_titles_do_not(tmp_path):
+    """A run without targets returns an outcome, one with targets a score. In the log and on the seat, localize
+    only those two generated labels, even if a case is named exactly like the outcome or score."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    channel.mkdir()
+    project = vb._live_project(tmp_path / "plain" / "project.json", 0.001)
+    doc = json.loads(project.read_text(encoding="utf-8"))
+    doc["targets"] = []
+    project.write_text(json.dumps(doc), encoding="utf-8")
+    vb._live_run(channel, project, tmp_path / "run-plain", case="plain", case_title="completed")
+    vb._live_run(channel, vb.ROOT / "cases/detector-measurements/project.json", tmp_path / "run-scored",
+                 case="scored", case_title="4/4 met")
+    with vb._live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = vb._live_page(browser, server.url + "?camera=wide", width=1030, height=800)
+            page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
+            page.wait_for_function("""() => document.querySelectorAll('.lr.result').length === 2
+                                      && document.querySelectorAll('.seat-act.met, .seat-act.unmet').length === 2""",
+                                   timeout=30000)
+            for locale, expected in (("zh-CN", ["4/4 达标", "已完成"]), ("en", ["4/4 met", "completed"])):
+                page.evaluate("l => window.OSOPrefs.locale.set(l)", locale)
+                assert sorted(page.locator(".lr.result .lx").all_text_contents()) == expected
+                assert sorted(page.locator(".seat-act .t").all_text_contents()) == expected
+                assert sorted(page.locator(".lr.result .ls").all_text_contents()) == ["4/4 met", "completed"]
+                assert page.locator(".lr.result .lx").evaluate_all(
+                    "els => els.every(e => e.scrollWidth <= e.clientWidth + 1 && getComputedStyle(e).clipPath === 'none')")
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_workspace_shows_history_only_with_diagnostics_and_restores_the_full_stage(tmp_path):
+    """The stage reaches the bottom of a wide frame or the narrow result strip. Diagnostics opens the whole session
+    with the other instruments, including its clickable run. Closing restores the stage and its camera bounds."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -288,20 +342,41 @@ def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
                                 shots=shots)
                 for size in sizes:
                     s.resize(size)
-                    s.frame.wait_for_function("() => window.__live.history.debug().events > 0", timeout=20000)
-                    s.frame.wait_for_timeout(1300)
+                    vb._wait_atts(s.frame, "A['lens/1'] && L.isCurrent(A['lens/1']) && A['script-opt_asphere-3h/1']")
+                    s.settle("lens")
                     where = f"{size[0]} {theme} {locale}"
-                    assert s.frame.evaluate("() => document.documentElement.getAttribute('data-os-optics-layout')") \
-                        == "workspace"
+                    closed = s.state()
+                    assert closed["layout"] == "workspace" and not closed["ws"]["diagnostics"]
+                    assert not closed["deck"] and not s.frame.evaluate(_HIST_JS)["visible"], where
+                    stage = closed["regions"]["stage"]
+                    bottom = closed["regions"]["results"]["y0"] if size[3] else closed["H"]
+                    assert abs(stage["y1"] - bottom) <= 1, (where, stage, bottom)
+                    s.shot(f"workspace-{size[0]}-{locale.split('-')[0]}-{theme}")
+
+                    s.frame.click("#diagbtn")
+                    s.frame.wait_for_function("() => window.__live.history.debug().hits?.some(m => m.kind === 'run')",
+                                              timeout=5000)
+                    s.settle(None)
                     h = s.frame.evaluate(_HIST_JS)
                     lay = s.frame.evaluate(_LAYOUT_JS)
-                    cell = s.frame.evaluate("() => { const b = document.getElementById('stage-cell')"
-                                            ".getBoundingClientRect(); return {t: b.top, b: b.bottom}; }")
                     assert h["visible"] and abs(h["span"] - HOURS * 3600) < 120, (where, h)
-                    assert lay["hist"]["h"] == 88 and lay["hist"]["t"] >= cell["b"] - 1, (where, lay, cell)
+                    assert lay["stage"]["b"] < stage["y1"] and lay["status"]["h"] > 0, (where, lay)
+                    assert abs(lay["hist"]["t"] - lay["stage"]["b"]) <= 1, (where, lay)
+                    assert abs(lay["hist"]["b"] - lay["status"]["t"]) <= 1, (where, lay)
+                    assert lay["plot"]["h"] >= 30 and lay["plot"]["r"] < lay["label"]["l"], (where, lay)
                     assert lay["hist"]["l"] >= -0.5 and lay["hist"]["r"] <= lay["W"] + 0.5, (where, lay)
                     assert lay["hist"]["b"] <= lay["H"] + 0.5 and lay["ink"] > 200, (where, lay)
                     assert lay["span"] == "0 – 3.0 h", (where, lay["span"])
+                    s.shot(f"workspace-{size[0]}-diagnostics-{locale.split('-')[0]}-{theme}")
+                    [run] = [m for m in h["hits"] if m["kind"] == "run"]
+                    s.frame.locator("#hist-cv").click(position={"x": run["x"], "y": 8})
+                    s.frame.wait_for_function("() => window.__live.show.pinned === 'lens/1'", timeout=5000)
+                    s.frame.evaluate("() => window.__live.auto()")
+                    s.frame.click("#diagbtn")
+                    s.settle("lens")
+                    restored = s.state()
+                    assert not s.frame.evaluate(_HIST_JS)["visible"] and not restored["deck"], where
+                    assert restored["regions"]["stage"] == stage and restored["safe"] == closed["safe"], where
                     # the script's note on its seat row, whole
                     notes = [n for n in s.frame.evaluate(_NOTES_JS) if n["seat"] == "python opt_asphere.py"]
                     assert notes and notes[0]["label"] == "" and notes[0]["shown"] >= notes[0]["full"] - 1, (where, notes)
@@ -309,7 +384,6 @@ def test_the_history_strip_is_a_row_of_the_workspace_under_the_stage(tmp_path):
                     s.frame.wait_for_function("() => document.querySelector('.seat.thinking .seat-think')", timeout=15000)
                     over = s.frame.evaluate(_OVER_JS)
                     assert over and not any(o["covers"] for o in over), (where, over)
-                    s.shot(f"workspace-{size[0]}-{locale.split('-')[0]}-{theme}")
                 assert not s.errors, s.errors
                 s.close()
         finally:

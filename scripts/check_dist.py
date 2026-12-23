@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WHEEL_SKILL = "os_optics_kit/_data/skills/optical-design/SKILL.md"
 WHEEL_REQUIRED = ("os_optics_kit/__init__.py", "os_optics_kit/__main__.py", "os_optics_kit/cli.py",
                   "os_optics_kit/_version.py", "os_optics_kit/_resources.py", "os_optics_kit/skill_history.json",
+                  *(name.removeprefix("tools/") for name in check_repo.LIVE_PROFILES),
                   "os_optics_kit/_data/skills.json", "os_optics_kit/_data/cases.json",
                   "os_optics_kit/_data/baseline.json", WHEEL_SKILL, "os_optics_kit/_data/templates/CASE.md",
                   "os_optics_kit/_data/templates/README.case.md", "os_optics_kit/_data/templates/reference.md",
@@ -40,6 +41,7 @@ WHEEL_REQUIRED = ("os_optics_kit/__init__.py", "os_optics_kit/__main__.py", "os_
 WHEEL_FORBIDDEN_TOP = ("tests/", "scripts/", ".github/", "docs/", "tools/")
 SDIST_REQUIRED = ("pyproject.toml", "LICENSE", "README.md", "CHANGELOG.md", "baseline.json",
                   "tools/os_optics_kit/cli.py", "tools/os_optics_kit/skill_history.json",
+                  *check_repo.LIVE_PROFILES,
                   "skills/optical-design/SKILL.md", "templates/CASE.md", "templates/reference.md",
                   "scripts/check_repo.py")
 

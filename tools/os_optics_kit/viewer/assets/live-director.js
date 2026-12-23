@@ -17,6 +17,13 @@
 
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
   function ease(x) { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); }
+  // A short acceleration and braking ramp, with constant geometric speed through the middle of a trace.
+  // A full camera ease here would race through precisely the part where a folded bench changes direction.
+  function travel(x) {
+    var ramp = 0.16, t = clamp(Math.min(x, 1 - x), 0, 0.5);
+    var s = t < ramp ? (t - ramp / Math.PI * Math.sin(t * Math.PI / ramp)) * 0.5 : t - ramp * 0.5;
+    return x < 0.5 ? s / (1 - ramp) : 1 - s / (1 - ramp);
+  }
   function rand(a, b) { return a + Math.random() * (b - a); }
   function pick(r) { return rand(r[0], r[1]); }
   // a point between a and b on an arc about c: direction slerped, distance interpolated in log
@@ -74,6 +81,7 @@
   // HOME: a calm, raised three-quarter view from the source end on the viewer's side, a long lens, the bench inside a
   // margin of the safe rect. A long slim bench is seen more down its axis (it gains depth instead of becoming a line).
   var HOME_ALONG = [0.45, 0.95], HOME_ALONG_K = 0.07, HOME_UP = 0.52;
+  var FOLDED_ALONG = 0.62;
   var HOME_FOV = 26;
   var HOME_MARGIN = 0.72;
   var REG = { camera: null };   // the page's camera (the selector reads its layout and protection)
@@ -81,6 +89,7 @@
   // ------------------------------------------------------------------------------------------------ camera
   function Camera() {
     this.model = null;
+    this.receiverTurn = 0;
     this.queue = [];
     this.shot = null;
     this.mode = 'idle';
@@ -122,12 +131,33 @@
     if (this.lastNow !== undefined && t > this.now && t - this.now < 30) this.now = t;
   };
 
+  // A folded path's average axis can leave parallel receivers edge-on, with a rim hiding the spot.
+  // Keep the same side of those planes, turning the horizontal view toward a three-quarter angle.
+  // Mixed orientations have no single preferred side. Choose once so a moving front cannot flip it.
+  function receiverTurn(model) {
+    var f = model.frame, sensors = model.sensors, n = null;
+    if (!f || !f.folded || !sensors) return 0;
+    for (var i = 0; i < sensors.length; i++) {
+      var normal = sensors[i].normal;
+      if (!normal || Math.abs(normal.dot(f.lift)) > 0.1) continue;
+      if (n && Math.abs(normal.dot(n)) < 0.99) return 0;
+      n = normal;
+    }
+    if (!n) return 0;
+    var eye = f.side.clone().addScaledVector(f.axis, -FOLDED_ALONG).normalize();
+    var cosine = eye.dot(n);
+    if (Math.abs(cosine) >= 0.45) return 0;
+    var sign = eye.cross(n).dot(f.lift) * cosine > 0 ? -1 : 1;
+    return sign * (Math.acos(Math.abs(cosine)) - Math.PI / 4);
+  }
+
   Camera.prototype.setModel = function (model, opts) {
     this.sync();
     var changed = this.model !== model;
     this.model = model;
     if (!changed || !model) return;
-    this.fitSnap = true;
+    this.receiverTurn = receiverTurn(model);
+    this.fitSnap = !(opts && opts.keepShot && this.fitCur);
     // the same stream's newer geometry keeps the edit on air (anchors().focus); a switch clears it until onAttempt
     model.focus = opts && opts.keepShot ? this.focus : null;
     if (!(opts && opts.keepShot)) {
@@ -170,9 +200,11 @@
   Camera.prototype.homeDir = function () {
     var f = this.F();
     var along = clamp(0.35 + HOME_ALONG_K * f.length / Math.max(2 * f.radius, 1e-6), HOME_ALONG[0], HOME_ALONG[1]);
+    if (f.folded) along = FOLDED_ALONG;
     var flat = Math.sqrt(1 + along * along);
-    return new T.Vector3().addScaledVector(f.axis, -along).addScaledVector(f.side, 1)
-      .addScaledVector(f.lift, HOME_UP * flat).normalize();
+    var dir = new T.Vector3().addScaledVector(f.axis, -along).addScaledVector(f.side, 1)
+      .addScaledVector(f.lift, (f.folded ? 0.76 : HOME_UP) * flat).normalize();
+    return this.receiverTurn ? this.orbit(dir, new T.Vector3(), this.receiverTurn) : dir;
   };
   // the bench's projected box (NDC) from an eye looking at a target, with the bench's lift as up
   function ndcBox(pts, eye, target, up, tanH, asp) {
@@ -222,7 +254,9 @@
       var dist = target.distanceTo(eye);
       target.addScaledVector(b.right, -dx * tanH * asp * dist).addScaledVector(b.up, -dy * tanH * dist);
     }
-    return { center: c, eye: eye, target: target, fov: HOME_FOV, D: D };
+    // The camera's FOV is vertical. On a tall stage keep enough horizontal room for the moving fronts
+    // and their separated targets, including the transition from the fitted HOME view.
+    return { center: c, eye: eye, target: target, fov: HOME_FOV, D: D, revealScale: Math.max(1, 1.10 / asp) };
   };
   Camera.prototype.updateFit = function (dt) {
     if (!this.model) return;
@@ -233,7 +267,8 @@
     if (key !== this.fitKey) { this.fitKey = key; this.fitGoal = this.computeFit(); }
     var g = this.fitGoal;
     if (this.fitSnap || !this.fitCur) {
-      this.fitCur = { center: g.center.clone(), eye: g.eye.clone(), target: g.target.clone(), fov: g.fov, D: g.D };
+      this.fitCur = { center: g.center.clone(), eye: g.eye.clone(), target: g.target.clone(), fov: g.fov, D: g.D,
+        revealScale: g.revealScale };
       this.fitSnap = false;
       return;
     }
@@ -242,6 +277,7 @@
     var c = this.fitCur;
     c.center.lerp(g.center, k); c.eye.lerp(g.eye, k); c.target.lerp(g.target, k);
     c.fov += (g.fov - c.fov) * k; c.D += (g.D - c.D) * k;
+    c.revealScale += (g.revealScale - c.revealScale) * k;
   };
   Camera.fitIds = 0;
 
@@ -264,7 +300,7 @@
   };
   Camera.prototype.lensCenter = function () {
     var m = this.model, ms = m.members;
-    if (!ms.length) return m.frame.center.clone();
+    if (!ms.length || m.frame.folded) return m.frame.center.clone();
     return m.onAxis((ms[0].axial + ms[ms.length - 1].axial) / 2);
   };
   Camera.prototype.imagePoint = function () {
@@ -274,6 +310,7 @@
       m.spots.forEach(function (s) { c.add(s.center); });
       return c.multiplyScalar(1 / m.spots.length);
     }
+    if (m.frame.folded && m.followPaths && m.followPaths.length) return m.revealTarget(1.1);
     return m.image ? m.image.center.clone() : m.onAxis(m.frame.axEnd);
   };
 
@@ -342,6 +379,12 @@
       shot.hold = opt.hold || [dur * 0.8, dur + 2];
       shot.pose = function (tau) {
         var u = ease(tau / dur);
+        if (f.folded) {
+          // Before the result there is no path to travel. Survey the real layout rather than an empty axis.
+          var focus = m.followPaths && m.followPaths.length ? m.revealTarget(u) : center.clone();
+          var high = self.at(focus, -0.40, -0.90, 0.86);
+          return { eye: self.orbit(high, focus, self.receiverTurn + (u - 0.5) * 0.28), target: focus, fov: 31 };
+        }
         var x = f.axStart + L * (0.08 + 0.86 * u);
         var tgt = m.onAxis(x);
         return { eye: self.at(tgt, -0.26, -0.62, 0.18 + 0.06 * dir), target: tgt, fov: 29 };
@@ -350,8 +393,8 @@
       shot.pose = function (tau) {
         var img = self.imagePoint();
         var tgt = img.clone().lerp(self.lensCenter(), 0.18);
-        var eye = self.at(img, -0.30 - 0.06 * dir, -0.62, 0.20 + 0.07 * dir);
-        return { eye: self.orbit(eye, img, -0.05 + tau * 0.010), target: tgt, fov: 28 - Math.min(tau, 10) * 0.2 };
+        var eye = f.folded ? self.at(img, -0.36, -0.72, 0.52) : self.at(img, -0.30 - 0.06 * dir, -0.62, 0.20 + 0.07 * dir);
+        return { eye: self.orbit(eye, img, self.receiverTurn - 0.05 + tau * 0.010), target: tgt, fov: 28 - Math.min(tau, 10) * 0.2 };
       };
     } else if (kind === 'edit') {
       var fp = opt.focus.point.clone(), r = opt.focus.radius;
@@ -365,7 +408,15 @@
       var fdur = opt.dur || 4.5;
       shot.hold = [fdur, fdur];
       shot.pose = function (tau) {
-        var u = ease(tau / fdur);
+        var u = travel(tau / fdur);
+        if (f.folded && m.revealTarget) {
+          var aim = m.revealTarget(u * 1.03);
+          // Keep both outputs in sight at a split and ease toward the active leg as the panels recede.
+          var focus = center.clone().lerp(aim, 0.70 + 0.24 * u);
+          var eye = self.at(focus, -0.50, -1.02 + 0.20 * u, 0.86 - 0.19 * u);
+          if (self.receiverTurn) eye = self.orbit(eye, focus, self.receiverTurn);
+          return { eye: eye, target: focus, fov: 30 - 2 * u };
+        }
         var img = self.imagePoint();
         var tgt = m.onAxis(f.axStart + (img.dot(f.axis) - f.axStart) * (0.15 + 0.85 * u)).lerp(img, u * u);
         var eye = self.at(tgt, -0.30 - 0.12 * u, -0.66 + 0.12 * u, 0.20 - 0.04 * u);
@@ -632,7 +683,7 @@
     this.updateFit(dt);
     if (this.reveal) {
       var u = (now - this.reveal.t0) / this.reveal.dur;
-      this.revealHead = u >= 1 ? 1.2 : ease(u) * 1.03;
+      this.revealHead = u >= 1 ? 1.2 : travel(u) * 1.03;
       if (u >= 1) this.reveal = null;
     }
     if (this.inPlace && now >= this.inPlace.at) {
@@ -652,7 +703,8 @@
       if (now < this.resumeAt) { this.beat = false; return null; }
       this.paused = false;
       // resume: ease from where the user left the camera into the current shot
-      this.shot.t0 = now - 0.01;
+      // The light kept moving during the drag. A follow must resume at that distance or go to its hold.
+      if (this.shot.kind !== 'follow') this.shot.t0 = now - 0.01;
       this.from = { eye: this.pose.eye.clone(), target: this.pose.target.clone(), fov: this.pose.fov, dur: TIMING.resumeEase, t0: now };
     }
     var tau = now - this.shot.t0;
@@ -666,6 +718,9 @@
     this.beat = false;
     tau = now - this.shot.t0;
     var p = this.shot.pose(tau);
+    if ((this.shot.kind === 'follow' || this.shot.kind === 'image') && this.fitCur.revealScale > 1) {
+      p.eye.sub(p.target).multiplyScalar(this.fitCur.revealScale).add(p.target);
+    }
     if (this.from) {
       var e = ease((now - this.from.t0) / this.from.dur);
       if (e >= 1) this.from = null;

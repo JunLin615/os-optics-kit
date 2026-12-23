@@ -119,6 +119,39 @@
   }
 
   // ------------------------------------------------------------------------------------------------ spot plots
+  // On paper, source-over would paint the last wavelength over all the others at the same landing point. Mix
+  // coincident colours first, then apply the paper contrast to the mixture. Keep separate landings separate,
+  // even when their dots happen to overlap at this zoom. Cache the groups across the reveal's animation frames.
+  var paperSpots = new WeakMap();
+  function paperLayers(rays, U) {
+    if (paperSpots.has(rays)) return paperSpots.get(rays);
+    var hits = new Map(), groups = new Map();
+    rays.forEach(function (ray, i) {
+      (ray.points || []).forEach(function (p) {
+        // Coordinates in mm. Round off floating-point noise, including opposite signs at the optical axis.
+        var key = Math.round(p[0] * 1e9) + ',' + Math.round(p[1] * 1e9);
+        var hit = hits.get(key);
+        if (!hit) { hit = { p: p, layers: [] }; hits.set(key, hit); }
+        if (hit.layers[hit.layers.length - 1] !== i) hit.layers.push(i);
+      });
+    });
+    hits.forEach(function (hit) {
+      var key = hit.layers.join(','), group = groups.get(key);
+      if (!group) {
+        // The same screen blend as the dark plot, without the lift for a dark background.
+        var mix = [0, 0, 0];
+        hit.layers.forEach(function (i) {
+          var rgb = U.wavelengthRGB(rays[i].wavelength_nm) || [0.8, 0.85, 0.9];
+          for (var j = 0; j < 3; j++) mix[j] += rgb[j] * (1 - mix[j]);
+        });
+        group = { mix: mix, points: [] }; groups.set(key, group);
+      }
+      group.points.push(hit.p);
+    });
+    var layers = Array.from(groups.values());
+    paperSpots.set(rays, layers);
+    return layers;
+  }
   // a field's real ray landing points (mm, about the field centroid), every wavelength overlaid in its colour, around
   // a scale ring of radius `half` (mm)
   function drawSpot(cv, field, half, U, opt) {
@@ -150,8 +183,10 @@
     var reveal = opt.reveal === undefined ? 1 : opt.reveal;
     var r = (opt.tiny ? 1.1 : 0.85) * s * (opt.dot || 1);
     var inked = !th.spotLift && window.LiveTheme;
-    (field.rays || []).forEach(function (ray) {
-      var rgb = U.wavelengthRGB(ray.wavelength_nm) || [0.8, 0.85, 0.9];
+    var rays = field.rays || [];
+    if (inked && rays.length > 1) rays = paperLayers(rays, U);
+    rays.forEach(function (ray) {
+      var rgb = ray.mix || U.wavelengthRGB(ray.wavelength_nm) || [0.8, 0.85, 0.9];
       var col = inked ? window.LiveTheme.ink(rgb).map(function (v) { return Math.round(v * 255); })
         : rgb.map(function (v) { return Math.round(clamp(th.spotLift ? v * 0.82 + 0.16 : v * 0.72, 0, 1) * 255); });
       var pts = ray.points || [];
@@ -383,6 +418,19 @@
     S.queue.push({ verb: verb, target: target, kind: kind || verb, sid: s.id });
     if (S.queue.length > 3) S.queue.splice(0, S.queue.length - 3);
   };
+  // Results carry an execution outcome or a target count from Live. Only those generated words are translated,
+  // both on the seat and in the command log. Other actions may carry a user-supplied command, file name or label.
+  function writeActionTarget(node, verb, text) {
+    node.textContent = text;
+    if (verb !== 'result') return;
+    var count = /^(\d+\/\d+) met$/.exec(text);
+    var key = count ? 'met' : text;
+    if (!LT.has || !LT.has(key)) return;
+    node.textContent = count ? count[1] + ' ' : '';
+    var label = el('span', null, LT(key));
+    label.setAttribute('data-i18n', key);
+    node.appendChild(label);
+  }
   Panels.prototype.runActions = function (S, t) {
     if (S.showing && t - S.showing.t0 > S.showing.dur) {
       S.act.classList.remove('show');
@@ -394,7 +442,8 @@
       var a = S.queue.shift();
       S.showing = { t0: t, dur: S.queue.length ? 2.2 : 3.4 };
       S.av.textContent = LT.word(a.verb);
-      S.at.textContent = a.target;
+      S.av.setAttribute('data-i18n', a.verb);
+      writeActionTarget(S.at, a.verb, a.target);
       S.act.className = 'seat-act ' + a.kind;
       void S.act.offsetWidth;
       S.act.classList.add('show');
@@ -597,10 +646,13 @@
       // each field on its own nice scale (a common one would shrink the sharp fields to a dot); the ring is labelled
       // the largest a plot is drawn: the layout's (--spot-max on the results column: the workspace's result strip
       // keeps its plots small), else by the column's width
-      var gap = 6, inner = w - 28, most = parseFloat(getComputedStyle(this.resultsEl).getPropertyValue('--spot-max'));
+      var styles = getComputedStyle(this.resultsEl);
+      var paired = fields.length === 4 && styles.getPropertyValue('--spot-columns').trim() === '2';
+      var across = paired ? 2 : fields.length;
+      var gap = 6, inner = w - 28, most = parseFloat(styles.getPropertyValue('--spot-max'));
       if (!(most > 0)) most = narrow ? 60 : 104;
-      var size = Math.floor(clamp((inner - gap * (fields.length - 1)) / fields.length, 38, Math.max(38, most)));
-      var wrap = el('div', 'f-spots');
+      var size = Math.floor(clamp((inner - gap * (across - 1)) / across, 38, Math.max(38, most)));
+      var wrap = el('div', 'f-spots' + (paired ? ' paired' : size < 60 ? ' compact' : ''));
       fields.forEach(function (fd) {
         var cell = el('div', 'cell');
         var cv = spotCanvas(size);
@@ -615,7 +667,8 @@
         }
         if (!narrow) {
           var sc2 = U.fmtValue(half, 'mm');
-          lab.appendChild(el('span', 'ring', '○ ' + sc2.v + ' ' + sc2.u));
+          // A compact ruler can drop its trailing zeros. The measured RMS above keeps its full precision.
+          lab.appendChild(el('span', 'ring', '○ ' + (size < 60 ? Number(sc2.v) : sc2.v) + ' ' + sc2.u));
         }
         cell.appendChild(lab);
         wrap.appendChild(cell);
@@ -781,7 +834,9 @@
     var lv = el('span', 'lv', LT.word(r.verb));
     lv.setAttribute('data-verb', r.verb);
     n.appendChild(lv);
-    n.appendChild(el('span', 'lx', r.x));
+    var target = el('span', 'lx');
+    writeActionTarget(target, r.verb, r.x);
+    n.appendChild(target);
     if (r.p) n.appendChild(el('span', 'lp', r.p));
     n.appendChild(el('span', 'la', r.la !== undefined ? r.la : 'a' + r.attempt));
     return n;
@@ -808,7 +863,7 @@
     if (this.logQ.length > 8) {
       var self = this, frag = document.createDocumentFragment();
       this.logQ.splice(0, this.logQ.length - 8).reverse().forEach(function (r) { frag.appendChild(self.logRow(r, false)); });
-      if (this.logIn.firstChild) this.logIn.firstChild.classList.remove('top', 'new');
+      if (this.logIn.firstChild) this.logIn.firstChild.classList.remove('new');
       this.logIn.insertBefore(frag, this.logIn.firstChild);
     }
     var gap = this.logQ.length > 6 ? 0.16 : this.logQ.length > 2 ? 0.26 : 0.38;
@@ -817,9 +872,8 @@
     var r = this.logQ.shift();
     var box = this.logIn;
     var prev = box.firstChild;
-    if (prev) prev.classList.remove('top', 'new');
+    if (prev) prev.classList.remove('new');
     var n = this.logRow(r, true);
-    n.classList.add('top');
     box.insertBefore(n, prev);
     while (box.children.length > LOG_MAX) box.removeChild(box.lastChild);
     this.logStep++;
@@ -877,7 +931,7 @@
     var cv = this.traceCv, g = cv.getContext('2d');
     var tb = this.box(cv), w = Math.round(tb.width), h = Math.round(tb.height);
     if (!w || !h) return;
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     }
@@ -891,16 +945,16 @@
     var seats = this.pickSeats(every, fit);
     var now = Math.floor(t), frac = t - now;
     var n = TRACE_S, self = this;
-    // the workspace layout (live-workspace.css) and the presentation inside the workbench (live-embedded.css) name
-    // each lane whole across the lane (a second line when one is too short), its rate at the first line's end; the
-    // presentation of a page of its own keeps a gutter with the name's first letters and the rate under them
-    var root = document.documentElement;
-    var whole = root.getAttribute('data-os-optics-layout') === 'workspace' || root.getAttribute('data-os-optics-embedded') === '1';
-    var gut = whole ? 7 : w < 260 ? 38 : 54;       // the lane's name and its rate now
-    var x0 = gut, cw = w - gut - 6, dx = cw / n;
-    var L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5, lh = (h - gapY * (L - 1)) / L;
-    var nameFont = whole ? (getComputedStyle(document.documentElement).getPropertyValue('--ws-font').trim() || 'sans-serif') : '';
-    var nameH = whole ? 14 : 0;                    // the name's line(s) at the lane's top (named whole)
+    // A name and its rate share the lane's top line. Give the time labels a separate baseline when there is
+    // room. Smaller plots keep their height for the traces, and the same 30 s grid.
+    var x0 = 7, cw = w - x0 - 6, dx = cw / n;
+    var L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5;
+    var minLane = w < 330 ? 37 : TRACE_LANE_MIN;    // keep room for two name lines in a narrow pane
+    var axis = w >= 176 && h >= L * (minLane + gapY) + 14 ? 14 : 0;
+    var plotH = h - axis, lh = (plotH - gapY * (L - 1)) / L;
+    this.laneCenters = Object.create(null);
+    var nameFont = getComputedStyle(this.traceCv).fontFamily;
+    var th = theme(), paper = th.name === 'light';
     this.traceNames = [];
     // a lane's name in lines: the first at most `room` px (beside the rate), the further ones `rest` px (the lane's
     // width); words kept whole where they fit, at most `most` lines (as many as the lane holds above a trace): {lines,
@@ -943,55 +997,44 @@
     var top = 2;
     series.forEach(function (sr) { sr.v.forEach(function (x) { top = Math.max(top, x); }); });
     var sq = Math.sqrt(top);
-    var font = lh < 22 ? 9 : 10, th = theme();
+    // The same time buckets and data values at every display gain.
+    var style = th.instruments || { grid: 1, curveWidth: 1, curveFill: 1 };
     // the time grid: every 30 s
-    g.fillStyle = rgba(th.grid, 0.07);
-    for (var m = 30; m < n; m += 30) g.fillRect(Math.round(x0 + cw - m * dx), 0, 1, h);
+    g.fillStyle = rgba(th.grid, style.grid * (paper ? 0.10 : 0.07));
+    for (var m = 30; m < n; m += 30) g.fillRect(Math.round(x0 + cw - m * dx), 0, 1, plotH);
     series.forEach(function (sr, li) {
       var rgb = seatRGB(rgbOf(sr.seat.color));
-      var y0 = li * (lh + gapY), base = y0 + lh - 1.5, span = Math.max(2, lh - nameH - (lh > 30 ? 8 : 4));
-      // the band
-      var band = g.createLinearGradient(x0, 0, x0 + cw, 0);
-      band.addColorStop(0, rgba(rgb, 0.015)); band.addColorStop(1, rgba(rgb, 0.075));
-      g.fillStyle = band; g.fillRect(x0, y0, cw, lh);
+      var y0 = Math.round(li * (lh + gapY)), base = Math.round(y0 + lh) - 1.5;
+      self.laneCenters[sr.seat.key] = y0 + lh / 2;
+      if (!paper) {
+        var band = g.createLinearGradient(x0, 0, x0 + cw, 0);
+        band.addColorStop(0, rgba(rgb, 0.015)); band.addColorStop(1, rgba(rgb, 0.075));
+        g.fillStyle = band; g.fillRect(x0, y0, cw, lh);
+      }
       g.fillStyle = rgba(rgb, 0.22); g.fillRect(x0, base, cw, 1);
       g.fillStyle = rgba(rgb, 0.9); g.fillRect(0, y0, 2, lh);
       // name and rate
       var since = t - (self.seatHit[sr.seat.key] || -99);
       var hot = clamp(1 - since / 0.8, 0, 1);
       g.textBaseline = 'top';
-      if (whole) {
-        // the name whole (cut only when it is wider than the lane itself: recorded), the rate at the line's end
-        var rateTxt = sr.rate >= 9.95 ? sr.rate.toFixed(0) : sr.rate.toFixed(1);
-        g.font = '400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-        var rw = g.measureText(rateTxt).width;
-        g.textAlign = 'right';
-        g.fillStyle = rgba(th.ink, Number((0.55 + 0.45 * hot).toFixed(2)));
-        g.fillText(rateTxt, w - 6, y0 + 1);
-        g.textAlign = 'left';
-        g.font = '600 11px ' + nameFont;
-        g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
-        // the lines the lane holds above a trace of at least 6 px
-        var room = w - 6 - rw - 8 - 7, rest = w - 6 - 7, most = Math.max(1, Math.floor((lh - 1 - 4 - 6) / 13));
-        var named = nameLines(sr.seat.name, room, rest, most);
-        named.lines.forEach(function (l, i) { g.fillText(l, 7, y0 + 1 + i * 13); });
-        nameHs[li] = named.lines.length * 13 + 1;
-        span = Math.max(2, lh - nameHs[li] - (lh > 30 ? 8 : 4));   // the trace stays under the name
-        self.traceNames.push({ name: sr.seat.name, whole: named.whole, room: Math.round(room), lines: named.lines.length,
-                               within: named.lines.every(function (l, i) {
-                                 return g.measureText(l).width <= (i ? rest : room) + 0.5; }) });
-      } else {
-      g.font = '600 ' + font + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 0.95);
-      var nm = sr.seat.name.length > 7 ? sr.seat.name.slice(0, 6) + '…' : sr.seat.name;
-      g.fillText(nm, 7, y0 + (lh > 30 ? 3 : 1));
-      }
-      if (!whole && lh >= font * 2 + 4) {
-        g.textBaseline = 'bottom';
-        g.fillStyle = rgba(th.ink, Number((0.55 + 0.45 * hot).toFixed(2)));
-        g.font = '400 ' + (font + 2) + 'px ' + 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-        g.fillText(sr.rate >= 9.95 ? sr.rate.toFixed(0) : sr.rate.toFixed(1), 7, y0 + lh - 1);
-      }
+      var rateTxt = sr.rate >= 9.95 ? sr.rate.toFixed(0) : sr.rate.toFixed(1);
+      g.font = '400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      var rw = g.measureText(rateTxt).width;
+      g.textAlign = 'right';
+      g.fillStyle = rgba(th.ink, 0.72 + 0.28 * hot);
+      g.fillText(rateTxt, w - 6, y0 + 1);
+      g.textAlign = 'left';
+      g.font = '600 11px ' + nameFont;
+      g.fillStyle = rgba(seatTextRGB(rgbOf(sr.seat.color)), 1);
+      // the lines the lane holds above a trace of at least 6 px
+      var room = cw - rw - 8, most = Math.max(1, Math.floor((lh - 1 - 4 - 6) / 13));
+      var named = nameLines(sr.seat.name, room, cw, most);
+      named.lines.forEach(function (l, i) { g.fillText(l, x0, y0 + 1 + i * 13); });
+      nameHs[li] = named.lines.length * 13 + 1;
+      var span = Math.max(2, lh - nameHs[li] - (lh > 30 ? 8 : 4));
+      self.traceNames.push({ name: sr.seat.name, whole: named.whole, room: Math.round(room), lines: named.lines.length,
+                             within: named.lines.every(function (l, i) {
+                               return g.measureText(l).width <= (i ? cw : room) + 0.5; }) });
       // the trace (fills toward the lane's base), drawn additively so the ticks and the head glow over it
       g.save();
       g.beginPath(); g.rect(x0, y0, cw, lh); g.clip();
@@ -1002,10 +1045,10 @@
         if (i) g.lineTo(x, y); else g.moveTo(x, y);
       }
       var headY = base - Math.sqrt(sr.v[n]) / sq * span;
-      g.strokeStyle = rgba(rgb, 0.85); g.lineWidth = 1.2; g.stroke();
+      g.strokeStyle = rgba(rgb, 0.85); g.lineWidth = 1.2 * style.curveWidth; g.stroke();
       g.lineTo(x0 + cw, base); g.lineTo(x0 - frac * dx, base); g.closePath();
       var gr = g.createLinearGradient(0, y0, 0, base);
-      gr.addColorStop(0, rgba(rgb, 0.32)); gr.addColorStop(1, rgba(rgb, 0.03));
+      gr.addColorStop(0, rgba(rgb, 0.32 * style.curveFill)); gr.addColorStop(1, rgba(rgb, 0.03 * style.curveFill));
       g.fillStyle = gr; g.fill();
       // every second's records as a tick along the base (a barcode of the Engine's progress)
       var sk = sr.seat.key;
@@ -1024,14 +1067,20 @@
       g.fillRect(hx - 1, headY - 1, 2, 2);
       g.restore();
     });
-    // the grid's ages, on the last lane's base
-    g.font = '500 8px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    // The grid's ages. Leave the oldest end clear for the count of idle seats.
+    g.font = '500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     g.textBaseline = 'bottom';
-    g.fillStyle = rgba(th.grid, 0.45);
-    for (var m2 = 30; m2 < n; m2 += 30) g.fillText('-' + m2 + 's', Math.round(x0 + cw - m2 * dx) + 3, h - 4);
-    // the seats without a lane (idle longer than the ones drawn)
+    g.fillStyle = rgba(th.scale, 0.86);
     this.traceHidden = every.length - seats.length;
-    if (this.traceHidden > 0) g.fillText(LT('+{n} idle', { n: this.traceHidden }), x0 + 3, h - 4);   // (the window's oldest end)
+    if (this.traceHidden > 0) g.fillText(LT('+{n} idle', { n: this.traceHidden }), x0, h - (axis ? 0 : 4));
+    if (axis) {
+      g.textAlign = 'center';
+      for (var m2 = 30; m2 < n; m2 += 30) {
+        var tx = Math.round(x0 + cw - m2 * dx);
+        if (!this.traceHidden || tx > 80) g.fillText('−' + m2 + ' s', tx, h);
+      }
+      g.textAlign = 'left';
+    }
     // ticks: a command rises through its seat's lane; a result is a diamond at the lane's top (filled: all met)
     var laneOf = Object.create(null);
     seats.forEach(function (seat, li) { laneOf[seat.key] = li; });
@@ -1041,8 +1090,7 @@
     this.ticks.forEach(function (k) {
       var li = laneOf[k.seat.key];
       if (li === undefined) return;
-      // (under the lane's name lines, where the lanes are named whole)
-      var nh = whole ? (nameHs[li] || nameH) : 0, y0 = li * (lhAll + gapY) + nh, lh = lhAll - nh;
+      var nh = nameHs[li], y0 = Math.round(li * (lhAll + gapY)) + nh, lh = lhAll - nh;
       var x = Math.round(x0 + cw - (t - k.t) * dx);
       if (x < x0) return;
       var rgb = seatRGB(rgbOf(k.seat.color));
@@ -1121,12 +1169,12 @@
     if (Math.abs(rate - this.evShown) < 0.05) this.evShown = rate;
     var v = evFmt(this.evShown);
     if (this.rateB.textContent !== v) this.rateB.textContent = v;
-    var tot = this.cmdTotal ? 'Σ ' + this.cmdTotal + ' cmd' : '';
+    var tot = this.cmdTotal ? 'Σ ' + this.cmdTotal + ' ' + LT.word('cmd') : '';
     if (this.rateN.textContent !== tot) this.rateN.textContent = tot;
     var b0 = Math.floor(t / RATE_BIN);
     for (var bk in this.evBins) if (b0 - (+bk) >= RATE_N) delete this.evBins[bk];
     if (!w || !h) return;
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     }
@@ -1151,19 +1199,33 @@
     var top = Math.ceil(peak / 10) * 10;
     for (var ni = 0; ni < NICE.length; ni++) if (NICE[ni] >= peak) { top = NICE[ni]; break; }
     var mark = 7;                                  // room above the bars for the command marks
-    var gut = 20;                                  // the scale's number sits right of the bars, never over them
-    var pw = Math.max(RATE_N * 2, w - gut);
+    var th = theme(), paper = th.name === 'light';
+    var style = th.instruments || { grid: 1, bars: 1 };
+    var axis = h > 56 && w >= 126 ? 14 : 0;
+    g.font = '500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    var gut = Math.ceil(g.measureText(evFmt(top)).width) + 5;
+    var pw = Math.max(RATE_N, w - gut);
     var gap = pw / RATE_N > 6 ? 2 : 1, bw = pw / RATE_N - gap;
-    var base = h - 1, ph = Math.max(4, h - 3 - mark), unit = ph / top, th = theme();
+    var base = h - axis - 1, ph = Math.max(4, base - 2 - mark), unit = ph / top;
+    if (paper) {
+      // Quiet bins stay empty. Only the scale and its ticks run through intervals with no events.
+      g.fillStyle = rgba(th.slot, 0.10 * style.grid);
+      g.fillRect(0, Math.round(base - ph / 2), pw, 1);
+    }
     bins.forEach(function (b, i) {
       var x = Math.round(i * (bw + gap)), bwr = Math.max(1, Math.round(bw));
-      // the slot (the history's frame), brighter toward now
-      g.fillStyle = rgba(th.slot, 0.03 + 0.04 * i / RATE_N);
-      g.fillRect(x, mark, bwr, h - mark);
+      if (paper) {
+        var tick = i % 6 === 0 ? 5 : 2;
+        g.fillStyle = rgba(th.slot, 0.24 * style.grid);
+        g.fillRect(x, base - tick, 1, tick);
+      } else {
+        g.fillStyle = rgba(th.slot, (0.03 + 0.04 * i / RATE_N) * style.grid);
+        g.fillRect(x, mark, bwr, base - mark);
+      }
       var y = base, now = i === RATE_N - 1;
       b.parts.forEach(function (p) {
         var hh = p.n / RATE_BIN * unit;
-        g.fillStyle = rgba(seatRGB(rgbOf(p.seat.color)), now ? 0.95 : 0.72);
+        g.fillStyle = rgba(seatRGB(rgbOf(p.seat.color)), (now ? 0.95 : 0.72) * style.bars);
         g.fillRect(x, y - hh, bwr, Math.max(1, hh - (hh > 3 ? 1 : 0)));
         y -= hh;
       });
@@ -1179,12 +1241,17 @@
     g.fillStyle = rgba(th.slot, 0.25);
     g.fillRect(0, base, pw, 1);
     // the scale: its top as a hairline and a number
-    g.fillStyle = rgba(th.slot, 0.14);
+    g.fillStyle = rgba(th.slot, 0.14 * style.grid);
     g.fillRect(0, base - ph, pw, 1);
-    g.font = '500 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    g.fillStyle = rgba(th.scale, 0.55);
+    g.fillStyle = rgba(th.scale, 0.86);
     g.textAlign = 'right'; g.textBaseline = 'top';
     g.fillText(evFmt(top), w, base - ph - 4);
+    if (axis) {
+      g.textAlign = 'center'; g.textBaseline = 'bottom';
+      for (var age = 2; age <= 4; age += 2) {
+        g.fillText('−' + age + ' min', Math.round(pw * (1 - age * 60 / (RATE_N * RATE_BIN))), h);
+      }
+    }
   };
   // running: running attempts; runs done: ended attempts; targets met: each case's newest verified result (scoped:
   // this design's cases and attempts only, so a conversation with none reads —)
@@ -1253,7 +1320,7 @@
     if (t - (this.rateAt || 0) > 0.25) { this.rateAt = t; this.drawRate(t); }
   };
 
-  // ---- the thinking pulse (THINK_S, WAIT_S): over the activity lanes, and the word on the seat of the last call
+  // ---- the thinking pulse (THINK_S, WAIT_S): beside the activity heading, and the word on the seat of the last call
   Panels.prototype.renderThink = function () {
     var A = this.ctx.lastActivity ? this.ctx.lastActivity() : null, self = this;
     var gap = A && A.t !== null && A.now !== null ? A.now - A.t : null;
@@ -1265,7 +1332,8 @@
       this.thinkEl.appendChild(el('i', 'think-dot'));
       this.thinkT = el('span', 'think-t');
       this.thinkEl.appendChild(this.thinkT);
-      this.traceCv.parentNode.appendChild(this.thinkEl);
+      var header = this.statusEl.querySelector('.dp-act .dp-h');
+      header.insertBefore(this.thinkEl, header.querySelector('em'));
     }
     if (this.thinkEl) {
       if (this.thinkT.textContent !== text) this.thinkT.textContent = text;
@@ -1372,11 +1440,10 @@
     return { x: b.left + 4, y: b.top + b.height / 2 };
   };
   Panels.prototype.laneAnchor = function (seat) {
-    var seats = this.ctx.seats(), li = seats.indexOf(seat);
-    if (li < 0) return null;
-    var b = this.box(this.traceCv), L = Math.max(seats.length, 1), gapY = L > 4 ? 3 : 5;
-    var lh = (b.height - gapY * (L - 1)) / L;
-    return { x: b.right - 6, y: b.top + li * (lh + gapY) + lh / 2 };
+    var y = this.laneCenters && this.laneCenters[seat.key];
+    if (y === undefined) return null;
+    var b = this.box(this.traceCv);
+    return { x: b.right - 6, y: b.top + y };
   };
   Panels.prototype.rects = function () {
     return {

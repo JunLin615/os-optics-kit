@@ -123,6 +123,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),
+    "figure": ("figure", "editable optical sections: paper SVG/PNG, article art, video layers and a local editor"),
 }
 
 

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import ci_plan, changed_cases
+from scripts import ci_plan, changed_cases, check_repo
 
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = tuple(ci_plan.JOBS)
@@ -70,6 +70,48 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["windows_files"].split(), windows)
         self.assertEqual(result["test_files"], "all")
         self.assertTrue(result["cases_all"])
+
+    def test_only_numeric_appearance_tuning_selects_the_short_browser_run(self):
+        scene, instruments = ci_plan.LIVE_APPEARANCE, ci_plan.LIVE_INSTRUMENTS
+        self.assertEqual(ci_plan.LIVE_PROFILES, set(check_repo.LIVE_PROFILES))
+        base = {path: self.repo.text(path) for path in ci_plan.LIVE_PROFILES}
+        updated = {}
+        for path, key in ((scene, "axis"), (instruments, "grid")):
+            data = json.loads(base[path])
+            data["dark"][key] = 0.9 if data["dark"][key] != 0.9 else 1
+            updated[path] = json.dumps(data)
+        with patch.dict(self.repo._texts, updated):
+            for paths in ([scene], [instruments], [instruments, scene]):
+                for event in ci_plan.EVENTS:
+                    with self.subTest(paths=paths, event=event):
+                        plan = ci_plan.plan_paths(paths, self.repo, event=event, base_texts=base)
+                        result = ci_plan.outputs(plan, self.repo, event=event, paths=paths)
+                        self.assertTrue(result["appearance_only"])
+                        self.assertEqual(_selected(result), {"repository", "package", "engine", "browser"})
+                        self.assertFalse(result["test_files"] or result["windows_files"] or result["cases"])
+                        self.assertTrue(ci_plan.problems(_needs(result["run"], engine_browser="skipped"), result["run"]))
+                        plan.everything("forced full run")
+                        self.assertFalse(plan.appearance_only)
+            # A mixed change, a missing base or a structural change to either file keeps normal coverage.
+            for result in (self.plan(scene, instruments, scene.replace(".json", ".js"), base_texts=base),
+                           self.plan(scene, instruments, base_texts={scene: base[scene]}),
+                           self.plan(scene, instruments, base_texts={**base, scene: base[scene].replace("axis", "other")})):
+                self.assertFalse(result["appearance_only"])
+                self.assertTrue({"unit", "browser", "engine"} <= _selected(result))
+            self.assert_everything(self.plan(scene, instruments, "scripts/ci_plan.py", base_texts=base))
+
+    def test_appearance_shortcut_refuses_schema_changes_and_invalid_data(self):
+        for path in ci_plan.LIVE_PROFILES:
+            data = json.loads(self.repo.text(path))
+            old = json.dumps(data)
+            key = next(iter(data["light"]))
+            for text in ("", "null", old, json.dumps(dict(data, version=2)), old.replace(key, "unknown"),
+                         old.replace('"version": 1', '"version": 2, "version": 1'),
+                         *(json.dumps(dict(data, light={**data["light"], key: v}))
+                           for v in (True, None, float("nan"), float("inf"), "red", 99))):
+                with self.subTest(path=path, text=text):
+                    self.assertFalse(ci_plan._appearance_values_only(path, old, text))
+                    self.assertFalse(ci_plan._appearance_values_only(path, text, old))
 
     def test_ordinary_prose_selects_no_job(self):
         unchanged_code = {path: self.repo.text(path) for path in PROSE_PATHS}  # prose edits around the same code
@@ -551,6 +593,7 @@ class PlanCommandTests(unittest.TestCase):
             with self.subTest(base=base):
                 values, document = self.plan("--event", "push", *base)
                 self.assertIsNone(document["paths"])
+                self.assertEqual(values["appearance_only"], "false")
                 run = json.loads(values["run"])
                 self.assertTrue(all(runs for key, runs in run.items() if key != "windows"))
                 self.assertEqual(run["windows"], bool(values["windows_files"]))

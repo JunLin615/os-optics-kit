@@ -37,6 +37,29 @@ Useful options:
 
 Press `Ctrl-C` to stop the server cleanly.
 
+## Figure studio
+
+Choose **Figure** on a computed result in either viewer. The drawing keeps the revision that was visible when you opened it, even while a new run arrives. Choose **Apply layout to new result** to pick up the new trace with your edits in place. For an archived node, open its inspection page first.
+
+1. Pick **Paper**, **Article** or **Video**. Paper columns are 90 or 180 mm wide with a 300 or 600 dpi PNG. Article images are 1200 or 2400 pixels wide. Video plates use transparent 1920 × 1080 or 3840 × 2160 frames designed for dark footage.
+2. Choose a section and a wavelength. An oblique planar path uses a UV section with its physical basis saved in the layout. Two compatible orthogonal sections share one scale. Show all groups or select three or five evenly spaced records from a fan sorted by angle. The section uses the measured outlines and orthogonally projected ray samples.
+3. Enlarge an element or a crossing of the recorded marginal rays. The inset has its own scale bar. Read the calculated metrics for focal length and aberrations.
+4. Drag a label to reposition it, double-click to rename it, or use the controls to reset, undo, adjust line weight or switch to monochrome. **Save layout** records the section, component IDs, labels and their positions. **Load layout** matches those IDs on a subsequent result. **Lock frame** retains the physical bounds for a sequence. If a new result extends past those bounds, reframe the shot.
+
+The standalone viewer downloads an SVG with editable text or a PNG. In an embedded viewer the host handles PNG and layout JSON. **SVG source** opens selectable code for copying. The in-page studio works without a browser automation package.
+
+### Batch output
+
+```sh
+os-optics-kit figure RUN --out first-figure --editor
+os-optics-kit figure NEW_RUN --layout first-figure/paper.layout.json --out revision
+os-optics-kit figure geometry_2d.json --preset all --layers --out media
+```
+
+Command-line rendering uses `os-optics-kit[render]` and local Chromium. Use `--format html` to package an offline editor without rendering. The `--editor` option includes this page beside rendered outputs. The HTML contains optical data. Share just the SVG or PNG when distributing a finished illustration.
+
+Provide a run directory, a viewer scene, an `opensci.optical_section` document, or a JSON wrapper with `sections`. Projects require `--evaluate` to run in a temporary directory. Multiple sources share one browser and produce separate folders. `manifest.json` lists source digests, sizes, files and layers. Stack optics, rays and labels in that order. Their frames and scales match. See the [figure command](../../skills/optical-design/tools/figure.md) for the full option list.
+
 ## Live broadcast
 
 `os-optics-kit view PATH --live` turns the page into a broadcast of optical work in progress. At the centre is one
@@ -54,8 +77,8 @@ Optics workbench it opens as an engineering *workspace* instead:
   becomes a strip under the bench;
 - the design tree docked as a column (a strip in a narrow frame) that stays open while you orbit the bench or pick a
   tab, until TREE or `Esc` closes it;
-- the instrument deck (commands, activity lanes, rate, counts) and the strands of light only on demand:
-  **Diagnostics** opens them as a drawer under the bench;
+- **Diagnostics** opens session history (04), commands, activity, rate and counts under the bench.
+  Close it to return the full height to the stage. Activity strands also follow this control.
 - no brand corner and no link that leaves the workbench; the parts of the frame the workbench's floating chat covers
   are kept clear.
 
@@ -347,11 +370,22 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   - the glass while the Engine computes;
   - the element an edit changed;
   - the light reaching the image plane when a result lands.
-- **Light on the bench:** before a run's traced rays exist, the light is drawn freely. Traced rays come only from
-  that run's own completed, verified run directory.
-- **Flows:** each agent's commands shoot to their work, streams of light carry the Engine's progress from a seat to
-  every attempt it runs (parallel branches fan out), and a result flies from the bench to the results and back to
-  its seat.
+- **Light on the bench.** A straight lens train may show a faint guide while the run is in progress.
+  A folded bench waits for the trace. Light then follows the verified ray segments, turning at each reflection
+  and continuing along each branch from its split point. The animation follows geometric path length.
+  The detector marks light up as each beam arrives. Surfaces and light keep their contrast across the bench.
+- **Observation planes.** A virtual observation used solely by secondary rays stays out of the main-path view.
+  Where a folded preview cannot distinguish several unassigned virtual observations, Live waits for the trace
+  before placing them. Named measurement targets and catalogued devices remain visible. A non-absorbing
+  measurement followed by another screen on the same path appears as a transparent grid. Mounts and holders
+  provide visual context. The project, analysis and ray records are unchanged.
+- **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
+  two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
+  the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results
+  panel for quantitative readings.
+- **Work in progress.** In presentation mode, a coloured trail links the active seat, design tab and result
+  along the top and sides of the stage. It clears when the activity ends. In the workspace these cues appear
+  only with **Diagnostics** open.
 - **Brand corner (presentation):** the upper left shows OS Optics with links to opensci-optics.com and GitHub; they
   open in a new tab, so the broadcast keeps running (embedded, the corner keeps the name only, and the workspace has
   none). In a close-up it fades to one line at the left end of the tab row, OS Optics ·
@@ -364,16 +398,15 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   panel shows a quiet pulse with the time since the last call, `thinking, 12 s`, and the seat of that call says
   `thinking`. After 3 minutes without a call it reads `waiting`. It claims nothing more: no text of the agent's, no
   progress, only the time.
-- **History (04):** a narrow strip under the deck whose axis is always the whole session, scaled to fit (the newest
+- **History (04).** The strip covers the entire session, scaled to fit (the newest
   stretch of activity without a pause of an hour, up to 12 hours): every seat's events as one area, each finished
   run as a marker coloured by its targets met, the nodes runs became, milestones and deliveries, each solution's
   first run and the requirement's start, the best share of targets met so far (else a script's best merit) as a
   step line, the gaps between calls faintly shaded, `now` at the right edge and the span as a label
   (`0 – 42 min`). Hover names what is under the pointer; a click on a run or a node marker selects that attempt.
-  The strip survives a Viewer restart (the hub rebuilds it from the channel). It is a 44 px row under the stage in
-  the workspace, a thin line on the deck's top edge in the presentation (in a close-up it goes down with the deck
-  and stays as a line), and hidden in frames
-  narrower or lower than 360 px.
+  The hub rebuilds the strip from the channel after a Viewer restart. In presentation it sits above the
+  command, activity and rate panels and collapses to a line in a close-up. In the workspace, open
+  **Diagnostics** to see it. Very small frames can omit the strip.
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
   results of its parent versions stay beside it, and every other case shows its newest result.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
@@ -460,6 +493,38 @@ the channel as described above.
 
 `OS_OPTICS_KIT_LIVE_LOST_S` (seconds, at least 5) shortens the time after which `view --live` calls a silent run
 lost; it exists for tests.
+
+### Tuning Live appearance
+
+The viewer loads [live-appearance.json](../../tools/os_optics_kit/viewer/assets/live-appearance.json) once
+per page load. In a source checkout, edit a number and reload Live to try it. The two themes have independent
+settings. A value of 1 represents the neutral level. The table's distance fade defaults to 0. A missing or
+invalid profile leaves the built-in rendering in place.
+
+| Display setting | Keys |
+| --- | --- |
+| Chief ray strength and width, sampled pupil rays | `axis`, `axisWidth`, `pupil` |
+| Beam fill, edge and focus emphasis | `body`, `rim`, `focus` |
+| Glow, reflection accents, motion and colour saturation | `halo`, `contact`, `pulse`, `saturation` |
+| Table fade, hole contrast and contact shadows | `tableFade`, `tableContrast`, `shadow` |
+| Glass highlights, mirror highlights and reflected light on the table | `glass`, `mirror`, `bounce` |
+
+The dashboard reads [live-instruments.json](../../tools/os_optics_kit/viewer/assets/live-instruments.json)
+separately. Adjusting one theme's charts or task animations leaves the camera and stage materials in place.
+
+| Display setting | Keys |
+| --- | --- |
+| Activity and rate grid strength | `grid` |
+| Activity trace width and fill | `curveWidth`, `curveFill` |
+| Rate bar opacity | `bars` |
+| History trace width and fill | `historyWidth`, `historyFill` |
+| Task flow intensity | `flow` |
+
+The display profiles leave the project, focus position, ray paths, chart data and event timing unchanged.
+Use `python scripts/check_repo.py` to validate the files, then run
+`python -m pytest tests/test_live_path_reveal_browser.py tests/test_live_instruments_browser.py` to check
+both themes in Chrome with the Engine and Playwright installed. Plot and stage colours are the `--cv-*` and
+`--gl-*` custom properties in `live.css`.
 
 ## The design tree (`--tree`)
 

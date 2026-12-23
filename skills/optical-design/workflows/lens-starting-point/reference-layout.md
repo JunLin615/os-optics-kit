@@ -38,18 +38,18 @@ Fill one per reference and keep it with the work (Markdown or JSON with the same
 Filled for the worked example (`workflows/lens-starting-point/example.md`):
 
 ```json
-{"record": "lens-713cf6863c44", "revision": 2, "snapshot": "5bbbd918fdb9d13b",
+{"record": "lens-713cf6863c44", "revision": 3, "snapshot": "ffcd27bef4b16065",
  "source": "Sigma US20250258361A1, Numerical Example 3; native Project and record metadata MIT",
- "native_project_sha256": "9aaa4eec99cd194c9bda06613274777e527ae1581a5dbec47f4bb743bb5e9c2e",
+ "native_project_sha256": "b21a13dda10b81b3d2eb59048a6e7573b8397cdfc1605f55d12d5ff6b6a5d304",
  "configurations": [null],
  "structure": "L1-L5, STOP, L6-L12; cemented L5, L7, L11; aspheric L3, L6, L9, L12",
  "facts": [["first_order.effective_focal_length_mm", 35.0635, "mm", "ENGINE_COMPUTED", "587.72 nm, infinite object"],
-   ["aperture.entrance_pupil_f_number", 1.3034, "1", "PROJECT_DERIVED", "on axis, 587.72 nm"],
+   ["aperture.entrance_pupil_f_number", 1.24, "1", "PROJECT_DERIVED", "on axis, 587.72 nm"],
    ["first_order.final_powered_vertex_to_sensor_mm", 17.7164, "mm", "PROJECT_DERIVED", "cover glass excluded"],
    ["first_order.total_track_mm", 125.7864, "mm", "PROJECT_DERIVED", "first vertex to image plane"]],
  "informs": "stop after a five-element front group; three rear aspheres; 17.7 mm back focus, no cover glass",
  "brief": "35 mm (33-37), f/2 or faster, F-d-C sampled, image circle >= 43.27 mm",
- "differences": ["samples 587.72 nm only, not F-d-C", "title says f/1.24, the computed f-number is 1.30",
+ "differences": ["samples 587.72 nm only, not F-d-C",
    "back focus without cover glass; the chosen 18.77 mm has it: not comparable"],
  "unknowns": ["image circle: no record fact"]}
 ```

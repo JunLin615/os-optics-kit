@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OS Optics · Figure studio</title>
+  <link rel="stylesheet" href="/assets/figure.css">
+</head>
+<body>
+  <header>
+    <div class="identity">
+      <svg viewBox="0 0 100 100" width="25" height="25" aria-hidden="true" fill="currentColor">
+        <path d="M76.57 39.15A28.7 28.7 0 0 0 23.43 39.15H30.403A22.4 22.4 0 0 1 69.597 39.15Z"/>
+        <path d="M23.43 60.85A28.7 28.7 0 0 0 76.57 60.85H69.597A22.4 22.4 0 0 1 30.403 60.85Z"/>
+        <path d="M22 43.175H58.4V48.425H22ZM41.6 51.575H78V56.825H41.6Z"/>
+      </svg>
+      <b>OS Optics</b>
+      <h1 data-i="studio">Figure studio</h1>
+    </div>
+    <span id="source-name" dir="auto"></span>
+    <button type="button" id="open-data" hidden data-i="open">Open data</button>
+    <input id="data-file" type="file" accept=".json" hidden>
+    <button type="button" id="language" hidden>中文</button>
+    <div class="actions">
+      <button type="button" id="save-svg">SVG</button>
+      <button type="button" id="save-png" class="accent">
+        <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 2v10m-4-4 4 4 4-4M3 12v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg>
+        <span data-i="png">Export PNG</span>
+      </button>
+      <button type="button" class="icon" id="close-figure" data-tip="back" hidden>
+        <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section id="desk">
+      <nav>
+        <button type="button" class="icon" id="undo" data-tip="undo" disabled>
+          <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 7h9a5 5 0 0 1 0 10H9M7 3 3 7l4 4"/></svg>
+        </button>
+        <button type="button" class="icon" id="redo" data-tip="redo" disabled>
+          <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M17 7H8a5 5 0 0 0 0 10h3m2-14 4 4-4 4"/></svg>
+        </button>
+        <button type="button" class="flat" id="reset" data-i="reset">Reset</button>
+        <span id="page-size"></span>
+        <button type="button" class="icon" id="zoom-out" data-tip="out">
+          <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 10h12"/></svg>
+        </button>
+        <button type="button" class="flat" id="fit" data-tip="fit">Fit</button>
+        <button type="button" class="icon" id="zoom-in" data-tip="in">
+          <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg>
+        </button>
+      </nav>
+      <div id="viewport" tabindex="0">
+        <div id="artboard"></div>
+      </div>
+      <div id="caption">
+        <span id="summary"></span>
+        <button type="button" id="use-current" data-i="refresh" hidden>Apply layout to new result</button>
+        <span id="hint" data-i="hint">Drag labels to reposition them</span>
+      </div>
+      <div id="message" hidden role="status"></div>
+    </section>
+    <aside>
+      <div id="controls">
+        <section class="block">
+          <h2 data-i="page">Output</h2>
+          <label class="row"><span data-i="preset">Preset</span><select id="preset">
+            <option value="paper" data-i="paper">Paper</option>
+            <option value="article" data-i="article">Article</option>
+            <option value="video" data-i="video">Video · 16:9</option>
+          </select></label>
+          <div class="columns">
+            <label id="width-row"><span data-i="width">Column</span>
+              <select id="width-mm"><option value="90" data-i="single">Single · 90 mm</option>
+              <option value="180" data-i="double">Double · 180 mm</option></select>
+            </label>
+            <label><span data-i="resolution">PNG size</span><select id="dpi"></select></label>
+          </div>
+          <label class="row" id="layer-row" hidden><span data-i="layer">Layer</span>
+            <select id="layer"><option value="" data-i="full">Composite</option>
+              <option value="optics" data-i="optics">Elements</option>
+              <option value="rays" data-i="rays">Rays</option>
+              <option value="labels" data-i="notes">Annotations</option>
+            </select>
+          </label>
+          <div class="checks">
+            <label><input type="checkbox" id="mono"><span data-i="mono">Monochrome</span></label>
+            <label><input type="checkbox" id="transparent"><span data-i="transparent">Transparent</span></label>
+          </div>
+          <label class="row weight"><span data-i="stroke">Line weight</span>
+            <span class="slider"><input type="range" id="stroke" step="1" min="60" max="180"><output id="stroke-value" for="stroke"></output></span>
+          </label>
+        </section>
+        <section class="block">
+          <h2 data-i="path">Optical path</h2>
+          <label class="row"><span data-i="plane">Section</span><select id="plane"></select></label>
+          <label class="row"><span data-i="wave">Wavelength</span><select id="wave"></select></label>
+          <label class="row" id="fields-row" hidden><span data-i="fields">Fields</span><select id="fields"></select></label>
+          <label class="row"><span data-i="detail">Enlarge</span><select id="detail"></select></label>
+          <label class="row" id="magnify-row" hidden><span data-i="magnify">Zoom</span>
+            <select id="magnify"></select></label>
+          <div class="checks">
+            <label><input type="checkbox" id="pupils"><span data-i="samples">Pupil rays</span></label>
+            <label><input type="checkbox" id="arrows"><span data-i="arrows">Direction</span></label>
+            <label><input type="checkbox" id="lock-frame"><span data-i="lock">Lock frame</span></label>
+          </div>
+        </section>
+        <section class="block">
+          <h2 data-i="notes">Annotations</h2>
+          <div class="checks">
+            <label><input type="checkbox" id="annotate"><span data-i="annotate">Labels &amp; key</span></label>
+            <label><input type="checkbox" id="scale"><span data-i="scale">Scale bar</span></label>
+          </div>
+          <label class="row"><span data-i="font">Text size</span><select id="font-percent"></select></label>
+          <label class="row"><span data-i="naming">Naming</span><select id="label-mode">
+            <option value="auto" data-i="auto">Automatic</option><option value="ids" data-i="ids">Element IDs</option>
+            <option value="numbers" data-i="numbers">Numbered</option><option value="off" data-i="off">None</option>
+          </select></label>
+          <div id="label-edits">
+            <label class="row"><span data-i="element">Element</span><select id="element"></select></label>
+            <label class="row"><span data-i="label">Label</span><input type="text" maxlength="64" id="label"></label>
+            <div class="edit-links">
+              <button type="button" class="flat" id="reset-label" data-i="resetLabel">Reset label</button>
+              <button type="button" class="flat" id="align" data-i="align">Auto place all</button>
+            </div>
+          </div>
+          <p id="overlap" hidden></p>
+        </section>
+      </div>
+      <div class="files">
+        <input type="file" id="layout-file" accept=".json" hidden>
+        <button type="button" id="load-layout" data-i="load">Load layout</button>
+        <button type="button" id="save-layout" data-i="save">Save layout</button>
+      </div>
+    </aside>
+  </main>
+  <dialog id="source-dialog">
+    <h2 data-i="copySvg">Copy SVG source</h2>
+    <textarea id="svg-code" aria-label="SVG" readonly spellcheck="false"></textarea>
+    <div class="actions"><span id="copy-note"></span>
+      <button type="button" id="dismiss" data-i="close">Close</button>
+      <button type="button" id="copy" data-i="copy" class="accent">Copy</button>
+    </div>
+  </dialog>
+  <!--FIGURE-DATA-->
+  <script src="/assets/figure-geometry.js"></script>
+  <script src="/assets/figure-section.js"></script>
+  <script src="/assets/figure-state.js"></script>
+  <script src="/assets/figure-paths.js"></script>
+  <script src="/assets/figure-labels.js"></script>
+  <script src="/assets/figure-render.js"></script>
+  <script src="/assets/figure.js"></script>
+</body>
+</html>

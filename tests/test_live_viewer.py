@@ -435,7 +435,8 @@ class LiveViewerTests(unittest.TestCase):
             # the server serves only its whitelist)
             named = re.findall(rb'(?:src|href)="/assets/([\w.-]+)"', page)
             self.assertIn(b"live-settings.js", named)
-            for asset in {"live-scene-worker.js", *(n.decode() for n in named if n != b"three.bundle.js")}:
+            for asset in {"live-appearance.json", "live-instruments.json", "live-scene-worker.js",
+                          *(n.decode() for n in named if n != b"three.bundle.js")}:
                 self.assertEqual(_http_get_bytes(f"{server.url}assets/{asset}")[0], 200, asset)
             not_found = {
                 "api/live/cases/nope": "CASE_NOT_FOUND", "api/live/cases/S1": "CASE_NOT_FOUND",

@@ -88,6 +88,9 @@
       appTitle: "OS Optics Local Viewer",
       backToLive: "Back to Live",
       backToLiveTitle: "Back to Live (Esc)",
+      figure: "Figure",
+      figureReady: "Create a figure from the displayed result",
+      figureWaiting: "A computed result is required to create a figure",
       themeLabel: "Appearance",
       themeSystem: "System",
       themeLight: "Light",
@@ -278,6 +281,9 @@
       appTitle: "OS Optics 本地查看器",
       backToLive: "返回实时视图",
       backToLiveTitle: "返回实时视图（Esc）",
+      figure: "制图",
+      figureReady: "用当前结果制作论文插图",
+      figureWaiting: "有已计算结果后可制图",
       themeLabel: "外观",
       themeSystem: "跟随系统",
       themeLight: "浅色",
@@ -810,6 +816,7 @@
     }
     el("badge-readonly").textContent = t("readOnly");
     el("lbl-scene-title").textContent = t("sceneTitle");
+    syncFigure();
     // The geometry-only / schematic badges and the syncing overlay are labelled where they are shown
     // (commitSnapshotPanel, showUpdating): a hidden one keeps no text.
     el("lbl-exec-title").textContent = t("execTitle");
@@ -1531,9 +1538,54 @@
     });
   }
 
+  // The newest envelope can be ahead of the visible image. Use only the committed frame,
+  // and never offer the last valid snapshot held on screen after an input error.
+  var figureButton = el("open-figure");
+  function figureScene() {
+    var snap = displayedSnapshot, frame = getActiveFrame();
+    if (!displayedSnapshotId || !snap || snap.snapshot_id !== displayedSnapshotId ||
+        !latestStatusEnvelope || latestStatusEnvelope.status !== "ok" ||
+        !latestStatusEnvelope.snapshot || !latestStatusEnvelope.snapshot.is_computed_result ||
+        snap.is_computed_result !== true || snap.result_mode !== "computed_run" ||
+        !snap.scene || snap.scene.geometry_only || !snap.scene.engine_view_url ||
+        frame.dataset.snapshotId !== displayedSnapshotId || frame.getAttribute("src") !== snap.scene.engine_view_url) {
+      return null;
+    }
+    try {
+      var viewer = frame.contentWindow.__opensciViewer;
+      var doc = viewer && viewer.doc;
+      var hash = snap.scene.scene_content_hash || (snap.identity && snap.identity.scene_content_hash);
+      if (hash && (!doc || !doc.identity || doc.identity.scene_content_hash !== hash)) return null;
+      return doc;
+    } catch (_e) {
+      return null;
+    }
+  }
+  function syncFigure() {
+    window.OSOFigure?.check?.();
+    figureButton.hidden = !(window.OSOFigure && window.OSOFigure.open);
+    figureButton.disabled = figureButton.hidden || !figureScene();
+    figureButton.querySelector("span").textContent = t("figure");
+    figureButton.setAttribute("aria-label", t("figure"));
+    figureButton.title = t(figureButton.disabled ? "figureWaiting" : "figureReady");
+  }
+  function figureResult() {
+    var doc = figureScene();
+    if (!doc) return null;
+    var source = displayedSnapshot.source || {};
+    var name = (source.run_dir || source.input_path || "").split(/[\\/]/).pop().replace(/\.json$/i, "");
+    return { scene: doc, name: name.slice(0, 64) || "os-optics" };
+  }
+  figureButton.addEventListener("click", function () {
+    var result = figureResult();
+    if (!result) { syncFigure(); return; }
+    window.OSOFigure.open({ ...result, latest: figureResult });
+  });
+
   function commitSnapshotPanel(snap) {
     displayedSnapshot = snap;
     displayedSnapshotId = snap ? (snap.snapshot_id || null) : null;
+    syncFigure();
 
     var appEl = el("app");
     appEl.setAttribute("data-revision", String(snap ? snap.revision : (latestStatusEnvelope ? (latestStatusEnvelope.revision || 0) : 0)));
@@ -1954,6 +2006,7 @@
     }
     latestSeenStateSeq = seq;
     latestStatusEnvelope = envelope;
+    if (!displayedSnapshotId || envelope.status !== "ok" || !envelope.snapshot || !envelope.snapshot.is_computed_result) syncFigure();
     // Always reflect the newest input status immediately, independent of displayed/staging snapshot!
     renderBannerError(latestStatusEnvelope);
 
@@ -2098,7 +2151,7 @@
     lang = next;
     applyStaticLabels();
     syncIframeLang(getActiveFrame(), true);
-    if (displayedSnapshot) {
+    if (displayedSnapshotId && displayedSnapshot) {
       commitSnapshotPanel(displayedSnapshot);
     } else if (latestStatusEnvelope) {
       renderBannerError(latestStatusEnvelope);

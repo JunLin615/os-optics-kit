@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "dark": {
+    "axis": 1.02,
+    "axisWidth": 1,
+    "pupil": 1.48,
+    "body": 0.91,
+    "rim": 0.81,
+    "focus": 1.1,
+    "halo": 1.19,
+    "contact": 1.22,
+    "pulse": 1.06,
+    "saturation": 1,
+    "tableFade": 0,
+    "tableContrast": 1.12,
+    "shadow": 1,
+    "glass": 0.88,
+    "mirror": 0.8,
+    "bounce": 0.65
+  },
+  "light": {
+    "axis": 1.08,
+    "axisWidth": 1.04,
+    "pupil": 1.16,
+    "body": 0.8,
+    "rim": 0.68,
+    "focus": 1.2,
+    "halo": 1,
+    "contact": 1,
+    "pulse": 1,
+    "saturation": 1.04,
+    "tableFade": 0,
+    "tableContrast": 1,
+    "shadow": 1,
+    "glass": 0.88,
+    "mirror": 0.8,
+    "bounce": 0.65
+  }
+}

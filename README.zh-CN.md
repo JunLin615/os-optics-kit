@@ -182,6 +182,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/team.md` | `os-optics-kit team` | 在任何智能体宿主上以团队方式完成长期设计：原样保存用户需求；台账区分需求、标准、事实和观点；路线、委派任务、由 kit 为新实例写好的简报、两阶段独立评审和私有 skill。[使用指南](docs/zh-CN/design-team.md) |
 | `tools/plot.md` | `os-optics-kit plot` | 绘制扫描曲线、热图、功率分布、条形图和直方图 |
 | `tools/report.md` | `os-optics-kit report` | 生成 Markdown 和 JSON 报告，含计数、诊断信息和产物哈希 |
+| `tools/figure.md` | `os-optics-kit figure` | 用追迹结果绘制[可编辑光路图](docs/zh-CN/viewer.md#制图工作台)，导出论文插图、图文配图和视频透明图层 |
 | `tools/render.md` | `os-optics-kit render` | 按指定相机角度渲染运行的演示级三维图，可对准单个元件，并输出清单文件（需要 Chrome 或 Chromium） |
 | `tools/present.md` | `os-optics-kit present` | 依据已保存的结果生成带主题的视图、结果图、比较图和动画，附图库和材料包 |
 | `tools/sensitivity.md` | `os-optics-kit sensitivity` | 以两种步长的有限差分灵敏度对设计参数排序 |

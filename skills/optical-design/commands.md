@@ -53,6 +53,7 @@ Prefix commands with `os-optics-kit`.
 
 - `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown, JSON.
+- `tools/figure.md` — `figure SOURCE` — editable optical sections.
 - `tools/render.md` — `render RUN` — 3D figures (Chrome).
 - `tools/present.md` — `present init|build|list|bundle` — slides, gallery.
 

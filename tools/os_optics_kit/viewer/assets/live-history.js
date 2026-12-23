@@ -1,4 +1,4 @@
-/* Live broadcast: 04, the history strip. A long, narrow strip under the instrument deck whose horizontal axis is always
+/* Live broadcast: 04, the history strip. A long, narrow strip above the instrument deck whose horizontal axis is always
    the whole session, scaled to fit (no scrolling): the overview beside 02 (the last two minutes per seat, the detail).
      - density: every listed seat's events (a dispatch, an Engine progress record, an end; a command) summed into one
        area, binned to the strip's pixel width, so the shape of the session shows: bursts, quiet thinking, long runs;
@@ -64,6 +64,7 @@
     this.cv.addEventListener('mousemove', function (e) { self.hover(e); });
     this.cv.addEventListener('mouseleave', function () { self.hideTip(); });
     this.cv.addEventListener('click', function (e) { self.click(e); });
+    window.addEventListener('resize', function () { self.invalidate(); });
   }
 
   // ---------------------------------------------------------------- the session's data
@@ -158,6 +159,11 @@
   };
 
   // ---------------------------------------------------------------- drawing
+  // Opening Diagnostics or changing layout, language or theme must paint the new strip on the very next frame.
+  History.prototype.invalidate = function () {
+    this.drawnAt = -1e9;
+    if (this.cv) this.hideTip();
+  };
   History.prototype.update = function (t, force) {
     if (!this.root || !this.cv) return;
     var v = this.ctx.version();
@@ -174,15 +180,20 @@
   History.prototype.draw = function () {
     var cv = this.cv, g = cv.getContext('2d');
     var r = cv.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height);
+    if (!w || !h) return;
     var M = this.model = this.collect();
     this.hits = [];
     if (!M) return;
     var span = M.t1 - M.t0;
     var spanText = M.idle ? LT('0 – {d} · idle {i}', { d: duration(span), i: duration(M.idle) })
       : LT('0 – {d}', { d: duration(span) });
-    if (this.spanEl && this.spanEl.textContent !== spanText) this.spanEl.textContent = spanText;
+    // The span shares a row with the plot. An idle label or translated duration can change its width.
+    if (this.spanEl && this.spanEl.textContent !== spanText) {
+      this.spanEl.textContent = spanText;
+      w = Math.round(cv.getBoundingClientRect().width);
+      if (!w) return;
+    }
     cv.setAttribute('aria-label', LT('Session history: {n} events over {d}', { n: M.total, d: duration(span) }));
-    if (!w || !h) return;   // hidden (the smallest frames)
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -190,6 +201,7 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     var root = this.root;
+    var gains = window.LiveTheme && window.LiveTheme.get().instruments;
     var ink = cssColor(root, '--hist-ink', cssColor(root, '--acc', '#9fdcff'));
     var met = cssColor(root, '--met', '#6fe3c1'), unmet = cssColor(root, '--unmet', '#ffad5c');
     var bad = cssColor(root, '--bad', '#ff6b7a'), dim = cssColor(root, '--dim', '#7f93a6');
@@ -239,19 +251,21 @@
         pts.push([(i + 0.5) * w / n, base - v * ph * (thin ? 1 : 0.94)]);
       }
       var trace = function () {
-        g.moveTo(0, pts[0][1]);
+        g.beginPath(); g.moveTo(0, pts[0][1]);
         for (var p = 0; p < pts.length - 1; p++) {
           var mx = (pts[p][0] + pts[p + 1][0]) / 2, my = (pts[p][1] + pts[p + 1][1]) / 2;
           g.quadraticCurveTo(pts[p][0], pts[p][1], mx, my);
         }
         g.lineTo(w, pts[pts.length - 1][1]);
       };
-      g.beginPath(); g.moveTo(0, base); g.lineTo(0, pts[0][1]); trace(); g.lineTo(w, base); g.closePath();
-      g.globalAlpha = thin ? 0.9 : 0.26;
+      // Close on the baseline at BOTH ends. Closing back to the first sample cuts across the quiet intervals.
+      trace(); g.lineTo(w, base); g.lineTo(0, base); g.closePath();
+      g.globalAlpha = thin ? 0.9 : 0.26 * (gains ? gains.historyFill : 1);
       g.fillStyle = ink; g.fill();
       if (!thin) {
-        g.beginPath(); trace();
-        g.globalAlpha = 0.9; g.strokeStyle = ink; g.lineWidth = 1.4; g.lineJoin = 'round'; g.stroke();
+        trace();
+        g.globalAlpha = 0.9; g.strokeStyle = ink; g.lineWidth = 1.4 * (gains ? gains.historyWidth : 1);
+        g.lineJoin = 'round'; g.stroke();
       }
       g.globalAlpha = 1;
     }
@@ -282,7 +296,8 @@
         g.globalAlpha = alpha; g.fillStyle = color; g.fillRect(x - 0.5, ctop, 1, ph); g.globalAlpha = 1;
       };
       M.marks.forEach(function (m) {
-        var x = Math.round(X(m.t)) + 0.5;
+        // Keep the newest marker whole, and its hit target clear of the canvas edge.
+        var x = clamp(Math.round(X(m.t)) + 0.5, 3.5, w - 4.5);
         if (m.kind === 'run') {
           var tone = m.tone === 'met' ? met : m.tone === 'unmet' ? unmet : m.tone === 'bad' ? bad : dim;
           hair(x, tone, 0.3);
@@ -371,7 +386,7 @@
     this.tip.textContent = text;
     this.tip.hidden = false;
     var tw = this.tip.offsetWidth;
-    this.tip.style.left = Math.round(clamp(p.x - tw / 2, 0, Math.max(0, p.w - tw))) + 'px';
+    this.tip.style.left = Math.round(clamp(this.cv.offsetLeft + p.x - tw / 2, 0, Math.max(0, this.root.clientWidth - tw))) + 'px';
     this.cv.style.cursor = p.hit && p.hit.m && p.hit.m.a ? 'pointer' : '';
   };
   History.prototype.hideTip = function () { if (this.tip) this.tip.hidden = true; this.cv.style.cursor = ''; };
@@ -383,7 +398,7 @@
   // for tests and tools: what the strip shows now
   History.prototype.debug = function () {
     var M = this.model, r = this.cv ? this.cv.getBoundingClientRect() : { width: 0, height: 0 };
-    var vis = !!this.root && getComputedStyle(this.root).display !== 'none' && r.width > 0 && r.height > 0;
+    var vis = !!this.root && r.width > 0 && r.height > 0 && getComputedStyle(this.root).visibility === 'visible';
     if (!M) return { visible: vis };
     return { visible: vis, width: Math.round(r.width), height: Math.round(r.height), t0: M.t0, t1: M.t1, span: M.t1 - M.t0,
       label: this.spanEl ? this.spanEl.textContent : '', events: M.total, commands: M.commands, idle: Math.round(M.idle),
