@@ -1,20 +1,19 @@
-"""Bounded J1 reproducer and file exchange. Legacy Engine diagnostics never fill a common-plane gate."""
+"""J1 exchange with the installed Engine: real common-plane receipts, or files for an independent producer.
+
+An Engine without the public sensor-imaging report gives bounded legacy diagnostics. They never fill a common-plane gate."""
 from __future__ import annotations
 
 import argparse
 from copy import deepcopy
-from importlib.metadata import distribution
-import json
 from pathlib import Path
 import sys
 import time
-from urllib.parse import unquote, urlsplit
-from zipfile import ZipFile
 
 from os_optics_kit import geometry3d as geo, mtf, workflow_common as wc
 from os_optics_kit.study.imaging import fields, import_prescription, prepare, task_profile
+from os_optics_kit.study.imaging.acquire import installed_producer as installed_wheel, measure, supported
 from os_optics_kit.study.imaging.assemblies import assemble, batch
-from os_optics_kit.study.imaging.measurement import consume, producer, request
+from os_optics_kit.study.imaging.measurement import consume, request
 
 if __package__:
     from . import imaging_exchange as exchange
@@ -36,20 +35,6 @@ def kit_source() -> dict:
     changed = {name: wc.sha256_file(ROOT / name) if (ROOT / name).is_file() else None for name in paths if name}
     return {**mains_provenance.source(ROOT), "changed_files": len(changed),
             "changes_sha256": wc.canonical_digest(changed)}
-
-
-def installed_wheel(revision: str) -> dict:
-    dist = distribution("os-optics")
-    url = urlsplit(json.loads(dist.read_text("direct_url.json") or "{}").get("url", ""))
-    if url.scheme != "file" or not url.path.endswith(".whl"):
-        raise ValueError("use an isolated environment with a local Engine source wheel")
-    path = Path(unquote(url.path))
-    with ZipFile(path) as archive:
-        for name in archive.namelist():
-            if name.startswith("os_optics/") and not name.endswith("/"):
-                if archive.read(name) != Path(dist.locate_file(name)).read_bytes():
-                    raise ValueError(f"installed bytes differ at {name}")
-    return producer("engine", wc.engine_identity()["engine_build_id"], revision, wheel_sha256=wc.sha256_file(path))
 
 
 def probe_sources(doc: dict, p: dict) -> list[str]:
@@ -125,7 +110,7 @@ def stop_diagnostic(folder: Path, sample: dict) -> dict:
 
 
 def run(folder: Path, revision: str, catalog: str, grid: int, receipts: Path | None = None,
-        *, requests_only: bool = False) -> dict:
+        *, requests_only: bool = False, legacy: bool = False, jobs: int = 1) -> dict:
     from os_optics.local import json_api
 
     source = installed_wheel(revision)
@@ -143,6 +128,11 @@ def run(folder: Path, revision: str, catalog: str, grid: int, receipts: Path | N
     exchange.write_inputs(folder, unit, turn, source)
     report = {"producer": source, "kit": kit_source(), "catalog": d["catalog"], "profile": FIXTURE["probe_overrides"],
               "assembly_sha256": unit["assembly_sha256"], "rotated_sha256": turn["assembly_sha256"]}
+    if receipts is None and not requests_only and not legacy and supported():
+        start = time.perf_counter()
+        receipts = folder / "receipts"
+        exchange.acquire(receipts, unit, turn, source, measure, jobs)
+        report.update(seconds=time.perf_counter() - start, jobs=jobs)
     if requests_only or receipts is not None:
         if receipts is None:
             report.update(status="REQUESTS_WRITTEN")
@@ -174,12 +164,12 @@ def run(folder: Path, revision: str, catalog: str, grid: int, receipts: Path | N
     blocked = stop_diagnostic(folder / "obstruction/run", wc.read_json(folder / "obstruction/request.json"))
     legacy = diagnostic(folder, unit, names, grid)
     rotated_legacy = diagnostic(folder / "turned", turn, names, grid)
-    report.update(status="UNSUPPORTED", legacy_fields=[fields(p)[0], *fields(p)[-4:]], synthetic=arithmetic,
+    report.update(status="DIAGNOSTIC" if supported() else "UNSUPPORTED", legacy_fields=[fields(p)[0], *fields(p)[-4:]], synthetic=arithmetic,
                   paraxial=paraxial["system"], axis_acceptance=centered.get("axis_acceptance"),
                   off_axis=[s["relative_illumination"] for s in centered.get("samples", [])[1:]],
                   displaced=displaced, blocked_launch=blocked, legacy_diagnostic=legacy, legacy_rotated=rotated_legacy,
-                  common_plane={"status": "UNSUPPORTED", "outcome": "UNKNOWN",
-                                "reason": "need transmitted DC per incident power and asymmetric pupil receipts"})
+                  common_plane={"status": "UNASSESSED" if supported() else "UNSUPPORTED", "outcome": "UNKNOWN",
+                                "reason": "legacy diagnostics give no transmitted DC and no asymmetric pupil"})
     wc.write_json(folder / "report.json", report)
     return report
 
@@ -192,11 +182,13 @@ def main():
     parser.add_argument("--launch-grid", type=int, default=56)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--requests-only", action="store_true", help="export native inputs without tracing")
-    mode.add_argument("--receipts", type=Path, help="compare independent responses without rerunning legacy diagnostics")
+    mode.add_argument("--receipts", type=Path, help="compare the responses of an independent producer")
+    mode.add_argument("--legacy", action="store_true", help="run only the older diagnostics, which decide no gate")
+    parser.add_argument("--jobs", type=int, default=1, help="worker processes for the Engine measurements")
     args = parser.parse_args()
     try:
         result = run(args.out, args.engine_revision, args.catalog_version, args.launch_grid, args.receipts,
-                     requests_only=args.requests_only)
+                     requests_only=args.requests_only, legacy=args.legacy, jobs=args.jobs)
     except (wc.WorkflowError, KeyError, TypeError, ValueError, OSError) as exc:
         error = exc.as_dict() if isinstance(exc, wc.WorkflowError) else {"code": type(exc).__name__, "message": str(exc)}
         print(wc.json_text({"status": "ERROR", "error": error}), file=sys.stderr)

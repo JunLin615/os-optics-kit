@@ -41,14 +41,15 @@ def measured(sample, *, rotation_deg=0, mtf=None, equal_dc=False, illumination_d
         for j, nm in enumerate(p["wavelengths_nm"]):
             # A different spectrum at the edge. A weighted mean of the line ratios would be wrong.
             change = r * (0.01, -0.005, 0)[j]
-            lines.append({"wavelength_nm": nm, "dc": 1 if equal_dc else f["dc"][j], "origin_uv_mm": [0, 0],
+            dc = 1 if equal_dc else f["dc"][j]
+            lines.append({"wavelength_nm": nm, "dc": dc, "transmitted_mm2": dc * f["incident_area_mm2"], "origin_uv_mm": [0, 0],
                           "projected_sr": ratio * f["projected_sr_axis"][j] + change,
                           "otf": [[pair[0] if mtf is not None else f["otf_real"][j], 0], [pair[1], 0]]})
         rows.append({**{k: field[k] for k in ("id", "basis_uv", "direction")}, "chief_uv_mm": chief,
                      "point_xyz_mm": point, "distortion": abs(distortion), "relative_illumination": ratio,
                      "lines": lines, "mtf": pair, "lost_rays": {"clipped": 1 if r else 0}})
     return envelope(sample, f_eff_mm=f["f_eff_mm"], f_number=f["f_number"], chief_nm=p["chief_nm"],
-                    sensor=sensor, fields=rows)
+                    incident_area_mm2=f["incident_area_mm2"], sensor=sensor, fields=rows)
 
 
 def nested(profile, table, n, *, curve=None):

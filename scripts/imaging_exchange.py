@@ -1,14 +1,19 @@
-"""J1 exchange checks for an asymmetric assembly, its rotated copy and two producer diagnostics."""
+"""J1 exchange checks for an asymmetric assembly, its rotated copy, an unresolved refinement and an obstruction."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 import math
+from multiprocessing import get_context
 from pathlib import Path
 
 from os_optics_kit import geometry3d as geo, workflow_common as wc
 from os_optics_kit.study.imaging import fields, prepare
 from os_optics_kit.study.imaging.assemblies import assemble
-from os_optics_kit.study.imaging.measurement import API, MODEL, UNITS, consume, evaluate, request
+from os_optics_kit.study.imaging.measurement import (
+    API, MODEL, UNITS, compare_levels, consume, evaluate, request,
+)
 from os_optics_kit.study.imaging.profile import require
 
 if __package__:
@@ -28,6 +33,14 @@ def rotated(unit: dict) -> dict:
     return assemble(prepare(doc, unit["profile"], unit["catalog"]["version"]))
 
 
+def unresolved(unit: dict) -> dict:
+    """The same perturbed stack under tolerances that no pupil density here can meet, on the axis and at the edge.
+
+    A real refinement then ends unresolved because of its own numbers. No reading is altered."""
+    profile = {**unit["profile"], **FIXTURE["unresolved_overrides"]}
+    return assemble(prepare(unit["project"], profile, unit["catalog"]["version"]))
+
+
 def obstruction_request(unit: dict, source: dict) -> dict:
     """An off-axis stop covers the on-axis probe. Keep a separate native input for the veto test."""
     change = FIXTURE["obstruction"]
@@ -41,6 +54,42 @@ def obstruction_request(unit: dict, source: dict) -> dict:
     return request(fixed, 0, unit["profile"]["pupil_samples"][0], source)
 
 
+def engine_spectral(profile: dict, source: dict) -> dict:
+    """The Engine's own spectral sum on the example with a known answer."""
+    import numpy as np
+    from os_optics.results.imaging_otf import combine_transfer
+
+    data = spectral_input(profile, source)
+    transfers = np.asarray(data["unit_dc_otf_real"], dtype=complex)
+    unequal, equal = (float(abs(combine_transfer(np.asarray(data["incident_weights"], dtype=float),
+                                                 np.asarray(data[key], dtype=float), transfers)))
+                      for key in ("unequal_dc", "equal_dc"))
+    return {"input": data, "unequal_mtf": unequal, "equal_mtf": equal}
+
+
+def acquire(folder: Path, unit: dict, turn: dict, source: dict, measure: Callable[[dict], dict], jobs: int) -> None:
+    """Measure what ``check`` reads. Each request is independent, so separate processes cannot change a receipt."""
+    wc.write_json(folder / "spectral.json", engine_spectral(unit["profile"], source))
+    hard = unresolved(unit)
+    levels = unit["profile"]["pupil_samples"]
+    # Largest first. The two poses normally settle at the second density.
+    tasks = [(folder / "unresolved", request(hard, 0, n, source)) for n in reversed(levels)]
+    tasks[1:1] = [(folder, request(pose, 0, n, source)) for n in reversed(levels[:2]) for pose in (unit, turn)]
+    blocked = obstruction_request(unit, source)
+    with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
+        veto = pool.submit(measure, blocked)
+        for (path, sample), raw in zip(tasks, pool.map(measure, [sample for _, sample in tasks]), strict=True):
+            wc.write_json(path / (sample["request_hash"] + ".json"), raw)
+        wc.write_json(folder / "obstruction/receipt.json", veto.result())
+        # A pose that still changes at the second density needs the last one.
+        for pose in (unit, turn):
+            pair = [consume(s, wc.read_json(folder / (s["request_hash"] + ".json")))
+                    for s in (request(pose, 0, n, source) for n in levels[:2])]
+            if any(r["status"] != "MEASURED" for r in pair) or not compare_levels(*pair, pose["profile"])["converged"]:
+                sample = request(pose, 0, levels[-1], source)
+                wc.write_json(folder / (sample["request_hash"] + ".json"), pool.submit(measure, sample).result())
+
+
 def spectral_input(profile: dict, source: dict) -> dict:
     return {"api": API, "model": MODEL, "units": UNITS, "producer": source,
             "wavelengths_nm": profile["wavelengths_nm"], "incident_weights": profile["incident_weights"],
@@ -51,7 +100,7 @@ def spectral_input(profile: dict, source: dict) -> dict:
 def write_inputs(folder: Path, unit: dict, turn: dict, source: dict) -> None:
     wc.write_json(folder / "spectral-input.json", spectral_input(unit["profile"], source))
     wc.write_json(folder / "obstruction/request.json", obstruction_request(unit, source))
-    for name, assembly in (("assembly", unit), ("rotated", turn)):
+    for name, assembly in (("assembly", unit), ("rotated", turn), ("unresolved", unresolved(unit))):
         wc.write_json(folder / (name + ".json"), assembly)
         for density in assembly["profile"]["pupil_samples"]:
             sample = request(assembly, 0, density, source)
@@ -68,12 +117,15 @@ def synthetic_responses(folder: Path, unit: dict, turn: dict) -> None:
     wc.write_json(folder / "obstruction/receipt.json",
                   envelope(blocked, "OBSTRUCTED", reason="synthetic cover", proof=proof))
     for assembly, angle in ((unit, 0), (turn, FIXTURE["rotation_deg"])):
-        for i, density in enumerate(assembly["profile"]["pupil_samples"]):
+        for density in assembly["profile"]["pupil_samples"]:
             sample = request(assembly, 0, density, SYNTHETIC)
             filename = sample["request_hash"] + ".json"
             wc.write_json(folder / filename, measured(sample, rotation_deg=angle))
-            if angle == 0:
-                wc.write_json(folder / "unresolved" / filename, measured(sample, illumination_delta=.012 if i == 1 else 0))
+    hard = unresolved(unit)
+    for i, density in enumerate(hard["profile"]["pupil_samples"]):
+        sample = request(hard, 0, density, SYNTHETIC)
+        wc.write_json(folder / "unresolved" / (sample["request_hash"] + ".json"),
+                      measured(sample, illumination_delta=.012 if i == 1 else 0))
 
 
 def _rotation(profile: dict, original: dict, turned: dict) -> dict:
@@ -141,15 +193,15 @@ def check(folder: Path, unit: dict, turn: dict, source: dict) -> tuple[dict, dic
         require(result["status"] == "CONVERGED", "incomplete common-plane evidence",
                 case=label, status=result["status"], reason=result["reason"])
     comparison = _rotation(p, original, turned)
-    unresolved = evaluate_from(unit, folder / "unresolved")
-    require(unresolved["status"] == unresolved["outcome"] == "UNKNOWN"
-            and [r["samples"] for r in unresolved["levels"]] == p["pupil_samples"]
-            and unresolved["comparisons"] and not unresolved["comparisons"][-1]["converged"]
-            and unresolved["comparisons"][-1]["to"] == p["pupil_samples"][-1], "missing unresolved refinement")
+    hard = evaluate_from(unresolved(unit), folder / "unresolved")
+    require(hard["status"] == hard["outcome"] == "UNKNOWN"
+            and [r["samples"] for r in hard["levels"]] == p["pupil_samples"]
+            and hard["comparisons"] and not hard["comparisons"][-1]["converged"]
+            and hard["comparisons"][-1]["to"] == p["pupil_samples"][-1], "missing unresolved refinement")
     blocked = wc.read_json(folder / "obstruction/request.json")
     require(blocked == obstruction_request(unit, source), "different obstruction request")
     proof = consume(blocked, wc.read_json(folder / "obstruction/receipt.json"))
     require(proof["status"] == "OBSTRUCTED", "missing independent obstruction")
     return ({"producer": source, "rotation": comparison, "obstruction": proof["status"],
-             "refinement": unresolved["status"], "unequal": spectral["unequal_mtf"], "equal": spectral["equal_mtf"]},
-            {"original": original, "rotated": turned, "unresolved": unresolved, "obstruction": proof})
+             "refinement": hard["status"], "unequal": spectral["unequal_mtf"], "equal": spectral["equal_mtf"]},
+            {"original": original, "rotated": turned, "unresolved": hard, "obstruction": proof})

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ... import design_scope, workflow_common as wc
-from . import assemblies, evidence, focus, grids, measurement, prescription, profile
+from . import acquire, assemblies, evidence, focus, grids, measurement, prescription, profile
 
 
 def register(commands):
@@ -42,10 +42,14 @@ def register(commands):
     sample.add_argument("--shift-mm", type=float, default=0.0)
     sample.add_argument("--samples", type=int, required=True)
     sample.add_argument("--quick", type=float, nargs="+", metavar="RADIUS")
+    source = action("producer")
+    source.add_argument("--revision", required=True, help="full Git revision of the installed local Engine wheel")
+    action("measure", "request")
     action("consume", "request", "receipt")
     check = action("focus", "assembly")
     check.add_argument("--producer", type=Path, required=True)
     check.add_argument("--receipts", type=Path, required=True, help="directory of REQUEST_HASH.json records")
+    check.add_argument("--measure", action="store_true", help="measure and save missing receipts with the installed Engine")
     check.add_argument("--n", type=int, help="steps per side, omit for the nominal sensor")
     collect = action("collect", "design", "nominal")
     collect.add_argument("units", nargs="+", type=Path, help="one full focus file per unit of this design")
@@ -59,6 +63,10 @@ def _run(args):
     if action == "import":
         task = profile.task_profile(args.profiles, args.task)
         return prescription.import_prescription(args.project, task, args.catalog_version)
+    if action == "producer":
+        return acquire.installed_producer(args.revision)
+    if action == "measure":
+        return acquire.measure(wc.read_json(args.request))
     if action == "consume":
         return measurement.consume(wc.read_json(args.request), wc.read_json(args.receipt))
     if action in ("request", "focus"):
@@ -68,6 +76,8 @@ def _run(args):
 
         def measure(request):
             path = args.receipts / (request["request_hash"] + ".json")
+            if args.measure and not path.exists():
+                wc.write_json(path, acquire.measure(request))
             profile.require(path.is_file(), "missing requested receipt", code="RECEIPT_MISSING",
                             request_hash=request["request_hash"])
             return wc.read_json(path)
@@ -132,7 +142,7 @@ def dispatch(args):
                   "EXECUTION_ERROR": "ERROR"}[doc["status"]]
     if doc.get("state") in ("VALIDATE", "REVIEW"):
         status = "INCOMPLETE"
-    producer = doc.get("producer") or doc.get("raw", {}).get("producer") or doc.get("labels", {}).get(
+    producer = doc if args.action == "producer" else doc.get("producer") or doc.get("raw", {}).get("producer") or doc.get("labels", {}).get(
         "imaging", {}).get("producer")
     return {"status": status, "action": args.action, "out": str(args.out), "sha256": wc.sha256_file(args.out),
             **({"producer": producer} if producer else {}),

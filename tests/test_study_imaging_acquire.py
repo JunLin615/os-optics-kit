@@ -1,0 +1,177 @@
+"""Real Engine sensor-imaging reports through the Kit receipt contract, at pupil densities cheap enough for a test."""
+from __future__ import annotations
+
+from copy import deepcopy
+import math
+
+import pytest
+
+from os_optics_kit import cli, workflow_common as wc
+from os_optics_kit.study.imaging import acquire
+from os_optics_kit.study.imaging.assemblies import assemble, batch
+from os_optics_kit.study.imaging.measurement import consume, evaluate, producer, request
+from os_optics_kit.study.imaging.prescription import import_prescription
+from scripts.common_plane_fixture import FIXTURE, SYNTHETIC
+from scripts.imaging_exchange import engine_spectral, obstruction_request, rotated
+from tests.test_study_assemblies import PROBE, PROFILES, need_snapshot
+from tests.workflow_fixtures import HAS_ENGINE, invoke
+
+VERSION = "2026-12-03.1"
+pytestmark = pytest.mark.skipif(not (HAS_ENGINE and acquire.supported()),
+                                reason="needs an Engine with the public sensor-imaging report")
+
+
+@pytest.fixture(scope="module")
+def source():
+    return producer("engine", wc.engine_identity()["engine_build_id"], "0" * 40, wheel_sha256="0" * 64)
+
+
+@pytest.fixture(scope="module")
+def unit():
+    """The perturbed J1 stack on the axis and its two X edges."""
+    from os_optics_kit.study.imaging import task_profile
+
+    need_snapshot(VERSION)
+    p = {**task_profile(PROFILES, "wide-angle"), **FIXTURE["probe_overrides"], **FIXTURE["profile_overrides"],
+         "field_radii": [0, 1], "azimuths_deg": [0, 180], "pupil_samples": [33, 65, 129]}
+    d = import_prescription(PROBE.with_suffix(".zmx"), p, VERSION)
+    return assemble(d, batch(p, "development", FIXTURE["batch"], FIXTURE["seed"]), FIXTURE["unit"])
+
+
+@pytest.fixture(scope="module")
+def answer(unit, source):
+    """One request, the Engine report for it and the receipt."""
+    from os_optics.local import json_api
+
+    sample = request(unit, 0, 65, source)
+    report = json_api.sensor_imaging(sample["project"], acquire.engine_request(sample))
+    return sample, report, acquire.receipt(sample, report, 0.0)
+
+
+def test_real_receipt_keeps_colour_phase_area_and_opposite_fields(answer):
+    sample, report, raw = answer
+    assert raw["status"] == "MEASURED"
+    result = consume(sample, raw)
+    axis, right, left = raw["fields"]
+    assert axis["distortion"] == 0 and axis["relative_illumination"] == 1
+    assert right["chief_uv_mm"][0] > 1.9 and left["chief_uv_mm"][0] < -1.9
+    assert abs(right["mtf"][0] - left["mtf"][0]) > 1e-4
+    weights = sample["labels"]["imaging"]["profile"]["incident_weights"]
+    for row in raw["fields"]:
+        for line in row["lines"]:
+            assert 0 < line["dc"] < 1 and line["transmitted_mm2"] == pytest.approx(line["dc"] * raw["incident_area_mm2"])
+        flux = [w * line["dc"] for w, line in zip(weights, row["lines"])]
+        for i, mtf in enumerate(row["mtf"]):
+            terms = [complex(*line["otf"][i]) for line in row["lines"]]
+            assert mtf == pytest.approx(abs(sum(d * h for d, h in zip(flux, terms))) / sum(flux), abs=1e-12)
+        # Lateral colour lives in the phases. Moduli alone overstate the transfer.
+        radial = [complex(*line["otf"][0]) for line in row["lines"]]
+        assert row["mtf"][0] <= sum(d * abs(h) for d, h in zip(flux, radial)) / sum(flux) + 1e-12
+    # One density states no converged value, and Kit makes the comparison itself.
+    assert report["positions"][0]["fields"][1]["mtf"][0]["meridional"]["reason"] == "CONVERGENCE_NOT_CHECKED"
+    assert result["samples"] == 65
+
+
+def test_refinement_and_a_turned_copy_agree(unit, source):
+    first = evaluate(unit, 0, source, acquire.measure)
+    assert first["status"] == "CONVERGED" and first["producer"] == source
+    turn = rotated(unit)
+    a, b = (acquire.measure(request(x, 0, 33, source)) for x in (unit, turn))
+    # The requested azimuths are 0 and 180 degrees for both, so only the axis can be compared directly.
+    for key in ("f_eff_mm", "f_number"):
+        assert a[key] == pytest.approx(b[key], abs=1e-8)
+    assert a["fields"][0]["chief_uv_mm"] == pytest.approx(b["fields"][0]["chief_uv_mm"], abs=1e-8)
+    assert a["fields"][0]["mtf"] == pytest.approx(b["fields"][0]["mtf"], abs=1e-9)
+
+
+def test_common_sensor_shift_moves_the_real_measurement(unit, source):
+    still, moved = (acquire.measure(request(unit, z, 33, source)) for z in (0, 0.12))
+    assert moved["sensor"]["origin_mm"][2] - still["sensor"]["origin_mm"][2] == pytest.approx(0.12, abs=1e-12)
+    assert moved["f_eff_mm"] == still["f_eff_mm"]
+    assert moved["fields"][1]["chief_uv_mm"][0] > still["fields"][1]["chief_uv_mm"][0]
+    assert moved["fields"][0]["mtf"] != still["fields"][0]["mtf"]
+
+
+def test_proven_block_is_a_veto_and_the_known_spectral_answer_holds(unit, source):
+    sample = obstruction_request(unit, source)
+    raw = acquire.measure(sample)
+    assert raw["status"] == "OBSTRUCTED" and raw["proof"]["surface"] == "STOP/stop"
+    assert consume(sample, raw)["status"] == "OBSTRUCTED"
+    data = engine_spectral(unit["profile"], source)
+    assert data["unequal_mtf"] == pytest.approx(1 / 3, abs=1e-12) and data["equal_mtf"] == pytest.approx(.2, abs=1e-12)
+
+
+@pytest.mark.parametrize("cause,status", [("NUMERICAL", "UNKNOWN"), ("MODEL", "UNSUPPORTED")])
+def test_withheld_colour_never_becomes_a_number(answer, cause, status):
+    sample, report, _ = answer
+    report = deepcopy(report)
+    colour = report["positions"][0]["fields"][1]["levels"][0]["colours"][2]
+    colour["transfer"][0]["sagittal"] = None
+    colour["unavailable"] = [{"quantity": "transfer", "cause": cause, "reason": "EXAMPLE", "message": "withheld"}]
+    raw = acquire.receipt(sample, report, 0.0)
+    assert raw["status"] == status and "656.27 nm transfer: EXAMPLE" in raw["reason"] and "fields" not in raw
+    assert consume(sample, raw)["status"] == status
+
+
+def test_unresolved_rays_focal_data_and_refusals_keep_their_own_states(answer):
+    sample, report, _ = answer
+    open_ray = deepcopy(report)
+    open_ray["positions"][0]["fields"][0]["levels"][0]["colours"][0]["rays"]["lost"].append(
+        {"reason": "INTERSECTION_NOT_CONVERGED", "at": "L1/S1", "rays": 1})
+    assert acquire.receipt(sample, open_ray, 0.0)["status"] == "UNKNOWN"
+    no_pupil = deepcopy(report)
+    no_pupil["f_number"] = {"status": "UNAVAILABLE", "cause": "MODEL", "reason": "STOP_NOT_LIMITING", "message": "x"}
+    assert acquire.receipt(sample, no_pupil, 0.0)["status"] == "UNSUPPORTED"
+    for code, status in (("SEQUENTIAL_OUT_OF_SCOPE", "UNSUPPORTED"), ("SENSOR_IMAGING_INVALID", "EXECUTION_ERROR")):
+        raw = acquire.receipt(sample, {"ok": False, "error": {"code": code, "message": "no"}}, 0.0)
+        assert raw["status"] == consume(sample, raw)["status"] == status
+
+
+def test_a_report_for_other_axes_sensor_or_losses_is_refused(answer):
+    sample, report, raw = answer
+    flipped = deepcopy(report)
+    flipped["fields"][1]["sagittal_axis_uv"] = [-v for v in flipped["fields"][1]["sagittal_axis_uv"]]
+    line, same = (r["fields"][1]["lines"][0]["otf"] for r in (acquire.receipt(sample, flipped, 0.0), raw))
+    assert line[0] == same[0] and line[1] == [same[1][0], -same[1][1]]
+
+    def change(path, value):
+        doc = deepcopy(report)
+        *parents, last = path
+        item = doc
+        for key in parents:
+            item = item[key]
+        item[last] = value
+        with pytest.raises(wc.WorkflowError):
+            acquire.receipt(sample, doc, 0.0)
+
+    change(("sensor", "origin_mm"), [0, 0, 26.0])
+    change(("fields", 1, "meridional_axis_uv"), [math.sqrt(.5)] * 2)
+    change(("fields", 1, "direction"), [0, 0, 1])
+    change(("model", "throughput", "bulk"), False)
+    change(("schema_version",), "2.0")
+    damaged = deepcopy(raw)
+    damaged["fields"][1]["lines"][0]["transmitted_mm2"] *= 1.01
+    with pytest.raises(wc.WorkflowError, match="common incident area"):
+        consume(sample, damaged)
+
+
+def test_command_measures_and_focus_fills_missing_receipts(unit, source, tmp_path):
+    paths = {name: wc.write_json(tmp_path / (name + ".json"), doc) for name, doc in (
+        ("unit", unit), ("producer", source), ("request", request(unit, 0, 33, source)),
+        ("synthetic", request(unit, 0, 33, SYNTHETIC)))}
+
+    def run(*args, out, expected):
+        code, summary, error = invoke(cli.main, ["study", "imaging", *map(str, args), "--out", str(tmp_path / out)])
+        assert code == expected, (summary, error)
+        return wc.read_json(tmp_path / out) if code != 4 else error
+
+    raw = run("measure", paths["request"], out="receipt.json", expected=0)
+    direct = acquire.measure(wc.read_json(paths["request"]))
+    assert {**raw, "seconds": 0} == {**direct, "seconds": 0}
+    assert "different producer" in run("measure", paths["synthetic"], out="refused.json", expected=4)
+    folder = tmp_path / "receipts"
+    arguments = ("focus", paths["unit"], "--n", 1, "--producer", paths["producer"], "--receipts", folder)
+    run(*arguments, out="missing.json", expected=4)
+    done = run(*arguments, "--measure", out="focus.json", expected=0)
+    assert done["outcome"] == "PASS" and len(done["positions"]) == 3
+    assert run(*arguments, out="replayed.json", expected=0) == done

@@ -25,7 +25,8 @@ MODEL = {"otf": "TRANSMITTED_DC_COMPLEX_V1", "pixel_response": "NONE", "referenc
          "irradiance": "PROJECTED_VISIBLE_PUPIL", "radiance": "UNIFORM", "object": "INFINITY"}
 UNITS = {"length": "mm", "wavelength": "nm_vacuum", "frequency": "cycles/mm", "field": "rad",
          "azimuth": "deg", "temperature": "degC", "irradiance_per_radiance": "sr",
-         "dc": "transmitted/incident", "mtf": "1", "distortion": "1", "relative_illumination": "1"}
+         "dc": "transmitted/incident", "transmitted": "mm2", "mtf": "1", "distortion": "1", "relative_illumination": "1"}
+LOST = ("clipped", "occulted", "missed", "reflected", "absorbed", "total_internal_reflection", "turned_back")
 STATUS = ("MEASURED", "UNSUPPORTED", "OBSTRUCTED", "UNKNOWN", "EXECUTION_ERROR")
 
 
@@ -99,8 +100,12 @@ def _match(value: Any, vector: Sequence[float]) -> bool:
     return _vector(value, len(vector)) and all(_close(a, b) for a, b in zip(value, vector, strict=True))
 
 
-def _spectrum(row: dict, p: dict) -> float:
-    """Verify normalization of the reported complex contributions. No propagation or pupil model here."""
+def _spectrum(row: dict, p: dict, area: float) -> float:
+    """Verify normalization of the reported complex contributions. No propagation or pupil model here.
+
+    ``dc`` is the transmitted area over ``area``, one incident reference for every color, field and density. Dividing by
+    a color's own clear area instead would hide clipping that differs between colors.
+    """
     lines, weights = row["lines"], p["incident_weights"]
     require(isinstance(lines, list) and [c["wavelength_nm"] for c in lines] == p["wavelengths_nm"],
             "missing or reordered wavelengths")
@@ -109,6 +114,8 @@ def _spectrum(row: dict, p: dict) -> float:
         require(finite(c["dc"]) and 0 <= c["dc"] <= 1 + 1e-10
                 and finite(c["projected_sr"]) and 0 <= c["projected_sr"] <= math.pi + 1e-10,
                 "expected passive per-unit incident DC and projected spectral irradiance")
+        require(finite(c["transmitted_mm2"]) and _close(c["transmitted_mm2"], c["dc"] * area),
+                "DC differs from the transmitted area over the common incident area", field=row["id"])
         if c["dc"] == 0 and c["otf"] is None:
             continue
         require(isinstance(c["otf"], list) and len(c["otf"]) == 2 and
@@ -144,7 +151,9 @@ def _quantities(spec: dict, payload: dict) -> dict:
         "PASS" if abs(Decimal(str(efl)) - f0) <= f0 * Decimal(str(tolerance)) else "FAIL")
     gates = {"efl": efl_gate,
              "f_number": "PASS" if p["f_number"][0] <= fno <= p["f_number"][1] else "FAIL"}
-    irradiances = [_spectrum(row, p) for row in rows]
+    area = payload["incident_area_mm2"]
+    require(positive(area), "one incident reference area required")
+    irradiances = [_spectrum(row, p, area) for row in rows]
     require(positive(irradiances[0]), "the assembly needs a positive axis reference")
     readings: dict[str, float] = {}
     diagnostics = []
@@ -225,8 +234,7 @@ def consume(sample: dict, raw: dict) -> dict:
         if status == "MEASURED":
             for row in raw["fields"]:
                 require(isinstance(row["lost_rays"], dict) and
-                        all(reason in ("clipped", "occulted", "reflected", "absorbed", "total_internal_reflection")
-                            and type(n) is int and n >= 0 for reason, n in row["lost_rays"].items()),
+                        all(reason in LOST and type(n) is int and n >= 0 for reason, n in row["lost_rays"].items()),
                         "unresolved lost rays cannot produce a measured result")
                 require(all(_match(c["origin_uv_mm"], [0, 0]) for c in row["lines"]),
                         "line recentered off the common origin")
