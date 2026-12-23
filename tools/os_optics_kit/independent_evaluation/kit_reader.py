@@ -202,7 +202,7 @@ class KitReader:
                      at_limit=chosen is not None and abs(chosen) == max(positions))
         states = {_STATUS[row["status"]] for row in positions.values()}
         if outcome == "UNKNOWN":
-            status = next(s for s in ("UNSUPPORTED", "EXECUTION_ERROR", "UNKNOWN", "MEASURED") if s in states)
+            status: str = next(s for s in ("UNSUPPORTED", "EXECUTION_ERROR", "UNKNOWN", "MEASURED") if s in states)
         else:
             status = "MEASURED" if "MEASURED" in states else "PHYSICAL_VETO"
         return {**common, "status": status, "outcome": outcome, "original": original, "compensated": moved,

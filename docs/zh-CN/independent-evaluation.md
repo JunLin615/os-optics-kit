@@ -15,7 +15,7 @@ prescriptions/<key>/project.json
 prescriptions/<key>/notice-<sha256>
 ```
 
-出现其他文件时，导入以 `INPUT_NOT_CLEARED` 停止。键与方法、运行或提交的对应表请放在该文件夹之外，评估者用不到它。
+出现其他文件时，导入以 `INPUT_NOT_CLEARED` 停止。键与方法、运行或提交的对应表请放在该文件夹之外，评估者用不到它。请先把该文件夹复制到设计工作区之外。
 
 清单写明测量内容。这份[示例](../examples/independent-evaluation/manifest.json)是完整的：
 
@@ -27,7 +27,7 @@ prescriptions/<key>/notice-<sha256>
 | `conditions` | 按名称列出：`task`、`profile`、`materials`、`batch`（`namespace`、`count`、`table`）、`compensation`（`half_stroke_um`、`steps_per_side`）、`min_passes` |
 | `queue` | 每行一个 `key` 和 `condition`。重复的行只测一次 |
 
-未知字段会被拒绝。`arm`、`run_id`、`membership`、`rank`、`score` 等名称出现在任何层级也会被拒绝。批次的命名空间为 `development`、`validation` 或 `sealed`。同一任务中，一张误差表不能用于两个命名空间。
+未知字段会被拒绝。任何层级的字段名、条件名和键，只要含有 `arm`、`run`、`team`、`membership`、`rank`、`score` 等研究用词，也会被拒绝。名称会按原样公布，字段的值不做搜索，因此请选用中性名称。批次的命名空间为 `development`、`validation` 或 `sealed`。同一任务中，一张误差表不能用于两个命名空间。
 
 ## 运行
 
@@ -41,18 +41,20 @@ python -m os_optics_kit.independent_evaluation export evaluation --out results
 python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 ```
 
-`create` 只做检查，不测量。`run` 先测名义设计，再逐件测量批次，每一步写一条记录。退出码 2 表示还有步骤未完成（或比较未决），1 表示两个条件有差异，4 表示命令被拒绝。
+`create` 只做检查，不测量。`run` 先测名义设计，再逐件测量批次，每一步写一条记录。`run` 必须使用与 `create` 相同的 `--reader` 和 `--measure`，否则以 `READER_MISMATCH` 拒绝。退出码 2 表示还有步骤未完成（或比较未决），1 表示两个条件有差异，4 表示命令被拒绝。
 
-- **共用测量。** 一次评估的身份由软件、来源、除 `min_passes` 以外的全部条件和设计共同决定。同一设计提交两次，共用一次评估。换了材料库版本、批次或调焦网格则不共用。哪些测量被共用，可在 `evaluation.json` 中查到，该文件由评估者保管。
-- **重新开始。** 再次运行同一条命令即可。已完成的步骤保留，被打断的步骤重新测量。连续三次被打断后记为未知。`--retry-errors` 重做以错误结束的步骤，次数上限相同。
+- **共用测量。** 一次评估的身份由软件、来源、读取器、除 `min_passes` 以外的全部条件和设计共同决定。同一设计提交两次，共用一次评估。换了材料库版本、批次或调焦网格则不共用。`evaluation` 相同的文件共用同一次测量。
+- **重新开始。** 再次运行同一条命令即可。已完成的步骤保留，被打断的步骤重新测量。连续三次被打断后记为未知。`--retry-errors` 重做以错误结束的步骤，次数上限相同。重做完成之前，原来的错误记录仍然有效。
 - **提前结束。** 名义设计不合格，或读取器不支持该设计时，评估到此结束。各件记为未知，不记为不合格。
 - **多个进程**可以处理同一个评估文件夹，每个进程只取其他进程没有占用的设计。
 
-这些命令拒绝在设计会话或审查会话中运行，也拒绝使用设计工作区内的文件夹。
+- **原始证据**留在评估文件夹中，结果引用其摘要。`--drop-evidence` 只保留摘要。记录或证据文件被改动或缺失时，命令会拒绝。
+
+除 `software` 外，这些命令拒绝在设计会话或审查会话中运行，也拒绝使用设计工作区内的文件夹。
 
 ## 阅读结果
 
-`export` 写出 `<condition>/<key>.json`（[示例](../examples/independent-evaluation/result.json)，合成数据）和 `summary.json`。每份文件只包含自己的键、摘要、数值和原因代码，不含路径、Project 中的文字或读取器的消息，也不说明是否有其他键共用这次测量。
+`export` 写出 `<condition>/<key>.json`（[示例](../examples/independent-evaluation/result.json)，合成数据）和 `summary.json`。每份文件只包含自己的键、摘要、数值和原因代码，不含路径、Project 中的文字、读取器的消息或其他键。
 
 | 读数状态 | 可能的判定 |
 | --- | --- |
@@ -70,15 +72,15 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 
 测量由读取器完成。它提供 `producer`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、条件不允许的调焦位置，都记为执行错误。
 
-默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）和一个测量函数，后者由 `--measure MODULE:NAME` 给出。两者缺一时，所有读数都是 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
+默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）、条件中的材料库版本，以及由 `--measure MODULE:NAME` 给出的测量函数。缺少成像研究或材料库版本时，有效设计的读数为 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。缺少测量函数时，原因为 `MEASUREMENT_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
 
-用 `--reader MODULE:NAME` 可以换成自己的读取器，即一个以清单中 `producer` 为参数的函数。要用真实 Project 和虚构读数演练整个流程，请运行：
+用 `--reader MODULE:NAME` 可以换成自己的读取器，即一个以清单中 `producer` 为参数的函数。评估会记录读取器和测量函数的名称及其源文件摘要，但不追踪它们导入的模块。较大的适配器请在 `producer` 中写明版本。要用真实 Project 和虚构读数演练整个流程，请运行：
 
 ```bash
 python docs/examples/independent-evaluation/rehearsal.py --out run-rehearsal --task wide
 ```
 
-它写出的每份文件都带有 `"synthetic": true`，没有测量任何镜头。
+它导出的每份结果都带有 `"synthetic": true`，没有测量任何镜头。
 
 ## 在 Python 中使用
 

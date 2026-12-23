@@ -2,7 +2,7 @@
 
     python docs/examples/independent-evaluation/rehearsal.py --out run-rehearsal [--task wide]
 
-``SyntheticReader`` answers from a table of planned outcomes. It traces nothing: every document it leads to says
+``SyntheticReader`` answers from a table of planned outcomes. It traces nothing: every exported result says
 ``synthetic``, and its numbers predict nothing about the Projects. It rehearses the queue: repeated submissions, an
 interruption, batches of 32, 128 and 128 units, and the comparison of 4 with 8 focus steps per side.
 """

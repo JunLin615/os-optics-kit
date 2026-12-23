@@ -2,14 +2,15 @@
 
 [os-optics-kit](../../README.md) · English · [简体中文](../zh-CN/independent-evaluation.md)
 
-A study that compares search methods needs one judge that knows nothing about them. `os_optics_kit.independent_evaluation`
-takes native Projects under opaque keys and measures each under conditions the evaluator owns: the profile, the material
-release, the batch of manufacturing errors and the focus travel. Equal work is done once. An interrupted run continues
-where it stopped. The result for one key says what was measured, what failed and what stayed unknown.
+A study that compares search methods needs one judge that knows nothing about them.
+`os_optics_kit.independent_evaluation` takes native Projects under opaque keys and measures each under conditions the
+evaluator owns: the profile, the material release, the batch of manufacturing errors and the focus travel. Equal work
+is done once. An interrupted run continues where it stopped. The result for one key says what was measured, what
+failed and what stayed unknown.
 
-It is an offline tool for the person who runs the comparison, after the search has ended. It does not rank designs and it
-returns nothing to a design session. Use [paired tolerance comparison](paired-tolerance.md) to compare two designs of your
-own during development.
+It is an offline tool for the person who runs the comparison, after the search has ended. It does not rank designs and
+it returns nothing to a design session. Use [paired tolerance comparison](paired-tolerance.md) to compare two designs
+of your own during development.
 
 ## Prepare the inputs
 
@@ -21,7 +22,7 @@ prescriptions/<key>/notice-<sha256>
 ```
 
 Any other file stops the import with `INPUT_NOT_CLEARED`. Keep the table that maps a key to a method, a run or a
-submission outside this folder. The evaluator never needs it.
+submission outside this folder. The evaluator never needs it. Copy the folder out of the design workspace first.
 
 The manifest states what is measured. This [example](../examples/independent-evaluation/manifest.json) is complete:
 
@@ -33,8 +34,10 @@ The manifest states what is measured. This [example](../examples/independent-eva
 | `conditions` | By name: `task`, `profile`, `materials`, `batch` (`namespace`, `count`, `table`), `compensation` (`half_stroke_um`, `steps_per_side`), `min_passes` |
 | `queue` | Rows of `key` and `condition`. A repeated row is measured once |
 
-Unknown fields are refused, and so are names such as `arm`, `run_id`, `membership`, `rank` or `score` at any depth. A
-batch namespace is `development`, `validation` or `sealed`. One table cannot serve two namespaces of a task.
+Unknown fields are refused. So are fields at any depth, conditions and keys named with a word of the study, such as
+`arm`, `run`, `team`, `membership`, `rank` or `score`. Names are published as you write them and values are not
+searched, so choose neutral ones. A batch namespace is `development`, `validation` or `sealed`. One table cannot serve
+two namespaces of a task.
 
 ## Run
 
@@ -48,26 +51,32 @@ python -m os_optics_kit.independent_evaluation export evaluation --out results
 python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 ```
 
-`create` checks everything and measures nothing. `run` measures the nominal design first, then each unit of the batch, and
-writes one record per step. Exit 2 means that steps are left (or that a comparison is unresolved), 1 that two conditions
+`create` checks everything and measures nothing. `run` measures the nominal design first, then each unit of the batch,
+and writes one record per step. Give `run` the `--reader` and `--measure` that `create` had. Others are refused with
+`READER_MISMATCH`. Exit 2 means that steps are left (or that a comparison is unresolved), 1 that two conditions
 differ, 4 that the command was refused.
 
-- **Shared work.** The identity of an evaluation covers the software, the producer, the whole condition except
-  `min_passes`, and the design. Two submissions of one design share it. Another material release, batch or focus grid does
-  not. Which measurements are shared is visible in `evaluation.json` and stays with the evaluator.
-- **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After three
-  cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the same limit.
+- **Shared work.** The identity of an evaluation covers the software, the producer, the reader, the whole condition
+  except `min_passes`, and the design. Two submissions of one design share it. Another material release, batch or
+  focus grid does not. Documents with the same `evaluation` share one measurement.
+- **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After
+  three cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the
+  same limit. The error stands until a repetition finishes.
 - **Early end.** A nominal design that fails, or that the reader does not support, ends the evaluation. Its units are
   reported as unknown, never as failed.
 - **Several processes** may work on one evaluation folder. Each takes designs no other process holds.
 
-The commands refuse to run inside a design or review session, and they refuse a folder inside a design workspace.
+- **Raw evidence** of the reader stays in the evaluation folder, and results cite its digest. `--drop-evidence` keeps
+  the digest only. An edited or missing record or evidence file is refused.
+
+Except for `software`, the commands refuse to run inside a design or review session or on a folder inside a design
+workspace.
 
 ## Read a result
 
 `export` writes `<condition>/<key>.json` ([example](../examples/independent-evaluation/result.json), synthetic) and
-`summary.json`. A document names its own key, digests, values and reason codes. It holds no path, no text of the Project,
-and no message of the reader, and it does not say whether another key shares its measurement.
+`summary.json`. A document names its own key, digests, values and reason codes. It holds no path, no text of the
+Project, no message of the reader and no other key.
 
 | Status of a reading | Possible outcome |
 | --- | --- |
@@ -75,41 +84,44 @@ and no message of the reader, and it does not say whether another key shares its
 | `PHYSICAL_VETO` | `FAIL`: the design cannot exist or work, for example two bodies overlap |
 | `UNSUPPORTED`, `UNKNOWN`, `EXECUTION_ERROR` | `UNKNOWN` only |
 
-`robust.counts` always adds up: passed, failed and unknown make the planned number of units. `pass_bounds` is the smallest
-and largest yield the unknown units allow. With `min_passes` at 52 of 128, 52 passes with one unknown are a `PASS`, 51 with
-one unknown are `UNKNOWN`, and 51 with none are a `FAIL`. `joint` joins the nominal target and the yield of this one
-design. A design with the image quality and another with the yield never add up to a delivery.
+`robust.counts` always adds up: passed, failed and unknown make the planned number of units. `pass_bounds` is the
+smallest and largest yield the unknown units allow. With `min_passes` at 52 of 128, 52 passes with one unknown are a
+`PASS`, 51 with one unknown are `UNKNOWN`, and 51 with none are a `FAIL`. `joint` joins the nominal target and the
+yield of this one design. A design with the image quality and another with the yield never add up to a delivery.
 
-For every unit, `original` is the sensor position as built and `compensated` is the best position within the travel, with
-its shift, the worst field and direction, and whether the shift lies at the limit. `coverage` counts what was measured.
-`cost` holds CPU time, elapsed time and bytes, repeated attempts included. CPU time is that of the evaluating process and
-its ended child processes. A step that died with its process has no reading of its cost, so `complete` is false. A shared
-evaluation shows its full cost in every document and counts once in `summary.json`.
+For every unit, `original` is the sensor position as built and `compensated` is the best position within the travel,
+with its shift, the worst field and direction, and whether the shift lies at the limit. `coverage` counts what was
+measured. `cost` holds CPU time, elapsed time and bytes, repeated attempts included. CPU time is that of the
+evaluating process and its ended child processes. A step that died with its process has no reading of its cost, so
+`complete` is false. A shared evaluation shows its full cost in every document and counts once in `summary.json`.
 
-`compare` pairs two conditions of the same designs unit by unit, for example 4 and 8 focus steps per side. The default rule
-allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. An unknown reading leaves the
-comparison `UNRESOLVED`. `--policy` takes a JSON file with other limits.
+`compare` pairs two conditions of the same designs unit by unit, for example 4 and 8 focus steps per side. The default
+rule allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. An unknown reading
+leaves the comparison `UNRESOLVED`. `--policy` takes a JSON file with other limits.
 
 ## Readers
 
-A reader measures. It has `producer`, `identify(project, condition)`, `nominal(project, condition)` and
-`unit(project, condition, index)`. Every reading is checked before it is written: a pass without an MTF, a failure without
-evidence, or a focus position the condition does not allow is recorded as an execution error.
+A reader measures. It has `producer`, `identify(project, condition)`, `nominal(project, condition)` and `unit(project,
+condition, index)`. Every reading is checked before it is written: a pass without an MTF, a failure without evidence,
+or a focus position the condition does not allow is recorded as an execution error.
 
-The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid optical
-bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging study
-(`os_optics_kit.study.imaging`) and a measurement function, given as `--measure MODULE:NAME`. Without both, each reading is
-`UNSUPPORTED` with `DIFFRACTION_UNAVAILABLE`. The [MTF of a run](mtf.md) normalizes each wavelength separately. It hides
-lateral colour, so it is not used instead.
+The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
+optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging
+study (`os_optics_kit.study.imaging`), a material release in the condition, and a measurement function, given as
+`--measure MODULE:NAME`. Without the study or the release, a valid design is `UNSUPPORTED` with
+`DIFFRACTION_UNAVAILABLE`. Without the function the reason is `MEASUREMENT_UNAVAILABLE`. The [MTF of a run](mtf.md)
+normalizes each wavelength separately. It hides lateral colour, so it is not used instead.
 
-Supply your own reader with `--reader MODULE:NAME`, a function called with the manifest's `producer`. For a rehearsal of
-the whole procedure with real Projects and invented readings, run:
+Supply your own reader with `--reader MODULE:NAME`, a function called with the manifest's `producer`. The evaluation
+records the name and the source file digest of the reader and of the measurement function. It does not follow what
+they import, so state the version of a larger adapter in `producer`. For a rehearsal of the whole procedure with real
+Projects and invented readings, run:
 
 ```bash
 python docs/examples/independent-evaluation/rehearsal.py --out run-rehearsal --task wide
 ```
 
-Every document it writes has `"synthetic": true`. It measures no lens.
+Every result it exports has `"synthetic": true`. It measures no lens.
 
 ## Use it from Python
 

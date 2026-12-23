@@ -7,10 +7,10 @@
       jobs/<job>/steps/<step>.<n>.json      attempt n of ``nominal`` or ``u0000``...: STARTED, then FINISHED
       jobs/<job>/evidence/<step>.<n>.json   what the reader kept, for replay
 
-A job is one physical prescription under one condition, software and producer. Its id is the digest of exactly these, so
-repeated submissions share it and another catalog, batch or compensation never does. The order of work follows the ids
-and says nothing about the order of submission. Only the last attempt of a step counts. Earlier finished attempts still
-cost.
+A job is one physical prescription under one condition, software, producer and reader. Its id is the digest of exactly
+these, so repeated submissions share it and another catalog, batch or compensation never does. The order of work follows
+the ids and says nothing about the order of submission. Only the last finished attempt of a step counts. Earlier ones
+still cost.
 
 Several processes may run one evaluation: each takes jobs no other process holds. The files stay with the evaluator.
 """
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import contextlib
+import inspect
 import os
 from pathlib import Path
 import re
@@ -107,6 +108,21 @@ def _check_software(manifest: dict, reader: Reader) -> None:
             raise refuse("SOFTWARE_MISMATCH", "the installed software is not the declared one", fields=differs)
 
 
+def made_by(reader: Reader) -> dict:
+    """The reader and its measurement function by name and source file, so a resumed run cannot change them unseen."""
+    def source(item: Any) -> dict:
+        kind = item if hasattr(item, "__qualname__") else type(item)
+        try:
+            path = inspect.getsourcefile(kind)
+        except TypeError:
+            path = None
+        data = Path(path).read_bytes().replace(b"\r\n", b"\n") if path and Path(path).is_file() else None
+        return {"name": kind.__qualname__, "source_sha256": None if data is None else wc.sha256_bytes(data)}
+
+    measure = getattr(reader, "measure", None)
+    return {**source(reader), "measure": None if measure is None else source(measure)}
+
+
 class _Meter:
     """CPU of this process and its ended children, and elapsed time, in microseconds."""
 
@@ -165,10 +181,19 @@ def _identity(value: Any) -> dict:
     return value
 
 
-def job_id(manifest: dict, condition: dict, prescription: str) -> str:
+def _keep(path: Path, data: bytes) -> None:
+    """Bytes on the disk before the queue that names them."""
+    with open(path, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def job_id(manifest: dict, reader: dict, condition: dict, prescription: str) -> str:
     """Everything that decides a reading. ``min_passes`` judges the finished batch and changes no reading."""
     measured = {k: v for k, v in condition.items() if k != "min_passes"}
-    return wc.canonical_digest([EVALUATION, manifest["software"], manifest["producer"], measured, prescription])
+    return wc.canonical_digest([EVALUATION, manifest["software"], manifest["producer"], reader, measured,
+                                prescription])
 
 
 def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, reader: Reader) -> dict:
@@ -177,7 +202,7 @@ def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, rea
     ``inputs`` holds one folder per key (``<key>/project.json`` and ``notice-<sha256>`` files) and nothing else.
     """
     inputs, out = Path(inputs), Path(out)
-    guard(out)
+    guard(inputs, out)
     separate(out, inputs)
     m = check_manifest(manifest if isinstance(manifest, dict) else wc.read_json(manifest))
     _check_software(m, reader)
@@ -186,15 +211,18 @@ def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, rea
     if any(p.is_symlink() or not p.is_dir() or not valid_sample_id(p.name) for p in inputs.iterdir()):
         raise refuse("INPUT_NOT_CLEARED", "the input folder holds one folder per prescription key and nothing else")
     rows = sorted({(r["key"], r["condition"]) for r in m["queue"]})
-    data = {key: _cleared(inputs, key) for key in sorted({key for key, _ in rows})}
+    queued = {key for key, _ in rows}
+    data = {key: _cleared(inputs, key) for key in sorted(queued | {p.name for p in inputs.iterdir()})}
+    method = made_by(reader)
     identities: dict[tuple[str, str], dict] = {}
-    entries, jobs = [], {}
+    entries: list[dict] = []
+    jobs: dict[str, dict] = {}
     with _unwatched():
         for key, name in rows:
             condition = m["conditions"][name]
             raw, notices = data[key]
             sha = wc.sha256_bytes(raw)
-            slot = sha, wc.canonical_digest([condition["profile"], condition["materials"]])
+            slot = sha, wc.canonical_digest(condition)  # a reader checks the whole condition
             if slot not in identities:
                 meter = _Meter()
                 identity = _identity(reader.identify(_project(raw, key), condition))
@@ -203,20 +231,23 @@ def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, rea
             known = m["keys"] == "PHYSICAL" and identity["method"] == "PHYSICAL_KEY"
             if known and key != identity["prescription"]:
                 raise refuse("KEY_MISMATCH", "the Project is not the one its key names", key=key)
-            job = job_id(m, condition, identity["prescription"])
+            job = job_id(m, method, condition, identity["prescription"])
+            own = {k: identity[k] for k in ("project_hash", "engine_input_hash", "materials_checked", "cost")}
             entries.append({"key": key, "condition": name, "job": job, "project_sha256": sha, "notices": notices,
-                            "key_check": "VERIFIED" if known else "UNCHECKED"})
+                            "key_check": "VERIFIED" if known else "UNCHECKED", **own})
             held = jobs.get(job)
             if held is None or sha < held["project_sha256"]:  # equal physics: the choice cannot depend on the order
                 jobs[job] = {"condition": name if held is None else held["condition"],
-                             "project_sha256": sha, **identity}
+                             "project_sha256": sha, "prescription": identity["prescription"],
+                             "method": identity["method"]}
     folder = wc.prepare_output(out, False)
     (folder / "inputs").mkdir()
-    for raw, _ in data.values():
-        (folder / "inputs" / f"{wc.sha256_bytes(raw)}.json").write_bytes(raw)
+    for key in sorted(queued):
+        _keep(folder / "inputs" / f"{wc.sha256_bytes(data[key][0])}.json", data[key][0])
+    wc.sync_directory(folder / "inputs")
     imports = {k: sum(i["cost"][k] for i in identities.values()) for k in ("cpu_us", "wall_us", "bytes_read")}
-    body = {"schema": EVALUATION, "manifest": m, "entries": entries, "jobs": dict(sorted(jobs.items())),
-            "import_cost": imports}
+    body = {"schema": EVALUATION, "manifest": m, "reader": method, "entries": entries,
+            "jobs": dict(sorted(jobs.items())), "import_cost": imports}
     wc.write_json_atomic(folder / FILE, {**body, "sha256": wc.canonical_digest(body)}, durable=True)
     return status(folder)
 
@@ -258,12 +289,16 @@ def attempts(folder: Path, job: str) -> dict[str, list[dict]]:
                 or (record["job"], record["step"], record["attempt"]) != (job, step, n)):
             raise refuse("RECORD_CHANGED", "a step record was edited or moved", job=job, step=step)
         found.setdefault(step, {})[n] = record
+    for step, rows in found.items():
+        if sorted(rows) != list(range(1, len(rows) + 1)):
+            raise refuse("RECORD_CHANGED", "an attempt record is missing", job=job, step=step)
     return {step: [rows[n] for n in sorted(rows)] for step, rows in found.items()}
 
 
 def current(history: dict[str, list[dict]]) -> dict[str, dict]:
-    """The finished last attempt of each step."""
-    return {step: rows[-1] for step, rows in history.items() if rows[-1]["state"] == "FINISHED"}
+    """The last finished attempt of each step. A repetition that was cut off leaves the reading before it in force."""
+    done = {step: [r for r in rows if r["state"] == "FINISHED"] for step, rows in history.items()}
+    return {step: rows[-1] for step, rows in done.items() if rows}
 
 
 def pending(condition: dict, history: dict[str, list[dict]], *, retry_errors: bool = False) -> list[str]:
@@ -285,6 +320,11 @@ def pending(condition: dict, history: dict[str, list[dict]], *, retry_errors: bo
 
 # ------------------------------------------------------------------------------------------------- running
 
+def _name(exc: BaseException) -> str:
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", type(exc).__name__).upper()
+    return re.sub(r"[^A-Z0-9_]", "", words).lstrip("_0123456789")[:64] or "UNNAMED"
+
+
 def _write(folder: Path, job: str, step: str, attempt: int, state: str, *, durable: bool = False, **facts: Any) -> dict:
     body = {"schema": STEP, "job": job, "step": step, "attempt": attempt, "state": state, **facts}
     record = {**body, "sha256": wc.canonical_digest(body)}
@@ -296,7 +336,7 @@ def _error_code(exc: BaseException) -> str:
     code = getattr(exc, "code", None)
     if isinstance(code, str) and CODE.fullmatch(code):
         return code
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", type(exc).__name__).upper()[:64]
+    return _name(exc)
 
 
 def _measure(reader: Reader, project: dict, condition: dict, step: str) -> tuple[dict, dict | None, str | None]:
@@ -307,7 +347,7 @@ def _measure(reader: Reader, project: dict, condition: dict, step: str) -> tuple
         return check_reading(raw, condition, unit=unit), raw["evidence"], raw["detail"]
     except ReadingRefused as exc:
         reasons, detail = ["READING_INVALID"], str(exc)
-    except Exception as exc:  # noqa: BLE001 - recorded as an unknown reading with its cause
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded as an unknown reading with its cause
         reasons, detail = ["EXECUTION_ERROR", _error_code(exc)], f"{type(exc).__name__}: {exc}"
     raw = blank("EXECUTION_ERROR", reasons, condition, unit=unit)
     return check_reading(raw, condition, unit=unit), None, detail
@@ -317,14 +357,14 @@ def _step(folder: Path, job: str, step: str, history: dict[str, list[dict]], rea
           condition: dict, keep_evidence: bool, durable: bool) -> dict:
     rows = history.setdefault(step, [])
     attempt = rows[-1]["attempt"] + 1 if rows else 1
-    if len(rows) >= MAX_ATTEMPTS:  # every attempt so far ended with its process
+    if len(rows) >= MAX_ATTEMPTS:  # every attempt so far ended with its process; this record is no attempt
         reading = check_reading(blank("EXECUTION_ERROR", ["INTERRUPTED_REPEATEDLY"], condition, unit=step != "nominal"),
                                 condition, unit=step != "nominal")
         record = _write(folder, job, step, attempt, "FINISHED", reading=reading, detail=None, evidence=None,
-                        cost={"cpu_us": 0, "wall_us": 0, "bytes_written": 0})
+                        cost=None)
         rows.append(record)
         return record
-    rows.append(_write(folder, job, step, attempt, "STARTED"))
+    rows.append(_write(folder, job, step, attempt, "STARTED", durable=durable))
     meter = _Meter()
     reading, evidence, detail = _measure(reader, project, condition, step)
     if step != "nominal" and reading["sample"] is not None and any(
@@ -340,8 +380,7 @@ def _step(folder: Path, job: str, step: str, history: dict[str, list[dict]], rea
             wc.write_text_atomic(folder / "jobs" / job / "evidence" / f"{step}.{attempt}.json", text, durable=durable)
     written = kept["bytes"] if kept and keep_evidence else 0
     rows[-1] = _write(folder, job, step, attempt, "FINISHED", durable=durable, reading=reading, detail=detail,
-                       evidence=kept,
-                      cost={**cost, "bytes_written": written + len(wc.json_text(reading))})
+                      evidence=kept, cost={**cost, "bytes_written": written + len(wc.json_text(reading))})
     return rows[-1]
 
 
@@ -352,12 +391,15 @@ def run(folder: str | Path, reader: Reader, *, max_steps: int | None = None, tim
 
     ``retry_errors`` measures steps again that ended in ``EXECUTION_ERROR``, under the same conditions and at most
     ``MAX_ATTEMPTS`` times. An unknown or unsupported reading is an answer and is kept. ``durable``: flush every
-    finished step to the disk, so a power failure cannot lose it. A rehearsal with instant readings can do without.
+    record to the disk, so a power failure cannot lose it. A rehearsal with instant readings can do without.
     """
     folder = Path(folder)
     guard(folder)
     evaluation = load(folder)
     _check_software(evaluation["manifest"], reader)
+    if made_by(reader) != evaluation["reader"]:
+        raise refuse("READER_MISMATCH", "continue with the reader and measurement function the evaluation was created "
+                     "with", expected=evaluation["reader"], actual=made_by(reader))
     for name, limit in (("max_steps", max_steps), ("time_limit_s", time_limit_s)):
         if limit is not None and not limit > 0:
             raise refuse("BAD_ARGUMENT", f"{name} must be positive")
@@ -411,6 +453,7 @@ def _input(folder: Path, sha: str) -> dict:
 def status(folder: str | Path) -> dict:
     """Progress without any reading."""
     folder = Path(folder)
+    guard(folder)
     evaluation = load(folder)
     conditions = evaluation["manifest"]["conditions"]
     planned = finished = open_jobs = 0

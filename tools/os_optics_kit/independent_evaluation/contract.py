@@ -37,9 +37,10 @@ VALUES = ("min_mtf", "ttl_mm", "rear_mm", "f_eff_mm", "paraxial_efl_mm", "f_numb
           "max_distortion")
 SOFTWARE = ("engine_version", "engine_build_id", "kit_version", "kit_source_sha256")
 NAMESPACES = ("development", "validation", "sealed")
-#: Names of the study's own bookkeeping. A manifest that carries one was joined to the search, so it is refused.
-FOREIGN = frozenset(("arm", "history", "membership", "rank", "run", "run_id", "score", "seed_status", "snapshot",
-                     "submission", "submission_id"))
+#: Words of the study's own bookkeeping. A field, condition or key named with one was joined to the search.
+FOREIGN = frozenset(("arm", "arms", "history", "membership", "memberships", "rank", "ranking", "ranks", "run", "runs",
+                     "score", "scores", "snapshot", "snapshots", "submission", "submissions", "submitted", "team",
+                     "teams", "trial", "trials"))
 HEX64 = re.compile(r"[0-9a-f]{64}")
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
@@ -88,12 +89,18 @@ def _digest(value: Any, where: str) -> None:
     _need(isinstance(value, str) and HEX64.fullmatch(value), f"{where} must be 64 lowercase hex digits")
 
 
+def foreign_word(name: str) -> bool:
+    """``runId``, ``run-03`` and ``trial_arm`` are foreign, ``samples`` and ``armature`` are not."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    return any(word.rstrip("0123456789").lower() in FOREIGN for word in re.split(r"[^A-Za-z0-9]+", spaced))
+
+
 def check_json(value: Any, where: str, *, foreign: bool = False) -> None:
     """Plain finite JSON. ``foreign``: also refuse the study's bookkeeping names at any depth."""
     if isinstance(value, dict):
         for key, item in value.items():
             _need(isinstance(key, str), f"{where} has a key that is no text")
-            _need(not (foreign and key.lower() in FOREIGN), f"{where} carries study bookkeeping", field=key)
+            _need(not (foreign and foreign_word(key)), f"{where} carries study bookkeeping", field=key)
             check_json(item, where, foreign=foreign)
     elif isinstance(value, list):
         for item in value:
@@ -167,7 +174,7 @@ def check_manifest(value: Any) -> dict:
     _need(isinstance(conditions, dict) and conditions, "at least one condition is required")
     used: dict[tuple[str, str], str] = {}
     for name, condition in conditions.items():
-        _need(valid_sample_id(name) and name not in FOREIGN, "a condition id is a short lower-case name",
+        _need(valid_sample_id(name) and not foreign_word(name), "a condition id is a short neutral lower-case name",
               condition=name)
         _condition(name, condition)
         if condition["batch"]:
@@ -177,7 +184,8 @@ def check_manifest(value: Any) -> dict:
     _need(isinstance(m["queue"], list) and m["queue"], "the queue is empty")
     for row in m["queue"]:
         _exact(row, ("key", "condition"), "a queue row")
-        _need(valid_sample_id(row["key"]), "a prescription key is an opaque lower-case name")
+        _need(valid_sample_id(row["key"]) and not foreign_word(row["key"]),
+              "a prescription key is an opaque lower-case name")
         _need(row["condition"] in conditions, "a queue row names an unknown condition", condition=str(row["condition"]))
     return m
 

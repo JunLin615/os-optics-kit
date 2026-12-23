@@ -7,7 +7,7 @@
   "id": "wide",
   "revision": "rehearsal-1"
  },
- "evaluation": "62375f4028b381df6315d7a8ccb9ec0fe326472b1df4a9a3faa088bef2539aa4",
+ "evaluation": "1014cd0c3ce545ca44b120f1ab36875f2a2507c7e746662a4d6fdc55a042224d",
  "synthetic": true,
  "producer": {
   "kind": "synthetic",
@@ -20,6 +20,11 @@
   "engine_build_id": null,
   "kit_version": null,
   "kit_source_sha256": null
+ },
+ "reader": {
+  "name": "SyntheticReader",
+  "source_sha256": "0f6d53ab2cbf38309d5a09eb40d47d499768b2ab7ef10c8a8857540ae6693f45",
+  "measure": null
  },
  "materials": null,
  "compensation": {
@@ -122,12 +127,12 @@
  },
  "cost": {
   "import": {
-   "cpu_us": 578,
-   "wall_us": 581,
+   "cpu_us": 627,
+   "wall_us": 632,
    "bytes_read": 5594
   },
-  "cpu_us": 2110,
-  "wall_us": 3117,
+  "cpu_us": 1823,
+  "wall_us": 1815,
   "bytes_written": 4407,
   "attempts": 4,
   "interrupted_attempts": 0,

@@ -9,6 +9,7 @@
 
 Prints one JSON document. Exit 0: done (whatever the optical outcomes), or the two conditions agree. 1: they differ.
 2: steps are left, or the comparison is unresolved. 4: refused. 130: interrupted; the same ``run`` continues.
+Give ``run`` the same --reader and --measure as ``create``.
 """
 
 from __future__ import annotations
@@ -77,6 +78,7 @@ def _run(argv: list[str] | None) -> dict:
     if args.command == "software":
         return {"status": "COMPLETED", "software": store.software()}
     if args.command == "create":
+        store.guard(args.inputs, args.out)
         manifest = contract.check_manifest(wc.read_json(args.manifest))
         report = store.create(manifest, args.inputs, args.out, _reader(args, manifest))
         return {**report, "status": "COMPLETED", "out": args.out.as_posix()}
@@ -87,7 +89,6 @@ def _run(argv: list[str] | None) -> dict:
                          time_limit_s=args.time_limit_s, retry_errors=args.retry_errors,
                          keep_evidence=not args.drop_evidence)
     if args.command == "status":
-        store.guard(args.evaluation)
         return store.status(args.evaluation)
     if args.command == "export":
         return results.export(args.evaluation, args.out)

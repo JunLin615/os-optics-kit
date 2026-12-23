@@ -223,6 +223,86 @@ class QueueTests(Case):
         manifest["software"] = ie.software()
         self.assertEqual(ie.create(manifest, self.root / "in", self.root / "e", reader)["entries"], 1)
 
+    def test_an_interrupted_repetition_leaves_the_error_before_it_in_force(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=1)}, [Planned()])
+        with patch.object(reader, "unit", side_effect=TimeoutError):
+            ie.run(folder, reader)
+            ie.run(folder, reader, retry_errors=True)
+        with patch.object(reader, "unit", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, ie.run, folder, reader, retry_errors=True)
+        self.assertEqual(ie.run(folder, reader)["steps_done"], 0)
+        self.assertEqual(ie.run(folder, reader, retry_errors=True)["steps_done"], 0)  # three attempts are the limit
+        done = ie.result(folder, key, "c")
+        self.assertEqual(done["units"][0]["reasons"], ["EXECUTION_ERROR", "TIMEOUT_ERROR"])
+        self.assertEqual((done["cost"]["attempts"], done["cost"]["interrupted_attempts"]), (4, 1))
+
+    def test_no_failure_of_a_reader_stops_the_queue(self):
+        class _Odd9(Exception):
+            pass
+
+        folder, keys, reader = self.queue({"c": self.small(count=3)}, [Planned()] * 2)
+        with patch.object(reader, "unit", side_effect=[_Odd9(), SystemExit(0), wc.WorkflowError("LICENCE", "no")] * 2):
+            self.assertEqual(ie.run(folder, reader)["status"], "COMPLETED")
+        for key in keys:
+            self.assertEqual([u["reasons"][-1] for u in ie.result(folder, key, "c")["units"]],
+                             ["ODD9", "SYSTEM_EXIT", "LICENCE"])
+
+    def test_a_run_continues_only_with_its_reader_and_measurement(self):
+        folder, _, reader = self.queue({"c": self.small()}, [Planned()])
+
+        class Other(rehearsal.SyntheticReader):
+            pass
+
+        self.refused("READER_MISMATCH", ie.run, folder, Other({}))
+        reader.measure = len
+        self.refused("READER_MISMATCH", ie.run, folder, reader)
+
+    def test_every_condition_reaches_the_check_of_the_reader(self):
+        seen = []
+
+        class Checking(rehearsal.SyntheticReader):
+            def identify(self, project, condition):
+                seen.append(condition["min_passes"])
+                return super().identify(project, condition)
+
+        key, = rehearsal.submissions(self.root / "in", 1)
+        conditions = {name: self.small(min_passes=n) for name, n in (("a", 1), ("b", 2), ("c", 2))}
+        ie.create(rehearsal.manifest(conditions, [(key, name) for name in conditions]), self.root / "in",
+                  self.root / "e", Checking({}))
+        self.assertEqual(sorted(seen), [1, 2])
+
+    def test_a_missing_attempt_is_noticed(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=1)}, [Planned()])
+        with patch.object(reader, "unit", side_effect=KeyboardInterrupt):
+            self.assertRaises(KeyboardInterrupt, ie.run, folder, reader)
+        ie.run(folder, reader)
+        next((folder / "jobs").glob("*/steps/u0000.1.json")).unlink()
+        self.refused("RECORD_CHANGED", ie.result, folder, key, "c")
+
+    def test_kept_evidence_is_checked_and_dropped_evidence_is_only_named(self):
+        for keep in (True, False):
+            self.root = self.root / str(keep)
+            folder, (key,), reader = self.queue({"c": self.small(count=1)}, [Planned()])
+            original = reader.unit
+            with patch.object(reader, "unit", lambda p, c, i: {**original(p, c, i), "evidence": {"raw": [1, 2]}}):
+                ie.run(folder, reader, keep_evidence=keep)
+            files = list((folder / "jobs").glob("*/evidence/*"))
+            cited = ie.result(folder, key, "c")["units"][0]["evidence_sha256"]
+            self.assertEqual(cited, wc.sha256_bytes(wc.json_text({"raw": [1, 2]}).encode("ascii")))
+            self.assertEqual([wc.sha256_file(f) for f in files], [cited] if keep else [])
+            for change in ((lambda: files[0].write_text("{}", encoding="utf-8")), (lambda: files[0].unlink())):
+                if keep:
+                    change()
+                    self.refused("EVIDENCE_CHANGED", ie.export, folder, self.root / "out" / "r")
+
+    def test_records_are_flushed_unless_told_otherwise(self):
+        for durable in (True, False):
+            self.root = self.root / str(durable)
+            folder, _, reader = self.queue({"c": self.small(count=1)}, [Planned()])
+            with patch.object(store.wc, "write_json_atomic", wraps=wc.write_json_atomic) as write:
+                ie.run(folder, reader, durable=durable)
+            self.assertEqual([call.kwargs["durable"] for call in write.call_args_list], [durable] * 4)
+
     def test_the_time_limit_starts_no_further_step(self):
         folder, _, reader = self.queue({"c": self.small()}, [Planned()])
         ticks = iter(range(100))
@@ -325,6 +405,9 @@ class IsolationTests(Case):
             {**good, "conditions": {"c": {**condition, "profile": {"deep": [{"Score": 0.5}]}}}},
             {**good, "conditions": {"c": {**condition, "batch": {**condition["batch"], "table": {"membership": []}}}}},
             {**good, "conditions": {"arm": condition}, "queue": [{"key": "k", "condition": "arm"}]},
+            {**good, "conditions": {"c": {**condition, "profile": {"trialArm": 1}}}},
+            {**good, "conditions": {"arm-b1": condition}, "queue": [{"key": "k", "condition": "arm-b1"}]},
+            {**good, "queue": [{"key": "full-run03", "condition": "c"}]},
             {**good, "schema": "os-optics-kit.independent-evaluation.v2"},
             {**good, "queue": [{"key": "../k", "condition": "c"}]}, {**good, "queue": [{"key": "k", "condition": "d"}]},
             {**good, "conditions": {"c": {**condition, "profile": {"x": float("inf")}}}},
@@ -348,7 +431,10 @@ class IsolationTests(Case):
         def create():
             return ie.create(manifest, self.root / "in", self.root / "out", reader)
 
-        for path in (self.root / "in" / key / "result.json", self.root / "in" / "membership.json",
+        (self.root / "in" / "unqueued").mkdir()
+        (self.root / "in" / "unqueued" / "project.json").write_text("{}", encoding="utf-8")
+        for path in (self.root / "in" / key / "result.json", self.root / "in" / "unqueued" / "membership.json",
+                     self.root / "in" / "membership.json",
                      self.root / "in" / key / ("notice-" + "0" * 64)):
             path.write_text("{}", encoding="utf-8")
             self.refused("INPUT_NOT_CLEARED", create)
@@ -357,11 +443,12 @@ class IsolationTests(Case):
         (self.root / "in" / key / f"notice-{wc.sha256_bytes(notice)}").write_bytes(notice)
         create()
         self.assertEqual(ie.result(self.root / "out", key, "c")["identity"]["notices"], [wc.sha256_bytes(notice)])
+        self.refused("OUTPUT_IS_INPUT", ie.export, self.root / "out", self.root / "in" / "results")
 
     def test_a_search_session_and_its_workspace_are_refused(self):
         folder, (key,), reader = self.queue({"c": self.small()}, [Planned()])
         with patch.dict(os.environ, {"DSH_SESSION_ID": "team"}):
-            for call in (lambda: ie.run(folder, reader), lambda: ie.result(folder, key, "c"),
+            for call in (lambda: ie.run(folder, reader), lambda: ie.status(folder), lambda: ie.result(folder, key, "c"),
                          lambda: ie.export(folder, self.root / "r"), lambda: ie.compare(folder, "c", "d")):
                 self.refused("EVALUATION_DENIED", call)
         (self.root / "ws" / ".os-optics" / "designs").mkdir(parents=True)
@@ -371,19 +458,42 @@ class IsolationTests(Case):
         self.refused("OUTPUT_IS_INPUT", ie.create, manifest, self.root / "in", self.root / "in" / "out", reader)
 
     def test_results_name_no_text_path_or_sibling(self):
-        projects = rehearsal.submissions(self.root / "in", 2)
-        for i, (key, project) in enumerate(projects.items()):
-            project["components"][0]["custom_part"] = {"custom_part_key": "x", "description": f"SECRET-ARM-{i}"}
-            wc.write_json(self.root / "in" / key / "project.json", project)
-        keys, reader = list(projects), rehearsal.SyntheticReader({})
-        ie.create(rehearsal.manifest({"c": self.small()}, [(k, "c") for k in keys] * 2), self.root / "in",
-                  self.root / "e", reader)
+        """Two texts of one design share the measurement. Each document still describes its own Project."""
+        (key, project), = rehearsal.submissions(self.root / "in", 1).items()
+        keys, texts = [key, "p-other"], {}
+        for i, name in enumerate(keys):
+            text = f"SECRET-ARM-{i}" * (i + 1)
+            project["components"][0]["custom_part"] = {"custom_part_key": "x", "description": text}
+            texts[name] = wc.sha256_file(wc.write_json(self.root / "in" / name / "project.json", project))
+
+        class OneDesign(rehearsal.SyntheticReader):
+            def identify(self, project, condition):
+                own = wc.canonical_digest(project)
+                return {**super().identify(project, condition), "prescription": "d" * 64, "method": "PHYSICAL_KEY",
+                        "project_hash": own, "engine_input_hash": own}
+
+        reader = OneDesign({})
+        made = ie.create(rehearsal.manifest({"c": self.small()}, [(k, "c") for k in keys] * 2), self.root / "in",
+                         self.root / "e", reader)
+        self.assertEqual((made["entries"], made["evaluations"]), (2, 1))
         ie.run(self.root / "e", reader)
         ie.export(self.root / "e", self.root / "r")
+        rows = []
         for i, key in enumerate(keys):
-            text = (self.root / "r" / "c" / f"{key}.json").read_text(encoding="utf-8")
-            for word in ("SECRET", str(self.root), self.root.as_posix(), keys[1 - i], "queued", "shared"):
+            path = self.root / "r" / "c" / f"{key}.json"
+            text = path.read_text(encoding="utf-8")
+            for word in ("SECRET", str(self.root), self.root.as_posix(), keys[1 - i], texts[keys[1 - i]]):
                 self.assertNotIn(word, text)
+            rows.append(wc.read_json(path))
+            own = wc.read_json(self.root / "in" / key / "project.json")
+            self.assertEqual(rows[-1]["identity"]["project_sha256"], texts[key])
+            self.assertEqual(rows[-1]["identity"]["project_hash"], wc.canonical_digest(own))
+            self.assertEqual(rows[-1]["cost"]["import"]["bytes_read"],
+                             (self.root / "in" / key / "project.json").stat().st_size)
+        self.assertEqual(rows[0]["evaluation"], rows[1]["evaluation"])
+        self.assertEqual(rows[0]["units"], rows[1]["units"])
+        summary = wc.read_json(self.root / "r" / "summary.json")
+        self.assertEqual(summary["cost"]["attempts"], 5)  # measured once, counted once
 
     def test_no_live_channel_hears_of_a_run(self):
         folder, _, reader = self.queue({"c": self.small(count=1)}, [Planned()])

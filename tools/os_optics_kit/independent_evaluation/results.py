@@ -56,18 +56,24 @@ def _robust(condition: dict, units: list[dict], nominal: dict | None) -> dict:
     return row
 
 
-def _cost(history: dict[str, list[dict]], job: dict) -> dict:
+def _cost(history: dict[str, list[dict]], imported: dict) -> dict:
     """All finished attempts, repeats included. An attempt that died with its process has no reading of its cost."""
-    rows = [record for step in history.values() for record in step]
+    rows = [record for step in history.values() for record in step if record.get("cost", {}) is not None]
     finished = [r["cost"] for r in rows if r["state"] == "FINISHED"]
     lost = len(rows) - len(finished)
-    return {"import": job["cost"], "cpu_us": sum(c["cpu_us"] for c in finished),
+    return {"import": imported, "cpu_us": sum(c["cpu_us"] for c in finished),
             "wall_us": sum(c["wall_us"] for c in finished), "bytes_written": sum(c["bytes_written"] for c in finished),
             "attempts": len(rows), "interrupted_attempts": lost, "complete": lost == 0}
 
 
-def _public(record: dict) -> dict:
+def _public(folder: Path, record: dict) -> dict:
+    """The checked reading and the digest of its evidence, which must still be there when it was kept."""
     kept = record["evidence"]
+    if kept and kept["kept"]:
+        path = folder / "jobs" / record["job"] / "evidence" / f"{record['step']}.{record['attempt']}.json"
+        if not path.is_file() or wc.sha256_file(path) != kept["sha256"]:
+            raise refuse("EVIDENCE_CHANGED", "kept evidence is missing or was edited", job=record["job"],
+                         step=record["step"])
     return {**record["reading"], "evidence_sha256": kept["sha256"] if kept else None}
 
 
@@ -76,8 +82,8 @@ def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
     condition, job = m["conditions"][entry["condition"]], evaluation["jobs"][entry["job"]]
     history = attempts(folder, entry["job"])
     done = current(history)
-    nominal = _public(done["nominal"]) if "nominal" in done else None
-    units = [{"unit": int(step[1:]), **_public(done[step])} for step in sorted(done, key=lambda s: (len(s), s))
+    nominal = _public(folder, done["nominal"]) if "nominal" in done else None
+    units = [{"unit": int(step[1:]), **_public(folder, done[step])} for step in sorted(done, key=lambda s: (len(s), s))
              if step != "nominal"]
     batch = condition["batch"]
     robust = _robust(condition, units, nominal) if batch else None
@@ -89,13 +95,15 @@ def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
     return {"schema": RESULT, "key": entry["key"], "condition": entry["condition"],
             "condition_sha256": wc.canonical_digest(condition), "task": condition["task"], "evaluation": entry["job"],
             "synthetic": m["producer"]["kind"] == "synthetic", "producer": m["producer"], "software": m["software"],
+            "reader": evaluation["reader"],
             "materials": condition["materials"], "compensation": condition["compensation"],
             "batch": batch and {"namespace": batch["namespace"], "count": batch["count"],
                                 "sha256": wc.canonical_digest(batch["table"])},
             "identity": {"prescription": job["prescription"], "method": job["method"],
-                         "project_sha256": entry["project_sha256"], "project_hash": job["project_hash"],
-                         "engine_input_hash": job["engine_input_hash"], "notices": entry["notices"]},
-            "checks": {"key": entry["key_check"], "materials": "VERIFIED" if job["materials_checked"] else "UNCHECKED",
+                         "project_sha256": entry["project_sha256"], "project_hash": entry["project_hash"],
+                         "engine_input_hash": entry["engine_input_hash"], "notices": entry["notices"]},
+            "checks": {"key": entry["key_check"],
+                       "materials": "VERIFIED" if entry["materials_checked"] else "UNCHECKED",
                        "software": "VERIFIED" if None not in m["software"].values() else "UNCHECKED"},
             "state": "INCOMPLETE" if pending(condition, history) else "COMPLETE",
             "nominal": nominal, "robust": robust,
@@ -104,7 +112,7 @@ def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
             "coverage": {"units_measured": sum(u["status"] == "MEASURED" for u in units),
                          "units_planned": batch["count"] if batch else 0,
                          "positions_measured": positions["measured"], "positions_reached": positions["planned"]},
-            "cost": _cost(history, job), "units": units}
+            "cost": _cost(history, entry["cost"]), "units": units}
 
 
 def _entry(evaluation: dict, key: str, condition: str) -> dict:
@@ -130,6 +138,9 @@ def export(folder: str | Path, out: str | Path) -> dict:
     folder, out = Path(folder), Path(out)
     guard(folder, out)
     separate(out, folder)
+    beside = out.resolve().parent
+    if beside.is_dir() and any((item / "project.json").is_file() for item in beside.iterdir()):
+        raise refuse("OUTPUT_IS_INPUT", "keep the results outside a folder of submitted prescriptions")
     evaluation = load(folder)
     target = wc.prepare_output(out, False)
     states: Counter[str] = Counter()
@@ -252,7 +263,8 @@ def compare(folder: str | Path, left: str, right: str, policy: dict | None = Non
     keys = sorted(sides[0].keys() & sides[1].keys())
     if left == right or not keys:
         raise refuse("PAIR_MISMATCH", "name two conditions that share a prescription")
-    rows = {key: _pair(*(_result(evaluation, folder, side[key]) for side in sides), rule) for key in keys}
+    rows = {key: _pair(_result(evaluation, folder, sides[0][key]), _result(evaluation, folder, sides[1][key]), rule)
+            for key in keys}
     states = {row["state"] for row in rows.values()}
     state = "DIFFERS" if "DIFFERS" in states else "UNRESOLVED" if "UNRESOLVED" in states else "AGREES"
     return {"schema": COMPARISON, "state": state, "left": left, "right": right, "policy": rule,
