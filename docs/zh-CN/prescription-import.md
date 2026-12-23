@@ -98,9 +98,5 @@ os-optics project pupil near.json --source SRC1 --wavelength-nm 546 --sample 0 0
 ## 引擎支持
 
 可选能力分别使用 [OS Optics](https://github.com/JunLin615/os-optics) 的 `read_agf_catalog`、
-`project_from_prescription`、`require_full_rims` 和 `prescription_identity`。请求的导入选项不可用时返回
-`ENGINE_UNSUPPORTED`。使用配套源码时，请在 Kit 所在环境安装引擎并核对 Kit 支持的版本范围。
-
-```sh
-python -m pip install "os-optics @ git+https://github.com/JunLin615/os-optics.git@main"
-```
+`project_from_prescription`、`require_full_rims` 和 `prescription_identity`。本 Kit 支持的引擎版本都提供这些能力。
+请求的导入选项不可用时返回 `ENGINE_UNSUPPORTED`。

@@ -105,10 +105,5 @@ record. Each invocation writes just the selected state.
 ## Engine support
 
 The optional features use `read_agf_catalog`, `project_from_prescription`, `require_full_rims` and
-`prescription_identity` where available in [OS Optics](https://github.com/JunLin615/os-optics).
-An unavailable requested import option gives `ENGINE_UNSUPPORTED`. To use matching source trees, install the
-Engine in the same environment as the Kit and check the Kit's supported version range.
-
-```sh
-python -m pip install "os-optics @ git+https://github.com/JunLin615/os-optics.git@main"
-```
+`prescription_identity` of [OS Optics](https://github.com/JunLin615/os-optics). The Engine versions this Kit
+supports provide them. An unavailable requested import option gives `ENGINE_UNSUPPORTED`.

@@ -85,8 +85,8 @@ class ResultSummaryTests(unittest.TestCase):
         from os_optics_kit import result_summary
         from tests.workflow_fixtures import invoke as command
 
-        for installed, expected in ((None, "ENGINE_NOT_INSTALLED"), ("0.17.0", "ENGINE_UNSUPPORTED"),
-                                    ("0.19.0", "ENGINE_UNSUPPORTED")):
+        for installed, expected in ((None, "ENGINE_NOT_INSTALLED"), ("0.18.0", "ENGINE_UNSUPPORTED"),
+                                    ("0.20.0", "ENGINE_UNSUPPORTED")):
             with self.subTest(installed=installed), patch("os_optics_kit._engine.engine_version", return_value=installed), \
                     patch.object(result_summary, "summarize_run", side_effect=AssertionError("read before version check")):
                 code, stdout, stderr = command(result_summary.main, ["run"])

@@ -3,7 +3,7 @@ name: delivery
 description: Maintain a separate set of complete native designs on one requirement and replay membership, role decisions and measured spend. Use paired assembly measurements to check one physical focus across all fields.
 version: 0.1.0
 command: os-optics-kit node portfolio
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: guide
 ---
 

@@ -3,7 +3,7 @@ name: design-tree
 description: Work on a requirement through its design tree - read its state first, finished runs become nodes, mark milestones, start a solution before an alternative, close solutions, deliver when the request is supported.
 version: 0.3.0
 command: os-optics-kit node
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: workflow
 ---
 

@@ -3,7 +3,7 @@ name: import-prescription
 description: Open sequential .zmx, .seq or .len prescriptions as native Projects. Audit optical identity, explicitly selected materials and rims, or check one focus of a five-line camera example.
 version: 0.3.0
 command: os-optics-kit import-prescription
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: tool
 ---
 
@@ -45,4 +45,4 @@ Reader support varies by Engine. A requested capability missing from the Engine 
 
 ## Version
 
-Unreleased adds audit, material and rim options and the camera adapter. 0.2.0 adds directory import. 0.1.0 adds file import.
+0.3.0 (os-optics-kit 0.10.0) adds audit, material and rim options and the camera adapter. 0.2.0 adds directory import. 0.1.0 adds file import.

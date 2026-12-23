@@ -3,7 +3,7 @@ name: study
 description: Plan, run, resume and aggregate independent evaluations for sweeps, tolerance studies, candidate Projects or an optimiser's batch.
 version: 0.5.0
 command: os-optics-kit study
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: tool
 ---
 
@@ -69,7 +69,7 @@ os-optics-kit plot sweep study --y target:spot_radius
 
 ## Version
 
-Unreleased: budget and run verification.
+os-optics-kit 0.10.0: budget and run verification.
 0.5.0: `node`. 0.4.0: `--evaluator session`, `--keep-runs`.
 0.3.0: evaluation adapter, zoom, compensated tolerance.
 0.2.0: readers name the next step for an unexecuted study.

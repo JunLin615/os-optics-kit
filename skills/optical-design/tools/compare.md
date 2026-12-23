@@ -3,7 +3,7 @@ name: compare
 description: Compare saved runs, or the samples of a sweep study, by target and observation-plane ID without rerunning; lists differing inputs, deltas to a reference run and, with a current Project, each run's freshness. Use it to explain what an edit changed.
 version: 0.3.0
 command: os-optics-kit compare
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: tool
 ---
 
@@ -64,7 +64,7 @@ os-optics-kit compare run run-moved --labels base,moved --project moved.json --o
 
 ## Version
 
-Unreleased: paired tolerance studies, holdout commitments and diagnostic review.
+os-optics-kit 0.10.0: paired tolerance studies, holdout commitments and diagnostic review.
 
 0.3.0: input differences open lists (surfaces by `surface_id`, numbers by index).
 0.2.0 (os-optics-kit 0.2.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

@@ -3,7 +3,7 @@ name: field-points
 description: Stop-aimed fields by angle, object or image height. Chief rays, optical MTF, nominal rigid focus and working f-number at a fixed plane.
 version: 0.2.0
 command: os-optics-kit field-points
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: tool
 ---
 
@@ -63,5 +63,5 @@ os-optics-kit field-points project.json --plane image_plane --out fp --angles-de
 
 ## Version
 
-0.2.0 (unreleased) adds nominal focus and aperture measurements.
+0.2.0 (os-optics-kit 0.10.0) adds nominal focus and aperture measurements.
 0.1.0 (os-optics-kit 0.6.0) introduced the command.
