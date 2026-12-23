@@ -11,6 +11,10 @@ os-optics-kit skills show contrib-case
 os-optics-kit skills show contrib-tool
 ```
 
+For changes to shared tools, follow the [design principles for independent use and composition](../CONTRIBUTING.md#design-for-independent-use-and-composition).
+Its list is the review criterion: check that a workflow preset leaves other valid combinations available, and say in
+the pull request which test shows it.
+
 ## What you need
 
 - `os-optics-kit` (it installs `os-optics`).

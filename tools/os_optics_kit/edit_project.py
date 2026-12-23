@@ -73,6 +73,7 @@ from pathlib import Path
 
 from . import project_diff
 from . import workflow_common as wc
+from .design_scope import guard_delivery
 
 PROG = "os-optics-kit edit"
 TARGET_VALUE_KEYS = ("minimum", "maximum", "target_value", "tolerance_abs")
@@ -358,6 +359,7 @@ def edit_file(base_path, ops, out_path, *, changes_path=None, overwrite=False, e
     """File workflow of the CLI: read BASE, apply, write OUT + change record (atomic, retry-safe; module docstring).
 
     Returns ``{"status": "EDITED" | "ALREADY_APPLIED", ...}``."""
+    guard_delivery("edit")
     base_path, out_path = Path(base_path), Path(out_path)
     changes_path = Path(changes_path) if changes_path else out_path.with_name(out_path.stem + ".changes.json")
     if out_path.resolve() == base_path.resolve():
@@ -588,6 +590,7 @@ def _fed_run(project_path, run_dir):
 
 def run_edited(project_path, run_dir):
     """Run a saved Project into ``run_dir`` (or reuse a CURRENT run there); compact summary with the outcome."""
+    guard_delivery("run_edited")
     from os_optics.local import LocalRunError, load_project, run_optical_project
 
     run_dir = Path(run_dir)

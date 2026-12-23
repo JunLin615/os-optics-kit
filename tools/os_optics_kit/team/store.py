@@ -98,7 +98,11 @@ class TeamStore:
         self.design = binding.design if binding is not None else None
         self.root = (design_scope.design_dir(self.workspace, self.design) / TEAM_DIR if self.design
                      else self.workspace / STORE_DIR / TEAM_DIR)
-        design_scope.guard_review(self.root / "reviews" / review if review else None)
+        if review and design_scope.REVIEW_DIR_ENV in os.environ:
+            # The original review broker is restricted to its one assigned review directory.
+            design_scope.guard_review(self.root / "reviews" / review)
+        else:
+            design_scope.guard_delivery("team", workspace=self.workspace)
         self.trial = farema.resolve()
         farema.require(self.trial.policy.team_arch == "farema", "team_arch")
         self.journal = self.root / JOURNAL

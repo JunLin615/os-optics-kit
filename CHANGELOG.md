@@ -7,6 +7,25 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- [Edit and replay a delivery portfolio](docs/en/delivery.md) on a design tree, including replacement,
+  restoration, cut membership, role decisions, optional staged reviews and host CPU receipts. Local names
+  and list order never make a second copy of a lens. Capacity and CPU budget are optional. In a workspace with a team
+  delivery, `view --ensure` reuses only a viewer that shows what the session may see.
+- [Measure and compare lens assemblies on one sensor plane](docs/en/imaging-study.md). Measurement, focus,
+  assembly errors, comparisons and pass counts each work alone with their own settings. One pupil density gives
+  a reading marked as unchecked for convergence. Two example study profiles are included as data.
+  `--measure` takes the readings from an installed Engine that has sensor imaging, and other producers can still
+  supply receipts. The air gap between tilted lenses is proven ring by ring when their Z ranges come close.
+- Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
+  with a review criterion for contributions.
+- [Run numerical jobs under one CPU budget](docs/en/numerical-jobs.md) with `os-optics-kit jobs`. It measures each
+  command, cancels and retries it once, and writes cumulative receipts for the delivery ledger. A result becomes final
+  only when no earlier CPU time can still be corrected, in whatever order the host settles the executions. Linux and
+  other POSIX systems.
+- Evaluate finished designs offline with [independent evaluation](docs/en/independent-evaluation.md). A resumable
+  queue measures anonymous native Projects once per condition and keeps failed, unsupported and unknown readings
+  apart. The installed Engine can take the readings. Without a measurement function, common-sensor diffraction is
+  reported as unsupported.
 - Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
   that keeps team journals and the first review packet tied to one experimental condition.
 

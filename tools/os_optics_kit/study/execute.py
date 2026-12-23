@@ -55,6 +55,7 @@ import shutil
 import time
 
 from .. import workflow_common as wc
+from ..design_scope import guard_delivery
 from . import evaluators, result_binding, schedulers, store
 from .resources import ResourceBudget, suggest_workers
 
@@ -157,6 +158,7 @@ def run_job(job, evaluator=None):
     attempt marker (``attempt.json``) stays in the sample directory during the evaluation. The record is not written
     when another execution has taken the sample over meanwhile (``SAMPLE_TAKEN_OVER``: a worker left running by a
     killed parent): the marker names another execution, or it is gone and another execution's record is there."""
+    guard_delivery("run_job")
     queued_s = max(0.0, time.time() - job["queued_at"]) if job.get("queued_at") else None
     study_dir = Path(job["study_dir"])
     sample_id = job["sample_id"]
@@ -390,6 +392,7 @@ def execute_study(study_dir, *, workers=1, scheduler=None, evaluator=None, limit
 
     With worker processes (``workers`` > 1 or ``scheduler="process"``) each worker imports the calling script, as
     every ``spawn`` process does: a script calls ``execute_study`` under ``if __name__ == "__main__":``."""
+    guard_delivery("execute_study")
     t0 = time.perf_counter()
     study_dir = Path(study_dir).resolve()
     store.read_study(study_dir)

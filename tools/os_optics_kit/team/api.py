@@ -414,8 +414,8 @@ def _review_versions(review: dict, tree: dict) -> list[str | None]:
 def init(*, brief: str | Path | None = None, text: str | None = None, source: str = "user's original request",
          workspace=None) -> dict:
     """Record the user's original request, verbatim, as the project's requirement (once)."""
-    body = _read_text(text, brief, "requirement", limit=200_000)
     store = _store(workspace, require=False)
+    body = _read_text(text, brief, "requirement", limit=200_000)
     with store.locked():
         state = fold(store.events())
         if state["requirement"] is not None:
@@ -449,6 +449,7 @@ def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = 
     if kind == "requirement":
         raise wc.WorkflowError("ARGUMENTS_INVALID", "the original requirement is recorded once with 'team init'; "
                                "use kind user-change for what the user changed")
+    store = _store(workspace, require=False)
     body = _read_text(text, file, f"{kind} text")
     entry: dict = {"type": "ledger", "kind": kind, "text": body}
     if origin is None:
@@ -488,7 +489,7 @@ def ledger_add(kind: str, text: str | None = None, *, file: str | Path | None = 
         entry["counterexamples"] = [_text(c, "counterexample", limit=1000) for c in counterexamples]
     if by is not None:
         entry["by"] = _text(by, "author", limit=80)
-    store = _store(workspace)
+    store.require()
     with store.locked():
         state = fold(store.events())
         if node is not None:
@@ -1393,7 +1394,7 @@ _DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt
 def skill_root(scope: str, workspace=None) -> Path:
     """Folder of private skills at ``scope``: task (this design team), project (the workspace, read by the OS Optics
     harness) or user (``OS_OPTICS_USER_SKILLS``, else ``~/.os-optics/skills``; reusable across projects and hosts)."""
-    design_scope.guard_review()
+    design_scope.guard_delivery("team", workspace=workspace)
     farema.require(farema.resolve().policy.method_inheritance, "method_inheritance")
     _choice(scope, SKILL_SCOPES, "scope")
     if scope == "user":

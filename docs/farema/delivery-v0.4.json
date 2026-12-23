@@ -1,0 +1,42 @@
+{
+  "schema": "farema.synthetic-delivery.v0.4",
+  "capacity": 10, "budget_us": 1000000,
+  "steps": [
+    {"at": 100000, "do": "remove", "designs": ["seed"], "open": {"10": null}},
+    {"at": 150000, "do": "restore", "designs": ["seed"], "open": {"10": [], "50": null}},
+    {"at": 200000, "do": "add", "designs": ["d1"]},
+    {"at": 200000, "do": "add", "designs": ["d2"]},
+    {"at": 200000, "do": "add", "designs": ["d3"]},
+    {"at": 200000, "do": "add", "designs": ["d4"]},
+    {"at": 200000, "do": "add", "designs": ["d5"]},
+    {"at": 200000, "do": "add", "designs": ["d6"]},
+    {"at": 200000, "do": "add", "designs": ["d7"]},
+    {"at": 200000, "do": "add", "designs": ["d8"]},
+    {"at": 200000, "do": "add", "designs": ["d9"]},
+    {"at": 300000, "do": "add", "designs": ["halfway"], "refused": "PORTFOLIO_FULL"},
+    {"at": 300000, "do": "replace", "designs": ["d9", "halfway"]},
+    {"at": 300000, "do": "remove", "designs": ["halfway"], "refused": "REVISION_CHANGED"},
+    {"at": 400000, "do": "remove", "designs": ["seed"]},
+    {"at": 500000, "do": "restore", "designs": ["seed"], "open": {"50": null, "100": null}},
+    {"at": 600000, "do": "replace", "designs": ["halfway", "late"],
+     "open": {"50": ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "halfway", "seed"], "100": null}},
+    {"at": 700000, "do": "close", "designs": []}
+  ],
+  "expect": {
+    "0": ["seed"],
+    "10": [],
+    "50": ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "halfway", "seed"],
+    "100": ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "late", "seed"]
+  },
+  "task": {
+    "base_min_mtf": 0.22, "base_max_ttl_mm": 115,
+    "target_min_mtf": 0.38, "target_max_ttl_mm": 98,
+    "effective_min_ttl_mm": 70, "min_passes_128": 52,
+    "half_stroke_um": 120, "focus_steps_per_side": 4
+  },
+  "readings": {
+    "seed": {"feasible": true, "mtf": 0.37, "ttl": 99, "passed": 119, "family": "a"},
+    "halfway": {"feasible": true, "mtf": 0.42, "ttl": 92, "passed": 56, "family": "b"},
+    "late": {"feasible": true, "mtf": 0.385, "ttl": 98, "passed": 51, "family": "c"}
+  }
+}

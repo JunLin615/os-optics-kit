@@ -1,0 +1,20 @@
+{
+  "schema": "os-optics-kit.imaging-workload.v1",
+  "basis": "original non-study timing probe",
+  "probe": {
+    "scale": {"wide-angle": 1, "fast-compact": 0.2, "compact-telephoto": 10},
+    "stop_gap_mm": 0.45, "air_gap_mm": 0.85, "failed_gap_mm": -0.25,
+    "clear_radius_mm": [4, 6.5], "rim_mm": 0.4
+  },
+  "warmup": 1,
+  "measured": 3,
+  "quick_radii": [0, 0.5, 0.8, 1],
+  "cases": [20, 19.9, null, 20.1],
+  "sequences": [
+    {"start_mm": "19.5", "step_mm": "0.005", "count": 100},
+    {"start_mm": "20.5", "step_mm": "-0.005", "count": 100}
+  ],
+  "design_radii_mm": [19.8, 20.2],
+  "development": {"name": "timing-development", "seed": 4321, "units": [0, 1, 2, 3, 4, 5, 6, 7]},
+  "validation": {"name": "timing-validation", "seed": 4322}
+}
