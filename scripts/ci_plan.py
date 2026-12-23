@@ -846,6 +846,10 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             plan.add_tests(readers - BROWSER_TESTS, why)
             plan.add_browser(readers & BROWSER_TESTS, why)
             continue
+        if top == "docs" and not markdown:  # data next to the prose: contracts, examples, fixtures
+            plan.add("repository", why)
+            _doc_data(plan, repo, path, why)
+            continue
         if path in PROSE or path.startswith(PROSE_DIRS):
             continue
         if path == "AGENT_GUIDE.md":  # its token budget and anchors are tested
@@ -979,6 +983,33 @@ def _demo(plan: Plan, why: str) -> None:
     """Build the presentation demo; it runs in the first browser job, so at least the smoke runs."""
     plan.demo = True
     plan.add_browser(BROWSER_SMOKE, why + " (the presentation demo)")
+
+
+def _doc_data(plan: Plan, repo: Repository, path: str, why: str) -> None:
+    """A file under docs/ that is not Markdown (a published contract, an example, a fixture): the test files that name
+    it or its folder, as a path or as joined segments (ROOT / "docs" / "examples" / "dfx"), directly or through a helper
+    under tests/, and those that name a script under scripts/ that reads it, with that script's jobs."""
+    pure = PurePosixPath(path)
+    names = [path] + ([pure.parent.as_posix()] if len(pure.parts) > 2 else [])
+    patterns = [re.compile(r"\s*/\s*".join(rf"""['"]{re.escape(part)}['"]""" for part in PurePosixPath(name).parts))
+                for name in names]
+    readers = repo.readers(names, patterns)
+    for script in repo.python_files():
+        text = repo.text(script)
+        if script.startswith("scripts/") and (any(name in text for name in names)
+                                              or any(pattern.search(text) for pattern in patterns)):
+            readers |= repo.readers(*_names(script))
+            for key in SCRIPT_JOBS.get(script, ()):
+                if key == "browser":
+                    plan.add_browser(BROWSER_SMOKE, why)
+                elif key != "windows":
+                    plan.add(key, why)
+    if readers:
+        plan.add("unit", why)
+    plan.add_tests(readers - BROWSER_TESTS, why)
+    if plan.windows is not None:
+        plan.windows |= readers & set(repo.windows_tests())
+    plan.add_browser(readers & BROWSER_TESTS, why)
 
 
 def _package_browser(plan: Plan, repo: Repository, path: str, modules: set[str], why: str) -> None:

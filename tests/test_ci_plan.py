@@ -337,6 +337,40 @@ class PlanTests(unittest.TestCase):
                 self.assertFalse(result["run"]["windows"])
                 self.assertEqual(result["windows_files"], "")
 
+    def test_other_data_under_docs_selects_the_tests_and_scripts_that_read_it(self):
+        """A file under docs/ that is not Markdown (a contract, an example, a fixture) is read by tests: the test files
+        that name it or its folder, as a path or as joined segments, and those that name a script reading it."""
+        path_reader, segments_reader, script_reader, other = (
+            "tests/test_zz_contract_probe.py", "tests/test_zz_example_probe.py", "tests/test_zz_replay_probe.py",
+            "tests/test_zz_unrelated_probe.py")
+        script = "scripts/zz_replay_probe.py"
+        repo = _repository_with({
+            path_reader: f"V = ROOT / 'docs/zz-contracts/v1.json'  # {ENGINE_MARKER}\n\n\ndef test_a():\n    pass\n",
+            segments_reader: f'E = ROOT / "docs" / "zz-examples" / "dfx"  # {ENGINE_MARKER}\n\n\ndef test_b():\n    pass\n',
+            script: "FIXTURE = ROOT / 'docs/zz-contracts/delivery.json'\n",
+            script_reader: f"SCRIPT = 'scripts/zz_replay_probe.py'  # {ENGINE_MARKER}\n\n\ndef test_c():\n    pass\n",
+            other: f"# {ENGINE_MARKER}\ndef test_z():\n    pass\n"})
+        for path, reader in (("docs/zz-contracts/v1.json", path_reader),
+                             ("docs/zz-examples/dfx/project.json", segments_reader),
+                             ("docs/zz-contracts/delivery.json", script_reader)):
+            with self.subTest(path=path):
+                result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+                self.assertTrue(result["run"]["repository"] and result["run"]["unit"] and result["run"]["tests"])
+                self.assertIn(reader, result["test_files"].split())
+                self.assertNotIn(other, result["test_files"].split())
+        # nothing names it: the repository checks only (sizes, paths, JSON), no test
+        nothing = "docs/" + "zz-nothing/x.json"  # (joined here, so that this file does not name it)
+        lonely = ci_plan.outputs(ci_plan.plan_paths([nothing], repo), repo, event="pull_request", paths=[nothing])
+        self.assertEqual(_selected(lonely), {"repository"})
+        # in this checkout: the contracts and examples the tests read
+        for path, reader in (("docs/farema/L1.json", "tests/test_farema.py"),
+                             ("docs/examples/dfx/project.json", "tests/test_dfx_acceptance.py")):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                result = self.plan(path)
+                self.assertTrue(result["run"]["unit"])
+                self.assertTrue(reader in self.files_of(result) or not self.repo.needs_engine(reader), reader)
+
     def test_design_tree_data_under_docs_selects_the_tests_that_read_it(self):
         """A fixture or schema file under the design tree's data directory in docs/ (any extension or none) selects
         the tests that name the directory, also through a helper they import; its Markdown stays prose."""

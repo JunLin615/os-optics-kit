@@ -111,7 +111,7 @@ reaches that far. What the checks may cost, where the broad ones run and what a 
 
 | You changed | Checks |
 | --- | --- |
-| Ordinary prose (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, pages under `docs/`, comments) with no command, install line or example changed | None. Review the diff as text; no separate approval or sign-off. Give a `README.md` or `docs/en/` change the same meaning in its Simplified Chinese page. |
+| Ordinary prose (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, Markdown pages under `docs/`, comments) with no command, install line or example changed | None. Review the diff as text; no separate approval or sign-off. Give a `README.md` or `docs/en/` change the same meaning in its Simplified Chinese page. |
 | A command, install line or code example in a document | Run it as written. `tests/test_documented_commands.py` parses every fenced `os-optics-kit` command without running it and compiles every fenced Python block; `tests/test_docs_examples.py` runs the Python block of `docs/en/studies.md` with the engine and requires the same block in `docs/zh-CN/studies.md`; `scripts/check_repo.py` checks pinned install lines. |
 | A skill page under `skills/` (shipped in the wheel and indexed) | `os-optics-kit skills index --write`, then `--check`; run its example when you change it. |
 | One case, `cases/NAME/` | `os-optics-kit cases verify NAME`, `cases index --check`, `python scripts/case_tables.py --check` and `python scripts/check_repo.py`. |
@@ -166,7 +166,9 @@ name (`--base REV`, default `HEAD`, for Markdown, `baseline.json` and the Live p
   of frame size, theme and language; `OS_OPTICS_KIT_VIEWER_SWEEP=full` visits them all.
 - A helper or script selects the test files that name it, directly or through a helper under `tests/` they import.
   A schema or fixture file under `docs/design-tree/` (any extension or none) selects the test files that name that
-  directory in the same way; its Markdown is prose.
+  directory in the same way; its Markdown is prose. Any other file under `docs/` that is not Markdown (a contract, an
+  example, a fixture) runs the repository checks and selects the test files that name it or its folder (as a path or
+  as joined segments) and those that name a script that reads it.
 - The design tree, the modules it imports and the modules a design-tree test file (`tests/test_tree_*.py`) imports
   select those test files also on Windows, whether or not they need the Engine; so does a change to one of the files.
 - `baseline.json` selects by field: `engine.verified_version` the published Engine for every Engine job, every test
