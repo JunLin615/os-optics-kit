@@ -37,7 +37,8 @@
     ],
     "pupil_samples": [
      64
-    ]
+    ],
+    "base_min_mtf": 0.16
    },
    "materials": null,
    "batch": {
@@ -79,7 +80,8 @@
     ],
     "pupil_samples": [
      64
-    ]
+    ],
+    "base_min_mtf": 0.16
    },
    "materials": null,
    "batch": {

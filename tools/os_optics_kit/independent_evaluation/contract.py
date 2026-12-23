@@ -280,6 +280,7 @@ def _state(value: Any, *, compensated: dict | None = None) -> dict:
         _sound((shift is not None and mtf is not None) if certainty == "KNOWN" else
                (shift is None and row["outcome"] != "PASS") if certainty == "INFEASIBLE" else True,
                "the selected position and its certainty disagree")
+        _sound(row["outcome"] != "PASS" or shift is not None, "a pass needs the position that passes")
         bounds = value["best_mtf_bounds"]
         _sound(isinstance(bounds, list) and len(bounds) == 2
                and all(b is None or number(b) and 0 <= b <= 1 for b in bounds)
@@ -374,9 +375,9 @@ def _grid(value: Any, row: dict, condition: dict, travel: dict | None) -> dict |
             stated = state["values"][name]
             _sound(stated == worst or name != "min_mtf" and None in (stated, worst),
                    f"the grid and the reading differ in {name}")
-    passes = [p for p in value["positions"] if p["outcome"] == "PASS"]
     judged, position = named[-1]
-    _sound(row["outcome"] != "FAIL" or not passes, "a failure although a position of the grid passes")
+    _sound(row["outcome"] != "FAIL" or all(p["outcome"] == "FAIL" for p in value["positions"]),
+           "a failure although a position of the grid passes or is undecided")
     _sound(judged["outcome"] != "PASS" or position["outcome"] == "PASS", "a pass at a position the grid does not pass")
     return value
 

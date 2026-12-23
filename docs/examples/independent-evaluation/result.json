@@ -2,12 +2,12 @@
  "schema": "os-optics-kit.independent-evaluation-result.v1",
  "key": "p49c0da4d8d525799",
  "condition": "wide-development-n4",
- "condition_sha256": "dc9e96a6dad10fc2abfe090050250b826f71dc6f4569d3cbbd22d44e5397d0e7",
+ "condition_sha256": "589bc1b0a198285b3fdbc0ae3c5168fa769ad8c3c4b21dacfa93e6f4cfa5a896",
  "task": {
   "id": "wide",
   "revision": "rehearsal-1"
  },
- "evaluation": "e20f0da50071b61f5ba52d87844583ab96443ec526c7f017e7997c0ab5e90e30",
+ "evaluation": "16d374ddafa8a3e2234d35b25da8c873a1684157080e2ed8b7cd284f3d9d1cc8",
  "synthetic": true,
  "producer": {
   "kind": "synthetic",
@@ -23,7 +23,7 @@
  },
  "reader": {
   "name": "SyntheticReader",
-  "source_sha256": "ff01b7da2d8e431bc4abce321b5f730e7b058a1d7f8a2b1fcb34b5738fb357cb",
+  "source_sha256": "0239e4fcc742dda22f5eb1ada507626801b229fc2bf365d0068ebf6e1f15e675",
   "configuration_sha256": "adb355275396c2a243f738998caea3fb7144b239ed348d5784ddbd41537ad4ca",
   "measure": null
  },
@@ -139,10 +139,10 @@
    "wall_us": 94,
    "bytes_read": 5594
   },
-  "cpu_us": 4978,
-  "wall_us": 4975,
-  "reader_cpu_us": 1630,
-  "reader_wall_us": 1628,
+  "cpu_us": 6375,
+  "wall_us": 6372,
+  "reader_cpu_us": 1982,
+  "reader_wall_us": 1979,
   "bytes_written": 55360,
   "attempts": 4,
   "interrupted_attempts": 0,

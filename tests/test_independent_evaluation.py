@@ -506,6 +506,8 @@ class ReadingTests(Case):
             "a wrong limit flag": {**good, "compensated": {**moved, "at_limit": True}},
             "known without a position": {**good, "compensated": {**moved, "shift_mm": None}},
             "infeasible with a pass": {**good, "compensated": {**moved, "shift_mm": None, "certainty": "INFEASIBLE"}},
+            "a pass that names no position": {**good, "grid": None, "compensated": {
+                **moved, "shift_mm": None, "certainty": "UNKNOWN"}},
             "no compensation": {**good, "compensated": None},
             "another outcome than the judged position": {**good, "outcome": "FAIL", "reasons": ["MTF"]},
             "not finite": {**good, "compensated": {**moved, "values": {"min_mtf": float("nan")}}},
@@ -658,6 +660,25 @@ class ReadingTests(Case):
                 self.root = self.root / str(i)
                 self.assertEqual(self.batch_of_128(last), expected)
 
+    def test_a_unit_that_its_own_grid_contradicts_decides_nothing(self):
+        """Neither an unnamed position that passes nor a failure with an undecided position settles 51 of 128."""
+        def unnamed_pass(condition, other, row):
+            self.assertEqual({p["outcome"] for p in row["grid"]["positions"]}, {"FAIL"})
+            return {**row, "outcome": "PASS", "reasons": [], "compensated": {
+                **row["compensated"], "outcome": "PASS", "reasons": [], "shift_mm": None, "certainty": "UNKNOWN"}}
+
+        def undecided_failure(condition, other, row):
+            row = deepcopy(row)
+            position = row["grid"]["positions"][0]
+            self.assertEqual((position["state"], row["outcome"]), ("MEASURED", "FAIL"))
+            position.update(outcome="UNKNOWN", reasons=["X"])
+            return row
+
+        for last in (unnamed_pass, undecided_failure):
+            with self.subTest(last.__name__):
+                self.root = self.root / last.__name__
+                self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", ["READING_INVALID"]))
+
     def test_unsettled_units_decide_no_delivery(self):
         """Whatever a reader calls them, grids that disagree or were not compared pass and fail nothing."""
         for i, (converged, passed) in enumerate(((False, 4), (False, 0), (None, 4), (None, 0))):
@@ -753,6 +774,11 @@ class IsolationTests(Case):
             ("components[0].custom_part.description", lambda p: p["components"][0].update(
                 custom_part={"custom_part_key": "x", "description": "best of trial 7"})),
             ("components[0].instance_id", lambda p: p["components"][0].update(instance_id="team-b-lamp")),
+            ("is_seed", lambda p: p.update(is_seed=True)),
+            ("components[0].seed_status", lambda p: p["components"][0].update(seed_status="original")),
+            ("optical_models[0].model.seedIndex", lambda p: p["optical_models"][0]["model"].update(seedIndex=3)),
+            ("components[0].seed", lambda p: p["components"][0].update(seed=True)),
+            ("seed", lambda p: p.update(seed=3)),
         ]
         for i, (field, change) in enumerate(cases):
             for name in (key, "unqueued"):  # an unqueued folder is checked as well
@@ -775,7 +801,9 @@ class IsolationTests(Case):
         for path in cases:
             with self.subTest(path.parent.name):
                 clearance.check_cleared(wc.read_json(path), "k")
-        clearance.check_cleared({"source_model": {"sampling": {"seed": 7}}}, "k")  # an extended source draws rays
+        for seed in (7, None):  # an extended source and a rough surface draw rays
+            clearance.check_cleared({"source_model": {"sampling": {"seed": seed}}}, "k")
+        clearance.check_cleared({"components": [{"instance_id": "seed-laser"}]}, "k")
 
     def test_a_repeated_key_hides_nothing(self):
         (key, _), = rehearsal.submissions(self.root / "in", 1).items()
@@ -920,6 +948,28 @@ class CompareTests(Case):
         _, row = self.sampled(lambda reading: edited(reading, dark), pupil=128)
         self.assertEqual((row["state"], row["differs"]), ("DIFFERS", ["REQUIREMENTS"]))
 
+    def test_a_threshold_crossed_at_a_common_position_differs(self):
+        """0.200 and 0.199 lie within the tolerance and on two sides of the limit, away from the best position."""
+        conditions = {"coarse": self.small(count=8), "fine": rehearsal.condition(
+            "wide", "development", 4, count=8, fields=37)}
+        for item in conditions.values():
+            item["profile"]["base_min_mtf"] = 0.2
+        _, row = self.compared([Planned(passed=4)], conditions=conditions)
+        self.assertEqual((row["state"], row["differs"]), ("DIFFERS", ["REQUIREMENTS"]))
+        self.assertEqual((row["units"]["decisions"]["gain"], row["units"]["decisions"]["loss"]), (0, 0))
+        self.assertAlmostEqual(row["grid"]["largest_mtf_difference"], 0.001)
+
+    def test_a_crossing_behind_another_failed_requirement_differs(self):
+        conditions = {"coarse": self.small(count=8), "fine": rehearsal.condition(
+            "wide", "development", 4, count=8, pupil=128)}
+
+        def change(row, condition, index):
+            codes = ["ILLUMINATION", "MTF"] if index == 5 and condition == conditions["fine"] else ["ILLUMINATION"]
+            return edited(row, lambda _, position: position.update(outcome="FAIL", reasons=codes))
+
+        _, row = self.compared([Planned()], change, conditions=conditions)
+        self.assertEqual((row["state"], row["differs"]), ("DIFFERS", ["REQUIREMENTS"]))
+
     def test_too_little_evidence_on_directions_is_unresolved(self):
         def hide(name):
             return lambda reading: edited(reading, lambda _, position: position.update({name: [
@@ -1011,7 +1061,7 @@ class CompareTests(Case):
         _, row = self.compared([Planned(passed=10, unknown=22)], drift)  # 9 of 10 within, but 31 of 32 are possible
         self.assertEqual((row["state"], row["differs"], row["units"]["within"]), ("UNRESOLVED", [], 9))
 
-    def fixed(self, plans, batch=True):
+    def fixed(self, plans, batch=True, causes=("TTL", "TTL")):
         """Two conditions without focus travel, for a check of the sampling itself."""
         conditions = {}
         for name, pupil in (("coarse", 64), ("fine", 128)):
@@ -1022,7 +1072,8 @@ class CompareTests(Case):
             def unit(self, project, condition, index):
                 row = super().unit(project, condition, index)
                 if index == 0:
-                    return blank("PHYSICAL_VETO", ["TTL"], condition, unit=True, sample=row["sample"],
+                    cause = causes[condition["profile"]["pupil_samples"] == [128]]
+                    return blank("PHYSICAL_VETO", [cause], condition, unit=True, sample=row["sample"],
                                  assembly=row["assembly"])
                 return row
 
@@ -1075,6 +1126,54 @@ class CompareTests(Case):
     def test_a_veto_on_both_sides_is_settled_without_travel(self):
         row = self.fixed(Planned(passed=20))
         self.assertEqual((row["state"], row["units"]["infeasible"], row["units"]["comparable"]), ("AGREES", 1, 19))
+        self.root = self.root / "next"
+        row = self.fixed(Planned(passed=20), causes=("TTL", "OBSTRUCTED"))
+        self.assertEqual((row["state"], row["differs"], row["units"]["infeasible"]), ("DIFFERS", ["VETO_CAUSES"], 1))
+
+    def test_vetoes_agree_only_for_the_same_causes_at_the_shared_positions(self):
+        def veto(row, condition, codes=("TTL",), grid=None):
+            made = blank("PHYSICAL_VETO", sorted(set(codes)), condition, unit=True, sample=row["sample"],
+                         assembly=row["assembly"])
+            if grid is None:
+                return made
+            made["grid"] = deepcopy(row["grid"])
+            for p in made["grid"]["positions"]:
+                p.update({k: None for k in ("pupil_samples", "mtf", "relative_illumination", "distortion")},
+                         state="VETOED", outcome="FAIL", reasons=[grid(p["shift_mm"])])
+            return made
+
+        def near(shift):
+            return "TTL" if shift > 0 else "OBSTRUCTED"
+
+        def mirrored(shift):
+            return "TTL" if shift < 0 else "OBSTRUCTED"
+
+        def untold(row, condition):
+            """No usable position, although one was measured, and no word about which position failed why."""
+            state = {"outcome": "FAIL", "reasons": ["OBSTRUCTED", "TTL"]}
+            return {**row, **state, "grid": None, "original": {**row["original"], **state}, "compensated": {
+                **row["compensated"], **state, "values": {}, "shift_mm": None, "certainty": "INFEASIBLE",
+                "at_limit": False, "best_mtf_bounds": [None, None]}}
+
+        both = ("OBSTRUCTED", "TTL")
+        cases = {
+            "the same causes": (lambda r, c: veto(r, c, both, near), "AGREES", [], []),
+            "the same codes elsewhere": (lambda r, c: veto(r, c, both, mirrored), "DIFFERS", ["VETO_CAUSES"], []),
+            "one cause for all positions": (lambda r, c: veto(r, c), "DIFFERS", ["VETO_CAUSES"], []),
+            "no cause by position": (untold, "UNRESOLVED", [], ["VETO_CAUSE_MISSING"]),
+        }
+        for name, (fine, state, differs, open_) in cases.items():
+            def change(row, condition, index, fine=fine):
+                if index == 0:
+                    return row
+                steps = condition["compensation"]["steps_per_side"]
+                return fine(row, condition) if steps == 8 else veto(row, condition, both, near)
+
+            with self.subTest(name):
+                self.root = self.root / "next"
+                _, row = self.compared([Planned(passed=1)], change)
+                self.assertEqual((row["state"], row["differs"], row["open"]), (state, differs, open_))
+                self.assertEqual((row["units"]["infeasible"], row["units"]["comparable"]), (31, 1))
 
     def nominal_pair(self, fine):
         """Two conditions without a batch whose nominal readings are the rehearsed one and ``fine`` of it."""
@@ -1108,6 +1207,21 @@ class CompareTests(Case):
 
             row = self.nominal_pair(fine)
             self.assertEqual((row["state"], row["differs"]), ("UNRESOLVED", []))
+
+    def test_nominal_designs_vetoed_for_different_causes_differ(self):
+        """Both fail. That alone is no agreement."""
+        for i, (cause, differs) in enumerate((("REHEARSED", []), ("TTL", ["VETO_CAUSES"]))):
+            self.root = self.root / str(i)
+            original = rehearsal.SyntheticReader.nominal
+
+            def nominal(reader, project, condition, cause=cause, original=original):
+                fine = condition["profile"]["pupil_samples"] == [128]
+                row = original(reader, project, condition)
+                return blank("PHYSICAL_VETO", [cause if fine else "REHEARSED"], condition, unit=False,
+                             assembly=row["assembly"])
+
+            with patch.object(rehearsal.SyntheticReader, "nominal", nominal):
+                self.assertEqual(self.fixed(Planned(), batch=False)["differs"], differs)
 
     def test_a_missing_nominal_value_prevents_agreement(self):
         def dark(row):

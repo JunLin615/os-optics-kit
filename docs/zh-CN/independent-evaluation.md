@@ -35,7 +35,7 @@ python -m os_optics_kit.independent_evaluation clear project.json --key p01 --ou
 | `conditions` | 按名称列出：`task`、`profile`、`materials`、`batch`（`namespace`、`count`、`table`）、`compensation`（`half_stroke_um`、`steps_per_side`）、`min_passes` |
 | `queue` | 每行一个 `key` 和 `condition`。重复的行只测一次 |
 
-未知字段会被拒绝。任何层级的字段名、条件名和键，只要含有 `arm`、`run`、`team`、`membership`、`rank`、`score` 等研究用词，也会被拒绝。名称会按原样公布，条件中字段的值不做搜索，因此请选用中性名称。批次的命名空间为 `development`、`validation` 或 `sealed`。同一任务中，一张误差表不能用于两个命名空间。
+未知字段会被拒绝。任何层级的字段名、条件名和键，只要含有 `arm`、`run`、`team`、`membership`、`rank`、`score` 等研究用词，也会被拒绝。Project 中与种子有关的字段同样会被拒绝，只有光源、相位屏或粗糙表面用来抽取光线的数值 `seed` 除外。名称会按原样公布，条件中字段的值不做搜索，因此请选用中性名称。批次的命名空间为 `development`、`validation` 或 `sealed`。同一任务中，一张误差表不能用于两个命名空间。
 
 ## 运行
 
@@ -93,13 +93,13 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 | `field_radii`、`azimuths_deg` | 每一件在每个共同的传感器位置上，共同方向的读数和全视场最差值都要一致：MTF 相差不超过 0.005，相对照度相差不超过 0.01 |
 | `pupil_samples` | 每个方向都满足同样的限值，且两侧的光瞳密度确实不同 |
 
-无论哪种情况，名义设计的判定、MTF 和相对照度都必须一致。检查视场和光瞳时，任何读数都不得超限，除 MTF 外的各项要求在任何位置都不得改变结论。两组视场采样必须有共同的方向。报告给出畸变的最大差值，以及最差视场移动的次数。几种采样同时不同时，各自的规则一并适用，但不再允许 5% 的例外。
+无论哪种情况，名义设计的判定、MTF 和相对照度都必须一致。两侧都没有可用位置时，在每个共同位置上不合格的原因必须相同。检查视场和光瞳时，任何读数都不得超限，任何一项要求在共同位置上都不得改变结论，MTF 也不例外：0.200 与 0.199 之差在容差之内，但限值为 0.2 时两者结论不同，即使该件在别的位置合格，也算有差异。两组视场采样必须有共同的方向。报告给出畸变的最大差值，以及最差视场移动的次数。几种采样同时不同时，各自的规则一并适用，但不再允许 5% 的例外。
 
 存在未知读数或缺少数值时，比较结果为 `UNRESOLVED`，除非已有读数足以排除一致。两个条件还有其他差别时也是如此，`not_comparable` 会列出这些差别。只在其中一个条件下排队的设计计入 `unpaired`，不参与判断。`--policy` 接受写有其他限值的 JSON 文件。
 
 ## 读取器
 
-测量由读取器完成。它提供 `producer`、`configuration`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。读数在 `grid` 中写出每个位置、每个方向的数值，也可以为 null。检查视场和光瞳时需要它。它只留在评估文件夹中。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、网格未收敛却计为已测量的位置、条件不允许的调焦位置，都记为执行错误。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
+测量由读取器完成。它提供 `producer`、`configuration`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。读数在 `grid` 中写出每个位置、每个方向的数值，也可以为 null。检查视场和光瞳时需要它。它只留在评估文件夹中。每个读数写入前都要检查。没有 MTF 或没有写明位置的合格、没有证据或仍有位置未判定的不合格、网格未收敛却计为已测量的位置、条件不允许的调焦位置，都记为执行错误。没有 `grid` 的物理否决表示每个位置都因所列原因不合格。原因随位置变化时，请给出 `grid`。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
 
 默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）、条件中的材料库版本，以及由 `--measure MODULE:NAME` 给出的测量函数。缺少成像研究或材料库版本时，有效设计的读数为 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。缺少测量函数时，原因为 `MEASUREMENT_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
 

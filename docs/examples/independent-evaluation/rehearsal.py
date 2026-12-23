@@ -43,7 +43,8 @@ class Planned:
 
 
 @functools.lru_cache(maxsize=256)
-def readings(best: float, travel: tuple[float, int] | None, radii: tuple, density: int, moved: bool) -> dict:
+def readings(best: float, travel: tuple[float, int] | None, radii: tuple, density: int, moved: bool,
+             limit: float) -> dict:
     """Invented values in every direction at every position, best half way along the positive travel."""
     places = [(r, az) for r in radii for az in (AZIMUTHS if r else [0])]
     half, steps = travel or (0, 1)
@@ -55,7 +56,7 @@ def readings(best: float, travel: tuple[float, int] | None, radii: tuple, densit
             level = best + 0.002
         rows = [[round(level + 0.1 * (1 - r) + (0.02 if az != 270 or axis else 0) - (0.006 if r == 0.95 else 0), 6)
                  for axis in (0, 1)] for r, az in places]
-        good = min(map(min, rows)) >= 0.2
+        good = min(map(min, rows)) >= limit
         positions.append({"shift_mm": x * half / 1000 if travel else 0.0, "state": "MEASURED",
                           "outcome": "PASS" if good else "FAIL", "reasons": [] if good else ["MTF"],
                           "pupil_samples": density, "mtf": rows,
@@ -104,7 +105,8 @@ class SyntheticReader:
             status = "PHYSICAL_VETO" if plan.nominal == "FAIL" else "UNKNOWN"
             return blank(status, ["REHEARSED"], condition, unit=False, assembly=digest)
         profile = condition["profile"]
-        grid = readings(0.45, None, tuple(profile["field_radii"]), profile["pupil_samples"][-1], False)
+        grid = readings(0.45, None, tuple(profile["field_radii"]), profile["pupil_samples"][-1], False,
+                        profile["base_min_mtf"])
         return {"status": "MEASURED", "outcome": "PASS", "target": plan.target, "sample": None, "assembly": digest,
                 "original": state(grid, grid["positions"][0]), "numerical": _numerical(1, profile), "reasons": [],
                 "detail": None, "evidence": None, "grid": grid}
@@ -119,7 +121,7 @@ class SyntheticReader:
                          reached=True)
         half = travel and (travel["half_stroke_um"], travel["steps_per_side"])
         grid = readings(0.30 if index < plan.passed else 0.12, half, tuple(profile["field_radii"]),
-                        profile["pupil_samples"][-1], index % 3 == 0)
+                        profile["pupil_samples"][-1], index % 3 == 0, profile["base_min_mtf"])
         states = [state(grid, position) for position in grid["positions"]]
         best = max(range(len(states)), key=lambda i: states[i]["values"]["min_mtf"])
         original, judged, moved = states[len(states) // 2], states[best], None
@@ -140,11 +142,11 @@ def _numerical(positions: int, profile: dict) -> dict:
 
 def condition(task: str, namespace: str, steps: int, *, count: int | None = None, fields: int = 17,
               pupil: int = 64) -> dict:
-    """One evaluator-owned condition. The profile is a placeholder that holds the sampling only."""
+    """One evaluator-owned condition. The profile is a placeholder with the sampling and an invented limit."""
     size = count or BATCHES[namespace]
     return {"task": {"id": task, "revision": "rehearsal-1"},
             "profile": {"schema": "rehearsal-profile", "task": task, "field_radii": RADII[fields],
-                        "azimuths_deg": AZIMUTHS, "pupil_samples": [pupil]},
+                        "azimuths_deg": AZIMUTHS, "pupil_samples": [pupil], "base_min_mtf": 0.16},
             "materials": None, "batch": {"namespace": namespace, "count": size, "table": {
                 "name": f"{task}-{namespace}", "namespace": namespace, "count": size,
                 "seed": 100 * sorted(TASKS).index(task) + sorted(BATCHES).index(namespace)}},

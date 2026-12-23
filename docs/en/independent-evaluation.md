@@ -47,9 +47,10 @@ The manifest states what is measured. This [example](../examples/independent-eva
 | `queue` | Rows of `key` and `condition`. A repeated row is measured once |
 
 Unknown fields are refused. So are fields at any depth, conditions and keys named with a word of the study, such as
-`arm`, `run`, `team`, `membership`, `rank` or `score`. Names are published as you write them and the values of a
-condition are not searched, so choose neutral ones. A batch namespace is `development`, `validation` or `sealed`.
-One table cannot serve two namespaces of a task.
+`arm`, `run`, `team`, `membership`, `rank` or `score`. In a Project, a field about a seed is refused too, except the
+number `seed` that a source, a screen or a rough surface draws its rays from. Names are published as you write them
+and the values of a condition are not searched, so choose neutral ones. A batch namespace is `development`,
+`validation` or `sealed`. One table cannot serve two namespaces of a task.
 
 ## Run
 
@@ -142,8 +143,10 @@ table may name another profile digest, but its draws must be the same.
 | `field_radii`, `azimuths_deg` | At every common sensor position of every unit: common directions and the worst values over the field, within 0.005 in MTF and 0.01 in relative illumination |
 | `pupil_samples` | The same limits in every direction, at two really different densities |
 
-In all cases the nominal designs must agree in their decisions, in MTF and in relative illumination. For field and
-pupil checks no reading may exceed a limit, and no requirement other than MTF may change its answer at a position.
+In all cases the nominal designs must agree in their decisions, in MTF and in relative illumination. Where neither
+side has a usable position, both must fail for the same reasons at every position they share. For field and pupil
+checks no reading may exceed a limit, and no requirement may change its answer at a common position. That includes MTF:
+0.200 against 0.199 is within the tolerance, but with a limit of 0.2 the two differ, even if the unit passes elsewhere.
 Two field samplings need directions in common. The report gives the largest difference in distortion and how often
 the worst field moved. When several samplings differ at once, all their rules apply except the 95% allowance.
 
@@ -157,9 +160,11 @@ limits.
 A reader measures. It has `producer`, `configuration`, `identify(project, condition)`, `nominal(project, condition)`
 and `unit(project, condition, index)`. A reading holds the value in every direction at every position in `grid`, or
 null. Field and pupil checks need it. It stays in the evaluation folder. Every reading is checked before it is
-written: a pass without an MTF, a failure without evidence, a measured position without converged grids, or a focus
-position the condition does not allow is recorded as an execution error. Projects for which `identify` returns the
-same `prescription` share a measurement, so it must differ wherever a reading could.
+written: a pass without an MTF or without its position, a failure without evidence or with an undecided position, a
+measured position without converged grids, or a focus position the condition does not allow is recorded as an
+execution error. A physical veto without a grid means that every position fails for the stated reasons. If the reasons
+depend on the position, give the grid. Projects for which `identify` returns the same `prescription` share a
+measurement, so it must differ wherever a reading could.
 
 The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
 optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging

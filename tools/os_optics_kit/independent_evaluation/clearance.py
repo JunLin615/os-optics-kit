@@ -15,9 +15,16 @@ from .. import workflow_common as wc
 from ..study.requests import valid_sample_id
 from .contract import FOREIGN, check_json, foreign_word, refuse
 
-#: Also no field of a Project. The seed of a source is one: it decides which rays are drawn.
+#: Also no field of a Project.
 ORIGIN = FOREIGN | frozenset(("agent", "agents", "author", "authors", "lineage", "parent", "parents", "session",
                               "sessions"))
+
+
+def _origin(name: str, value: Any, where: str) -> bool:
+    """Whether a field states where the Project came from. The number that a source, a screen or a rough surface
+    draws its rays from is physics and called ``seed``. Every other field about a seed is not."""
+    draws = bool(where) and name == "seed" and (value is None or type(value) is int)
+    return foreign_word(name, ORIGIN) or not draws and foreign_word(name, frozenset(("seed", "seeds")))
 
 
 def _foreign(value: Any, where: str) -> str | None:
@@ -25,7 +32,7 @@ def _foreign(value: Any, where: str) -> str | None:
     if isinstance(value, dict):
         for key, item in value.items():
             path = f"{where}.{key}" if where else key
-            found = path if foreign_word(key, ORIGIN) else _foreign(item, path)
+            found = path if _origin(key, item, where) else _foreign(item, path)
             if found:
                 return found
     elif isinstance(value, list):

@@ -5,8 +5,11 @@ Two conditions may be compared when they differ in nothing else. What must agree
 * focus steps: the decision of every unit, whether it has a usable position at all, and the best MTF of a stated share
   of them. Each side has its own best position, so a few may move more.
 * field directions or pupil density: at every common sensor position of every unit, each common direction and the
-  worst values over all directions. No share is excused here, and no requirement other than MTF may change its answer
-  at a position.
+  worst values over all directions. No share is excused here, and no requirement, MTF included, may change its answer
+  at a position, also where the unit's own decision rests on another one.
+
+In every case a reading without a usable position on either side must fail for the same reasons at each position both
+sides tried.
 """
 
 from __future__ import annotations
@@ -77,6 +80,25 @@ def _certainty(unit: dict) -> str:
     return "KNOWN" if unit["status"] == "MEASURED" and unit["original"]["values"]["min_mtf"] is not None else "UNKNOWN"
 
 
+def _at(reading: dict, travel: dict | None) -> dict:
+    """The positions of a reading's grid by their share of the travel."""
+    steps = travel["steps_per_side"] if travel else 1
+    return {Fraction(step_of(p["shift_mm"], travel) or 0, steps): p for p in reading["grid"]["positions"]}
+
+
+def _causes(pair: list[dict], travels: list[dict | None], differs: list[str], open_: list[str]) -> None:
+    """Why both readings fail, at every position both tried. A veto without a grid fails everywhere for its reasons."""
+    if any(row["grid"] is None and row["status"] != "PHYSICAL_VETO" for row in pair):
+        open_.append("VETO_CAUSE_MISSING")
+        return
+    at = [None if row["grid"] is None else _at(row, travel) for row, travel in zip(pair, travels)]
+    places = [side.keys() for side in at if side is not None]
+    for place in set(places[0]).intersection(*places) if places else {Fraction(0)}:
+        one, two = (set((side[place] if side else row)["reasons"]) for side, row in zip(at, pair))
+        if one != two:
+            differs.append("VETO_CAUSES")
+
+
 class _Grids:
     """Every direction at every common position of two samplings, over all readings of one design."""
 
@@ -89,11 +111,6 @@ class _Grids:
         self.largest = {"mtf": Decimal(0), "relative_illumination": Decimal(0), "distortion": Decimal(0)}
         self.positions = self.moved = 0
 
-    def _at(self, reading: dict, side: int, unit: bool) -> dict:
-        travel = self.travels[side] if unit else None
-        steps = travel["steps_per_side"] if travel else 1
-        return {Fraction(step_of(p["shift_mm"], travel) or 0, steps): p for p in reading["grid"]["positions"]}
-
     def _value(self, name: str, a: float, b: float) -> None:
         gap = _delta(a, b)
         self.largest[name] = max(self.largest[name], gap)
@@ -102,7 +119,7 @@ class _Grids:
 
     def add(self, pair: list[dict], *, unit: bool) -> None:
         if all(row["status"] == "PHYSICAL_VETO" for row in pair):
-            return
+            return  # nothing was measured, and ``_causes`` compares the vetoes
         if any(row["grid"] is None for row in pair):
             self.open.add("GRID_MISSING")
             return
@@ -115,27 +132,22 @@ class _Grids:
         if any(pair[0]["grid"]["directions"][i]["axes"] != pair[1]["grid"]["directions"][j]["axes"] for i, j in common):
             self.open.add("AXES_DIFFER")
             return
-        at = [self._at(row, side, unit) for side, row in enumerate(pair)]
+        at = [_at(row, travel if unit else None) for row, travel in zip(pair, self.travels)]
         shared = at[0].keys() & at[1].keys()
         for place in shared:
             self._position([side[place] for side in at], common, whole, pair)
 
     def _position(self, two: list[dict], common: list[tuple[int, int]], whole: bool, pair: list[dict]) -> None:
         a, b = two
-        if "UNKNOWN" in (a["state"], b["state"]):
+        if "UNKNOWN" in (a["outcome"], b["outcome"]):
             self.open.add("POSITIONS_UNRESOLVED")
-            return
-        if a["state"] != b["state"]:
+        elif a["state"] != b["state"] or set(a["reasons"]) != set(b["reasons"]):  # a pass has no reasons
             self.differs.add("REQUIREMENTS")
         if not a["state"] == b["state"] == "MEASURED":
             return
         self.positions += 1
         if (a["pupil_samples"] == b["pupil_samples"]) == ("PUPIL" in self.kinds):
             self.open.add("PUPIL_NOT_AS_STATED")
-        if "UNKNOWN" in (a["outcome"], b["outcome"]):
-            self.open.add("POSITIONS_UNRESOLVED")
-        elif set(a["reasons"]) - {"MTF"} != set(b["reasons"]) - {"MTF"}:
-            self.differs.add("REQUIREMENTS")
         for i, j in common:
             for x, y in zip(a["mtf"][i], b["mtf"][j]):
                 self._value("mtf", x, y)
@@ -175,6 +187,8 @@ def _nominal(a: dict | None, b: dict | None, policy: dict, differs: list[str], o
         elif a[name] != b[name]:
             differs.append("NOMINAL_" + name.upper())
     if not a["status"] == b["status"] == "MEASURED":
+        if a["outcome"] == b["outcome"] == "FAIL":
+            _causes([a, b], [None, None], differs, open_)
         return found
     for name, key in (("min_mtf", "mtf_tolerance"), ("min_relative_illumination", "illumination_tolerance")):
         one, two = a["original"]["values"][name], b["original"]["values"][name]
@@ -209,6 +223,7 @@ def _units(sides: list[dict], rows: list[dict], shared: list[str], fraction: flo
         values = [(unit["compensated"] or unit["original"])["values"]["min_mtf"] for unit in both]
         if states == ["INFEASIBLE", "INFEASIBLE"]:
             infeasible += 1
+            _causes(both, [side["compensation"] for side in sides], differs, open_)
         elif set(states) == {"INFEASIBLE", "KNOWN"}:  # one sampling found a usable position, the other proved none
             one_sided += both[0]["outcome"] == both[1]["outcome"]  # else it is a flip already
         elif states != ["KNOWN", "KNOWN"] or None in values:
