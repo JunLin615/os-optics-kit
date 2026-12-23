@@ -37,7 +37,7 @@ CREATE TABLE execution (execution TEXT PRIMARY KEY, job TEXT NOT NULL, attempt I
   status TEXT NOT NULL, started_us INTEGER, wall_us INTEGER NOT NULL DEFAULT 0, user_us INTEGER NOT NULL DEFAULT 0,
   system_us INTEGER NOT NULL DEFAULT 0, receipt_us INTEGER, end_reason TEXT, reason TEXT, exit_code INTEGER,
   lossy INTEGER NOT NULL DEFAULT 0, measured INTEGER, complete INTEGER, source TEXT, result_sha256 TEXT,
-  ended_spent_us INTEGER, UNIQUE (job, attempt));
+  ended INTEGER, ended_spent_us INTEGER, UNIQUE (job, attempt));
 CREATE TABLE receipt (seq INTEGER PRIMARY KEY AUTOINCREMENT, execution TEXT NOT NULL, at_us INTEGER NOT NULL,
   document TEXT NOT NULL);
 """
@@ -290,7 +290,7 @@ class Meter:
             os.replace(staged, self._held(execution))
             wc.sync_directory(self.state / "staging")
         db.execute("UPDATE execution SET status = ?, reason = ?, exit_code = ?, complete = ?, source = 'measured',"
-                   " result_sha256 = ?, ended_spent_us = ? WHERE execution = ?",
+                   " result_sha256 = ?, ended = (SELECT COUNT(ended) FROM execution), ended_spent_us = ? WHERE execution = ?",
                    (status, reason, code, int(complete), result_sha256 if status == "succeeded" else None, _spent(db),
                     execution))
         row = _execution(db, execution)
@@ -342,8 +342,8 @@ class Meter:
         db.execute("UPDATE execution SET user_us = ?, system_us = ?, complete = 1, source = 'host'"
                    " WHERE execution = ?", (user_us, system_us, execution))
         # The missing time was already spent when this execution, and every later one, was judged.
-        db.execute("UPDATE execution SET ended_spent_us = ended_spent_us + ? WHERE ended_spent_us >= ?",
-                   (user_us + system_us - row["user_us"] - row["system_us"], row["ended_spent_us"]))
+        db.execute("UPDATE execution SET ended_spent_us = ended_spent_us + ? WHERE ended >= ?",
+                   (user_us + system_us - row["user_us"] - row["system_us"], row["ended"]))
         _observe(db, run)
         withdrawn = []
         for found in db.execute("SELECT * FROM execution WHERE status = 'succeeded' AND"

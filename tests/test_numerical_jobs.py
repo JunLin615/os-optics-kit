@@ -292,6 +292,14 @@ def test_a_correction_beyond_the_budget_withdraws_what_it_makes_ineligible(new):
     assert meter.status()["first_stop"]["limits"] == ["cpu"] and meter.status()["overrun_us"] == 11_000
 
 
+def test_a_correction_spares_what_ended_before_a_job_that_was_never_measured(new):
+    meter = new(budget=100_000)
+    early, _ = published(meter, admit(meter, request("early"), mode="local"), outcome(5_000, 0))
+    lost = finish(meter, admit(meter, request("lost"), mode="local"), outcome(0, 0, complete=0))
+    meter.settle(lost["execution"], 200_000, 0)
+    assert meter.execution(early["execution"])["status"] == "succeeded" and visible(meter, early)
+
+
 def test_a_correction_beyond_the_limit_of_the_job_withdraws_its_result_only(new):
     meter = new()
     row, out = published(meter, admit(meter, request(remaining_us=100), mode="local"), outcome(90, 0))

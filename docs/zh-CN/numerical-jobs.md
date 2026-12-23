@@ -43,7 +43,7 @@ with Runner.create("run-cpu-python", "demo", Limits(budget_us=60_000_000, cores=
 同一个运行目录，它们共用余额和首次停止记录。请把该目录放在本地磁盘上，并放在被测团队的工作区之外。
 
 `--input` 会在接受任务之前（包括等待空闲核之后）和放行命令之前再次计算文件的摘要。文件已改变时，请求以 `INPUT_CHANGED`
-被拒绝，或在命令启动之前以 `failed` 结束，原因是 `input_changed`。在 Python 中，用 `inputs` 列出这些文件。只给出
+被拒绝，或在命令启动之前以 `failed` 结束，原因是 `input_changed`。请给出普通文件，不要使用管道。在 Python 中，用 `inputs` 列出这些文件。只给出
 `--input-sha256` 或 `input_sha256` 时不做比较。
 
 ## 限额
@@ -118,7 +118,7 @@ macOS 只用测试夹具覆盖，没有实际运行过。
 客户端意外退出时，监管进程立即结束任务并写下最终 CPU 时间。下一个客户端会完成对账，也可以使用 `recover`。
 运行的余额、限额和时钟保持连续。如果测量丢失，例如监管进程本身被终止，`spend` 显示 `lower_bound`，新任务以
 `SPEND_UNKNOWN` 被拒绝，直到宿主用 `settle` 提供数值。在此期间结束的任务不发布结果，状态为 `transient`，原因是
-`spend_unknown`，因此可以在 `settle` 之后重新提交。使用 `local` 时，请先确认该任务没有仍在运行的进程，
+`spend_unknown`。在 `settle` 之后可以使用它唯一的一次重试。使用 `local` 时，请先确认该任务没有仍在运行的进程，
 因为只有最后一次读数中出现过的进程才能被终止。
 
 ## 把收据交给宿主

@@ -142,7 +142,8 @@ class JobRequest:
             raise refuse("BAD_ARGUMENT", "inputs must be a list of files")
         object.__setattr__(self, "argv", tuple(self.argv))
         object.__setattr__(self, "env", dict(self.env))
-        object.__setattr__(self, "inputs", tuple(Path(path).resolve() for path in self.inputs))
+        # Not resolved: a link may lead to another file by the time the command opens it.
+        object.__setattr__(self, "inputs", tuple(Path(path).absolute() for path in self.inputs))
         object.__setattr__(self, "temporary_exits", tuple(sorted(set(self.temporary_exits))))
         object.__setattr__(self, "cwd", None if self.cwd is None else str(Path(self.cwd).resolve()))
 

@@ -47,7 +47,7 @@ directory on a local disk and outside the workspace of the team it measures.
 
 `--input` hashes the files once more before the job is admitted, also after waiting for cores, and before the command is
 released. Changed files are refused with `INPUT_CHANGED`, or end the job as `failed` with `input_changed` before the
-command starts. In Python, name the files in `inputs`. With `--input-sha256` or `input_sha256` alone, nothing is compared.
+command starts. Name regular files, not pipes. In Python, name them in `inputs`. With `--input-sha256` or `input_sha256` alone, nothing is compared.
 
 ## Limits
 
@@ -131,7 +131,7 @@ If a client dies, its supervisor ends the job at once and writes the final CPU t
 use `recover`. The balance, the limits and the clock of the run continue. When a measurement is lost, for example
 because the supervisor itself was killed, `spend` reads `lower_bound` and new jobs are refused with `SPEND_UNKNOWN`
 until the host supplies the figures with `settle`. A job that ends meanwhile publishes nothing and becomes `transient`
-with the reason `spend_unknown`, so it can be repeated after `settle`. In `local`, first check that no process of that job is still running.
+with the reason `spend_unknown`. Its one retry is possible after `settle`. In `local`, first check that no process of that job is still running.
 Only those seen in the last reading could be ended.
 
 ## Hand receipts to a host

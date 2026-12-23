@@ -127,7 +127,7 @@ def test_clients_recover_an_interrupted_publication_once(start, monkeypatch, mom
 
 
 @linux
-def test_the_last_work_of_a_dead_client_counts_before_a_result_is_published(start):
+def test_the_last_work_of_a_dead_client_counts_before_a_result_is_published(start, tmp_path):
     host = """
 import sys, time
 from os_optics_kit.numerical_jobs import JobRequest, Runner
@@ -140,11 +140,13 @@ print("up", flush=True)
 time.sleep(60)
 """
     burn = "import time\nwhile time.process_time() < 0.5: pass\nprint(1, flush=True); time.sleep(60)"
+    gate = tmp_path / "gate"
     with start(budget=450_000) as runner:
         with subprocess.Popen([sys.executable, "-c", host, str(runner.state), burn], stdout=subprocess.PIPE) as client_:
-            row = runner.submit(job("b", "time.sleep(1.5); print(1)"))
+            row = runner.submit(job("b", f"while not os.path.exists({str(gate)!r}):\n    time.sleep(0.05)\nprint(1)"))
             assert client_.stdout.readline() and runner.status()["first_stop"] is None  # nothing was read yet
             client_.kill()
+        gate.touch()
         done = runner.wait(row["execution"], 20)
         assert (done["status"], done["reason"], done["result_sha256"]) == ("cancelled", "run_stopped", None)
         assert runner.status()["spent_us"] >= 500_000 and not list((runner.state / "results").iterdir())
@@ -396,16 +398,26 @@ def test_an_interrupted_client_reconciles_its_job(start):
         assert runner.status()["spend"] == "settled"
 
 
-def test_a_queued_request_refuses_an_input_that_changed_meanwhile(start, tmp_path):
-    source, marker = tmp_path / "input.json", tmp_path / "ran"
-    source.write_text("1")
+@pytest.mark.parametrize("linked", [False, True], ids=["edited", "link moved"])
+def test_a_queued_request_refuses_an_input_that_changed_meanwhile(start, tmp_path, linked):
+    source, marker, other = tmp_path / "input.json", tmp_path / "ran", tmp_path / "other"
+    other.write_text("2")
+    if linked:
+        (tmp_path / "one").write_text("1")
+        source.symlink_to("one")
+    else:
+        source.write_text("1")
     with start(cores=1) as runner:
         holder = runner.submit(job("holder", "time.sleep(60)"))
         queued = subprocess.Popen([*CLI, "run", str(runner.state), "--job", "a", "--kind", "external", "--input", str(source),
                                    "--boundary", "local", "--wait-s", "30", "--", "touch", str(marker)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         until(lambda: len(list((runner.state / "owners").iterdir())) == 2)
-        source.write_text("2")
+        if linked:
+            (tmp_path / "next").symlink_to("other")
+            os.replace(tmp_path / "next", source)
+        else:
+            source.write_text("2")
         runner.cancel(execution=holder["execution"])
         _, err = queued.communicate(timeout=30)
         assert (queued.returncode, json.loads(err)["error"]["code"]) == (4, "INPUT_CHANGED")

@@ -138,7 +138,10 @@ def _run(args: Any) -> dict:
             except wc.WorkflowError as exc:
                 if exc.code != "CAPACITY_BUSY" or interrupted or time.monotonic() >= due:
                     raise
-            time.sleep(max(0.1, 5 * (time.monotonic() - began)))  # large inputs are hashed again each time
+            pause = time.monotonic() + 5 * (time.monotonic() - began)  # large inputs are hashed again each time
+            time.sleep(0.1)
+            while time.monotonic() < min(pause, due) and not interrupted:
+                time.sleep(0.1)
         while row["status"] == "running":
             if interrupted:
                 if not runner.owns(row["execution"]):  # another client's job goes on
