@@ -18,5 +18,8 @@ are examples of complete studies, not defaults.
 6. For a study, `collect` replays the design, nominal result and all unit files. `compare` checks nested focus grids on
    directories of collected designs. `qualify` checks the nominal design and the pass count.
 
+With an Engine that has sensor imaging, `producer --revision SHA` identifies it and `measure REQUEST`, or `--measure` on
+`evaluate` and `focus`, writes the missing receipts. Report `UNSUPPORTED` and unknown readings as they are.
+
 A quick read, synthetic record or legacy per-line MTF cannot establish physical acceptance.
 The acquisition side must provide the declared model. Never fill unsupported fields with a geometric proxy.

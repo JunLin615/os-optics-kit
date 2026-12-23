@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from importlib.metadata import distribution
+import json
 import math
+from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -236,3 +240,31 @@ def test_ideal_losses_and_the_centered_reference_reach_the_engine(source):
     for sample, options in ((chosen, {}), (chosen, {"centered": centered}), (built, {})):
         with pytest.raises(wc.WorkflowError):
             acquire.receipt(sample, lossless, 0.0, **options)
+
+
+def test_a_named_wheel_identifies_an_engine_installed_another_way(tmp_path, monkeypatch):
+    dist = distribution("os-optics")
+    url = json.loads(dist.read_text("direct_url.json") or "{}").get("url", "")
+    if not url.endswith(".whl"):
+        pytest.skip("the Engine was not installed from a local wheel")
+    wheel = Path(url.removeprefix("file://"))
+    known = acquire.installed_producer("a" * 40)
+
+    class Index:
+        """The same files without the record of a local wheel, as after an install from an index."""
+
+        locate_file = staticmethod(dist.locate_file)
+
+        @staticmethod
+        def read_text(name):
+            return None
+
+    monkeypatch.setattr(acquire, "distribution", lambda name: Index)
+    with pytest.raises(wc.WorkflowError, match="name its wheel file"):
+        acquire.installed_producer("a" * 40)
+    assert acquire.installed_producer("a" * 40, wheel) == known
+    other = tmp_path / wheel.name
+    with ZipFile(other, "w") as archive:
+        archive.writestr("os_optics/__init__.py", "changed = True\n")
+    with pytest.raises(wc.WorkflowError, match="differs from its wheel"):
+        acquire.installed_producer("a" * 40, other)

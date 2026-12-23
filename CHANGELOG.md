@@ -13,6 +13,8 @@ that are not in a release yet come first, under "Unreleased".
 - [Measure and compare lens assemblies on one sensor plane](docs/en/imaging-study.md). Measurement, focus,
   assembly errors, comparisons and pass counts each work alone with their own settings. One pupil density gives
   a reading marked as unchecked for convergence. Two example study profiles are included as data.
+  `--measure` takes the readings from an installed Engine that has sensor imaging, and other producers can still
+  supply receipts.
 - Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
   with a review criterion for contributions.
 

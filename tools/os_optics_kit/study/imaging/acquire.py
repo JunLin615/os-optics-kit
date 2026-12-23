@@ -37,15 +37,18 @@ class _Withheld(Exception):
         self.status = status
 
 
-def installed_producer(revision: str) -> dict:
-    """Identify an Engine installed from a local source wheel, after comparing the installed files with that wheel.
+def installed_producer(revision: str, wheel: str | Path | None = None) -> dict:
+    """Identify the installed Engine by its wheel, after comparing every installed file with that wheel.
 
-    The caller states the Git revision the wheel was built from. A wheel does not record it."""
+    ``wheel`` defaults to the local file the Engine was installed from. The caller states the Git revision the wheel
+    was built from. A wheel does not record it."""
     dist = distribution("os-optics")
-    url = urlsplit(json.loads(dist.read_text("direct_url.json") or "{}").get("url", ""))
-    require(url.scheme == "file" and url.path.endswith(".whl"),
-            "use an isolated environment with a local Engine source wheel")
-    path = Path(unquote(url.path))
+    if wheel is None:
+        url = urlsplit(json.loads(dist.read_text("direct_url.json") or "{}").get("url", ""))
+        require(url.scheme == "file" and url.path.endswith(".whl"),
+                "the Engine was not installed from a local wheel, so name its wheel file")
+        wheel = unquote(url.path)
+    path = Path(wheel)
     with ZipFile(path) as archive:
         for name in archive.namelist():
             if name.startswith("os_optics/") and not name.endswith("/"):

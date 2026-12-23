@@ -33,8 +33,9 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 ```
 
 `run-bench/producer.json` names the producer, and `run-bench/receipts` holds one receipt per request hash
-([Exchange one position](#exchange-one-position)). Pass `--samples 64 128` or `--settings FILE` to `evaluate` or `focus`
-to sample the same lens another way. `denser.json` is such a second reading.
+([Exchange one position](#exchange-one-position)). An Engine with sensor imaging can fill it
+([Measure with the installed Engine](#measure-with-the-installed-engine)). Pass `--samples 64 128` or
+`--settings FILE` to `evaluate` or `focus` to sample the same lens another way. `denser.json` is such a second reading.
 
 Add a group to the profile only for the operation that uses it.
 
@@ -190,6 +191,31 @@ A missing receipt is an input error. An explicit unknown is evidence. The full c
 relative illumination change at most .01, without a gate crossing. An unresolved last pair gives
 unknown. A quick request with `--quick 0 .5 .8 1` reads those field radii at any one density and cannot qualify.
 
+## Measure with the installed Engine
+
+```sh
+os-optics-kit study imaging producer --revision "$ENGINE_SHA" --out run-bench/producer.json
+os-optics-kit study imaging measure run-bench/request.json --out run-bench/receipt.json
+os-optics-kit study imaging evaluate run-bench/lens.json --producer run-bench/producer.json \
+  --receipts run-bench/receipts --measure --out run-bench/reading.json
+```
+
+`producer` identifies the installed Engine: its build, the Git revision you state and the SHA-256 of its wheel. It compares
+every installed file with the wheel. Add `--wheel FILE` when the Engine was not installed from a local wheel. `measure`
+answers one request. `--measure` on `evaluate` or `focus` measures only the receipts that are missing and keeps
+the others, so an interrupted search continues. In Python use `acquire.installed_producer` and `acquire.measure`.
+
+Kit sends one density per request without a convergence tolerance and compares densities itself. The Engine traces the rays,
+the pupils and the glass and surface losses. Kit renames its results, checks frames, fields, wavelengths and losses, and
+recomputes the polychromatic MTF from the reported colors. A dark color, an opaque field and an unresolved ray stay
+different answers. With `first_order: centered` a second request reads the focal length and F-number of the centered stack.
+
+The measurement covers refractive lenses with plane, spherical, conic or even aspheric faces and a physical stop, tilts and
+decenters included ([Engine sensor imaging](https://github.com/JunLin615/os-optics/blob/main/docs/engine/SENSOR_IMAGING.md)). Anything else, or an
+Engine without that report, gives `UNSUPPORTED`. Glass loss needs transmittance data in the Project's catalog. Without
+it the reading stays unknown unless the profile sets `bulk` to `false`. Time grows with the square of the density: a
+33-field lens takes about half a minute at 129 samples and several minutes at 513.
+
 ## Focus, collect and compare
 
 1. Run `focus` on the nominal assembly with no moves for its own plane. For every unit, use `--n N` and provide
@@ -257,8 +283,11 @@ For a producer comparison, repeat the first command with a new output directory 
   257–513 comparison must show the violation. Include `obstruction/request.json` and its matching
   `obstruction/receipt.json` with an independent veto. A different request or build is rejected.
 
-Omit both options to run bounded native diagnostics and a separate synthetic rehearsal. This mode
-returns 3 with the unsupported common-plane result. Inspect `report.json`, `radiometry.json` and the
+Omit both options to measure these cases with the installed Engine, on `--jobs N` processes, and check them in the same
+way. `report.json` then has `status: COMPARED`. This takes about 20 minutes of CPU time.
+
+`--legacy` runs bounded native diagnostics and a separate synthetic rehearsal instead. They decide no gate. An Engine
+without sensor imaging runs them too and returns 3. Inspect `report.json`, `radiometry.json` and the
 two legacy MTF analyses. Traced beam clipping can coexist with unknown power outside the samples.
 It cannot by itself establish the independent veto.
 

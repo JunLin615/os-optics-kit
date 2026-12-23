@@ -32,6 +32,7 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 ```
 
 `run-bench/producer.json` 标明测量方，`run-bench/receipts` 按请求哈希存放回执（见[交换一个位置的测量](#交换一个位置的测量)）。
+支持传感器成像的 Engine 可以直接生成回执（见[用已安装的 Engine 测量](#用已安装的-engine-测量)）。
 `evaluate` 和 `focus` 可用 `--samples 64 128` 或 `--settings FILE` 对同一镜头改用其他采样。`denser.json` 就是这样的第二次读数。
 
 只有用到某项操作时，才在配置中加入对应的字段。
@@ -173,6 +174,30 @@ Kit 在两个方向上都按 `abs(sum(w D H) / sum(w D))` 核对所报模值。
 相邻级别的每个 MTF 变化不得超过 .005，每个相对照度变化不得超过 .01，且不可跨越判定门槛。
 到最后一对仍未解决时判为未知。`--quick 0 .5 .8 1` 以任一密度只读取这些视场半径，不能用于验收。
 
+## 用已安装的 Engine 测量
+
+```sh
+os-optics-kit study imaging producer --revision "$ENGINE_SHA" --out run-bench/producer.json
+os-optics-kit study imaging measure run-bench/request.json --out run-bench/receipt.json
+os-optics-kit study imaging evaluate run-bench/lens.json --producer run-bench/producer.json \
+  --receipts run-bench/receipts --measure --out run-bench/reading.json
+```
+
+`producer` 记录已安装 Engine 的身份：构建号、你给出的 Git 提交号和 wheel 的 SHA-256，并逐一比对已安装文件与 wheel。
+Engine 不是从本地 wheel 安装时，用 `--wheel FILE` 指定文件。`measure` 回答一个请求。`evaluate` 和 `focus` 加上
+`--measure` 时只测量缺少的回执，已有回执保持不变，因此中断的搜索可以继续。在 Python 中使用
+`acquire.installed_producer` 和 `acquire.measure`。
+
+Kit 每个请求只发送一个采样密度，不附收敛误差限，密度之间的比较由 Kit 完成。Engine 负责光线、光瞳以及玻璃和表面损耗。
+Kit 对结果改名，检查坐标系、视场、波长和损耗设置，并用各颜色的数据重新计算多色 MTF。
+全暗的颜色、完全被挡的视场和未解决的光线各有不同的结果。`first_order: centered` 时，另一个请求读取
+居中镜组的焦距和光圈数。
+
+测量适用于带物理光阑的折射镜头，表面可为平面、球面、圆锥面或偶次非球面，倾斜和偏心也在范围内
+（见 [Engine 传感器成像](https://github.com/JunLin615/os-optics/blob/main/docs/engine/SENSOR_IMAGING.md)）。超出范围或 Engine 没有该报告时结果为 `UNSUPPORTED`。玻璃损耗需要 Project 目录中的透过率数据。
+缺少数据时读数保持未知，除非配置把 `bulk` 设为 `false`。耗时随采样密度的平方增长。33 个视场的镜头在 129 时约需半分钟，
+在 513 时需要数分钟。
+
 ## 调焦、收集和比较
 
 1. 对标称装配运行 `focus`，省略位移参数，即在原像面测量。各装配样本使用 `--n N`，按 `j a / n` 提供回执。
@@ -233,8 +258,11 @@ python -B scripts/imaging_benchmark.py --engine-revision "$ENGINE_SHA" --catalog
   末级 257–513 比较必须显示违反收敛条件。另附 `obstruction/request.json` 和带独立物理否决
   证据的匹配 `obstruction/receipt.json`。请求或构建不符将被拒绝。
 
-省略这两个选项时，程序运行小规模原生诊断及单独的合成演练。此模式以退出码 3
-表示共面结果不受支持。检查 `report.json`、`radiometry.json` 和两组原有 MTF 分析。
+省略这两个选项时，程序用已安装的 Engine 测量上述各项，并按同样方式检查。`--jobs N` 设定进程数。
+此时 `report.json` 的 `status` 为 `COMPARED`，约需 20 分钟 CPU 时间。
+
+`--legacy` 改为运行小规模原生诊断及单独的合成演练，不作任何判定。没有传感器成像的 Engine 也运行这些诊断，
+并以退出码 3 结束。检查 `report.json`、`radiometry.json` 和两组原有 MTF 分析。
 已追迹的光束受到遮挡时，样本外的功率仍可能未知。仅凭这种遮挡不能独立否决。
 
 [计时输入](../farema/optics/benchmark-v0.3.json)按各机械包络缩放原创探针。

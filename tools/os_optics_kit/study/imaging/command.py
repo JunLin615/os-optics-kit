@@ -45,7 +45,8 @@ def register(commands):
     fields.add_argument("--quick", type=float, nargs="+", metavar="RADIUS", help="fast reading, never an acceptance")
     fields.add_argument("--settings", type=Path, help="JSON sampling settings that replace the profile's")
     source = action("producer")
-    source.add_argument("--revision", required=True, help="full Git revision of the installed local Engine wheel")
+    source.add_argument("--revision", required=True, help="full Git revision the installed Engine was built from")
+    source.add_argument("--wheel", type=Path, help="its wheel file, when it was not installed from a local one")
     action("measure", "request")
     action("consume", "request", "receipt")
     for name in ("evaluate", "focus"):
@@ -80,7 +81,7 @@ def _run(args):
         task = profile.task_profile(args.profiles, args.task)
         return prescription.import_prescription(args.project, task, args.catalog_version)
     if action == "producer":
-        return acquire.installed_producer(args.revision)
+        return acquire.installed_producer(args.revision, args.wheel)
     if action == "measure":
         return acquire.measure(wc.read_json(args.request))
     if action == "consume":
