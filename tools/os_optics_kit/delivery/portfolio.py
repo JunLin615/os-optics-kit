@@ -52,7 +52,7 @@ def guard_access(operation: str, *, evaluator_only: bool = False, opened: Callab
     for place in places:
         try:
             tree = place()
-        except (wc.WorkflowError, TypeError):
+        except (wc.WorkflowError, TypeError, FileNotFoundError):  # the last: a deleted current directory
             continue
         root = tree.root.resolve()
         if root != checked:

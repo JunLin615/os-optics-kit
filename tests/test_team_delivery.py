@@ -542,6 +542,29 @@ def test_the_viewer_passes_over_a_closed_delivery_to_the_sessions_open_tree(tmp_
     assert tree_source.workspace_tree(tmp_path)[1] == team
 
 
+def test_live_records_no_access_attempt_of_its_own(tmp_path, monkeypatch):
+    from os_optics_kit import design_scope
+    from os_optics_kit.live import record
+
+    name = design_scope.create_requirement(tmp_path, name="Team")["id"]
+    design_scope.write_current(tmp_path, name, None)
+    node = commit(tmp_path)
+    lead = Portfolio(workspace=tmp_path, instance="lead")
+    lead.init(node, arm="Full")
+    before = lead.path.read_bytes()
+    monkeypatch.setenv("DSH_SESSION_ID", "reviewer")
+    assert record._tree_solution(tmp_path, name) is not None
+    assert lead.path.read_bytes() == before
+
+
+def test_a_deleted_current_directory_stops_no_command(monkeypatch):
+    from os_optics_kit.delivery.portfolio import guard_access
+
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    monkeypatch.setattr("pathlib.Path.cwd", lambda: (_ for _ in ()).throw(FileNotFoundError()))
+    guard_access("cases")
+
+
 def test_a_reviewer_cannot_open_another_workspaces_set(tmp_path, monkeypatch):
     from os_optics_kit import cli
     from tests.workflow_fixtures import invoke
@@ -736,6 +759,8 @@ def test_measured_engine_children_outside_kit(tmp_path):
                                              ({"hard": True, "pending": True}, "hard_boundary"),
                                              ({"authority_ended": True, "waiting": True}, "authority_ended"),
                                              ({"returned": True}, "other_return")])
+
+
 def test_boundary_precedence(tmp_path, flags, expected):
     commit(tmp_path)
     r = Run(tmp_path)
