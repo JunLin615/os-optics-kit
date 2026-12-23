@@ -12,7 +12,7 @@ import threading
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.numerical_jobs import Limits, Runner, boundary as bounds, runner as runners
+from os_optics_kit.numerical_jobs import Limits, Runner, boundary as bounds, ledger_receipts, runner as runners
 from tests.numerical_jobs_fixtures import alive, bound, folder, job, linux, spent, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
@@ -270,6 +270,35 @@ def test_the_full_time_of_a_job_is_charged_before_its_result_is_copied(start, mo
     with start(sample_s=60.0) as runner:  # no live reading at all
         row = runner.run(job("a", "burn(0.2); print(1)"), 20)
         assert row["status"] == "succeeded" and seen == [(spent(row), [])] and spent(row) >= 200_000
+
+
+@pytest.mark.parametrize("order", ["AB", "BA"])
+def test_a_delayed_copy_does_not_hide_its_job_from_a_correction(start, monkeypatch, order):
+    """A ends first and its copy takes long. B overlaps it and is accepted meanwhile."""
+    copying, resume, real = threading.Event(), threading.Event(), runners._stage
+
+    def stage(source, target):
+        if source.read_bytes() == b"A\n":
+            copying.set()
+            assert resume.wait(20)
+        return real(source, target)
+
+    monkeypatch.setattr(runners, "_stage", stage)
+    with start(budget=30_000_000) as runner:
+        rows = {"A": runner.submit(job("A", "print('A')"))}
+        assert copying.wait(20)
+        rows["B"] = runner.run(job("B", "print('B')"), 20)
+        assert rows["B"]["status"] == "succeeded" and rows["A"]["execution"] in rows["B"]["awaiting"]
+        resume.set()
+        rows["A"] = runner.wait(rows["A"]["execution"], 20)
+        assert rows["A"]["status"] == "succeeded"
+        for name in order:  # B alone spent more than the last microsecond
+            row = rows[name]
+            runner.meter.settle(row["execution"], 29_999_999 if name == "A" else row["user_us"], row["system_us"])
+        assert [(e["status"], e["reason"]) for e in runner.status()["executions"]] == [("cancelled", "run_stopped")] * 2
+        assert [(r["job"], r["status"]) for r in ledger_receipts(runner.receipts()) if r["status"] != "running"] == [
+            ("A", "cancelled"), ("B", "cancelled")]
+        assert not list((runner.state / "results").iterdir())
 
 
 @pytest.mark.parametrize("event, status, reason", [

@@ -18,11 +18,14 @@ def event(receipt: dict, *, actor: str, role: str = "host", causes: Iterable[str
 def ledger_receipts(receipts: Iterable[dict]) -> Iterator[dict[str, Any]]:
     """The arguments a delivery ledger accepts, in order. Submit each once and keep the last ``seq`` as the cursor.
 
-    Raises ``UNVERIFIED_SPEND`` before the first one when a finished execution has no verified receipt: its boundary is
-    not accepted by this run, or its measurement is incomplete. The host settles it and reads the same receipts again."""
-    rows = [receipt["args"] for receipt in receipts]
-    verified = {row["execution"] for row in rows if row["verified"] and row["status"] in END}
-    open_ = sorted({row["execution"] for row in rows if row["status"] in END} - verified)
+    Raises ``UNVERIFIED_SPEND`` before the first one when a finished execution has no verified receipt. It names the
+    executions the host has to settle: their boundary is not accepted by this run, or their measurement is incomplete.
+    Results that only wait for them get their verified receipt with the last one. Then read the same receipts again."""
+    receipts = list(receipts)
+    awaited = {receipt["args"]["execution"]: receipt["evidence"]["awaiting"]
+               for receipt in receipts if receipt["args"]["status"] in END}
+    # A finished one that names itself is unattested. One without a final receipt is not finished yet.
+    open_ = {name for names in awaited.values() for name in names if name in awaited.get(name, [name])}
     if open_:
-        raise refuse("UNVERIFIED_SPEND", "the host has to settle these executions first", executions=open_)
-    return (dict(row) for row in rows if row["verified"])
+        raise refuse("UNVERIFIED_SPEND", "the host has to settle these executions first", executions=sorted(open_))
+    return (dict(receipt["args"]) for receipt in receipts if receipt["args"]["verified"])

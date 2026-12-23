@@ -1,6 +1,7 @@
 """The CPU meter, requests, receipts and capability gaps of numerical jobs. No child process runs here."""
 from __future__ import annotations
 
+from itertools import permutations
 import json
 import os
 import sqlite3
@@ -270,26 +271,99 @@ def test_a_running_job_publishes_nothing_while_other_spend_is_unknown(new, state
     assert published(meter, admit(meter, request("b", attempt=2)), outcome(5, 0))[1]
 
 
-def test_a_correction_beyond_the_budget_withdraws_what_it_makes_ineligible(new):
-    meter = new(budget=100_000)
-    rows = {}
+def finals(meter):
+    """The verified final receipt of every execution by job. There is never a second one."""
+    rows = [r for r in meter.receipts() if r["args"]["verified"] and r["args"]["status"] in meters.END]
+    assert len({r["args"]["execution"] for r in rows}) == len(rows)
+    return {r["args"]["job"]: (r["args"]["status"], r["evidence"]["reason"], r["args"]["user_us"],
+                               r["args"].get("result_sha256") is not None) for r in rows}
+
+
+def settled_in(meter, rows, order, attested):
+    """Settle in this order. A final receipt that exists stays, whatever is settled afterwards."""
+    known = finals(meter)
+    for name in order:
+        meter.settle(rows[name]["execution"], attested[name], 0)
+        now = finals(meter)
+        assert known.items() <= now.items()
+        known = now
+    assert not meter.status()["unattested"] and not list((meter.state / "staging").iterdir())
+    for name, row in rows.items():
+        done = meter.execution(row["execution"])
+        assert (done["status"] == "succeeded") == visible(meter, row) == known[name][3] and done["awaiting"] == []
+    return known
+
+
+@pytest.mark.parametrize("order", list(permutations(["early", "wrong", "later"])), ids="-".join)
+def test_a_correction_beyond_the_budget_withdraws_the_same_results_in_every_order(new, order):
+    meter, rows = new(budget=100_000), {}
     for name, mode, spent in (("early", "local", 5_000), ("wrong", "local", 80_000), ("later", "local", 5_000),
                               ("sure", "strict", 1_000)):
-        rows[name], out = published(meter, admit(meter, request(name), mode=mode), outcome(spent, 0))
+        rows[name], out = published(meter, admit(meter, request(name, remaining_us=90_000), mode=mode), outcome(spent, 0))
         assert out
-    meter.settle(rows["wrong"]["execution"], 100_000, 0)
-    now = {name: meter.execution(row["execution"]) for name, row in rows.items()}
-    assert [(name, row["status"], row["reason"], visible(meter, row)) for name, row in now.items()] == [
-        ("early", "succeeded", None, True), ("wrong", "cancelled", "run_stopped", False),
-        ("later", "cancelled", "run_stopped", False),
-        ("sure", "succeeded", None, True)]  # the ledger already has its verified receipt
-    assert not list((meter.state / "staging").iterdir())
-    meter.settle(rows["later"]["execution"], 5_000, 0)
-    meter.settle(rows["early"]["execution"], 5_000, 0)
-    last = {r["job"]: (r["status"], "result_sha256" in r) for r in ledger_receipts(meter.receipts())}
-    assert last == {"sure": ("succeeded", True), "wrong": ("cancelled", False), "later": ("cancelled", False),
-                    "early": ("succeeded", True)}
+    assert settled_in(meter, rows, order, {"early": 5_000, "wrong": 100_000, "later": 5_000}) == {
+        "early": ("succeeded", None, 5_000, True), "wrong": ("cancelled", "run_stopped", 100_000, False),
+        "later": ("cancelled", "run_stopped", 5_000, False), "sure": ("cancelled", "run_stopped", 1_000, False)}
+    assert {r["job"]: r["status"] for r in ledger_receipts(meter.receipts())} == {
+        "early": "succeeded", "wrong": "cancelled", "later": "cancelled", "sure": "cancelled"}
     assert meter.status()["first_stop"]["limits"] == ["cpu"] and meter.status()["overrun_us"] == 11_000
+
+
+@pytest.mark.parametrize("mode", ["local", "cgroup", "strict"])
+@pytest.mark.parametrize("corrected, status", [(100_000, "cancelled"), (89_999, "succeeded")])
+@pytest.mark.parametrize("order", ["AB", "BA"])
+def test_a_success_waits_for_the_earlier_time_it_was_judged_against(new, order, corrected, status, mode):
+    """B can be strict or accepted by the host. The spend before it can still be corrected."""
+    meter = new(budget=100_000, accept=["cgroup"])
+    a, _ = published(meter, admit(meter, request("A"), mode="local"), outcome(80_000, 0))
+    b, out = published(meter, admit(meter, request("B"), mode=mode), outcome(10_000, 0))
+    open_ = [a["execution"], b["execution"]] if mode == "local" else [a["execution"]]
+    assert out and b["status"] == "succeeded" and b["awaiting"] == open_
+    last, shown = meter.receipts()[-1], meter.status()
+    assert (last["args"]["verified"], last["args"]["reconciled"], last["evidence"]["awaiting"]) == (False, True, open_)
+    assert shown["unattested"] == open_ and [e["awaiting_count"] for e in shown["executions"]] == [1, len(open_)]
+    with pytest.raises(wc.WorkflowError) as error:
+        ledger_receipts(meter.receipts())
+    assert error.value.details["executions"] == sorted(open_)  # B itself is not named when it only waits
+    order = [name for name in order if name == "A" or mode == "local"]
+    result = settled_in(meter, {"A": a, "B": b}, order, {"A": corrected, "B": 10_000})
+    reason = "run_stopped" if status == "cancelled" else None
+    assert result == {"A": ("cancelled" if corrected == 100_000 else "succeeded", reason, corrected, status == "succeeded"),
+                      "B": (status, reason, 10_000, status == "succeeded")}
+    taken = meter.receipts()
+    assert [r["job"] for r in ledger_receipts(taken)] == ["A", "B"]
+    for row in (a, b):  # nothing can be settled again, and no receipt is added
+        assert code_of(lambda: meter.settle(row["execution"], 100_000, 0)) == "SETTLED"
+    assert meter.receipts() == taken
+
+
+@pytest.mark.parametrize("mode", ["local", "strict"])
+@pytest.mark.parametrize("order", ["AB", "BA"])
+def test_a_correction_counts_from_the_charge_and_not_from_the_end_of_the_copy(new, order, mode):
+    meter = new(budget=100_000)
+    a = admit(meter, request("A"), mode="local")
+    meter.measured(a["execution"], outcome(80_000, 0))  # a slow copy starts here
+    b, out = published(meter, admit(meter, request("B"), mode=mode), outcome(10_000, 0))
+    assert out and b["awaiting"][0] == a["execution"]
+    assert code_of(lambda: meter.settle(a["execution"], 100_000, 0)) == "JOB_RUNNING"
+    with pytest.raises(wc.WorkflowError) as error:  # A is not finished, and the host has to settle it then
+        ledger_receipts(meter.receipts())
+    assert a["execution"] in error.value.details["executions"]
+    a, out = published(meter, a, outcome(80_000, 0))
+    assert out
+    order = [name for name in order if name == "A" or mode == "local"]
+    assert settled_in(meter, {"A": a, "B": b}, order, {"A": 100_000, "B": 10_000}) == {
+        "A": ("cancelled", "run_stopped", 100_000, False), "B": ("cancelled", "run_stopped", 10_000, False)}
+    assert [r["job"] for r in ledger_receipts(meter.receipts())] == ["A", "B"]
+
+
+@pytest.mark.parametrize("order", ["AB", "BA"])
+def test_the_reason_of_a_withdrawal_does_not_depend_on_the_order(new, order):
+    meter, rows = new(budget=100_000), {}
+    for name, spent, own in (("A", 80_000, None), ("B", 5_000, 10_000)):  # B exceeds its own limit and that of the run
+        rows[name], _ = published(meter, admit(meter, request(name, remaining_us=own), mode="local"), outcome(spent, 0))
+    result = settled_in(meter, rows, order, {"A": 100_000, "B": 10_000})
+    assert result["B"] == ("cancelled", "run_stopped", 10_000, False)
 
 
 def test_a_correction_spares_what_ended_before_a_job_that_was_never_measured(new):
@@ -320,19 +394,20 @@ def test_a_final_counter_below_the_live_readings_is_incomplete(new):
 def test_only_the_host_makes_a_weaker_boundary_verified(new):
     meter = new()
     rows = [published(meter, admit(meter, request(name), mode=mode), outcome(5, 0))[0]
-            for name, mode in (("a", "local"), ("b", "strict"))]
-    assert [r["args"]["verified"] for r in meter.receipts()] == [False, True]
+            for name, mode in (("b", "strict"), ("a", "local"))]
+    assert [r["args"]["verified"] for r in meter.receipts()] == [True, False]
     assert code_of(lambda: ledger_receipts(meter.receipts())) == "UNVERIFIED_SPEND"
-    assert code_of(lambda: meter.settle(rows[1]["execution"], 5, 0)) == "SETTLED"
-    meter.settle(rows[0]["execution"], 5, 0)
+    assert code_of(lambda: meter.settle(rows[0]["execution"], 5, 0)) == "SETTLED"
+    meter.settle(rows[1]["execution"], 5, 0)
     assert [r["job"] for r in ledger_receipts(meter.receipts())] == ["b", "a"]
 
 
 def test_the_host_accepts_boundaries_for_the_whole_run(new):
     meter = new(accept=["cgroup"])
-    for mode in ("local", "cgroup", "strict"):
-        published(meter, admit(meter, request(mode), mode=mode), outcome(5, 0))
-    assert [r["args"]["verified"] for r in meter.receipts()] == [False, True, True]
+    for mode in ("cgroup", "strict", "local"):
+        row, _ = published(meter, admit(meter, request(mode), mode=mode), outcome(5, 0))
+        assert row["awaiting"] == ([row["execution"]] if mode == "local" else [])
+    assert [r["args"]["verified"] for r in meter.receipts()] == [True, True, False]
     assert code_of(new) == "RUN_EXISTS" and code_of(lambda: new(accept=["mine"])) == "BAD_ARGUMENT"
 
 
@@ -391,6 +466,13 @@ def test_a_run_keeps_its_limits_and_the_host_clock(new, tmp_path):
     for bad in (-1, 1.5, True, time.monotonic_ns() + 10**12):
         assert code_of(lambda: new(origin_ns=bad)) == "BAD_ARGUMENT"
     assert code_of(lambda: meters.Meter(tmp_path / "none")) == "RUN_MISSING"
+
+
+def test_a_run_of_an_earlier_meter_version_is_refused(new):
+    meter = new()
+    with sqlite3.connect(meter.path) as db:
+        db.execute("PRAGMA user_version = 2")
+    assert code_of(lambda: meters.Meter(meter.state)) == "RUN_UNSUPPORTED" and code_of(new) == "RUN_UNSUPPORTED"
 
 
 def test_a_machine_that_is_up_for_months_can_state_its_clock(new, monkeypatch):

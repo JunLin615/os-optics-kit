@@ -161,22 +161,25 @@ class Runner:
 
     # ------------------------------------------------------------------------------------------- jobs
 
-    def submit(self, request: JobRequest) -> dict:
+    def submit(self, request: JobRequest, *, gate: Callable[[], None] | None = None) -> dict:
         """Start one job and return its execution at once. An identical repeated request returns the first execution,
-        unless that one ran in a weaker boundary than the one this runner was asked for."""
+        unless that one ran in a weaker boundary than the one this runner was asked for.
+
+        Hashing the inputs and recovering a dead client take time. ``gate`` is called after them, right before a new
+        execution is reserved, and refuses it by raising. It runs in another thread and must not use the runner."""
         if request.input_changed():
             raise refuse("INPUT_CHANGED", "the input files do not match the digest of the request")
-        return self._call(lambda: self._submit(request))
+        return self._call(lambda: self._submit(request, gate))
 
-    def _submit(self, request: JobRequest) -> dict:
+    def _submit(self, request: JobRequest, gate: Callable[[], None] | None) -> dict:
         self.boundary.check(None if request.cwd is None else str(request.cwd), self.state)
         try:
-            row = self._admit(request)
+            row = self._admit(request, gate)
         except wc.WorkflowError as exc:
             # The cores may belong to a client that died.
             if exc.code != "CAPACITY_BUSY" or not self._recover():
                 raise
-            row = self._admit(request)
+            row = self._admit(request, gate)
         if row["new"]:
             job = threading.Thread(target=self._guarded, args=(request, row), name=row["execution"], daemon=True)
             try:
@@ -187,9 +190,9 @@ class Runner:
             self._jobs[row["execution"]] = job
         return public(row)
 
-    def _admit(self, request: JobRequest) -> dict:
+    def _admit(self, request: JobRequest, gate: Callable[[], None] | None) -> dict:
         return self.meter.admit(request, owner=self.owner, boundary=self.boundary.mode, coverage=self.boundary.coverage,
-                                required=self._required)
+                                required=self._required, gate=gate)
 
     def owns(self, execution: str) -> bool:
         """Whether this runner started the execution."""
