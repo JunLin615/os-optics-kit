@@ -539,10 +539,33 @@ class Repository:
         return seen | {""}
 
     def needs_engine(self, rel: str) -> bool:
-        """Does the test file hold a test that needs the Engine or the catalog (it skips without them)?"""
+        """Does the test file hold a test that needs the Engine or the catalog (it skips without them)? Its own text
+        names a marker, or it imports from another module under tests/ a name whose definition there does (a skip mark
+        such as ``engine = pytest.mark.skipif(not HAS_ENGINE, ...)``, a fixture that needs the Engine)."""
         if rel not in self._needs_engine:
-            self._needs_engine[rel] = bool(ENGINE_MARKERS.search(self.text(rel)))
+            self._needs_engine[rel] = bool(ENGINE_MARKERS.search(self.text(rel))) or any(
+                self._engine_name(module, name, set()) for module, name in _test_imports(self.text(rel)))
         return self._needs_engine[rel]
+
+    def _engine_name(self, rel: str, name: str, seen: set) -> bool:
+        """Does ``name``, as ``rel`` (a module under tests/) defines or imports it, name an Engine marker?"""
+        if (rel, name) in seen:
+            return False
+        seen.add((rel, name))
+        text = self.text(rel)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return False
+        for node in tree.body:
+            targets = ([node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                       else [t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign)
+                       else [node.target.id] if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                       else [])
+            if name in targets and ENGINE_MARKERS.search(ast.get_source_segment(text, node) or ""):
+                return True
+        return any(self._engine_name(module, imported, seen)
+                   for module, imported in _test_imports(text) if imported == name)
 
     def tests_reaching(self, modules, *, distance: int | None = None) -> set[str]:
         """The test files that reach any of the modules, within ``distance`` imports when given (the browser jobs run
@@ -679,6 +702,21 @@ class Repository:
 _WORD = re.compile(r"[A-Za-z][\w-]*")
 _STEM = re.compile(r"[a-z][a-z0-9_]*")
 _MODULE_NAME = re.compile(r"\bos_optics_kit((?:\.\w+)*)")
+
+
+def _test_imports(source: str) -> list[tuple[str, str]]:
+    """(file, name) for each name a source imports from a module under tests/ (``from tests.x import a``, ``from x
+    import a`` beside it)."""
+    found = []
+    for node in _walk(source):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            parts = node.module.split(".")
+            if parts[0] == "tests" and len(parts) > 1:
+                parts = parts[1:]
+            elif len(parts) > 1 or parts[0] in ("os_optics_kit", "scripts"):
+                continue
+            found += [(f"tests/{'/'.join(parts)}.py", alias.name) for alias in node.names]
+    return found
 
 
 def _walk(source: str) -> list[ast.AST]:

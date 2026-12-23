@@ -294,6 +294,32 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(everything["windows_files"].split(), sorted(repo.windows_tests()))
         self.assertIn(free, everything["windows_files"].split())
 
+    def test_a_test_file_whose_engine_mark_comes_from_another_test_module_needs_the_engine(self):
+        """A test file can skip without the Engine through a mark or fixture it imports from another module under tests/
+        (``from tests.test_x import engine``); it then runs in the Engine jobs like one that names a marker itself."""
+        helper, user, chained, plain = ("tests/test_zz_marks_probe.py", "tests/test_zz_marked_probe.py",
+                                        "tests/test_zz_chained_probe.py", "tests/test_zz_plain_probe.py")
+        repo = _repository_with({
+            helper: "import pytest\nfrom tests.workflow_fixtures import HAS_" "ENGINE\n\n"
+                    "engine = pytest.mark.skipif(not HAS_" "ENGINE, reason='no engine')\nVERSION = 1\n",
+            user: "from os_optics_kit import sfr\nfrom tests.test_zz_marks_probe import engine\n\n\n"
+                  "@engine\ndef test_a():\n    pass\n",
+            chained: "from os_optics_kit import sfr\nfrom tests.test_zz_marked_probe import engine\n\n\n"
+                     "@engine\ndef test_b():\n    pass\n",
+            plain: "from os_optics_kit import sfr\nfrom tests.test_zz_marks_probe import VERSION\n\n\n"
+                   "def test_c():\n    pass\n"})
+        self.assertTrue(repo.needs_engine(user) and repo.needs_engine(chained))
+        self.assertFalse(repo.needs_engine(plain))
+        path = f"{ci_plan.PACKAGE}sfr.py"
+        result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+        self.assertLessEqual({user, chained}, set(result["test_files"].split()))
+        self.assertNotIn(plain, result["test_files"].split())
+        # in this checkout: the imaging studies take their skip mark from tests/test_study_assemblies.py
+        for rel in ("tests/test_study_imaging_focus.py", "tests/test_study_common_plane.py"):
+            with self.subTest(rel=rel):
+                self.assertTrue((ROOT / rel).is_file())
+                self.assertTrue(self.repo.needs_engine(rel))
+
     def test_a_deleted_or_moved_module_selects_the_tests_that_still_import_it(self):
         """A module the checkout no longer has (deleted, or the old side of a move) is in no import graph: the test files
         that still name it are selected, also ones the unit job skips before the import, and so are the tests of what

@@ -186,7 +186,8 @@ name (`--base REV`, default `HEAD`, for Markdown, `baseline.json` and the Live p
   they load), the jobs whose commands or checks import it and, for a module `cases verify` uses, every case. The push
   that merges the change runs the test files that reach it at any distance. A deleted or moved-away module selects
   the test files that still name it and those of the modules that still import it. A test file that passes completely
-  without the Engine runs only in the unit job.
+  without the Engine runs only in the unit job; one that takes an Engine skip mark or fixture from another test module
+  counts as needing the Engine.
 - The code of the Viewer's pages (`viewer/`, `live/`) selects every viewer test, Figure Studio's page the figure tests,
   the code that draws figures and presentations the presentation tests and the presentation demo. Any other module the
   pages use selects a smoke of them (`BROWSER_SMOKE` in the planner). The viewer tests visit a part of the combinations
