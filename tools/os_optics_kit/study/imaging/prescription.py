@@ -77,27 +77,33 @@ def layout(project: dict, *, temperature_c: float | None = None) -> tuple[list[t
     return bodies, sensor
 
 
-def _materials(project: dict, profile: dict, catalog_version: str) -> dict:
+def _materials(project: dict, profile: dict, catalog_version: str | None) -> dict:
+    """Pin the glass data. With a catalog version, also compare each material with that exact release."""
     from os_optics import catalog, local
 
-    release, data = catalog.release_bytes(catalog_version)
-    require(catalog_version == release.catalog_version and wc.sha256_bytes(data) == release.sha256,
-            "catalog snapshot identity mismatch", code="CATALOG_MISMATCH")
-    store = local.load_public_catalog(catalog_version=catalog_version)
+    sha256 = store = None
+    if catalog_version is not None:
+        release, data = catalog.release_bytes(catalog_version)
+        sha256 = release.sha256
+        require(catalog_version == release.catalog_version and wc.sha256_bytes(data) == sha256,
+                "catalog snapshot identity mismatch", code="CATALOG_MISMATCH")
+        store = local.load_public_catalog(catalog_version=catalog_version)
     embedded = {m["material_id"]: m for m in project.get("model_materials", [])}
     used = set()
-    for _, model in layout(project, temperature_c=profile["temperature_c"])[0]:
+    for _, model in layout(project, temperature_c=profile.get("temperature_c"))[0]:
         used.update(model.get("media", []))
         if "media" in model:
             band = model.get("valid_band_nm", {})
             _scope(all(float(band.get("min_nm", 0)) <= w <= float(band.get("max_nm", 0))
                        for w in profile["wavelengths_nm"]), "prescription band misses requested wavelengths")
     for mid in sorted(used):
-        require(mid in profile["materials"] and mid in embedded, "unapproved or absent material", material=mid)
-        material = store.material(mid)
-        require(material is not None, "material absent from catalog", material=mid)
-        assert material is not None
-        record = material.model_dump(mode="json", exclude_none=True)
+        require(mid in profile.get("materials", embedded) and mid in embedded, "unapproved or absent material", material=mid)
+        record = embedded[mid]
+        if store is not None:
+            material = store.material(mid)
+            require(material is not None, "material absent from catalog", material=mid)
+            assert material is not None
+            record = material.model_dump(mode="json", exclude_none=True)
         # Compare all physical properties, including declared-only loss or gradient terms.
         nonphysical = {"material_id", "display_name", "basis", "copied_from", "status", "identity"}
         for field in sorted((record.keys() | embedded[mid].keys()) - nonphysical):
@@ -106,12 +112,14 @@ def _materials(project: dict, profile: dict, catalog_version: str) -> dict:
         band = record["valid_band_nm"]
         _scope(all(float(band["min_nm"]) <= w <= float(band["max_nm"]) for w in profile["wavelengths_nm"]),
                "catalog band misses requested wavelengths")
-    return {"version": catalog_version, "sha256": release.sha256, "materials": sorted(used),
+    return {"version": catalog_version, "sha256": sha256, "materials": sorted(used),
             "materials_sha256": wc.canonical_digest([embedded[k] for k in sorted(used)])}
 
 
-def prepare(project: dict, profile: dict, catalog_version: str) -> dict:
-    """Check the editable Project through the Engine. Keep the source Project and exact material pin."""
+def prepare(project: dict, profile: dict, catalog_version: str | None = None) -> dict:
+    """Check the editable Project through the Engine. Keep the source Project and exact material data.
+
+    Without a catalog version the embedded glass data stand as given and no release is claimed."""
     guard_delivery("prepare")
     check_profile(profile)
     report, _ = native.checked(project)
@@ -122,8 +130,10 @@ def prepare(project: dict, profile: dict, catalog_version: str) -> dict:
             "key": native.physical_key(doc, catalog), "project_hash": report["project_hash"]}
 
 
-def import_prescription(path: str | Path, profile: dict, catalog_version: str) -> dict:
-    """Refuse glass substitution and guessed rim apertures on both sequential import paths."""
+def import_prescription(path: str | Path, profile: dict, catalog_version: str | None = None) -> dict:
+    """Refuse glass substitution and stated rims the Engine cannot keep, on both sequential import paths.
+
+    A file that states no rim gets the Engine's documented default."""
     guard_delivery("import_prescription")
     from os_optics import local, prescription
 
@@ -131,6 +141,7 @@ def import_prescription(path: str | Path, profile: dict, catalog_version: str) -
     if path.suffix.lower() == ".json":
         doc = wc.read_json(path)
     else:
+        require(catalog_version is not None, "a sequential file names its glasses, so state the catalog version")
         report: dict = {}
         source = prescription.read_prescription_project(
             path, catalog=local.load_public_catalog(catalog_version=catalog_version), report=report,

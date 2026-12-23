@@ -48,7 +48,8 @@ def measured(sample, *, rotation_deg=0, mtf=None, equal_dc=False, illumination_d
                      "point_xyz_mm": point, "distortion": abs(distortion), "relative_illumination": ratio,
                      "lines": lines, "mtf": pair, "lost_rays": {"clipped": 1 if r else 0}})
     return envelope(sample, f_eff_mm=f["f_eff_mm"], f_number=f["f_number"], chief_nm=p["chief_nm"],
-                    sensor=sensor, fields=rows)
+                    sensor=sensor, fields=rows,
+                    **({"first_order": spec["first_order"]["definition"]} if "first_order" in spec else {}))
 
 
 def nested(profile, table, n, *, curve=None):

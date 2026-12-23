@@ -10,11 +10,17 @@ from ... import workflow_common as wc
 from ...design_scope import guard_delivery
 from ...cad import lens_model, lens_source
 from .prescription import dimensions, layout
-from .profile import require
+from .profile import LIMITS, require
 
 
 def joint(gates: dict) -> str:
     return "FAIL" if "FAIL" in gates.values() else "PASS" if gates and set(gates.values()) == {"PASS"} else "UNKNOWN"
+
+
+def verdict(gates: dict, profile: dict) -> str:
+    """The joint outcome of the checks that ran. Without any declared limit there is nothing to accept."""
+    outcome = joint(gates)
+    return "NOT_ASSESSED" if outcome == "PASS" and not LIMITS & profile.keys() else outcome
 
 
 def _numbers(data: Any) -> Any:
@@ -37,13 +43,21 @@ def _minimum(data: dict, limit: float) -> str:
 
 
 def axial_gates(lengths: dict, profile: dict) -> dict:
+    """The declared limits on track length and rear gap. An absent limit gives no gate."""
     result = {}
     for name, key, threshold, sign in (("ttl", "ttl_mm", "base_max_ttl_mm", 1),
                                        ("rear", "rear_mm", "min_rear_mm", -1)):
+        if threshold not in profile:
+            continue
         value = lengths.get(key)
         result[name] = "UNKNOWN" if value is None else (
             "PASS" if sign * Decimal(str(value)) <= sign * Decimal(str(profile[threshold])) else "FAIL")
     return result
+
+
+def _glass_limit(profile: dict, material: str) -> float | None:
+    limit = profile.get("min_glass_mm")
+    return limit.get(material, limit["default"]) if isinstance(limit, dict) else limit
 
 
 def _sections(doc: dict, project: Any, lowered: Any, catalog: Any) -> dict:
@@ -83,17 +97,20 @@ def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: d
         key = component["instance_id"]
         pieces = groups[key]
         require(len(pieces) == len(model["media"]), "missing glass section", code="IMAGING_UNSUPPORTED")
-        for gid, section in pieces:
+        for (gid, section), material in zip(pieces, model["media"], strict=True):
             minimum, edge = section.wall()
             name = "glass/" + gid
             data = sections.evidence(minimum, *section.faces)
             data.update(centre_mm=section.part.thickness_at(0, 0), edge_mm=edge.value)
             readings[name] = data
-            gates[name] = _minimum(data, profile["min_glass_mm"])
+            limit = _glass_limit(profile, material)
+            if limit is not None:
+                gates[name] = _minimum(data, limit)
         if previous is not None:
             name = "air/" + key
             data = sections.axial_gap(previous, pieces[0][1])
-            gates[name] = _minimum(data, profile["min_air_mm"])
+            if "min_air_mm" in profile:
+                gates[name] = _minimum(data, profile["min_air_mm"])
             readings[name] = _numbers(data)
         previous = pieces[-1][1]
     assert previous is not None
@@ -108,11 +125,14 @@ def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: d
             and not any(face.surface.coefficients) and not face.surface.linear_text):
         rear["value_mm"] = rear["lower_mm"] = float(Fraction(z) - previous.datum(face))
     readings["rear_surface"] = rear
-    gates["rear_surface"] = _minimum(rear, profile["min_rear_mm"])
+    if "min_rear_mm" in profile:
+        gates["rear_surface"] = _minimum(rear, profile["min_rear_mm"])
 
 
 def geometry(doc: dict, profile: dict, *, order: list[str] | None = None) -> dict:
-    """Retain axial quantities even when a solid cannot be lowered or inspected."""
+    """Measure the train, then gate only the limits that ``profile`` declares. Solids must always be valid.
+
+    Retain axial quantities even when a solid cannot be lowered or inspected."""
     guard_delivery("geometry")
     from os_optics import optical_solids as solids
 

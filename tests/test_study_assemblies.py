@@ -54,7 +54,7 @@ def test_provisional_profiles(name, f0, height, stroke, frequency):
         assert math.isclose(math.hypot(*field["direction"]), 1)
         assert field["theta_rad"] == math.atan(field["r"] * height / f0)
     for changes in ({"f0_mm": True}, {"base_min_mtf": math.nan}, {"incident_weights": [1]}, {"image_sign": 0},
-                    {"min_passes": 129}, {"sigma": {}}, {"grid": {**p["grid"], "reference": 128}}):
+                    {"min_passes": 129}, {"sigma": {}}, {"grid": {**p["grid"], "reference": 100}}):
         with pytest.raises(wc.WorkflowError):
             check_profile({**p, **changes})
 
@@ -229,8 +229,7 @@ def test_signed_shared_curvature_absolute_sensor_and_tilted_clearance():
     design = fixture()
     p = design["profile"]
     nominal = assemble(design)
-    with pytest.raises(wc.WorkflowError, match="fixed"):
-        shifted(nominal, 0.01)
+    assert shifted(nominal, 0.01)["observations"][0]["pose"]["position_mm"][2] == 26.51
     unit = assemble(design, batch(p, "development", "first", 7), 0)
     errors = {(e["error"], e["ordinal"], e["member"], e["axis"]): e["delta"] for e in unit["errors"]}
     assert len(errors) == len(unit["errors"]) == 18

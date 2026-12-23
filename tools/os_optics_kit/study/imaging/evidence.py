@@ -30,11 +30,13 @@ def _replay(assembly: dict, position: dict, producer: dict) -> dict:
         require(key in readings, "missing receipt for the reconstructed request", request_hash=key)
         return readings[key]
 
-    result = evaluate(assembly, position["shift_mm"], producer, saved)
+    result = evaluate(assembly, position["shift_mm"], producer, saved, settings=position.get("settings"))
     require(result["position_sha256"] == position["position_sha256"], "replayed evidence differs from saved position")
     compact = {name: position[name] for name in (
         "key", "catalog", "profile_sha256", "sample_id", "assembly_sha256", "position_sha256", "producer", "status", "ordinals",
         "shift_mm", "ttl_mm", "rear_mm", "min_mtf", "outcome", "admissible", "reason", "limiting")}
+    compact.update({name: position[name] for name in ("settings", "convergence", "sampling_qualification")
+                    if name in position})
     compact["schema"] = COMPACT
     return {**compact, "summary_sha256": wc.canonical_digest(compact)}
 
@@ -50,25 +52,25 @@ def collect(design: dict, nominal: dict, focused: Iterable[dict]) -> dict:
     units: list[dict] = []
     seen: set[int] = set()
     table: dict = {}
-    n = 0
+    n, shifts = 0, None
     for saved in focused:
         if not units:
-            table, n = saved["batch"], saved["n"]
+            table, n, shifts = saved["batch"], saved["n"], saved.get("shifts_mm")
             verify_table(p, table)
         index = saved["unit"]
-        require(index not in seen and table == saved["batch"] and saved["n"] == n,
+        require(index not in seen and table == saved["batch"] and saved["n"] == n and saved.get("shifts_mm") == shifts,
                 "mixed or repeated unit, batch or grid")
         seen.add(index)
         assembly = assemble(design, table, index, ordinals=ordinals)
         rows = [_replay(assembly, position, producer) for position in saved["positions"]]
-        summary = resolve(p, rows, n)
+        summary = resolve(p, rows, n, shifts_mm=shifts)
         require(saved == {**summary, "batch": table, "unit": index, "positions": saved["positions"]},
                 "focus decision differs from replay")
         units.append({**summary, "batch": table, "unit": index, "positions": rows})
     require(table and len(units) == table["count"], "need one record for every batch unit")
     units.sort(key=lambda unit: unit["unit"])
     diagnostic = exclusions(p, (r for unit in units for r in unit["positions"]))
-    return {"schema": SCHEMA, "producer": producer, "batch": table, "n": n,
+    return {"schema": SCHEMA, "producer": producer, "batch": table, "n": n, **({"shifts_mm": shifts} if shifts else {}),
             "designs": [{"nominal": reference, "units": units, "ordinals": ordinals, "exclusions": diagnostic}]}
 
 
@@ -80,7 +82,7 @@ def read_batch(path: Path) -> dict:
     data = wc.read_json(files[0])
     for file in files[1:]:
         more = wc.read_json(file)
-        require(all(data[k] == more[k] for k in ("schema", "producer", "batch", "n")),
+        require(all(data.get(k) == more.get(k) for k in ("schema", "producer", "batch", "n", "shifts_mm")),
                 "comparison directory mixes producers, batches or grids")
         data["designs"].extend(more["designs"])
     return data

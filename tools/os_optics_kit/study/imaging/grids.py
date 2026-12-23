@@ -1,4 +1,8 @@
-"""Nested comparisons on existing evidence. No evaluations and no access to sealed tables."""
+"""Nested comparisons of a whole batch on existing evidence. No evaluations and no access to sealed tables.
+
+One fine reading supplies its coarser grids, so each grid must contain the coarser one. ``comparison`` compares any two
+separately measured settings of one assembly without that condition.
+"""
 from __future__ import annotations
 
 from decimal import Decimal
@@ -8,7 +12,7 @@ from ..pairing import paired_counts
 from .assemblies import sample_id, verify_table
 from .focus import _check_position, offsets, qualify, resolve
 from .measurement import producer
-from .profile import require
+from .profile import needs, require, unchecked, with_settings
 
 SCHEMA = "os-optics-kit.focus-batch.v1"
 
@@ -46,9 +50,10 @@ def _check_batch(profile: dict, data: dict, namespace: str, n: int) -> str:
             for row in positions:
                 require(row["key"] == key and row["sample_id"] == sample and row["producer"] == source and
                         row["ordinals"] == nominal["ordinals"] and row["catalog"] == nominal["catalog"] and
-                        row["assembly_sha256"] == assembly and row["profile_sha256"] == sig, "unpaired reading")
+                        row["assembly_sha256"] == assembly and row["profile_sha256"] == sig
+                        and row.get("settings") == nominal.get("settings"), "unpaired reading")
         require(len(seen) == table["count"], "comparison requires every paired unit")
-    require(len(identities) == profile["grid"]["designs"], "wrong number of distinct development designs")
+    require(len(identities) == profile["grid"].get("designs", len(identities)) > 0, "wrong number of distinct development designs")
     return wc.canonical_digest({"producer": source, "designs": identities})
 
 
@@ -108,12 +113,16 @@ def _compare(profile: dict, data: dict, n: int) -> dict:
 
 def calibrate(profile: dict, development: dict, validations: tuple[dict, ...] = ()) -> dict:
     """Reconstruct the entire escalation history, validating smallest eligible n on fresh data."""
+    needs(profile, "a comparison of focus grids", "grid", "half_stroke_um", *(("min_passes",) if validations else ()))
     grid = profile["grid"]
+    ladder = [*grid["steps"], grid["reference"]]
     identity = _check_batch(profile, development, "development", grid["reference"])
     reports = [_compare(profile, development, n) for n in grid["steps"]]
     result: dict = {"schema": "os-optics-kit.grid-comparison.v1", "profile_sha256": wc.canonical_digest(profile),
                     "designs_sha256": identity, "producer": development["producer"], "development": reports,
                     "validation": [], "state": "REVIEW", "n": None}
+    labels = [unchecked(with_settings(profile, d["nominal"].get("settings"))) for d in development["designs"]]
+    result.update(next((label for label in labels if label), {}))
     eligible = [report["n"] for report in reports if report["agrees"]]
     if any("UNRESOLVED" in r["issues"] for report in reports for r in report["designs"].values()):
         eligible = []
@@ -122,7 +131,7 @@ def calibrate(profile: dict, development: dict, validations: tuple[dict, ...] = 
     for data in validations:
         require(eligible and result["state"] != "COMPARED", "no further validation authorized by comparison history")
         n = eligible.pop(0)
-        require(_check_batch(profile, data, "validation", 2 * n) == identity, "designs or nominal inputs changed")
+        require(_check_batch(profile, data, "validation", ladder[ladder.index(n) + 1]) == identity, "designs or nominal inputs changed")
         table = data["batch"]
         require(table["name"] not in names and table["seed"] not in seeds, "escalation requires fresh validation draws")
         names.add(table["name"])

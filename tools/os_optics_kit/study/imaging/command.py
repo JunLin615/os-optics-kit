@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ... import design_scope, workflow_common as wc
-from . import assemblies, evidence, focus, grids, measurement, prescription, profile
+from . import assemblies, comparison, evidence, focus, grids, measurement, prescription, profile
 
 
 def register(commands):
@@ -19,9 +19,9 @@ def register(commands):
         return parser
 
     load = action("import", "project")
-    load.add_argument("--profiles", type=Path, required=True)
-    load.add_argument("--task", required=True)
-    load.add_argument("--catalog-version", required=True)
+    load.add_argument("--profiles", type=Path, required=True, help="one profile, or a file with tasks")
+    load.add_argument("--task", help="task name in a file with tasks")
+    load.add_argument("--catalog-version", help="compare the glass data with this release (needed for .zmx and .seq)")
     batch = action("batch", "design")
     batch.add_argument("--namespace", choices=("development", "validation", "search"), required=True)
     batch.add_argument("--name", required=True)
@@ -41,12 +41,27 @@ def register(commands):
     sample.add_argument("--producer", type=Path, required=True)
     sample.add_argument("--shift-mm", type=float, default=0.0)
     sample.add_argument("--samples", type=int, required=True)
-    sample.add_argument("--quick", type=float, nargs="+", metavar="RADIUS")
+    fields = sample.add_mutually_exclusive_group()
+    fields.add_argument("--quick", type=float, nargs="+", metavar="RADIUS", help="fast reading, never an acceptance")
+    fields.add_argument("--settings", type=Path, help="JSON sampling settings that replace the profile's")
     action("consume", "request", "receipt")
-    check = action("focus", "assembly")
-    check.add_argument("--producer", type=Path, required=True)
-    check.add_argument("--receipts", type=Path, required=True, help="directory of REQUEST_HASH.json records")
-    check.add_argument("--n", type=int, help="steps per side, omit for the nominal sensor")
+    for name in ("evaluate", "focus"):
+        check = action(name, "assembly")
+        check.add_argument("--producer", type=Path, required=True)
+        check.add_argument("--receipts", type=Path, required=True, help="directory of REQUEST_HASH.json records")
+        choice = check.add_mutually_exclusive_group()
+        choice.add_argument("--settings", type=Path, help="JSON sampling settings that replace the profile's")
+        choice.add_argument("--samples", type=int, nargs="+", metavar="N", help="pupil densities. One is measured as given")
+        if name == "evaluate":
+            check.add_argument("--shift-mm", type=float, default=0.0)
+        else:
+            travel = check.add_mutually_exclusive_group()
+            travel.add_argument("--n", type=int, help="equal steps per side, omit for the nominal sensor")
+            travel.add_argument("--shifts-mm", type=float, nargs="+", metavar="MM", help="any distinct signed sensor moves")
+    agree = action("agreement", "before", "after")
+    agree.add_argument("--mtf-tolerance", type=float, required=True)
+    agree.add_argument("--illumination-tolerance", type=float)
+    agree.add_argument("--distortion-tolerance", type=float)
     collect = action("collect", "design", "nominal")
     collect.add_argument("units", nargs="+", type=Path, help="one full focus file per unit of this design")
     compare = action("compare", "design", "development")
@@ -61,10 +76,17 @@ def _run(args):
         return prescription.import_prescription(args.project, task, args.catalog_version)
     if action == "consume":
         return measurement.consume(wc.read_json(args.request), wc.read_json(args.receipt))
-    if action in ("request", "focus"):
+    if action == "agreement":
+        return comparison.compare(wc.read_json(args.before), wc.read_json(args.after), mtf_tolerance=args.mtf_tolerance,
+                                  illumination_tolerance=args.illumination_tolerance,
+                                  distortion_tolerance=args.distortion_tolerance)
+    if action in ("request", "evaluate", "focus"):
         assembly, src = wc.read_json(args.assembly), wc.read_json(args.producer)
+        settings = wc.read_json(args.settings) if args.settings else None
         if action == "request":
-            return measurement.request(assembly, args.shift_mm, args.samples, src, quick=args.quick)
+            return measurement.request(assembly, args.shift_mm, args.samples, src, quick=args.quick, settings=settings)
+        if args.samples:
+            settings = {"pupil_samples": args.samples}
 
         def measure(request):
             path = args.receipts / (request["request_hash"] + ".json")
@@ -72,10 +94,12 @@ def _run(args):
                             request_hash=request["request_hash"])
             return wc.read_json(path)
 
-        if args.n is None:
-            profile.require(assembly["unit"] is None, "use --n for an assembly")
-            return measurement.evaluate(assembly, 0.0, src, measure)
-        return focus.focus(assembly, args.n, src, measure)
+        if action == "evaluate":
+            return measurement.evaluate(assembly, args.shift_mm, src, measure, settings=settings)
+        if args.n is None and args.shifts_mm is None:
+            profile.require(assembly["unit"] is None, "use --n or --shifts-mm for an assembly")
+            return measurement.evaluate(assembly, 0.0, src, measure, settings=settings)
+        return focus.focus(assembly, args.n, src, measure, shifts_mm=args.shifts_mm, settings=settings)
 
     design = wc.read_json(args.design)
     p = profile.check_profile(design["profile"])
@@ -104,7 +128,7 @@ def _run(args):
         item = data["designs"][0]
         profile.require(item["nominal"]["key"] == design["key"] and item["nominal"]["catalog"] == design["catalog"]
                         and item["nominal"]["producer"] == data["producer"]
-                        and all(u["n"] == data["n"] for u in item["units"]), "different prescription, producer or grid")
+                        and all(u["n"] == data["n"] and u.get("shifts_mm") == data.get("shifts_mm") for u in item["units"]), "different prescription, producer or grid")
         return focus.qualify(p, item["nominal"], item["units"], data["batch"])
     return grids.calibrate(p, evidence.read_batch(args.development),
                            tuple(evidence.read_batch(v) for v in args.validation))
@@ -130,6 +154,8 @@ def dispatch(args):
     if doc.get("status") in ("UNSUPPORTED", "OBSTRUCTED", "UNKNOWN", "EXECUTION_ERROR"):
         status = {"UNSUPPORTED": "OUT_OF_MODEL", "OBSTRUCTED": "FAIL", "UNKNOWN": "UNKNOWN",
                   "EXECUTION_ERROR": "ERROR"}[doc["status"]]
+    if status == "NOT_ASSESSED":
+        status = "COMPLETED"
     if doc.get("state") in ("VALIDATE", "REVIEW"):
         status = "INCOMPLETE"
     producer = doc.get("producer") or doc.get("raw", {}).get("producer") or doc.get("labels", {}).get(
@@ -137,4 +163,5 @@ def dispatch(args):
     return {"status": status, "action": args.action, "out": str(args.out), "sha256": wc.sha256_file(args.out),
             **({"producer": producer} if producer else {}),
             "measurement_status": doc.get("status"), **{k: doc[k] for k in (
-                "key", "unit", "sample_id", "request_hash", "outcome", "optimum", "joint", "n", "state") if k in doc}}
+                "key", "unit", "sample_id", "request_hash", "outcome", "optimum", "joint", "n", "state", "convergence", "sampling_qualification")
+                if k in doc}}
