@@ -565,19 +565,27 @@ def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | Non
     2. else the workspace-wide tree ``.os-optics/`` when it exists (earlier kits, and a host that made it);
     3. else the newest registered requirement that has a tree.
 
-    ``TREE_NOT_FOUND`` when the workspace holds no tree at all, naming what makes the first node."""
+    A tree whose team delivery is closed to this session is passed over. ``TREE_NOT_FOUND`` when no tree is left,
+    naming what makes the first node."""
+    from ..delivery.portfolio import closed
+
     folder = Path(workspace)
     current = design_scope.read_current(folder)
     trees = [doc["id"] for doc in design_scope.list_designs(folder)
              if (design_scope.design_dir(folder, doc["id"]) / "VERSION").is_file()]
-    if current is not None and current["requirement"] in trees:
-        design = current["requirement"]
-        return design_scope.design_dir(folder, design), design
+    choices: list[str | None] = [current["requirement"]] if current is not None and current["requirement"] in trees else []
     if (folder / st.STORE_DIR / "VERSION").is_file():
-        return None, None
-    if trees:
-        return design_scope.design_dir(folder, trees[-1]), trees[-1]
+        choices.append(None)
+    choices.extend(reversed(trees))
+    for design in choices:
+        if not closed(st.TreeStore._resolved(folder, design=design)):
+            return (design_scope.design_dir(folder, design), design) if design is not None else (None, None)
     where = folder.as_posix()
+    if choices:
+        raise wc.WorkflowError(
+            "TREE_NOT_FOUND", f"every design tree in {where} belongs to a team delivery that is closed to this session: "
+            "commit a node for this session's own requirement ('os-optics-kit node commit <project.json>'), then start "
+            "the viewer again", workspace=where)
     if current is not None:
         raise wc.WorkflowError(
             "TREE_NOT_FOUND", f"requirement {current['requirement']} of {where} has no node yet: run its Project "
