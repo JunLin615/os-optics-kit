@@ -22,6 +22,12 @@ pytestmark = pytest.mark.skipif(not HAS_ENGINE, reason=ENGINE_MISSING)
 PROJECT = ROOT / "cases/achromatic-imaging/project.json"
 
 
+@pytest.fixture(autouse=True)
+def outside_a_host(monkeypatch):
+    """These tests name their own instances. A session of the host that runs them must not bind them."""
+    monkeypatch.delenv("DSH_SESSION_ID", raising=False)
+
+
 def commit(workspace: Path, delta=0, **kwargs) -> str:
     p = wc.read_json(PROJECT)
     p["observations"][0]["pose"]["position_mm"][0] += delta

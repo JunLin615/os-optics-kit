@@ -9,11 +9,12 @@ import json
 import os
 from pathlib import Path
 import unittest
+import unittest.mock
 
 from tests import tree_fixtures as tf
 from tests.workflow_fixtures import TempDir, invoke, requires_engine
 
-from os_optics_kit import design_scope as ds, node_tool, tree
+from os_optics_kit import cli, design_scope as ds, node_tool, tree
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.tree import store as st
 
@@ -98,6 +99,34 @@ class PlacementTests(DesignTreeCase):
         with self.bound(A):
             self.assertEqual(st.open_store(self.ws, design=B).read_ref("main"), b_ids[0])
             self.assertEqual(st.open_store(self.ws, design=None).read_ref("main"), legacy_node)
+
+    def test_a_bound_session_without_a_portfolio_keeps_every_reader(self):
+        from os_optics_kit import requirement_tool
+        from os_optics_kit.viewer.tree_source import TreeSource
+
+        legacy_node = tf.Synthetic(self.ws).node("legacy")
+        tf.write_ref(self.ws, "main", legacy_node)
+        a_ids, b_ids = self.design_tree(A), self.design_tree(B, ("m1", "m2"))
+        for name in (A, B):
+            folder = ds.design_dir(self.ws, name)
+            (folder / "design.json").write_text(json.dumps({"schema": ds.DESIGN_SCHEMA, "v": 1, "id": name}))
+        with unittest.mock.patch.dict(os.environ, {"DSH_SESSION_ID": "reader"}), self.bound(A):
+            for design, head in ((A, a_ids[0]), (B, b_ids[0]), (None, legacy_node)):
+                store = st.open_store(self.ws, design=design)
+                self.assertEqual(st.TreeStore(self.ws, design=design).root, store.root)
+                self.assertEqual(store.read_ref("main"), head)
+            code, out, err = invoke(requirement_tool.main, ["list", "--workspace", str(self.ws)])
+            self.assertEqual(code, 0, err)
+            self.assertEqual({row["id"] for row in out["requirements"]}, {A, B})
+            TreeSource(self.ws, store_root=ds.design_dir(self.ws, B), design=B)
+            self.refused("REQUIREMENT_HOST_OWNED", tree.log, workspace=self.ws, requirement=B)
+            self.assertTrue(st.open_store(self.ws, design="another", create=True).version_path.is_file())
+        with unittest.mock.patch.dict(os.environ, {"DSH_SESSION_ID": "reader"}):
+            self.assertEqual(st.TreeStore(self.ws, design="unregistered").design, "unregistered")
+        # A binding that names nothing usable stops the tree commands only.
+        with unittest.mock.patch.dict(os.environ, {"DSH_SESSION_ID": "reader"}), self.bound("Bad/Id"):
+            self.assertEqual(invoke(cli.main, ["cases", "list"])[0], 0)
+            self.refused("DESIGN_ID_INVALID", st.open_store)
 
     def test_no_ancestor_walk_and_no_other_workspace(self):
         tf.Synthetic(self.ws)  # a workspace-wide tree above the nested folder
