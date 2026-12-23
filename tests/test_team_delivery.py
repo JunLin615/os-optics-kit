@@ -963,10 +963,44 @@ def test_live_cases_of_a_team_delivery_are_closed_to_other_sessions(tmp_path, mo
         monkeypatch.delenv("DSH_SESSION_ID")
         lead.event("assign", {"post": "lens-designer", "previous": None, "instance": "reader"})
         monkeypatch.setenv("DSH_SESSION_ID", "reader")
+        assert {case["case_key"] for case in viewer.state()["cases"]} == everything  # a page may ask before the poll
         viewer.poll_once()
         heard = [sent.get_nowait()[1] for _ in range(sent.qsize())]
         assert {(m["kind"], m["case_key"]) for m in heard} >= {("case", "team"), ("attempt", "team")}
-        assert {case["case_key"] for case in viewer.state()["cases"]} == everything
         assert keys(channel) == everything
     finally:
         viewer.close()
+
+
+def test_a_running_viewer_is_reused_only_for_the_same_view(tmp_path, monkeypatch):
+    """``view --embed --ensure`` hands out the address of a running viewer, which applies its own session's rights."""
+    from os_optics_kit import design_scope
+    from os_optics_kit.live import channel as live_channel
+    from os_optics_kit.viewer import endpoint
+    from os_optics_kit.viewer.embed import EmbedConfig
+
+    open_id, team_id = (design_scope.create_requirement(tmp_path, name=n)["id"] for n in ("Open", "Team"))
+    commit(tmp_path, requirement=open_id)
+    node = commit(tmp_path, requirement=team_id)
+    channel = str(live_channel.workspace_channel(tmp_path))
+    config = EmbedConfig(instance_id="a" * 32, workspace=str(tmp_path), parent_origins=(), secret=b"s" * 32)
+    monkeypatch.setattr(endpoint, "probe", lambda descriptor: True)
+
+    def session(name):
+        if name is None:
+            monkeypatch.delenv("DSH_SESSION_ID", raising=False)
+        else:
+            monkeypatch.setenv("DSH_SESSION_ID", name)
+
+    def reused(owner, caller):
+        session(owner)
+        running = endpoint.build_descriptor(port=1, config=config, tree_root=None, channel=channel, started_at="")
+        session(caller)
+        return endpoint.reusable(running, workspace=str(tmp_path), parent_origins=(), channel=channel)
+
+    pairs = [(a, b) for a in ("lead", "reader", None) for b in ("lead", "reader", None)]
+    assert all(reused(*pair) for pair in pairs)
+    session(None)
+    Portfolio(workspace=tmp_path, requirement=team_id, instance="lead").init(node, arm="Full")
+    assert {pair for pair in pairs if reused(*pair)} == {
+        ("lead", "lead"), ("reader", "reader"), (None, None), (None, "lead")}

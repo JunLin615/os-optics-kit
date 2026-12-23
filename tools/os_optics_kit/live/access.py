@@ -5,10 +5,11 @@ A case is closed when any requirement its records name is closed. Without a host
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Iterable
 
-from ..design_scope import STORE_DIR
+from ..design_scope import DESIGNS_DIR, STORE_DIR
 from ..team.store import actor as host_actor
 from ..tree import store as st
 from ..workflow_common import WorkflowError
@@ -98,6 +99,42 @@ class Access:
             return
         for tree in self._trees(_records(self.channel, case_id)):
             _enter(tree, case_id)
+
+
+def viewer_session() -> str | None:
+    """Whose view a viewer started by this process serves, as its descriptor records it: None without a host session."""
+    session = (host_actor() or {}).get("session")
+    return None if session is None else hashlib.sha256(session.encode("utf-8")).hexdigest()
+
+
+def same_view(owner: Any, workspace: str | Path, channel: str | Path | None) -> bool:
+    """Whether a running viewer of session ``owner`` (``viewer_session``) shows this session what its own would. Rights
+    differ only where a team or host-led delivery exists. There a viewer without a session shows everything, and so
+    suits a session that no delivery keeps out."""
+    from ..delivery.portfolio import NAME, closed, follow
+
+    if owner == viewer_session():
+        return True
+    places = {Path(workspace).resolve()}
+    if channel is not None and (found := folder_workspace(channel)) is not None:
+        places.add(found)
+    try:
+        places.add(st.locate().workspace.resolve())
+    except (WorkflowError, FileNotFoundError):  # the last: a deleted current directory
+        pass
+    for place in places:
+        folder = place / STORE_DIR
+        for ledger in (folder / NAME, *sorted((folder / DESIGNS_DIR).glob(f"*/{NAME}"))):
+            if not ledger.is_file():
+                continue
+            design = None if ledger.parent == folder else ledger.parent.name
+            try:
+                separated = follow(ledger).separated
+            except WorkflowError:
+                separated = True
+            if separated and (owner is not None or closed(st.TreeStore._resolved(place, design=design))):
+                return False
+    return True
 
 
 def _enter(tree: st.TreeStore, case_id: str) -> None:

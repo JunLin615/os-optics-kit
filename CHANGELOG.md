@@ -9,7 +9,8 @@ that are not in a release yet come first, under "Unreleased".
 
 - [Edit and replay a delivery portfolio](docs/en/delivery.md) on a design tree, including replacement,
   restoration, cut membership, role decisions, optional staged reviews and host CPU receipts. Local names
-  and list order never make a second copy of a lens. Capacity and CPU budget are optional.
+  and list order never make a second copy of a lens. Capacity and CPU budget are optional. In a workspace with a team
+  delivery, `view --ensure` reuses only a viewer that shows what the session may see.
 - [Measure and compare lens assemblies on one sensor plane](docs/en/imaging-study.md). Measurement, focus,
   assembly errors, comparisons and pass counts each work alone with their own settings. One pupil density gives
   a reading marked as unchecked for convergence. Two example study profiles are included as data.

@@ -158,7 +158,7 @@ bundles skip `.os-optics/run/`, and the secret never appears in the startup reco
 `--ensure` takes the descriptor's lock, then reuses the viewer the descriptor names only when it is the same
 workspace, Kit version, parent origins, live channel, design tree (`tree_root`: a `--tree` start never reuses a
 viewer without the tree, nor the reverse) and input (`PATH`, `--project`, `--run`, `--configuration`, `--live`,
-`--evaluate`, as resolved) and its authenticated health check passes: the CLI sends a fresh nonce to
+`--evaluate`, as resolved), shows what this session may see, and its authenticated health check passes: the CLI sends a fresh nonce to
 `http://127.0.0.1:<port>/api/embed/health` (the literal published address; a redirect is a failed check and is never
 followed) and verifies the answer's HMAC with the descriptor's secret, which never leaves the CLI. The health answer
 is `{v, nonce, instance_id, proof}`: the MAC covers the viewer's origin, its workspace (as the SHA-256 of the path's
@@ -169,6 +169,10 @@ the descriptor and serves in the foreground (run it detached from a launcher). T
 `"reused": false` and `"replaced"`: `{"pid", "instance_id"}` of a still-running viewer whose descriptor this start
 replaced (it keeps serving, unpublished, until stopped), else `null`. The same holds for a start without `--ensure`. Two `--ensure` starts for one workspace
 serialize on the lock, so they share one viewer.
+
+Sessions differ in what they may see only in a workspace with a [team or host-led delivery](delivery.md). There a viewer
+is reused by the session that started it. One started outside a host session shows everything, so it also serves the
+sessions that no delivery keeps out. The descriptor's `session` holds the SHA-256 of the starting session's id, or `null`.
 
 ## Identity bridge
 

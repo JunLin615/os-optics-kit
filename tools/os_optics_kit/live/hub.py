@@ -558,6 +558,7 @@ class LiveHub:
         self._cases: dict[str, _Case] = {}
         self._access = Access(self.channel)
         self._withheld: set[str] = set()
+        self._untold: set[str] = set()  # withheld when the last poll told the pages
         self._subscribers: set[queue.Queue[Any]] = set()
         self._live_seq = 0
         self._home_sub = home_session.state.subscribe()
@@ -642,6 +643,8 @@ class LiveHub:
     def state(self) -> dict[str, Any]:
         with self._lock:
             shown = self._shown_locked()
+            hidden = {design for design in {doc["design"] for doc in self._commands}
+                      if self._access.closed([{"design": design}])}
             return json_safe({
                 "schema": LIVE_STATE_SCHEMA,
                 "schema_version": LIVE_STATE_SCHEMA_VERSION,
@@ -650,7 +653,7 @@ class LiveHub:
                 "channel": self.channel.as_posix(),
                 "home": self._home_summary,
                 "cases": [case.as_dict() for case in sorted(shown, key=lambda c: c.tail.order)],
-                "commands": [doc for doc in self._commands if not self._access.closed([doc])],
+                "commands": [doc for doc in self._commands if doc["design"] not in hidden],
                 "history": self._history_locked(shown),
             })
 
@@ -796,11 +799,11 @@ class LiveHub:
         with self._lock:
             if self._closed:
                 return
-            before = self._withheld
             self._shown_locked()
+            opened, self._untold = self._untold - self._withheld, self._withheld
             for event in events:
                 self._apply_locked(event)
-            for case_key in before - self._withheld:  # the session got a post: the page has not heard of these yet
+            for case_key in opened:  # the session got a post: the page has not heard of these yet
                 if (case := self._cases.get(case_key)) is not None:
                     case.emitted = None
                     self._emit_case_locked(case)

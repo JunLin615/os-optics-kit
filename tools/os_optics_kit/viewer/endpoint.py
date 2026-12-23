@@ -8,11 +8,13 @@ PATH) is compact ASCII JSON::
      "pid": <pid>, "instance_id": "<32 hex>", "kit_version": "...", "workspace": "<absolute path>",
      "tree_root": "<absolute path>" | null, "channel": "<absolute path>" | null,
      "input": {"kind", "path", "project", "run", "configuration", "live", "evaluate"},
+     "session": "<SHA-256 of the host session>" | null,
      "embed": {"enabled": true, "parent_origins": [...]}, "started_at": "<UTC ISO 8601>",
      "secret": "<unpadded base64url of 32 random bytes>"}
 
 ``instance_id`` is public (correlation, cache invalidation); ``secret`` is the separate per-instance HMAC key of
-``embed_auth``. Every start draws both anew. ``input`` is the resolved, non-secret input spec ``--ensure`` compares;
+``embed_auth``. Every start draws both anew. ``input`` is the resolved, non-secret input spec ``--ensure`` compares.
+``session`` tells whose rights in a team delivery the Viewer applies (null: started outside a host session);
 ``tree_root`` is the design-tree workspace the Viewer serves (``--tree``), else null, and is compared too.
 
 Protection (fail closed, ``EMBED_ENDPOINT_UNPROTECTED``). POSIX: the descriptor's directory is owned by this user, not
@@ -542,12 +544,15 @@ def utc_now() -> str:
 
 def build_descriptor(*, port: int, config: EmbedConfig, tree_root: str | None, channel: str | None,
                      started_at: str, input_spec: dict | None = None) -> dict:
+    from ..live.access import viewer_session
+
     origin = viewer_origin(port)
     return {
         "schema": DESCRIPTOR_SCHEMA, "schema_version": DESCRIPTOR_VERSION,
         "url": origin + "/", "origin": origin, "host": EMBED_HOST, "port": port,
         "pid": os.getpid(), "instance_id": config.instance_id, "kit_version": KIT_VERSION,
         "workspace": config.workspace, "tree_root": tree_root, "channel": channel, "input": input_spec,
+        "session": viewer_session(),
         "embed": {"enabled": True, "parent_origins": list(config.parent_origins)},
         "started_at": started_at,
         "secret": embed_auth.b64u_encode(config.secret),
@@ -609,14 +614,18 @@ def reusable(descriptor: dict | None, *, workspace: str, parent_origins: tuple[s
              channel: str | None, input_spec: dict | None = None, tree_root: str | None = None) -> bool:
     """May ``--ensure`` reuse the Viewer of ``descriptor``? The same workspace, Kit version, parent origins, channel,
     design tree (``tree_root``: a ``--tree`` start never reuses a tree-less Viewer, nor the reverse) and input (PATH,
-    ``--project``, ``--run``, ``--configuration``, ``--live``, ``--evaluate``), and a verified health proof."""
+    ``--project``, ``--run``, ``--configuration``, ``--live``, ``--evaluate``), a view with this session's rights in the
+    workspace's team deliveries (``live.access.same_view``), and a verified health proof."""
+    from ..live.access import same_view
+
     if descriptor is None:
         return False
     embed = descriptor.get("embed")
     if descriptor.get("workspace") != workspace or descriptor.get("kit_version") != KIT_VERSION or \
             descriptor.get("channel") != channel or descriptor.get("tree_root") != tree_root or \
             not isinstance(embed, dict) or \
-            embed.get("parent_origins") != list(parent_origins) or descriptor.get("input") != input_spec:
+            embed.get("parent_origins") != list(parent_origins) or descriptor.get("input") != input_spec or \
+            not same_view(descriptor.get("session", "unknown"), workspace, channel):
         return False
     return probe(descriptor)
 
