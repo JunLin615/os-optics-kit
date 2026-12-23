@@ -358,6 +358,8 @@ def test_design_scope_switch_clears_the_tree_selection_and_inspect_in_the_workbe
                   window.__lateSamples.push([s.design, s.nodes, s.groups.map(g => g.store), rows]); }, 50); }""")
                 page.evaluate("m => window.toViewer(m)", {**select, "session": "conversation-b", "design": B})
                 frame.wait_for_timeout(3000)
+                # (a busy machine runs the timer less often: the samples are waited for, not only the time)
+                frame.wait_for_function("() => window.__lateSamples.length > 30", timeout=20000, polling=100)
                 samples = frame.evaluate("() => { clearInterval(window.__lateTimer); return window.__lateSamples; }")
                 assert len(samples) > 30, samples
                 after = [x for x in samples if x[0] == B]

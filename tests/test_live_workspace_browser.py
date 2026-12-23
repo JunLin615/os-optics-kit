@@ -24,6 +24,9 @@ long as a case name may be) and with none at all:
 Standalone, the page stays the presentation (brand and links, the instrument deck, the strands of light), and a layout
 event does not move it.
 
+The ordinary run visits a part of the combinations of size, theme, language and case, with every value of each
+(``_GRID`` and the sets after it); ``OS_OPTICS_KIT_VIEWER_SWEEP=full`` visits them all.
+
 Full-window screenshots of the workbench go to ``$OS_OPTICS_KIT_SCREENSHOT_DIR/workspace`` (else the test's own folder).
 Missing optional dependencies skip these checks locally unless ``OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`` is set (as in
 CI).
@@ -108,6 +111,27 @@ def _longest_name() -> str:
 _STATES = (("lens", _longest_name(), "agent-lens-longname", "achromatic-imaging"),
            ("beam", "Beam Expander 10x Galilean", "eui-agent", "beam-expander"))
 _EXTRA = (("lens2", "Second lens", "agent-c", "achromatic-imaging"),)
+
+#: ((theme, language), the cases on air at each of _SIZES): the ordinary run has every size with each case, each theme
+#: and each language
+_GRID = vb._sweep(
+    ((("dark", "en"), (("lens",), ("beam",), ("lens",), ("beam",), ("lens",))),
+     (("light", "zh-CN"), (("beam",), ("lens",), ("beam",), ("lens",), ("beam",)))),
+    tuple((combo, (("lens", "beam"),) * len(_SIZES)) for combo in _COMBOS))
+#: the sizes where the drawer, the folds and the docked tree are opened: the ordinary run has each of the three once;
+#: the last one of a session is also pressed outside the tree (a column at 1400, a strip at 1024)
+_TOOL_SIZES = vb._sweep(
+    {("dark", "en"): (_SIZES[0], _SIZES[1]), ("light", "zh-CN"): (_SIZES[2],)},
+    {combo: (_SIZES[0], _SIZES[2]) + ((_SIZES[1],) if combo == _COMBOS[0] else ()) for combo in _COMBOS})
+#: ((theme, language), cases) at device scale 2: the two pairs of theme and language the ordinary grid leaves out
+_SCALED_GRID = vb._sweep(
+    ((("dark", "zh-CN"), ("lens",)), (("light", "en"), ("beam",))),
+    ((("dark", "zh-CN"), ("lens", "beam")), (("light", "en"), ("lens", "beam"))))
+#: ((theme, language), sizes) without a design case: the ordinary run has every size once and both themes and languages.
+#: docked-1280 in light and Chinese stays (a toolbar label read at 3.73:1 there)
+_EMPTY_GRID = vb._sweep(
+    ((("light", "zh-CN"), (_SIZES[0], _SIZES[2], _SIZES[4])), (("dark", "en"), (_SIZES[1], _SIZES[3], _SCALED))),
+    tuple((combo, (*_SIZES, _SCALED) if combo == ("dark", "en") else _SIZES) for combo in _COMBOS))
 
 
 @contextlib.contextmanager
@@ -547,13 +571,13 @@ def _shots(tmp_path: Path) -> Path:
 
 # ------------------------------------------------------------------------------------------------ the tests
 def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_and_bench(tmp_path):
-    """Embedded, the Live page paints its first frame as the workspace and its ready names it; at every frame size
+    """Embedded, the Live page paints its first frame as the workspace and its ready names it; at each frame size
     (beside the chat at 1280 and 1400, a narrow 1024 window, across the window at 1280 and 1920, device scale 2), in
     Dark and Light, English and Chinese, with the lens and the beam expander on air: the regions apart and inside the
     frame, no key label cut, every key text at 4.5:1, no brand and no link out, the open cell the largest region and
     larger than the presentation's open stage at the same size, the bench framed in it. The diagnostics are closed and
     the strands of light not drawn until asked for; the drawer, the folds and the docked design tree keep the regions
-    apart. Full-window screenshots of each."""
+    apart. The states visited are ``_GRID``, ``_TOOL_SIZES`` and ``_SCALED_GRID``. Full-window screenshots of each."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -563,14 +587,14 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for theme, locale in _COMBOS:
+            for (theme, locale), on_air in _GRID:
                 s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
                              shots=shots)
                 assert s.first_paint == {"layout": "workspace", "embedded": "1"}, s.first_paint
                 assert s.ready.get("layout") == "workspace" and "layout" in s.ready.get("capabilities", []), s.ready
-                for size in _SIZES:
+                for size, cases in zip(_SIZES, on_air, strict=True):
                     s.resize(size)
-                    for key, *_ in _STATES:
+                    for key in cases:
                         where = f"{size[0]} {key} {theme} {locale}"
                         s.settle(key)
                         st = s.state()
@@ -605,7 +629,7 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
                         s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'workspace'",
                                                   timeout=5000)
                 # the drawer, the folds and the docked tree beside the chat (at 1280, at 1400 once) and narrow
-                tool_sizes = (_SIZES[0], _SIZES[2]) + ((_SIZES[1],) if (theme, locale) == _COMBOS[0] else ())
+                tool_sizes = _TOOL_SIZES[theme, locale]
                 for size in tool_sizes:
                     s.resize(size)
                     s.settle(None)
@@ -653,9 +677,9 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
                 assert not s.errors, s.errors
                 s.close()
             # device scale 2 (a scaled display) in both themes
-            for theme, locale in (("dark", "zh-CN"), ("light", "en")):
+            for (theme, locale), cases in _SCALED_GRID:
                 s = _Session(browser, port, server, instance_id, size=_SCALED, theme=theme, locale=locale, shots=shots)
-                for key, *_ in _STATES:
+                for key in cases:
                     where = f"{_SCALED[0]} {key} {theme} {locale}"
                     s.settle(key)
                     st = s.state()
@@ -672,7 +696,8 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
 
 def test_workspace_without_a_design_case_folds_its_columns_and_keeps_the_stage(tmp_path):
     """An empty Live channel (no design case yet): the columns are rails with their titles whole, the stage's open cell
-    is the largest region, in every frame size, theme and language. Full-window screenshots."""
+    is the largest region, at each frame size, in both themes and languages (``_EMPTY_GRID``). Full-window
+    screenshots."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -682,10 +707,10 @@ def test_workspace_without_a_design_case_folds_its_columns_and_keeps_the_stage(t
     with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for theme, locale in _COMBOS:
+            for (theme, locale), sizes in _EMPTY_GRID:
                 s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
                              shots=shots)
-                for size in (*_SIZES, _SCALED) if theme == "dark" and locale == "en" else _SIZES:
+                for size in sizes:
                     if size[4] != 1:
                         s.close()
                         s = _Session(browser, port, server, instance_id, size=size, theme=theme, locale=locale,
@@ -1045,6 +1070,11 @@ _PANES = (
     ("pane-1024x700", 1024, 667, 298, 1),
     ("pane-1920x1080", 1920, 1080, 1194, 1),
 )
+#: ((theme, language), panes): the ordinary run has every pane once, and the 298 px one (stacked tabs, a wrapped
+#: toolbar, words that may break) in both languages
+_PANE_GRID = vb._sweep(
+    ((("light", "en"), (_PANES[0], _PANES[2])), (("dark", "zh-CN"), (_PANES[1], _PANES[2], _PANES[3]))),
+    tuple((combo, _PANES) for combo in (("light", "en"), ("dark", "zh-CN"))))
 #: the toolbar's controls, the tabs' text against their underline, the drawer's instruments, the stage's cell
 _PANE_JS = """() => {
   const q = s => document.querySelector(s);
@@ -1126,7 +1156,7 @@ _PRES_JS = """() => {
 
 def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
     """At the frame sizes the OS Optics workbench gives the Viewer (554 x 742, 674 x 810, 298 x 617, 1194 x 1030), in
-    Light English and Dark Chinese, with the long-named lens on air:
+    Light English and Dark Chinese (``_PANE_GRID``), with the long-named lens on air:
       - the workspace's regions apart and inside the frame, no key label cut (the stage the largest region where the
         frame is 400 px or wider; in the 298 px frame the stacked tabs may take more);
       - the workspace's toolbar keeps every control (its camera controls, AUTO, LIVE) inside the frame (it wraps to a
@@ -1148,9 +1178,9 @@ def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for theme, locale in (("light", "en"), ("dark", "zh-CN")):
-                s = _Session(browser, port, server, instance_id, size=_PANES[0], theme=theme, locale=locale, shots=shots)
-                for size in _PANES:
+            for (theme, locale), panes in _PANE_GRID:
+                s = _Session(browser, port, server, instance_id, size=panes[0], theme=theme, locale=locale, shots=shots)
+                for size in panes:
                     where = f"{size[0]} {theme} {locale}"
                     s.resize(size)
                     s.settle("lens")
@@ -1235,6 +1265,9 @@ _SIDES_JS = """() => {
 _SIDE_TEXTS = (".seat-name, .seat-who, .seat-n, .run .rp, .run .rl, .run .ra, .run .rs, .f-seat, .f-proj, .f-label, .f-att, "
                ".f-unit, .f-phase, .f-spots .rms, .rrow .rp, .rrow .rl, .rrow b")
 _SIDE_SIZES = (_PANES[0], ("full-1600x1000", 1600, 1000, 0, 1))
+#: (theme, sizes): the ordinary run has Light (whose columns once had panels) at both sizes, Dark in the pane
+_SIDE_GRID = vb._sweep((("light", _SIDE_SIZES), ("dark", _SIDE_SIZES[:1])),
+                       (("light", _SIDE_SIZES), ("dark", _SIDE_SIZES)))
 #: the page's layout at HOME (the director's close-up recedes the side columns to slim edges)
 _HOME_JS = "() => +(document.getElementById('live-app').style.getPropertyValue('--k') || 0) < 0.01"
 
@@ -1267,10 +1300,10 @@ def _stage_shot(s: "_Session", name: str | None = None) -> bytes:
 def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
     """The presentation (the host's layout control) in Light, as in Dark: the seats (left) and the results (right) float
     on the stage, with no panel behind either column. In the workbench's 554 x 742 pane and across a 1600 x 1000
-    window, with three cases on air: neither column's ::before draws a panel, the column below its entries is drawn
-    as the stage (its L* the same with the column hidden), and in Light the seats' names, agents and runs and the
-    results' labels read at 4.5:1 (3:1 large) against what is drawn around them. Full-window screenshots of each
-    (``presentation-sides-<size>-<theme>``)."""
+    window (``_SIDE_GRID``), with three cases on air: neither column's ::before draws a panel, the column below its
+    entries is drawn as the stage (its L* the same with the column hidden), and in Light the seats' names, agents and
+    runs and the results' labels read at 4.5:1 (3:1 large) against what is drawn around them. Full-window screenshots of
+    each (``presentation-sides-<size>-<theme>``)."""
     import types
 
     browser_path = vb._live_browser_path()
@@ -1283,15 +1316,15 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for theme in ("light", "dark"):
-                s = _Session(browser, port, server, instance_id, size=_SIDE_SIZES[0], theme=theme, locale="en",
+            for theme, sizes in _SIDE_GRID:
+                s = _Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale="en",
                              shots=shots)
                 s.send({"type": "os-optics.layout", "layout": "presentation"})
                 s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'",
                                           timeout=5000)
                 # the wide camera: the HOME shot, the seats and the results beside the stage (a close-up recedes them)
                 s.frame.evaluate("() => window.__live.setCamera('wide')")
-                for size in _SIDE_SIZES:
+                for size in sizes:
                     where = f"{size[0]} {theme}"
                     s.resize(size)
                     s.settle("lens")

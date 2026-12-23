@@ -1,7 +1,8 @@
 """Real-browser checks of the Live page's 04 history strip and the thinking pulse (live-history.js, live-panels.js).
 
 A synthetic three-hour session (a script's evaluations in bursts, with a half-hour pause, its best improving; sixty
-commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px, Dark and Light, English and Chinese:
+commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px, Dark and Light, English and Chinese
+(a part of the combinations; ``OS_OPTICS_KIT_VIEWER_SWEEP=full`` visits them all):
   - the strip spans the whole session ("0 – 3.0 h"), its density counts every event, the run is a marker coloured by
     its targets, the best so far is a step line, the pause is shaded as waiting;
   - it lies on the instrument deck's top edge, clear of the columns, inside the page, and it is drawn;
@@ -22,6 +23,15 @@ from tests import test_viewer_browser as vb
 
 HOURS = 3.0
 COMMANDS = 60
+#: ((width, height), (language, theme) pairs) of the strip: the ordinary run has every pair once, two at each width
+_STRIP_GRID = vb._sweep(
+    (((1280, 800), (("en", "dark"), ("zh-CN", "light"))), ((420, 760), (("en", "light"), ("zh-CN", "dark")))),
+    tuple((size, (("en", "dark"), ("zh-CN", "light"), ("en", "light"), ("zh-CN", "dark")))
+          for size in ((1280, 800), (420, 760))))
+#: ((theme, language), frames) of the workspace: the ordinary run has each frame, theme and language once
+_FRAMES = (("pane-420", 1280, 792, 420, 1), ("full-1280", 1280, 792, 0, 1))
+_FRAME_GRID = vb._sweep(((("dark", "en"), _FRAMES[:1]), (("light", "zh-CN"), _FRAMES[1:])),
+                        ((("dark", "en"), _FRAMES), (("light", "zh-CN"), _FRAMES)))
 
 _HIST_JS = "() => window.__live.history.debug()"
 _LAYOUT_JS = """() => { const r = e => { const b = document.getElementById(e).getBoundingClientRect();
@@ -150,9 +160,9 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             page, errors = vb._live_page(browser, server.url + "?camera=wide", width=1280, height=800)
             vb._wait_atts(page, "A['lens/1'] && L.isCurrent(A['lens/1']) && A['script-opt_asphere-3h/1']")
             page.wait_for_function("() => window.__live.history.debug().events > 0", timeout=20000)
-            for width, height in ((1280, 800), (420, 760)):
+            for (width, height), pairs in _STRIP_GRID:
                 page.set_viewport_size({"width": width, "height": height})
-                for lang, theme in (("en", "dark"), ("zh-CN", "light"), ("en", "light"), ("zh-CN", "dark")):
+                for lang, theme in pairs:
                     page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
                                   [lang, theme])
                     page.wait_for_timeout(1300)  # the strip redraws about once a second
@@ -332,12 +342,11 @@ def test_workspace_shows_history_only_with_diagnostics_and_restores_the_full_sta
     _synthetic_session(channel, time.time())
     vb._live_run(channel, vb._live_project(tmp_path / "w1" / "lens.json", 0.001), tmp_path / "run-l1", case="lens",
                  case_title="Lens relay", agent="agent-b")
-    sizes = (("pane-420", 1280, 792, 420, 1), ("full-1280", 1280, 792, 0, 1))
     with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, \
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+            for (theme, locale), sizes in _FRAME_GRID:
                 s = wb._Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale,
                                 shots=shots)
                 for size in sizes:

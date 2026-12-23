@@ -32,6 +32,9 @@ jobs:
       test_groups: ${{ steps.plan.outputs.test_groups }}
       test_files: ${{ steps.plan.outputs.test_files }}
       windows_files: ${{ steps.plan.outputs.windows_files }}
+      browser_shards: ${{ steps.plan.outputs.browser_shards }}
+      demo: ${{ steps.plan.outputs.demo }}
+      full_sweep: ${{ steps.plan.outputs.full_sweep }}
       cases_all: ${{ steps.plan.outputs.cases_all }}
       cases: ${{ steps.plan.outputs.cases }}
       tree: ${{ steps.plan.outputs.tree }}
@@ -142,8 +145,20 @@ jobs:
             echo "::error::os-optics is installed; this job checks the kit without the engine"
             exit 1
           fi
+      # One worker per core; a test class stays on one worker. The tests that need the machine to themselves
+      # (scripts/ci_plan.py, SERIAL_TESTS) run alone afterwards.
       - name: Tests (engine-dependent tests skip themselves)
-        run: python -m pytest
+        id: parallel
+        run: |
+          selected="$(python scripts/ci_plan.py pytest-args --part parallel)"
+          read -r -a options <<< "$selected"
+          python -m pytest -n 4 --dist loadscope "${options[@]}"
+      - name: Tests that run alone
+        if: ${{ !cancelled() && steps.parallel.outcome != 'skipped' }}
+        run: |
+          selected="$(python scripts/ci_plan.py pytest-args --part serial)"
+          read -r -a tests <<< "$selected"
+          python -m pytest "${tests[@]}"
 
   repository:
     name: Repository, skills and cases
@@ -305,8 +320,8 @@ jobs:
 
   engine-tests:
     # The whole test suite with the Engine installed and an empty catalog store (catalog tests skip themselves), in
-    # groups of similar measured duration (scripts/ci_plan.py, TEST_GROUPS); a change that reaches only some test
-    # files runs those.
+    # groups (scripts/ci_plan.py, TEST_GROUPS) with one worker per core; a change that reaches only some test files runs
+    # those. The tests that need the machine to themselves (SERIAL_TESTS) run alone afterwards, in the same environment.
     name: Engine tests (group ${{ matrix.group }})
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).tests }}
@@ -328,10 +343,8 @@ jobs:
         with:
           name: engine-wheel
           path: ${{ runner.temp }}/engine-wheel
-      - name: Chinese fonts for the figure tests
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+      - name: Chinese font for the figure tests
+        uses: ./.github/actions/cjk-font
       - name: Test group ${{ matrix.group }} against the selected Engine
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
@@ -347,16 +360,35 @@ jobs:
             options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
           fi
           # PYTEST_ADDOPTS reaches the runner's offline-tests check: --ignore every test file outside this group
-          PYTEST_ADDOPTS="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES")"
-          export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml=$PWD/run-tests/tests.xml"
-          python scripts/check_alignment.py --engine "$ENGINE" --out run-tests --only offline-tests "${options[@]}"
+          selected="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES" --part parallel)"
+          check=offline-tests
+          if [[ -z "$selected" ]]; then check=kit-cli; fi  # only tests that run alone: prepare their environment
+          export PYTEST_ADDOPTS="$selected -n 4 --dist loadscope --junitxml=$PWD/run-tests/tests.xml"
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-tests --only "$check" "${options[@]}"
       - name: Installed engine (version and wheel SHA-256)
+        id: installed
         if: ${{ !cancelled() }}
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
         run: |
           python scripts/engine_gate.py installed run-tests/report.json --expect "$ENGINE" --expect-sha256 "$ENGINE_SHA256"
+      - name: Tests that run alone
+        if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
+        env:
+          GROUP: ${{ matrix.group }}
+          TEST_FILES: ${{ needs.plan.outputs.test_files }}
+          OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
+          # as the alignment runner sets them for its test suite
+          OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-tests/.catalog
+          OPENSCI_CATALOG_CHECK_INTERVAL: "0"
+          MPLBACKEND: Agg
+          PYTHONNOUSERSITE: "1"
+        run: |
+          selected="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES" --part serial)"
+          if [[ -z "$selected" ]]; then exit 0; fi
+          read -r -a tests <<< "$selected"
+          run-tests/.venv/bin/python -m pytest -q -p no:cacheprovider --junitxml=run-tests/tests-alone.xml "${tests[@]}"
       - name: Preserve the report, logs and test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -450,10 +482,8 @@ jobs:
         with:
           name: engine-wheel
           path: ${{ runner.temp }}/engine-wheel
-      - name: Chinese fonts for the figure tests
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+      - name: Chinese font for the figure tests
+        uses: ./.github/actions/cjk-font
       - name: Tools against the selected Engine and the pinned catalog
         # The test suite runs in "Engine tests" and the cases in "Verify cases".
         env:
@@ -627,13 +657,21 @@ jobs:
           retention-days: 14
 
   engine-browser:
-    name: Browser, viewer and presentation
+    # Chrome with the selected Engine, in as many jobs as the selected tests need (scripts/ci_plan.py, browser_shards):
+    # a change to the Viewer's pages runs every viewer test, one to the figure or presentation code that suite, and one
+    # that only reaches them through other modules a smoke.
+    name: Browser, viewer and presentation (${{ matrix.shard.name }})
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).browser }}
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.browser_shards) }}
     env:
       APPEARANCE_ONLY: ${{ needs.plan.outputs.appearance_only }}
-    timeout-minutes: 60
+      FULL_SWEEP: ${{ needs.plan.outputs.full_sweep }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -646,11 +684,9 @@ jobs:
         with:
           name: engine-wheel
           path: ${{ runner.temp }}/engine-wheel
-      - name: Chinese fonts for the figure tests
+      - name: Chinese font for the pages and figures
         if: ${{ env.APPEARANCE_ONLY != 'true' }}
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+        uses: ./.github/actions/cjk-font
       - name: Environment with the selected Engine
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
@@ -680,89 +716,55 @@ jobs:
           if [[ "$APPEARANCE_ONLY" != true ]]; then deps+=('imageio-ffmpeg>=0.5,<1'); fi
           run-alignment/.venv/bin/python -m pip install "${deps[@]}"
           run-alignment/.venv/bin/python -c "from os_optics_kit.render_views import find_browser; assert find_browser(None), 'Chrome/Chromium is required'"
-      # Each test step runs even when an earlier one fails.
-      - name: Live optical paths and instrument pixels in both themes
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' }}
+      # One browser test at a time: they measure frames and timings of the page.
+      - name: Selected browser tests
+        id: browser
         env:
+          TESTS: ${{ matrix.shard.tests }}
+          # a missing browser, font or media encoder fails these tests instead of skipping them
           OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
-          OS_OPTICS_KIT_SCREENSHOT_DIR: ${{ github.workspace }}/live-theme-screenshots
+          OS_OPTICS_KIT_REQUIRE_PRESENTATION: ${{ needs.plan.outputs.appearance_only != 'true' && '1' || '' }}
+          OS_OPTICS_KIT_VIEWER_SWEEP: ${{ needs.plan.outputs.full_sweep == 'true' && 'full' || '' }}
         run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_live_path_reveal_browser.py tests/test_live_instruments_browser.py \
-            --basetemp=run-alignment/live-proof --junitxml=run-alignment/live-tests.xml
-      - name: Render with the selected Engine and Chrome
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
-        run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_render_browser.py --basetemp=run-alignment/render-proof --junitxml=run-alignment/render-tests.xml
-      - name: Local viewer with the selected Engine and Chrome
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
-        env:
-          OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
-          # the Live and classic pages' themes, in English and Chinese, standalone and embedded (review artifact)
-          OS_OPTICS_KIT_SCREENSHOT_DIR: ${{ github.workspace }}/live-theme-screenshots
-        run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_viewer_browser.py tests/test_viewer_classic_theme_browser.py \
-            tests/test_viewer_inspect_browser.py tests/test_live_workspace_browser.py tests/test_live_scope_browser.py tests/test_live_design_scope_browser.py \
-            tests/test_figure_browser.py tests/test_figure_output_browser.py \
-            tests/test_live_requirement_page_browser.py tests/test_live_history_browser.py \
-            --basetemp=run-alignment/viewer-proof --junitxml=run-alignment/viewer-tests.xml
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: live-theme-screenshots
-          path: live-theme-screenshots/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Presentation with the selected Engine, Chrome and MP4 encoder
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
-        env:
-          # missing fonts, browser or media encoder fail these tests instead of skipping them
-          OS_OPTICS_KIT_REQUIRE_PRESENTATION: "1"
-        run: |
-          run-alignment/.venv/bin/python -m pytest tests/test_present.py tests/test_present_gallery.py \
-            tests/test_present_compose.py tests/test_present_animate.py \
-            --basetemp=run-alignment/present-proof --junitxml=run-alignment/present-tests.xml
-      - name: Presentation demo from the beam-expander case (review artifact)
-        if: ${{ !cancelled() && steps.testdeps.outcome == 'success' && env.APPEARANCE_ONLY != 'true' }}
-        env:
-          OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-alignment/.catalog
-          OPENSCI_CATALOG_CHECK_INTERVAL: "0"
-        run: |
-          kit="$PWD/run-alignment/.venv/bin/os-optics-kit"
-          engine="$PWD/run-alignment/.venv/bin/os-optics"
-          demo=run-alignment/presentation-demo
-          mkdir -p "$demo/results" && cp -r cases/beam-expander/project.json cases/beam-expander/studies "$demo/results/"
-          cd "$demo/results"
-          "$engine" project run project.json --out-dir run > /dev/null
-          # the swapped lens misses its target (exit 1): that run is the "before" of the demo
-          "$kit" edit project.json --edits studies/beam_expander_swap_l2.json --out swapped.json --run swapped-run \
-            > /dev/null || test $? -eq 1
-          "$kit" sweep studies/beam_expander_l2_sweep.json --base swapped.json --out l2-sweep > /dev/null
-          "$kit" edit swapped.json --edits studies/beam_expander_move_l2.json --out final.json --run final-run > /dev/null
-          cd ..
-          "$kit" present init results/swapped-run results/final-run results/l2-sweep --out talk --animate \
-            --labels "L2 swapped,L2 moved,L2 position" --title "Beam expander: restoring collimation"
-          "$kit" present build talk/presentation.json --quiet
-          "$kit" present build talk/presentation.json --out talk-zh-4k --quiet --set theme.language=zh-CN \
-            --set theme.background=light --set theme.font_scale=1.3 --set theme.size=4k
-          "$kit" present bundle talk --out talk-bundle.zip
-          rm -rf results talk/.cache talk-zh-4k/.cache
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && env.APPEARANCE_ONLY != 'true' }}
-        with:
-          name: presentation-demo
-          path: run-alignment/presentation-demo/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Preserve the test reports and proofs
-        if: ${{ !cancelled() }}
+          read -r -a tests <<< "$TESTS"
+          run-alignment/.venv/bin/python -m pytest "${tests[@]}" --durations=15 \
+            --basetemp=run-alignment/proof --junitxml=run-alignment/browser-tests.xml
+      # The pages, screenshots, recordings and logs of the tests, to look into a failure or to review a full sweep.
+      - name: Preserve the proofs
+        if: ${{ !cancelled() && (failure() || env.FULL_SWEEP == 'true' || env.APPEARANCE_ONLY == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: engine-browser
+          name: browser-proofs (${{ matrix.shard.name }})
           path: |
             run-alignment/
             !run-alignment/.venv*/**
             !run-alignment/.catalog/**
-            !run-alignment/presentation-demo/**
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Preserve the test report
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-tests (${{ matrix.shard.name }})
+          path: run-alignment/browser-tests.xml
+          if-no-files-found: warn
+          retention-days: 14
+      # Full-size animations and 4K figures in English and Chinese, once, for a change to the code that draws them and
+      # for a release preparation (scripts/ci_plan.py, PRESENTATION_SOURCES).
+      - name: Presentation demo from the beam-expander case
+        id: demo
+        if: >-
+          ${{ !cancelled() && steps.testdeps.outcome == 'success' && needs.plan.outputs.demo == 'true'
+          && strategy.job-index == 0 }}
+        env:
+          OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-alignment/.catalog
+          OPENSCI_CATALOG_CHECK_INTERVAL: "0"
+        run: run-alignment/.venv/bin/python scripts/presentation_demo.py presentation-demo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.demo.outcome != 'skipped' }}
+        with:
+          name: presentation-demo
+          path: presentation-demo/
           if-no-files-found: warn
           retention-days: 14
 

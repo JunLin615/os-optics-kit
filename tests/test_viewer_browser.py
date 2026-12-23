@@ -21,7 +21,8 @@ Verifies under the shipped strict Content-Security-Policy (no ``unsafe-eval``):
 
 Missing optional dependencies skip these checks locally unless
 ``OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`` is set (as in CI); ordinary users of
-``os-optics-kit view`` never need Playwright.
+``os-optics-kit view`` never need Playwright. ``OS_OPTICS_KIT_VIEWER_SWEEP=full`` visits every combination of frame
+size, theme, language and bench where the ordinary run visits a smaller set (``_sweep``).
 """
 
 from __future__ import annotations
@@ -50,6 +51,14 @@ from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_targe
 ROOT = Path(__file__).resolve().parents[1]
 DETECTOR_CASE_PROJECT = ROOT / "cases" / "detector-measurements" / "project.json"
 REQUIRE_BROWSER = os.environ.get("OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER") == "1"
+#: "full" visits every combination of frame size, theme, language and bench in these files. The ordinary run visits a
+#: smaller set that still has every value of each, and the states where a regression was found before.
+FULL_SWEEP = os.environ.get("OS_OPTICS_KIT_VIEWER_SWEEP") == "full"
+
+
+def _sweep(ordinary, full):
+    """The states a test visits: ``full`` with ``OS_OPTICS_KIT_VIEWER_SWEEP=full``, else ``ordinary``."""
+    return full if FULL_SWEEP else ordinary
 
 
 class _DelayingProxy:
@@ -4684,6 +4693,12 @@ def test_live_stage_without_webgl_takes_the_theme_and_says_why_it_is_empty(tmp_p
             browser.close()
 
 
+#: (device scale factor, CSS zoom, theme): the ordinary run has each scaling and each theme once
+_SCALING_STATES = _sweep(
+    ((2, None, "light"), (1, "1.25", "dark")),
+    tuple((scale, zoom, theme) for scale, zoom in ((2, None), (1, "1.25")) for theme in ("light", "dark")))
+
+
 def test_live_stage_theme_holds_at_device_scale_and_css_zoom(tmp_path):
     """The theme as drawn at a device scale factor of 2 and under CSS zoom on the page (125 %). This is Chromium's
     simulation of a high-density display and of a zoomed page, not a test on native displays or OS scaling: the stage
@@ -4699,31 +4714,30 @@ def test_live_stage_theme_holds_at_device_scale_and_css_zoom(tmp_path):
     with _live_server(channel) as server, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for scale, zoom in ((2, None), (1, "1.25")):
-                for theme in ("light", "dark"):
-                    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-US",
-                                              color_scheme=theme, device_scale_factor=scale)
-                    px = _StagePixels(ctx)
-                    page = ctx.new_page()
-                    errors: list[str] = []
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-                    page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
-                    page.wait_for_function(_LIVE_READY_JS, timeout=30000)
-                    _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1'])")
-                    if zoom:
-                        page.evaluate("z => { document.documentElement.style.zoom = z; "
-                                      "window.dispatchEvent(new Event('resize')); }", zoom)
-                    page.evaluate("() => window.__live.hold('alpha')")
-                    page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
-                    page.wait_for_function(_REVEALED_JS, arg="alpha", timeout=30000, polling=100)
-                    where = f"scale {scale} zoom {zoom} {theme}"
-                    m = px.measure(page, shot=shots / f"alpha-x{scale}-zoom{zoom or 1}-{theme}.png")
-                    _assert_stage_theme(m, theme, where)
-                    _assert_traced_light(m, theme, where, min_points=3)
-                    _assert_hardware(m, theme, where)
-                    _assert_texts_read(px.texts(page, _LIVE_DYNAMIC_TEXTS), where, min_count=6)
-                    ctx.close()
-                    assert not errors, errors
+            for scale, zoom, theme in _SCALING_STATES:
+                ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-US",
+                                          color_scheme=theme, device_scale_factor=scale)
+                px = _StagePixels(ctx)
+                page = ctx.new_page()
+                errors: list[str] = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(server.url + "?camera=wide", wait_until="domcontentloaded")
+                page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+                _wait_atts(page, "A['alpha/1'] && L.isCurrent(A['alpha/1'])")
+                if zoom:
+                    page.evaluate("z => { document.documentElement.style.zoom = z; "
+                                  "window.dispatchEvent(new Event('resize')); }", zoom)
+                page.evaluate("() => window.__live.hold('alpha')")
+                page.wait_for_function(_LIVE_ON_AIR_SETTLED_JS, timeout=30000, polling=100)
+                page.wait_for_function(_REVEALED_JS, arg="alpha", timeout=30000, polling=100)
+                where = f"scale {scale} zoom {zoom} {theme}"
+                m = px.measure(page, shot=shots / f"alpha-x{scale}-zoom{zoom or 1}-{theme}.png")
+                _assert_stage_theme(m, theme, where)
+                _assert_traced_light(m, theme, where, min_points=3)
+                _assert_hardware(m, theme, where)
+                _assert_texts_read(px.texts(page, _LIVE_DYNAMIC_TEXTS), where, min_count=6)
+                ctx.close()
+                assert not errors, errors
         finally:
             browser.close()
 
@@ -5095,15 +5109,20 @@ def test_live_page_embedded_offers_no_standalone_preference_controls_at_any_widt
 
 #: the compact and the wide Live page, in English and Chinese, light and dark (review screenshots)
 _COMPACT_SHOT_COMBOS = (("en", "light"), ("en", "dark"), ("zh-CN", "light"), ("zh-CN", "dark"))
+#: (width, language, theme): the ordinary run has each width and each pair of language and theme once. 375 px in English
+#: and light stays (a command-log name read at 4.11:1 there), and both end in Chinese and dark (the menu's picture)
+_PREFS_SHOT_STATES = _sweep(
+    ((375, "en", "light"), (768, "en", "dark"), (1366, "zh-CN", "light"), (1920, "zh-CN", "dark")),
+    tuple((width, lang, theme) for width in (375, 768, 1366, 1920) for lang, theme in _COMPACT_SHOT_COMBOS))
 
 
 def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
     """Review screenshots of the Live page from 375 px (the compact settings menu, and once with it open) to 1920 px
-    (the full controls), in English and Chinese, light and dark, with a result on air, an attempt running and the
-    design tree on (OS_OPTICS_KIT_SCREENSHOT_DIR/compact-prefs/live-<width>-<lang>-<theme>.png). At each one the theme
-    reaches the stage as drawn (paper in light, dark in dark: its pixels) and the texts that change as it runs (the
-    command log's rows, the panels' figures, the stage's note) read at 4.5:1 (3:1 large) against what is drawn behind
-    them."""
+    (the full controls), in English and Chinese, light and dark (``_PREFS_SHOT_STATES``), with a result on air, an
+    attempt running and the design tree on (OS_OPTICS_KIT_SCREENSHOT_DIR/compact-prefs/live-<width>-<lang>-<theme>.png).
+    At each one the theme reaches the stage as drawn (paper in light, dark in dark: its pixels) and the texts that
+    change as it runs (the command log's rows, the panels' figures, the stage's note) read at 4.5:1 (3:1 large) against
+    what is drawn behind them."""
     browser_path = _live_browser_path()
     from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
@@ -5142,22 +5161,21 @@ def test_live_page_preference_controls_screenshots_narrow_and_wide(tmp_path):
                             page.wait_for_timeout(800)   # a review picture: taken as it stands
 
                     px = _StagePixels(ctx)
-                    for width in (375, 768, 1366, 1920):
+                    for width, lang, theme in _PREFS_SHOT_STATES:
                         page.set_viewport_size({"width": width, "height": _prefs_height(width)})
-                        for lang, theme in _COMPACT_SHOT_COMBOS:
-                            page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
-                                          [lang, theme])
-                            page.wait_for_function("([l, t]) => document.documentElement.lang === l && document"
-                                                   ".documentElement.getAttribute('data-os-optics-theme') === t",
-                                                   arg=[lang, theme], timeout=5000)
-                            settle()
-                            st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
-                            _assert_live_prefs_reachable(st, width)
-                            where = f"{width} {lang} {theme}"
-                            m = px.measure(page, beams=False,
-                                           shot=shots / f"live-{width}-{lang.split('-')[0]}-{theme}.png")
-                            _assert_stage_theme(m, theme, where)
-                            _assert_texts_read(px.texts(page, _LIVE_DYNAMIC_TEXTS), where, min_count=8)
+                        page.evaluate("([l, t]) => { window.OSOPrefs.locale.set(l); window.OSOPrefs.theme.set(t); }",
+                                      [lang, theme])
+                        page.wait_for_function("([l, t]) => document.documentElement.lang === l && document"
+                                               ".documentElement.getAttribute('data-os-optics-theme') === t",
+                                               arg=[lang, theme], timeout=5000)
+                        settle()
+                        st = page.evaluate(_LIVE_PREFS_LAYOUT_JS)
+                        _assert_live_prefs_reachable(st, width)
+                        where = f"{width} {lang} {theme}"
+                        m = px.measure(page, beams=False,
+                                       shot=shots / f"live-{width}-{lang.split('-')[0]}-{theme}.png")
+                        _assert_stage_theme(m, theme, where)
+                        _assert_texts_read(px.texts(page, _LIVE_DYNAMIC_TEXTS), where, min_count=8)
                     # the compact menu open (Chinese, dark)
                     page.set_viewport_size({"width": 375, "height": _prefs_height(375)})
                     settle()
