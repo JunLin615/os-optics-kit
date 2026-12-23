@@ -7,6 +7,30 @@ use it with team tools off. The [design tree](design-tree.md) keeps the alternat
 their ancestry. One ordered `delivery.json` under that tree determines active membership. Marks, changes
 to the current solution, a full set and edits to the set never end a run.
 
+## Keep an editable set
+
+Start from any design and add, replace or remove others. Nothing else is required.
+
+```sh
+os-optics-kit node commit cases/achromatic-imaging/project.json --workspace run-set
+os-optics-kit node portfolio init HEAD --workspace run-set
+os-optics-kit node portfolio list --workspace run-set
+os-optics-kit node portfolio export --out run-set/designs --projects --workspace run-set
+```
+
+Each option of `init` works without the others, except that a host needs a budget to meter against:
+
+| Option | Adds |
+| --- | --- |
+| `--capacity N` | A largest number of active designs. Default: no limit |
+| `--budget-us N` | An optical CPU allowance and its percentage cuts. Every edit then needs `--spent-us`. Default: none |
+| `--host ID --meter host` | [Independent metering](#connect-a-host-or-a-team) of that allowance |
+| `--arm`, `--public` | [Team rights and reviews](#connect-a-host-or-a-team). Default: one designer |
+| `--task NAME` | A short name in the ledger. Default: `delivery` |
+
+Without a budget, `export` writes the active designs at any time and `snapshots` stays empty, because a
+percentage has nothing to refer to. The rest of this page adds a budget.
+
 ## Start from one removable seed
 
 In a source checkout with Kit and Engine available, use a new workspace. This example has two slots and
@@ -57,18 +81,23 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 | `restore KEY` | Verify and append a previously delivered design |
 | `close` | End delivery when calls and authorized work have settled |
 | `snapshot --cuts 25 50 75 100` | Include the original seed at zero and the last effective revision at each requested percentage |
-| `export --out DIR --projects` | Write a closed ledger, analyst membership and separate prescription queue to a new directory |
+| `export --out DIR --projects` | Write the ledger, analyst membership and separate prescription queue to a new directory. Close a budgeted run first |
 
-For each edit after issue, including closure, supply `--expect REVISION --spent-us CUMULATIVE_CPU` in
-integer microseconds and use the same `--workspace` and optional `--requirement`. Only the sole designer
+For each edit after issue, including closure, supply `--expect REVISION`. Under a budget add
+`--spent-us CUMULATIVE_CPU` in integer microseconds. Use the same `--workspace` and optional `--requirement`. Only the sole designer
 or lead can edit. The tree lock serializes resolution and publication. Read `list` again after
 `REVISION_CHANGED`. A rejected operation has exit 4, an error code and, when recorded, an event ID.
 It changes neither membership nor revision. At equal CPU the later accepted sequence wins. The zero
-reference always stays the issue-time seed. An open run has unknown future cuts (`keys: null`).
+reference always stays the issue-time seed. While a run is open, a cut is unknown (`keys: null`) until
+the CPU reading has passed it, because another edit can still land at an equal reading.
 A known empty set has `keys: []`. Early termination carries the last effective state forward.
+Selection must stay below the allowance. Without a host, `close` accepts the true final reading even when
+it exceeds the allowance. `spent_us` keeps it and `stop_spent` takes the cuts at the original allowance.
 
 The identity covers physical data including glass, apertures, stop, sensor, placement and configurations.
 A renamed file, a changed target or the opposite sign of a pose quaternion cannot add a second copy.
+Neither can other local IDs, another list order, an unused definition or an Engine default written out.
+One order does count: under `FLOAT_BY_STOP` or `IMAGE_F_NUMBER` the Engine follows the optics as listed.
 The Project retains catalog fact provenance. Changing only how a value was established leaves the key unchanged.
 For the same refractive stack, imports declaring different model validity ranges share one slot.
 The model range still limits available measurements. Material and coating data belong to the key.

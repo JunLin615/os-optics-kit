@@ -105,6 +105,8 @@ class Portfolio:
         with self._tree.locked():
             state = self._state() if self.path.exists() or action != "init" else State()
             rejected = None
+            if args.get("spent_us", 0) is None:
+                del args["spent_us"]
             submitted = payload if action in EVENTS else dict(args)
             session = (host_actor() or {}).get("session")
             try:
@@ -166,8 +168,9 @@ class Portfolio:
                 return response
             return {"status": "COMPLETED", **event, "event_id": event["id"]}
 
-    def init(self, ref: str, *, task: str, capacity: int, budget_us: int, arm: str = "B0",
-             host: str | None = None, meter: str = "manual", public: dict | None = None) -> dict:
+    def init(self, ref: str, *, task: str = "delivery", capacity: int | None = None, budget_us: int | None = None,
+             arm: str = "B0", host: str | None = None, meter: str = "manual", public: dict | None = None) -> dict:
+        """Issue one design. Capacity, a CPU budget with its percentage cuts, an arm and a host are independent options."""
         guard_access("init")
         return self._write("init", ref=ref, spent_us=0, config={
             "task": task, "capacity": capacity, "budget_us": budget_us, "arm": arm, "run_id": uuid4().hex,
@@ -178,19 +181,19 @@ class Portfolio:
         require(action in EVENTS, "DELIVERY_INVALID", "use the typed portfolio methods for selection")
         return self._write(action, ref=ref, causes=causes, payload=data)
 
-    def add(self, ref: str, *, expect: int, spent_us: int, causes: tuple[str, ...] = ()) -> dict:
+    def add(self, ref: str, *, expect: int, spent_us: int | None = None, causes: tuple[str, ...] = ()) -> dict:
         return self._write("add", ref=ref, expect=expect, spent_us=spent_us, causes=causes)
 
-    def remove(self, key: str, *, expect: int, spent_us: int, causes: tuple[str, ...] = ()) -> dict:
+    def remove(self, key: str, *, expect: int, spent_us: int | None = None, causes: tuple[str, ...] = ()) -> dict:
         return self._write("remove", key=key, expect=expect, spent_us=spent_us, causes=causes)
 
-    def replace(self, key: str, ref: str, *, expect: int, spent_us: int, causes: tuple[str, ...] = ()) -> dict:
+    def replace(self, key: str, ref: str, *, expect: int, spent_us: int | None = None, causes: tuple[str, ...] = ()) -> dict:
         return self._write("replace", key=key, ref=ref, expect=expect, spent_us=spent_us, causes=causes)
 
-    def restore(self, key: str, *, expect: int, spent_us: int, causes: tuple[str, ...] = ()) -> dict:
+    def restore(self, key: str, *, expect: int, spent_us: int | None = None, causes: tuple[str, ...] = ()) -> dict:
         return self._write("restore", key=key, expect=expect, spent_us=spent_us, causes=causes)
 
-    def close(self, *, expect: int, spent_us: int, causes: tuple[str, ...] = ()) -> dict:
+    def close(self, *, expect: int, spent_us: int | None = None, causes: tuple[str, ...] = ()) -> dict:
         return self._write("close", expect=expect, spent_us=spent_us, causes=causes)
 
     def _visible(self, operation: str = "history", *, evaluator_only: bool = False) -> State:
@@ -208,22 +211,27 @@ class Portfolio:
 
     def snapshot(self, *cuts: int) -> dict:
         state = self._visible()
-        return {"status": "COMPLETED", "snapshots": state.snapshots(cuts or (50, 100)), "stop": state.stop}
+        return {"status": "COMPLETED", "snapshots": state.snapshots(cuts or None), "stop": state.stop}
 
     def ledger(self) -> dict:
         return self._visible().document()
 
-    def export(self, out: str | Path, *, cuts: tuple[int, ...] = (50, 100), projects: bool = False) -> dict:
-        """Keep the analyst's membership and raw ledger separate from the anonymous measurement queue."""
+    def export(self, out: str | Path, *, cuts: tuple[int, ...] | None = None, projects: bool = False) -> dict:
+        """Keep the analyst's membership and raw ledger separate from the anonymous measurement queue.
+
+        A budgeted run is exported once it has ended, with the designs of its cuts. Without a budget, export the
+        active designs at any time.
+        """
         state = self._visible()
-        require(state.stop, "DELIVERY_OPEN", "export only after a terminal event")
+        budget = state.config["budget_us"]
+        require(state.stop or budget is None, "DELIVERY_OPEN", "export only after a terminal event")
         snapshots = state.snapshots(cuts)
-        queue = sorted({k for v in snapshots.values() for k in v["keys"]})
+        queue = sorted(state.active if budget is None else {k for v in snapshots.values() for k in v["keys"]})
         members = {key: self._verify(state, key, history=True) for key in queue}
         anonymous = {k: native.anonymous_project(p) for k, (p, _) in members.items()} if projects else {}
         folder = wc.prepare_output(out, False)
         wc.write_json(folder / "ledger.json", state.document())
-        membership = {"schema": "os-optics-kit.membership.v1", "budget": state.config["budget_us"],
+        membership = {"schema": "os-optics-kit.membership.v1", "budget": budget,
                       "unit": "cpu_us", "stop_spent": state.stop_spent, "spent_us": state.spent,
                       "versions": state.versions, "snapshots": snapshots}
         wc.write_json(folder / "membership.json", membership)

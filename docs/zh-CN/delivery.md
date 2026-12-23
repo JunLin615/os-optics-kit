@@ -6,6 +6,30 @@
 [设计树](design-tree.md)保留各备选方案、来源案例及其祖先。当前成员完全由树中的有序记录
 `delivery.json` 决定。添加标记、切换方案、占满槽位或编辑组合都不会结束运行。
 
+## 保留一组可编辑的设计
+
+从任意设计开始，随后添加、替换或移除。不需要其他设置。
+
+```sh
+os-optics-kit node commit cases/achromatic-imaging/project.json --workspace run-set
+os-optics-kit node portfolio init HEAD --workspace run-set
+os-optics-kit node portfolio list --workspace run-set
+os-optics-kit node portfolio export --out run-set/designs --projects --workspace run-set
+```
+
+`init` 的各选项相互独立，仅宿主计量需要同时给出预算：
+
+| 选项 | 作用 |
+| --- | --- |
+| `--capacity N` | 在用设计的数量上限。默认不限 |
+| `--budget-us N` | 光学 CPU 预算及其百分比截点。此后每次编辑都要给出 `--spent-us`。默认不设 |
+| `--host ID --meter host` | 对该预算[独立计量](#接入宿主或团队) |
+| `--arm`、`--public` | [团队权限与评审](#接入宿主或团队)。默认单人设计 |
+| `--task NAME` | 记录中的简短名称。默认 `delivery` |
+
+未设预算时，`export` 可随时写出在用的设计。百分比没有参照，因此 `snapshots` 为空。
+以下各节的例子都设有预算。
+
 ## 从一个可移除的初始设计开始
 
 在已安装 Kit 和 Engine 的源码工作区中选一个新目录。这个例子用两个槽位和一秒**示例**
@@ -56,17 +80,21 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 | `restore KEY` | 验证并追加一个曾经交付的设计 |
 | `close` | 调用和获准的工作结束后关闭交付 |
 | `snapshot --cuts 25 50 75 100` | 保留零点的原始设计，按各预算百分比选取当时最近的有效版本 |
-| `export --out DIR --projects` | 在新目录中分别写入已结束的记录、供分析的成员关系和处方队列 |
+| `export --out DIR --projects` | 在新目录中分别写入记录、供分析的成员关系和处方队列。设有预算时须先关闭 |
 
-初始化后的每次编辑和关闭都要给出 `--expect REVISION --spent-us CUMULATIVE_CPU`。CPU 的单位为
-整数微秒。沿用同一个 `--workspace` 和可选的 `--requirement`。仅单人设计者或负责人可以编辑。
+初始化后的每次编辑和关闭都要给出 `--expect REVISION`。设有预算时还要给出
+`--spent-us CUMULATIVE_CPU`，单位为整数微秒。沿用同一个 `--workspace` 和可选的 `--requirement`。仅单人设计者或负责人可以编辑。
 树锁将解析和发布串行化。收到 `REVISION_CHANGED` 后重新读取 `list`。被拒的操作返回退出码 4
 和错误码，已经入账时还会返回事件 ID。拒绝不改变成员或版本号。同一 CPU 读数按成功提交的顺序
-取最后一项。零点始终使用最初发放的设计。运行中尚未到达的截点为未知（`keys: null`），已知空集为
-`keys: []`。提前结束后沿用最后有效状态。
+取最后一项。零点始终使用最初发放的设计。运行中，CPU 读数越过截点之前该截点为未知（`keys: null`），
+因为相同读数下仍可能有新的编辑。已知空集为 `keys: []`。提前结束后沿用最后有效状态。
+选择设计时的读数必须低于预算。没有宿主时，`close` 接受超出预算的真实最终读数：
+`spent_us` 保留该读数，`stop_spent` 按原预算截取成员。
 
 物理身份涵盖玻璃、孔径、光阑、传感器、位姿和配置等信息。改文件名、修改目标或将位姿四元数整体取反
-都无法占用第二个槽位。Project 保留目录数据的来源。仅修改数值的确定方式不会改变物理身份。
+都无法占用第二个槽位。更换局部 ID、调整列表顺序、加入未使用的定义或写出引擎默认值也不行。
+只有一种顺序有意义：采用 `FLOAT_BY_STOP` 或 `IMAGE_F_NUMBER` 时，引擎按列出的顺序追迹光学元件。
+Project 保留目录数据的来源。仅修改数值的确定方式不会改变物理身份。
 同一折射镜组通过不同格式导入时，即使声明的模型有效波段不同，也只占一个槽位。
 测量仍受各模型的有效波段限制。材料和镀膜数据参与物理身份的计算。
 将固定的目录版本、原始许可证和必要的声明随节点保存。所有配置都要能由引擎展开，资源校验必须一致。
