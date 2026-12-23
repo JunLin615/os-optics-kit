@@ -43,14 +43,22 @@ def commit_holdout(projects, spec, development_seeds, path):
     frozen = {"projects": [wc.canonical_digest(p) for p in projects], "spec_sha256": wc.canonical_digest(spec),
               "samples": spec["samples"], "criteria_sha256": identities[0][1],
               "development_seeds": sorted(set(development_seeds)), "created": wc.utc_now()}
+
+    def freeze(seed):
+        return {**frozen, "basis_sha256": tolerance_groups.basis_digest({**basis, "seed": seed})}
+
+    return commit_seed(path, development_seeds, freeze)
+
+
+def commit_seed(path, development_seeds, freeze):
+    """Reserve the file before choosing a fresh seed and binding the caller's immutable inputs."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with path.open("x", encoding="utf-8", newline="\n") as stream:
             seed = secrets.randbits(52)
             _check(seed not in development_seeds, "seed collision with a development batch")
-            frozen["basis_sha256"] = tolerance_groups.basis_digest({**basis, "seed": seed})
-            payload = {"frozen": frozen, "seed": seed}
+            payload = {"frozen": freeze(seed), "seed": seed}
             document = {**payload, "commitment_sha256": wc.canonical_digest(payload)}
             stream.write(wc.json_text(document))
             stream.flush()
@@ -68,12 +76,7 @@ def verify_commitment(results, path, expected=None):
         _check(path is None and expected is None, "a development study cannot use a holdout commitment")
         return None
     _check(cohorts == {"holdout"} and path is not None, "holdout results require --commitment and the same cohort")
-    document = wc.read_json(path)
-    _check(isinstance(document, dict) and isinstance(document.get("frozen"), dict), "invalid holdout commitment")
-    frozen, seed = document["frozen"], document.get("seed")
-    digest = wc.canonical_digest({"frozen": frozen, "seed": seed})
-    _check(digest == document.get("commitment_sha256") and expected in (None, digest),
-           "the holdout commitment digest differs")
+    frozen, seed, digest = verify_seed(wc.read_json(path), expected)
     excluded = frozen.get("development_seeds")
     _check(type(seed) is int and seed >= 0 and isinstance(excluded, list) and excluded
            and all(type(s) is int and s >= 0 for s in excluded) and seed not in excluded,
@@ -94,3 +97,13 @@ def verify_commitment(results, path, expected=None):
         _check(isinstance(frozen.get("created"), str) and result["started"] >= frozen["created"],
                "the study predates the holdout commitment")
     return digest
+
+
+def verify_seed(document, expected=None):
+    """Verify a portable seed commitment against its own digest and an optional archived digest."""
+    _check(isinstance(document, dict) and isinstance(document.get("frozen"), dict), "invalid holdout commitment")
+    frozen, seed = document["frozen"], document.get("seed")
+    digest = wc.canonical_digest({"frozen": frozen, "seed": seed})
+    _check(digest == document.get("commitment_sha256") and expected in (None, digest),
+           "the holdout commitment digest differs")
+    return frozen, seed, digest

@@ -7,6 +7,17 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- [Edit and replay a delivery portfolio](docs/en/delivery.md) on a design tree, including replacement,
+  restoration, cut membership, role decisions, optional staged reviews and host CPU receipts. Local names
+  and list order never make a second copy of a lens. Capacity and CPU budget are optional.
+- [Measure and compare lens assemblies on one sensor plane](docs/en/imaging-study.md). Measurement, focus,
+  assembly errors, comparisons and pass counts each work alone with their own settings. One pupil density gives
+  a reading marked as unchecked for convergence. Two example study profiles are included as data.
+  `--measure` takes the readings from an installed Engine that has sensor imaging, and other producers can still
+  supply receipts.
+- Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
+  with a review criterion for contributions.
+
 - Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
   that keeps team journals and the first review packet tied to one experimental condition.
 

@@ -59,6 +59,7 @@ from typing import Any
 
 from . import imaging_results as ir
 from . import workflow_common as wc
+from .design_scope import guard_delivery
 from .imaging_results import check_run as check_run
 
 PROG = "os-optics-kit mtf"
@@ -130,6 +131,7 @@ def resolve_run(run: str | Path, configuration: str | None = None) -> Path:
     """The run directory holding the results: ``run`` itself, or ``run/configurations/<id>`` of a run of a Project
     with configurations (``CONFIGURATION_REQUIRED`` without a known ``configuration``; ``BAD_ARGUMENT`` for a
     ``configuration`` on an ordinary run)."""
+    guard_delivery("mtf")
     run = Path(run)
     if not run.is_dir():
         raise wc.WorkflowError("RUN_UNREADABLE", f"{run} is not a run directory", run=run.as_posix())
@@ -201,6 +203,7 @@ def imaging_of(run: str | Path, monitor: str, request: dict[str, Any] | None = N
     ``WorkflowError`` (``IMAGING_RUN_MISMATCH``, ``MONITOR_NOT_FOUND``, ...)."""
     if saved is None:
         return run_imaging(run, monitor, request, configuration=configuration)[0]
+    guard_delivery("mtf")
     document = ir.load(saved)
     if request and request.get("polychromatic"):
         actual = (document.get("settings") or {}).get("request") or {}
@@ -267,11 +270,13 @@ def rows(document: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def write_csv(path: str | Path, records: list[dict[str, Any]]) -> Path:
+    guard_delivery("mtf")
     return wc.write_csv(path, records, CSV_COLUMNS)
 
 
 def read_csv(path: str | Path) -> list[dict[str, Any]]:
     """The records of an mtf.csv as :func:`rows` returns them: numbers as floats, empty cells as ``None``."""
+    guard_delivery("mtf")
     with open(path, encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         if tuple(reader.fieldnames or ()) != CSV_COLUMNS:
@@ -431,6 +436,7 @@ def _frequencies_text(frequencies: list[Any]) -> str:
 def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenance_text: str) -> dict[str, Any]:
     """One line's figure: tangential and sagittal MTF (solid) and their diffraction limits (dashed); a curve without
     values is not drawn and is named in the figure, an unconverged one is labelled. Returns ``finish``'s paths."""
+    guard_delivery("mtf")
     from . import plot_results as pr
 
     by = {(c["kind"], c["direction"]): c for c in line["curves"]}
@@ -552,6 +558,7 @@ def write(document: dict[str, Any], out_dir: str | Path, *, source: dict[str, An
           theme: Any = None) -> dict[str, Any]:
     """Write mtf.csv, mtf.json and (with ``figures``) one figure per line for an imaging ``document`` whose JSON is
     ``imaging_path``; returns the mtf.json document."""
+    guard_delivery("mtf")
     out_dir = Path(out_dir)
     report = build(document, source=source, run=run, clipped=clipped)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -584,6 +591,7 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
             request_file: str | Path | None = None) -> dict[str, Any]:
     """The whole command: from a run (one Engine imaging analysis) or a saved ``imaging`` document (no Engine
     analysis; ``run`` then checks that the document is of that run). Returns the stdout summary."""
+    guard_delivery("mtf")
     out_dir = Path(out_dir)
     imaging_path = Path(imaging) if imaging is not None else None
     if imaging_path is not None and request is not None:

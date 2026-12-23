@@ -155,6 +155,10 @@ class WorkflowIntegrity(unittest.TestCase):
             "os_optics_kit.dfx.assembly", "os_optics_kit.dfx.assembly.validate_assembly",
             "os_optics_kit.dfx.assembly.check_pose",
         })
+        # Imaging requests reuse only the continuous radial section bounds at inspection time.
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/study/imaging/geometry.py", [])), {
+            "os_optics_kit.dfx", "os_optics_kit.dfx.sections",
+        })
         self.assertEqual(offenders, {})
         self.assertTrue(self.checker_imports(PACKAGE / "dfx_tool.py"))  # the scan sees the command's own imports
 

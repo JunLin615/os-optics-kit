@@ -540,7 +540,7 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
     """The store whose store folder (``VERSION``, ``refs``, ``nodes``, ...) is ``root`` itself, read as the #137
     reader reads ``<workspace>/.os-optics``: a design's tree (``design_scope.design_dir``). Never creates anything:
     ``TREE_NOT_FOUND`` without a VERSION, ``TREE_VERSION_UNSUPPORTED`` for another one."""
-    store = st.TreeStore(workspace)
+    store = st.TreeStore._resolved(workspace)
     root, old = Path(root), store.root
     for name, value in list(vars(store).items()):
         if isinstance(value, Path) and value != store.workspace:
@@ -549,6 +549,7 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
             except ValueError:
                 continue
     store.root = root
+    design_scope.guard_delivery("tree", opened=lambda: store)
     if not store.version_path.is_file():
         raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {root.as_posix()}", workspace=root.as_posix())
     store.check_version()
@@ -564,19 +565,27 @@ def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | Non
     2. else the workspace-wide tree ``.os-optics/`` when it exists (earlier kits, and a host that made it);
     3. else the newest registered requirement that has a tree.
 
-    ``TREE_NOT_FOUND`` when the workspace holds no tree at all, naming what makes the first node."""
+    A tree whose team delivery is closed to this session is passed over. ``TREE_NOT_FOUND`` when no tree is left,
+    naming what makes the first node."""
+    from ..delivery.portfolio import closed
+
     folder = Path(workspace)
     current = design_scope.read_current(folder)
     trees = [doc["id"] for doc in design_scope.list_designs(folder)
              if (design_scope.design_dir(folder, doc["id"]) / "VERSION").is_file()]
-    if current is not None and current["requirement"] in trees:
-        design = current["requirement"]
-        return design_scope.design_dir(folder, design), design
+    choices: list[str | None] = [current["requirement"]] if current is not None and current["requirement"] in trees else []
     if (folder / st.STORE_DIR / "VERSION").is_file():
-        return None, None
-    if trees:
-        return design_scope.design_dir(folder, trees[-1]), trees[-1]
+        choices.append(None)
+    choices.extend(reversed(trees))
+    for design in choices:
+        if not closed(st.TreeStore._resolved(folder, design=design)):
+            return (design_scope.design_dir(folder, design), design) if design is not None else (None, None)
     where = folder.as_posix()
+    if choices:
+        raise wc.WorkflowError(
+            "TREE_NOT_FOUND", f"every design tree in {where} belongs to a team delivery that is closed to this session: "
+            "commit a node for this session's own requirement ('os-optics-kit node commit <project.json>'), then start "
+            "the viewer again", workspace=where)
     if current is not None:
         raise wc.WorkflowError(
             "TREE_NOT_FOUND", f"requirement {current['requirement']} of {where} has no node yet: run its Project "
@@ -1745,6 +1754,7 @@ class ScopedTrees:
         self._lock = threading.Lock()
         self._sources: dict[str, TreeSource] = {}  # least recently used first
         self._polled: dict[str, float] = {}
+        self._refused: set[str] = set()  # team deliveries that are closed to this viewer's session
         self._closed = False
         self._provenance: dict[str, tuple[tuple[int, int] | None, dict[str, list[dict]]]] = {}
         self._running: tuple[float, list[dict]] | None = None
@@ -1809,14 +1819,16 @@ class ScopedTrees:
             source = self._sources.pop(store, None)
             if source is None:
                 root = self._store_root(store)
-                if not (root / "VERSION").is_file():
+                if store in self._refused or not (root / "VERSION").is_file():
                     return None
                 try:
                     # the workspace-wide tree beside a requirement's base: opened as a requirement's is
                     source = TreeSource(self.workspace, store_root=None if store == HISTORY else root,
                                         design=None if store == HISTORY else store,
                                         attempts=self._design_attempts(None if store == HISTORY else store))
-                except wc.WorkflowError:
+                except wc.WorkflowError as exc:
+                    if exc.code == "DELIVERY_DENIED":
+                        self._refused.add(store)  # every attempt is recorded in that delivery: a page asks often
                     return None
                 source.running = self._running_of(None if store == HISTORY else store)
                 self._polled[store] = time.monotonic()

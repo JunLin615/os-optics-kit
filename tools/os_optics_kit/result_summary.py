@@ -210,6 +210,9 @@ def summarize_run(directory, *, details=False, verify=True):
     """Read a native local run and, with ``verify`` (the default), check its files against their recorded hashes
     (``integrity``); do not modify its files. ``verify=False`` reads the run as stored: ``integrity.checked`` is
     then false."""
+    from .design_scope import guard_delivery
+
+    guard_delivery("summary")
     from os_optics.results import load_run
 
     directory = Path(directory)

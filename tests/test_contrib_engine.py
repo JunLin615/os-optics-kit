@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_contrib import HAS_GIT, call, fresh_clone, git, make_kit_repo
+from test_contrib import HAS_GIT, call, fresh_clone, git, make_kit_repo, outside_a_host_session
 
 from os_optics_kit import _frontmatter as fm
 from os_optics_kit import cases as kit_cases
@@ -119,6 +119,7 @@ class CaseFlowTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        outside_a_host_session(self)
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = make_kit_repo(self.tmp)
         self.project = self.tmp / "design.json"

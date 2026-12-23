@@ -102,8 +102,22 @@
       "requires": "none",
       "path": "contrib/contrib-tool.md",
       "pages": [],
-      "tokens": 871,
-      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
+      "tokens": 897,
+      "sha256": "4f91ad554f9356830c1c6880276cbb5f3e1c3e510df7537cbf35fdb00b2a9158"
+    },
+    {
+      "name": "delivery",
+      "kind": "guide",
+      "description": "Maintain a separate set of complete native designs on one requirement and replay membership, role decisions and measured spend. Use paired assembly measurements to check one physical focus across all fields.",
+      "version": "0.1.0",
+      "command": "os-optics-kit node portfolio",
+      "requires": "os-optics>=0.18,<0.19",
+      "path": "guides/delivery.md",
+      "pages": [
+        "guides/delivery/imaging.md"
+      ],
+      "tokens": 734,
+      "sha256": "bc833d9b9759ce36b91f99eb6a04841eb670633e23e75c656840971b40d4b7d1"
     },
     {
       "name": "delivery-depth",
@@ -649,8 +663,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "6ef617c91dfa6251902b728c2a595f5f1468099d53c046df545d6b863c909fb1",
-      "tokens": 896
+      "sha256": "7c23dbe2babc1c3e19227f6c17d2876e59ad45701ebdf21bef70c5918aa80bda",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -659,8 +673,8 @@
     },
     {
       "path": "contrib/contrib-tool.md",
-      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb",
-      "tokens": 871
+      "sha256": "4f91ad554f9356830c1c6880276cbb5f3e1c3e510df7537cbf35fdb00b2a9158",
+      "tokens": 897
     },
     {
       "path": "contributed.md",
@@ -671,6 +685,16 @@
       "path": "guides/context-budget.md",
       "sha256": "5dedeeb2d9e99a1afbf19d992e47418cb6a1560e9d6c3a264f6b3b09114f0f79",
       "tokens": 677
+    },
+    {
+      "path": "guides/delivery.md",
+      "sha256": "bc833d9b9759ce36b91f99eb6a04841eb670633e23e75c656840971b40d4b7d1",
+      "tokens": 734
+    },
+    {
+      "path": "guides/delivery/imaging.md",
+      "sha256": "6a6b684d3064576e10bb186a4cfedb82efbd329053e365601fcc58f5b0254225",
+      "tokens": 531
     },
     {
       "path": "guides/knowledge.md",

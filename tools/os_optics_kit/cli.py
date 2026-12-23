@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sys
 import time
 
@@ -154,6 +155,18 @@ def main(argv: list[str] | None = None) -> int:
     if name not in COMMANDS:
         print(f"os-optics-kit: unknown command {name!r}\n\n{_usage()}", file=sys.stderr)
         return 4
+    # Check the current delivery before a reviewer can read a path, run an analysis or
+    # switch workspaces. Portfolio events also have their own, narrower review rights.
+    if (os.environ.get("DSH_SESSION_ID") and "OS_OPTICS_REVIEW_DIR" not in os.environ
+            and not (name == "node" and rest[:2] == ["portfolio", "event"])):
+        from .delivery.portfolio import guard_access
+        from .workflow_common import WorkflowError
+
+        try:
+            guard_access(name)
+        except WorkflowError as exc:
+            print(json.dumps({"error": exc.as_dict()}), file=sys.stderr)
+            return 4
     if name in MATPLOTLIB_COMMANDS:
         from . import _mplconfig
 

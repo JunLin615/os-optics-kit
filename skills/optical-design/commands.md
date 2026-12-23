@@ -6,7 +6,7 @@ Prefix commands with `os-optics-kit`.
 
 - `tools/architecture.md` — `architecture` — build and recover lens starts.
 - `workflows/delivery-depth.md` — none — depth, when to stop.
-- `workflows/run-case.md` — `cases list|show|copy|verify` — worked cases.
+- `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — published lenses.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to Projects.
 - `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
@@ -19,7 +19,7 @@ Prefix commands with `os-optics-kit`.
 
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
 - `tools/summary.md` — `summary RUN` — targets, power, integrity.
-- `tools/compare.md` — `compare RUN_A RUN_B` — what an edit changed.
+- `tools/compare.md` — `compare A B` — what an edit changed.
 - `workflows/design-tree.md` — `node` — requirement, solutions, nodes: the steps.
 - `tools/node.md` — `node status|commit|solution|mark` — the design tree.
 - `tools/requirement.md` — `requirement list|new|use|set` — outside a host.
@@ -35,7 +35,7 @@ Prefix commands with `os-optics-kit`.
 - `tools/sweep.md` — `sweep SPEC.json` — grids.
 - `tools/sensitivity.md` — `sensitivity SPEC.json` — target response.
 - `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, group replay, compensation.
-- `tools/optimize.md` — `optimize SPEC.json` — bounded or robust optimization.
+- `tools/optimize.md` — `optimize SPEC.json` — bounded or robust.
 - `tools/zoom.md` — `zoom SPEC.json` — group positions.
 - `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable runs.
 
@@ -51,7 +51,7 @@ Prefix commands with `os-optics-kit`.
 
 ## Results and presentation
 
-- `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plots of saved results.
+- `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plot saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown, JSON.
 - `tools/figure.md` — `figure SOURCE` — editable optical sections.
 - `tools/render.md` — `render RUN` — 3D figures (Chrome).
@@ -59,9 +59,13 @@ Prefix commands with `os-optics-kit`.
 
 ## Measurements and devices
 
-- `tools/measurements.md` — `measurements DATA.csv` — fit and residuals of detector data.
+- `tools/measurements.md` — `measurements DATA.csv` — fit detector data.
 - `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS, DMD;
   which package: `tools/modulator/lcos-dmd.md`.
+
+## Domain guides
+
+- `guides/delivery.md` — portfolios, imaging.
 
 ## Contribute
 
