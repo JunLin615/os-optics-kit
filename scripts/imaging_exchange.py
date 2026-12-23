@@ -76,6 +76,7 @@ def acquire(folder: Path, unit: dict, turn: dict, source: dict, measure: Callabl
     tasks = [(folder / "unresolved", request(hard, 0, n, source)) for n in reversed(levels)]
     tasks[1:1] = [(folder, request(pose, 0, n, source)) for n in reversed(levels[:2]) for pose in (unit, turn)]
     blocked = obstruction_request(unit, source)
+    wc.write_json(folder / "obstruction/request.json", blocked)
     with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
         veto = pool.submit(measure, blocked)
         for (path, sample), raw in zip(tasks, pool.map(measure, [sample for _, sample in tasks]), strict=True):
