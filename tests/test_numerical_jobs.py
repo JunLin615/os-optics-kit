@@ -1,0 +1,318 @@
+"""The CPU meter, requests, receipts and capability gaps of numerical jobs. No child process runs here."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+
+import pytest
+
+from os_optics_kit import workflow_common as wc
+from os_optics_kit.numerical_jobs import JobRequest, Limits, boundary, event, ledger_receipts, meter as meters
+from os_optics_kit.numerical_jobs.command import main
+
+SHA = "a" * 64
+RUN = "demo-01"
+
+
+def request(job="job-1", **changes):
+    return JobRequest(**{"run_id": RUN, "job": job, "kind": "optics", "input_sha256": SHA, "argv": ["true"], **changes})
+
+
+def outcome(user=0, system=0, *, cause="exit", code=0, **changes):
+    return {"cause": cause, "exit": code, "leftover": 0, "user_us": user, "system_us": system, "complete": 1, **changes}
+
+
+@pytest.fixture
+def new(tmp_path):
+    def create(budget=1_000_000, wall=None, cores=4, **options):
+        return meters.Meter.create(tmp_path / "run", RUN, Limits(budget, wall, cores), **options)
+    return create
+
+
+def admit(meter, req=None, accepted=True):
+    row = meter.admit(req or request(), owner="owner", boundary="strict", accepted=accepted, coverage="cgroup")
+    return meter.started(row["execution"], leaf=None, quota="declared") if row["new"] else row
+
+
+def finish(meter, row, result, **options):
+    options = {"has_output": False, "result_sha256": None, "publish": lambda: None, **options}
+    return meter.finish(row["execution"], result, **options)
+
+
+def published(meter, row, result):
+    done = []
+    row = finish(meter, row, result, has_output=True, result_sha256="b" * 64, publish=lambda: done.append(True))
+    return row, bool(done)
+
+
+def code_of(action):
+    with pytest.raises(wc.WorkflowError) as error:
+        action()
+    return error.value.code
+
+
+def test_the_interchange_example_charges_two_cumulative_receipts_once(new):
+    meter = new()
+    row = admit(meter)
+    meter.sample(row["execution"], (20_000, 4_000), receipt_every_us=0)
+    assert meter.status()["spent_us"] == 24_000
+    meter.request_cancel("job-1")
+    assert meter.sample(row["execution"], (20_000, 4_000), receipt_every_us=0) == "cancel_requested"
+    finish(meter, row, outcome(30_000, 5_000, cause="term", code=-15))
+    finish(meter, row, outcome(90_000, 5_000, cause="term", code=-15))  # a repeated outcome changes nothing
+
+    receipts = meter.receipts()
+    required = {"run_id", "job", "attempt", "execution", "input_sha256", "verified", "started_us", "status", "user_us",
+                "system_us", "wall_us"}
+    assert [set(r["args"]) for r in receipts] == [required, required | {"reconciled"}]
+    assert [(r["args"]["status"], r["args"]["user_us"] + r["args"]["system_us"]) for r in receipts] == [
+        ("running", 24_000), ("cancelled", 35_000)]
+    assert receipts[1]["args"]["reconciled"] is True and meter.status()["spent_us"] == 35_000
+    assert meter.receipts(after=receipts[0]["seq"]) == receipts[1:]
+    first = event(receipts[0], actor="host-1")
+    assert set(first) == {"run_id", "source_id", "at_us", "actor", "role", "action", "args", "causes"}
+    assert event(receipts[0], actor="host-1") == first
+    assert event(receipts[1], actor="host-1", causes=[first["source_id"]])["causes"] == [first["source_id"]]
+
+
+def test_overlapping_jobs_share_one_balance_and_counters_never_fall(new):
+    meter = new()
+    a, b = admit(meter, request("a")), admit(meter, request("b"))
+    for row, live in ((a, (100, 10)), (b, (200, 20)), (a, (90, 40)), (b, (300, 20)), (a, None)):
+        meter.sample(row["execution"], live, receipt_every_us=0)
+    assert (meter.status()["user_us"], meter.status()["system_us"], meter.status()["spend"]) == (400, 60, "running")
+    # Another handle on the same directory continues the same balance.
+    other = meters.Meter(meter.state)
+    finish(other, a, outcome(500, 50, code=3))
+    finish(other, b, outcome(400, 60, code=3))
+    assert other.status()["spent_us"] == 1010 and meter.status()["spend"] == "settled"
+    folded = {r["args"]["execution"]: r["args"] for r in meter.receipts()}
+    assert sum(v["user_us"] + v["system_us"] for v in folded.values()) == 1010
+
+
+def test_the_first_boundary_freezes_admission_and_publication_and_keeps_the_overrun(new):
+    meter = new(budget=1000)
+    a, b, c = (admit(meter, request(name)) for name in "abc")
+    assert published(meter, a, outcome(400, 100))[1]
+    assert meter.sample(b["execution"], (450, 49), receipt_every_us=0) is None
+    assert meter.sample(b["execution"], (450, 50), receipt_every_us=0) == "run_stopped"
+    first = meter.status()["first_stop"]
+    assert (first["reason"], first["limits"], first["spent_us"]) == ("hard_boundary", ["cpu"], 1000)
+    # c ended by itself with a result, but after the stop.
+    row, out = published(meter, c, outcome(300, 0))
+    assert (row["status"], row["reason"], row["exit_code"], row["result_sha256"], out) == (
+        "cancelled", "run_stopped", 0, None, False)
+    finish(meter, b, outcome(460, 60, cause="kill", code=-9))
+    status = meter.status()
+    assert (status["spent_us"], status["overrun_us"], status["remaining_us"]) == (1320, 320, 0)
+    assert status["first_stop"] == first and meter.stop("fatal_fault") == first
+    assert code_of(lambda: admit(meter, request("d"))) == "RUN_STOPPED"
+
+
+def test_a_terminal_counter_that_reaches_the_budget_publishes_nothing(new):
+    meter = new(budget=1000)
+    row, out = published(meter, admit(meter), outcome(900, 100))
+    assert (row["status"], out) == ("cancelled", False)
+    assert meter.status()["first_stop"]["spent_us"] == 1000 and meter.status()["overrun_us"] == 0
+
+
+def test_job_limits_end_one_job_and_leave_the_run_open(new):
+    meter = new()
+    small, free = admit(meter, request("small", remaining_us=100)), admit(meter, request("free"))
+    late = admit(meter, request("late", deadline_us=meter.status()["wall_us"] + 500_000))
+    assert meter.sample(small["execution"], (99, 0), receipt_every_us=0) is None
+    assert meter.sample(small["execution"], (99, 1), receipt_every_us=0) == "job_cpu_limit"
+    time.sleep(0.5)
+    assert meter.sample(late["execution"], (1, 0), receipt_every_us=0) == "job_deadline"
+    assert meter.sample(free["execution"], (500, 0), receipt_every_us=0) is None
+    assert published(meter, late, outcome(2, 0))[0]["reason"] == "job_deadline"
+    assert published(meter, free, outcome(500, 0))[0]["status"] == "succeeded"
+    assert meter.status()["first_stop"] is None
+    assert code_of(lambda: admit(meter, request("x", deadline_us=1))) == "DEADLINE_PASSED"
+    assert code_of(lambda: admit(meter, request("x", remaining_us=0))) == "NO_ALLOWANCE"
+
+
+def test_elapsed_time_and_cores_are_separate_from_the_cpu_budget(new):
+    meter = new(wall=1_000_000, cores=2)
+    row = admit(meter, request(cores=2))
+    assert code_of(lambda: admit(meter, request("other"))) == "CAPACITY_BUSY"
+    time.sleep(1.0)
+    assert meter.sample(row["execution"], (5, 0), receipt_every_us=0) == "run_stopped"
+    stop = meter.status()["first_stop"]
+    assert (stop["limits"], stop["at_us"], stop["spent_us"]) == (["wall"], 1_000_000, 5)
+    assert stop["observed_us"] >= 1_000_000
+
+
+def test_the_wall_limit_is_noticed_without_a_running_job(new):
+    meter = new(wall=1)
+    assert code_of(lambda: admit(meter)) == "RUN_STOPPED"
+    assert meter.status()["first_stop"]["limits"] == ["wall"]
+
+
+def test_repeats_conflicts_and_the_single_retry(new):
+    meter = new()
+    row = admit(meter)
+    again = meter.admit(request(remaining_us=5), owner="x", boundary="local", accepted=False, coverage="cgroup")
+    assert (again["execution"], again["new"], again["boundary"]) == (row["execution"], False, "strict")
+    assert code_of(lambda: admit(meter, request(argv=["false"]))) == "JOB_CONFLICT"
+    assert code_of(lambda: admit(meter, request(run_id="other"))) == "RUN_MISMATCH"
+    assert code_of(lambda: admit(meter, request(attempt=2))) == "RETRY_DENIED"
+    assert finish(meter, row, outcome(10, 0, code=75))["status"] == "transient"
+    assert code_of(lambda: admit(meter, request(attempt=2, argv=["false"]))) == "RETRY_DENIED"
+    second = admit(meter, request(attempt=2))
+    assert second["execution"] != row["execution"]
+    assert admit(meter, request(attempt=2))["execution"] == second["execution"]
+    finish(meter, second, outcome(20, 0, code=75))
+    assert code_of(lambda: admit(meter, request(attempt=3))) == "RETRY_DENIED"
+    assert meter.status()["spent_us"] == 30
+
+
+@pytest.mark.parametrize("result, output, status, reason", [
+    (outcome(1, 0, code=3), False, "failed", "exit"),
+    (outcome(1, 0, code=75), True, "failed", "exit"),
+    (outcome(1, 0, code=0), False, "failed", "no_result"),
+    (outcome(1, 0, leftover=1), True, "failed", "descendants_left"),
+    (outcome(1, 0, cause="owner_lost", code=-9), False, "transient", "owner_lost"),
+    (outcome(1, 0, cause="spawn_error", code=127, error="ENOENT"), False, "failed", "spawn_error"),
+    (outcome(1, 0, cause="spawn_error", code=None, error="EAGAIN"), False, "transient", "spawn_error"),
+])
+def test_only_a_reconciled_failure_without_output_is_transient(new, result, output, status, reason):
+    meter = new()
+    row = finish(meter, admit(meter), result, has_output=output)
+    assert (row["status"], row["reason"]) == (status, reason)
+
+
+def test_unknown_spend_blocks_admission_until_the_host_settles_it(new):
+    meter = new()
+    row = admit(meter)
+    meter.sample(row["execution"], (100, 10), receipt_every_us=0)
+    done, out = published(meter, row, outcome(100, 10, complete=0))
+    assert (done["status"], done["reason"], out) == ("failed", "cpu_incomplete", False)
+    last = meter.receipts()[-1]["args"]
+    assert (last["reconciled"], last["verified"]) == (False, False)
+    assert meter.status()["spend"] == "lower_bound"
+    assert code_of(lambda: admit(meter, request("next"))) == "SPEND_UNKNOWN"
+    assert code_of(lambda: meter.settle(row["execution"], 99, 10)) == "SPEND_INVALID"
+    meter.settle(row["execution"], 150, 10)
+    assert code_of(lambda: meter.settle(row["execution"], 150, 10)) == "SETTLED"
+    last = meter.receipts()[-1]
+    assert (last["args"]["reconciled"], last["args"]["verified"], last["evidence"]["source"]) == (True, True, "host")
+    assert meter.status()["spent_us"] == 160 and admit(meter, request("next"))
+
+
+def test_a_final_counter_below_the_live_readings_is_incomplete(new):
+    meter = new()
+    row = admit(meter)
+    meter.sample(row["execution"], (300_000, 0), receipt_every_us=0)
+    assert published(meter, row, outcome(100_000, 0))[0]["reason"] == "cpu_incomplete"
+    assert meter.status()["spent_us"] == 300_000
+
+
+def test_unaccepted_measurements_stay_unverified_and_out_of_the_ledger(new):
+    meter = new()
+    for name, accepted in (("a", False), ("b", True)):
+        published(meter, admit(meter, request(name), accepted=accepted), outcome(5, 0))
+    assert [r["args"]["verified"] for r in meter.receipts()] == [False, True]
+    assert [r["job"] for r in ledger_receipts(meter.receipts())] == ["b"]
+
+
+def test_receipts_carry_no_command_path_or_environment(new, tmp_path):
+    meter = new()
+    row = admit(meter, request(argv=["solver", "private-word"], cwd=tmp_path, env={"KEY": "private-word"}))
+    published(meter, row, outcome(1, 0))
+    text = json.dumps([meter.receipts(), meter.status()])
+    assert "private-word" not in text and str(tmp_path) not in text and "solver" not in text
+
+
+def test_the_balance_and_clock_survive_a_restart_of_the_machine(new, monkeypatch):
+    meter = new()
+    finish(meter, admit(meter), outcome(70, 7, code=1))
+    before = meter.status()
+    with sqlite3.connect(meter.path) as db:  # the recorded boot ended two seconds of wall time ago
+        db.execute("UPDATE run SET boot = 'earlier', origin_utc_ns = origin_utc_ns - 2000000000")
+    monkeypatch.setattr(meters, "boot_id", lambda: "now")
+    after = meters.Meter(meter.state).status()
+    assert (after["spent_us"], after["clock"]) == (77, "utc_after_restart")
+    assert after["wall_us"] >= before["wall_us"] + 1_900_000
+
+
+def test_a_run_keeps_its_limits_and_the_host_clock(new, tmp_path):
+    origin = time.monotonic_ns() - 3_000_000_000
+    assert new(origin_ns=origin).status()["wall_us"] >= 3_000_000
+    assert new().status()["wall_us"] >= 3_000_000
+    assert code_of(lambda: new(budget=2_000_000)) == "RUN_EXISTS"
+    assert code_of(lambda: meters.Meter(tmp_path / "none")) == "RUN_MISSING"
+
+
+def test_manifests_and_requests_are_checked():
+    manifest = {"schema": "os-optics.run.v1", "run_id": RUN, "budget_us": 1000, "wall_limit_us": 5000,
+                "physical_cores": 1, "max_calls": 4, "arm": "B1"}
+    assert Limits.from_manifest(manifest) == (RUN, Limits(1000, 5000, 1))
+    assert code_of(lambda: Limits.from_manifest({**manifest, "schema": "os-optics.run.v2"})) == "MANIFEST_UNSUPPORTED"
+    shared = {"schema": "os-optics.numerical-job.v1", "run_id": RUN, "job": "j", "attempt": 1, "kind": "optics",
+              "input_sha256": SHA, "remaining_us": 5, "deadline_us": 9}
+    assert JobRequest.from_document(shared, ["x"]).remaining_us == 5
+    assert code_of(lambda: JobRequest.from_document({**shared, "argv": ["x"]}, ["x"])) == "REQUEST_UNSUPPORTED"
+    for bad in ({"kind": "chat"}, {"input_sha256": "A" * 64}, {"job": "../x"}, {"argv": "true"}, {"argv": []},
+                {"attempt": 0}, {"cores": True}, {"result": "../x"}, {"remaining_us": 1.5}):
+        assert code_of(lambda: request(**bad)) == "BAD_ARGUMENT"
+
+
+# --------------------------------------------------------------------------------------------- capability gaps
+
+@pytest.fixture
+def fake_cgroup(tmp_path, monkeypatch):
+    """A folder with the files of a cgroup. It has no kernel behind it and proves nothing."""
+    root = tmp_path / "cgroup"
+    root.mkdir()
+    (root / "cgroup.procs").write_text("")
+    monkeypatch.setattr(boundary.supervisor, "LINUX", True)
+    monkeypatch.setattr(boundary, "own_cgroup", lambda: root)
+    return root
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX boundaries")
+def test_a_required_boundary_without_proof_is_refused(fake_cgroup, monkeypatch):
+    def gaps(mode, **options):
+        with pytest.raises(wc.WorkflowError) as error:
+            boundary.select(mode, **options)
+        assert error.value.code == "BOUNDARY_UNAVAILABLE"
+        return error.value.details["gaps"]
+
+    monkeypatch.setattr(boundary.shutil, "which", lambda _: None)
+    assert gaps("strict") == ["CGROUP_NOT_DELEGATED", "BUBBLEWRAP_MISSING"]
+    assert gaps("strict", cgroup=fake_cgroup) == ["BUBBLEWRAP_MISSING"]
+    assert gaps("cgroup", cgroup=fake_cgroup)  # writable files alone are no proof
+    monkeypatch.setattr(boundary, "own_cgroup", lambda: None)
+    assert gaps("cgroup") == ["CGROUP_V2_MISSING"]
+    assert boundary.select("auto").mode == "local"
+    report = boundary.capabilities()
+    assert report["local"]["available"] and not report["local"]["contained"] and not report["strict"]["contained"]
+    monkeypatch.setattr(boundary.supervisor, "LINUX", False)
+    assert gaps("strict")[0] == "PLATFORM"
+    assert boundary.capabilities()["local"]["coverage"] == "reaped_children"
+
+
+def test_a_rate_quota_is_reported_apart_from_the_cumulative_budget(tmp_path, monkeypatch):
+    launch = {"outcome": tmp_path / "o", "folder": tmp_path, "cwd": tmp_path, "grace_s": 1.0, "cpu_limit_s": 7}
+    found = boundary.Boundary("cgroup", tmp_path)
+    assert found.prepare(["true"], cores=2, **launch).quota == "declared"  # no CPU controller in the leaf
+
+    def mkdir(path, *_, **__):  # the kernel fills a new leaf when the controller is enabled
+        os.mkdir(path)
+        with open(os.path.join(path, "cpu.max"), "w", encoding="ascii") as handle:
+            handle.write("max 100000")
+
+    monkeypatch.setattr(boundary.Path, "mkdir", mkdir)
+    limited = found.prepare(["true"], cores=2, **launch)
+    assert limited.quota == "enforced"
+    with open(os.path.join(limited.leaf, "cpu.max"), encoding="ascii") as handle:
+        assert handle.read().startswith("200000 100000")
+
+
+def test_help_works_without_the_engine(capsys):
+    assert main(["--help"]) == 0
+    assert "numerical_jobs" in capsys.readouterr().out
+    assert main(["run", "--help"]) == 0
