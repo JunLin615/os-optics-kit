@@ -162,9 +162,10 @@ and `unit(project, condition, index)`. A reading holds the value in every direct
 null. Field and pupil checks need it. It stays in the evaluation folder. Every reading is checked before it is
 written: a pass without an MTF or without its position, a failure without evidence or with an undecided position, a
 measured position without converged grids, or a focus position the condition does not allow is recorded as an
-execution error. A physical veto without a grid means that every position fails for the stated reasons. If the reasons
-depend on the position, give the grid. Projects for which `identify` returns the same `prescription` share a
-measurement, so it must differ wherever a reading could.
+execution error. So is a decision or a settled optimum that contradicts the grid or, without a grid, the original
+position. A physical veto without a grid means that every position fails for the stated reasons. If the reasons depend
+on the position, give the grid. Projects for which `identify` returns the same `prescription` share a measurement, so
+it must differ wherever a reading could.
 
 The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
 optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging

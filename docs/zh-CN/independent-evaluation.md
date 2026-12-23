@@ -99,7 +99,7 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 
 ## 读取器
 
-测量由读取器完成。它提供 `producer`、`configuration`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。读数在 `grid` 中写出每个位置、每个方向的数值，也可以为 null。检查视场和光瞳时需要它。它只留在评估文件夹中。每个读数写入前都要检查。没有 MTF 或没有写明位置的合格、没有证据或仍有位置未判定的不合格、网格未收敛却计为已测量的位置、条件不允许的调焦位置，都记为执行错误。没有 `grid` 的物理否决表示每个位置都因所列原因不合格。原因随位置变化时，请给出 `grid`。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
+测量由读取器完成。它提供 `producer`、`configuration`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。读数在 `grid` 中写出每个位置、每个方向的数值，也可以为 null。检查视场和光瞳时需要它。它只留在评估文件夹中。每个读数写入前都要检查。没有 MTF 或没有写明位置的合格、没有证据或仍有位置未判定的不合格、网格未收敛却计为已测量的位置、条件不允许的调焦位置，以及与 `grid`（没有 `grid` 时与原位读数）矛盾的判定或已确定的最佳位置，都记为执行错误。没有 `grid` 的物理否决表示每个位置都因所列原因不合格。原因随位置变化时，请给出 `grid`。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
 
 默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）、条件中的材料库版本，以及由 `--measure MODULE:NAME` 给出的测量函数。缺少成像研究或材料库版本时，有效设计的读数为 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。缺少测量函数时，原因为 `MEASUREMENT_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
 

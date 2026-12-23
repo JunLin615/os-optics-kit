@@ -376,10 +376,30 @@ def _grid(value: Any, row: dict, condition: dict, travel: dict | None) -> dict |
             _sound(stated == worst or name != "min_mtf" and None in (stated, worst),
                    f"the grid and the reading differ in {name}")
     judged, position = named[-1]
-    _sound(row["outcome"] != "FAIL" or all(p["outcome"] == "FAIL" for p in value["positions"]),
-           "a failure although a position of the grid passes or is undecided")
     _sound(judged["outcome"] != "PASS" or position["outcome"] == "PASS", "a pass at a position the grid does not pass")
     return value
+
+
+def _travel(row: dict) -> None:
+    """The decision and the optimum against every position the reading states: its grid, or else the original one."""
+    first, best, held = row["original"], row["compensated"], row["numerical"]["positions"]
+    stated = [(first["outcome"], first["values"]["min_mtf"])] if row["grid"] is None else [
+        (p["outcome"], extremes(p)["min_mtf"]) for p in row["grid"]["positions"]]
+    outcomes = {outcome for outcome, _ in stated}
+    _sound(row["outcome"] != "FAIL" or outcomes == {"FAIL"}, "a failure although a position passes or is undecided")
+    if best["shift_mm"] == 0:
+        _sound(best["outcome"] != "PASS" or first["outcome"] == "PASS", "a pass unmoved, where the original does not")
+        _sound(all(None in (first["values"][k], best["values"][k]) or first["values"][k] == best["values"][k]
+                   for k in VALUES), "two readings of the original position")
+    elif best["outcome"] == "PASS" and first["outcome"] != "UNKNOWN":
+        _sound(held["measured"] >= 1 + (first["values"]["min_mtf"] is not None)
+               and held["measured"] + held["vetoed"] >= 2, "two decided positions, but fewer were reached")
+    if best["certainty"] == "INFEASIBLE":
+        _sound(outcomes == {"FAIL"}, "no usable position, although one passes or is undecided")
+    elif best["certainty"] == "KNOWN":
+        _sound("UNKNOWN" not in outcomes, "a settled optimum needs every position decided")
+        _sound(all(outcome != "PASS" or mtf <= best["values"]["min_mtf"] for outcome, mtf in stated),
+               "a position that passes is better than the settled optimum")
 
 
 def too_long(profile: dict, values: dict) -> bool:
@@ -445,6 +465,8 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
         row["target"] = target
     _sound(judged["outcome"] == outcome, "the outcome differs from the judged position")
     row["grid"] = _grid(value["grid"], row, condition, travel)
+    if travel:
+        _travel(row)
     return row
 
 

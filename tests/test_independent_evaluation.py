@@ -661,7 +661,27 @@ class ReadingTests(Case):
                 self.assertEqual(self.batch_of_128(last), expected)
 
     def test_a_unit_that_its_own_grid_contradicts_decides_nothing(self):
-        """Neither an unnamed position that passes nor a failure with an undecided position settles 51 of 128."""
+        """No claim against the grid or, without one, against the original position settles 51 of 128."""
+        undecided = {"outcome": "UNKNOWN", "reasons": ["X"]}
+
+        def passing(row, **moved):
+            return {**row, "outcome": "PASS", "reasons": [], "grid": None, "compensated": {
+                **row["compensated"], "outcome": "PASS", "reasons": [], **moved}}
+
+        def unmoved_pass(condition, other, row):
+            self.assertEqual((row["original"]["outcome"], row["original"]["values"]["min_mtf"]), ("FAIL", 0.04))
+            return passing(row, shift_mm=0.0, values={"min_mtf": 0.3}, best_mtf_bounds=[0.3, 0.3])
+
+        def unmoved_pass_undecided(condition, other, row):
+            return {**passing(row, shift_mm=0.0), "original": {**row["original"], **undecided}}
+
+        def pass_of_the_one_failed_position(condition, other, row):
+            counts = {"planned": 9, "measured": 1, "vetoed": 0, "unknown": 8, "unreached": 0}
+            return {**passing(row, certainty="UNKNOWN"), "numerical": {**row["numerical"], "positions": counts}}
+
+        def undecided_original(condition, other, row):
+            return {**row, "grid": None, "original": {**row["original"], **undecided}}
+
         def unnamed_pass(condition, other, row):
             self.assertEqual({p["outcome"] for p in row["grid"]["positions"]}, {"FAIL"})
             return {**row, "outcome": "PASS", "reasons": [], "compensated": {
@@ -674,10 +694,50 @@ class ReadingTests(Case):
             position.update(outcome="UNKNOWN", reasons=["X"])
             return row
 
-        for last in (unnamed_pass, undecided_failure):
+        for last in (unnamed_pass, undecided_failure, unmoved_pass, unmoved_pass_undecided,
+                     pass_of_the_one_failed_position, undecided_original):
             with self.subTest(last.__name__):
                 self.root = self.root / last.__name__
                 self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", ["READING_INVALID"]))
+
+    def test_a_settled_optimum_fits_every_stated_position(self):
+        """``compare`` takes the best MTF from it."""
+        condition = self.small()
+        good = rehearsal.SyntheticReader({}).unit({}, condition, 0)
+        moved = good["compensated"]
+
+        def grid(**values):
+            made = deepcopy(good["grid"])
+            next(p for p in made["positions"] if p["shift_mm"] == 0).update(values)
+            return {**good, "grid": made, "original": rehearsal.state(made, made["positions"][4])}
+
+        undecided = {"outcome": "UNKNOWN", "reasons": ["X"]}
+        bright = grid(outcome="PASS", reasons=[], mtf=[[0.5, 0.5]] * 17)
+        nowhere = {**good, **undecided, "grid": None, "compensated": {
+            **moved, **undecided, "values": {}, "shift_mm": None, "certainty": "INFEASIBLE", "at_limit": False,
+            "best_mtf_bounds": [None, None]}}
+        cases = {"an undecided position": grid(**undecided), "a better one that passes": bright,
+                 "an undecided original": {**grid(**undecided), "grid": None},
+                 "a better original": {**bright, "grid": None},
+                 "nowhere, with an undecided original": {**nowhere, "original": {**good["original"], **undecided}}}
+        for name, row in cases.items():
+            with self.subTest(name):
+                self.assertRaises(contract.ReadingRefused, check_reading, row, condition, unit=True)
+                if row["outcome"] == "PASS":  # the pass itself stands when the optimum is called open
+                    row = {**row, "compensated": {**moved, "certainty": "UNKNOWN"}}
+                    self.assertEqual(check_reading(row, condition, unit=True)["outcome"], "PASS")
+
+    def test_a_consistent_reading_needs_no_grid(self):
+        condition = self.small()
+        project = {}
+        for passed in (0, 1):
+            reader = rehearsal.SyntheticReader({wc.canonical_digest(project): Planned(passed=passed)})
+            row = {**reader.unit(project, condition, 0), "grid": None}
+            self.assertEqual(check_reading(row, condition, unit=True)["outcome"], "PASS" if passed else "FAIL")
+            row["original"] = {**row["original"], "outcome": "UNKNOWN", "reasons": ["X"]}
+            row["compensated"] = {**row["compensated"], "certainty": "UNKNOWN"}
+            if passed:  # another position passes, whatever the original one is
+                self.assertEqual(check_reading(row, condition, unit=True)["outcome"], "PASS")
 
     def test_unsettled_units_decide_no_delivery(self):
         """Whatever a reader calls them, grids that disagree or were not compared pass and fail nothing."""
