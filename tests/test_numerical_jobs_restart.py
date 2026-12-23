@@ -235,6 +235,8 @@ def test_an_interrupted_transaction_releases_the_meter(start):
         class Broken(meters.Meter):
             @meters._transaction()
             def broken(self, db):
+                cursor = db.execute("SELECT * FROM run UNION ALL SELECT * FROM run")
+                next(cursor)
                 raise Interrupted
 
         try:

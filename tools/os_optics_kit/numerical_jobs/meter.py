@@ -67,7 +67,11 @@ def _transaction(*, durable: bool = True) -> Callable[
                 db.execute("COMMIT")
                 return found
             finally:
-                db.close()  # without a commit nothing remains
+                try:
+                    if db.in_transaction:  # a cursor in a traceback would keep it open beyond close()
+                        db.rollback()
+                finally:
+                    db.close()
         return run
     return decorate
 
@@ -159,7 +163,7 @@ class Meter:
         now = _now_us(db, run)
         if run["stop"]:
             raise refuse("RUN_STOPPED", "the run has reached its first stop", first_stop=json.loads(run["stop"]))
-        unknown = [r["execution"] for r in db.execute("SELECT execution FROM execution WHERE complete = 0")]
+        unknown = [r["execution"] for r in db.execute("SELECT execution FROM execution WHERE complete = 0").fetchall()]
         if unknown:
             raise refuse("SPEND_UNKNOWN", "settle the CPU time of these executions first", executions=unknown)
         if request.attempt > 1:
@@ -312,7 +316,7 @@ class Meter:
 
     @_transaction(durable=False)
     def running(self, db: sqlite3.Connection) -> list[dict]:
-        return [dict(r) for r in db.execute("SELECT * FROM execution WHERE status = 'running'")]
+        return [dict(r) for r in db.execute("SELECT * FROM execution WHERE status = 'running'").fetchall()]
 
     @_transaction(durable=False)
     def execution(self, db: sqlite3.Connection, execution: str) -> dict:
@@ -331,7 +335,7 @@ class Meter:
         run = _run(db)
         stop = _observe(db, run)
         now = _now_us(db, run)
-        rows = [dict(r) for r in db.execute("SELECT * FROM execution ORDER BY rowid")]
+        rows = [dict(r) for r in db.execute("SELECT * FROM execution ORDER BY rowid").fetchall()]
         user, system = sum(r["user_us"] for r in rows), sum(r["system_us"] for r in rows)
         spent, live = user + system, [r["execution"] for r in rows if r["status"] == "running"]
         unknown = [r["execution"] for r in rows if r["complete"] == 0]

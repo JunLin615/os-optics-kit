@@ -52,7 +52,8 @@ class Runner:
 
     Jobs are started, recovered and closed by a thread of the runner, because Python raises the exceptions of signal
     handlers, such as Ctrl-C, only in the main thread. They interrupt a caller that waits, never the work. After an
-    interrupted ``close`` the runner goes on with cancelling, and calling it again waits for the end."""
+    interrupted ``close`` the runner goes on with cancelling, and calling it again waits for the end. A signal handler
+    may raise or set a flag. It must not call the runner itself, which may be in the middle of a transaction."""
 
     def __init__(self, state: str | Path, *, boundary: str = "auto", cgroup: str | Path | None = None,
                  grace_s: float = 2.0, sample_s: float = 0.05, receipt_s: float = 1.0):
@@ -69,7 +70,7 @@ class Runner:
         self._jobs: dict[str, threading.Thread] = {}
         self._finished: set[str] = set()  # executions of this runner that nothing works on any more
         self._errors: dict[str, BaseException] = {}
-        self._closed = False
+        self._over = self._closed = False  # the work of the runner ended, and its thread did too
         self._calls: queue.SimpleQueue[tuple[Callable[[], Any], queue.SimpleQueue]] = queue.SimpleQueue()
         self._lifeline = open(_filelock.open_lock(self._owner_file(self.owner), mode=0o600), "r+b", buffering=0)
         _filelock.try_lock(self._lifeline.fileno())
@@ -110,6 +111,7 @@ class Runner:
             except BaseException as exc:  # noqa: BLE001 - raised again in _call()
                 answer = (None, exc)
             reply.put(answer)
+            self._closed = self._over
 
     def _call(self, work: Callable[[], T]) -> T:
         """Let the runner's thread do some work and wait for it. An interrupt ends the waiting only.
@@ -228,7 +230,7 @@ class Runner:
         self._lifeline.close()
         if not left:
             self._owner_file(self.owner).unlink(missing_ok=True)
-        self._closed = True
+        self._over = True
         if self._errors:
             raise next(iter(self._errors.values()))
 
