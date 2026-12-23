@@ -168,6 +168,57 @@ time.sleep(60)
             process.stdout.close()
 
 
+class Interrupted(Exception):
+    pass
+
+
+@pytest.fixture
+def interrupt():
+    """Raise in the main thread after a moment, as Ctrl-C does."""
+    def raised(*_):
+        raise Interrupted
+
+    before = signal.signal(signal.SIGALRM, raised)
+    yield lambda seconds: signal.setitimer(signal.ITIMER_REAL, seconds)
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, before)
+
+
+@linux
+def test_an_interrupt_while_waiting_cancels_and_settles_the_job(start, interrupt):
+    runner = start()
+    with pytest.raises(Interrupted), runner:
+        row = runner.submit(job("a", "print(os.getpid(), flush=True); burn(60)"))
+        output = folder(runner, row) / "stdout"
+        until(lambda: output.exists() and output.read_text())
+        interrupt(0.3)
+        runner.wait(row["execution"])
+    (row,) = runner.status()["executions"]
+    assert (row["status"], row["reason"], row["complete"]) == ("cancelled", "cancel_requested", True)
+    assert not alive(int(output.read_text())) and not list((runner.state / "owners").iterdir())
+
+
+@pytest.mark.parametrize("moment", ["admitted", "thread started"])
+def test_an_interrupt_while_submitting_leaves_no_job_behind(start, monkeypatch, moment):
+    runner = start(cores=1)
+    with pytest.raises(Interrupted), runner:
+        with monkeypatch.context() as patch:
+            thread = threading.Thread.start
+
+            def interrupted(self):
+                if moment == "thread started":
+                    thread(self)
+                raise Interrupted
+
+            patch.setattr(threading.Thread, "start", interrupted)
+            runner.submit(job("a", "print(1)"))
+    status = runner.status()
+    assert (status["running"], status["spend"]) == ([], "settled")
+    assert status["executions"][0]["status"] in ("transient", "cancelled", "succeeded")
+    with Runner(runner.state, boundary="local") as later:
+        assert later.run(job("b", "print(1)"), 20)["status"] == "succeeded"
+
+
 @linux
 @pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
 def test_a_forked_child_that_leaves_the_runner_does_not_disown_its_jobs(start):
