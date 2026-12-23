@@ -43,11 +43,10 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 
 `create` 只做检查，不测量。`run` 先测名义设计，再逐件测量批次，每一步写一条记录。`run` 必须使用与 `create` 相同的 `--reader` 和 `--measure`，否则以 `READER_MISMATCH` 拒绝。退出码 2 表示还有步骤未完成（或比较未决），1 表示两个条件有差异，4 表示命令被拒绝。
 
-- **共用测量。** 一次评估的身份由软件、来源、读取器、除 `min_passes` 以外的全部条件和设计共同决定。同一设计提交两次，共用一次评估。换了材料库版本、批次或调焦网格则不共用。`evaluation` 相同的文件共用同一次测量。
+- **共用测量。** 一次评估的身份由软件、来源、读取器、除 `min_passes` 以外的全部条件和设计共同决定。同一设计提交两次，共用一次评估。换了材料库版本、批次或调焦网格则不共用。同一镜头声明了不同的适用波段，也不共用。`evaluation` 相同的文件共用同一次测量。
 - **重新开始。** 再次运行同一条命令即可。已完成的步骤保留，被打断的步骤重新测量。连续三次被打断后记为未知。`--retry-errors` 重做以错误结束的步骤，次数上限相同。重做完成之前，原来的错误记录仍然有效。
 - **提前结束。** 名义设计不合格，或读取器不支持该设计时，评估到此结束。各件记为未知，不记为不合格。
 - **多个进程**可以处理同一个评估文件夹，每个进程只取其他进程没有占用的设计。
-
 - **原始证据**留在评估文件夹中，结果引用其摘要。`--drop-evidence` 只保留摘要。记录或证据文件被改动或缺失时，命令会拒绝。
 
 除 `software` 外，这些命令拒绝在设计会话或审查会话中运行，也拒绝使用设计工作区内的文件夹。
@@ -66,11 +65,11 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 
 对每一件，`original` 是装配后传感器原位的读数，`compensated` 是行程内最佳位置的读数，附有位移、最差视场与方向，以及位移是否落在行程端点。`coverage` 统计实际测量的数量。`cost` 记录 CPU 时间、历时和字节数，包括重复的尝试。CPU 时间取自评估进程及其已结束的子进程。随进程一起中止的步骤没有成本读数，此时 `complete` 为 false。被共用的评估在每份文件中都写出全部成本，在 `summary.json` 中只计一次。
 
-`compare` 对同一批设计的两个条件逐件配对，例如每侧 4 步与 8 步调焦。默认规则不允许任何判定改变，并要求 95% 的可比最佳 MTF 相差不超过 0.005。存在未知读数时，比较结果为 `UNRESOLVED`。`--policy` 接受写有其他限值的 JSON 文件。
+`compare` 对同一批设计的两个条件逐件配对，例如每侧 4 步与 8 步调焦。默认规则不允许任何判定改变，并要求 95% 的可比最佳 MTF 相差不超过 0.005。存在未知读数时，比较结果为 `UNRESOLVED`，除非已有读数足以排除一致。`--policy` 接受写有其他限值的 JSON 文件。
 
 ## 读取器
 
-测量由读取器完成。它提供 `producer`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、条件不允许的调焦位置，都记为执行错误。
+测量由读取器完成。它提供 `producer`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、条件不允许的调焦位置，都记为执行错误。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
 
 默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）、条件中的材料库版本，以及由 `--measure MODULE:NAME` 给出的测量函数。缺少成像研究或材料库版本时，有效设计的读数为 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。缺少测量函数时，原因为 `MEASUREMENT_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
 

@@ -58,14 +58,14 @@ differ, 4 that the command was refused.
 
 - **Shared work.** The identity of an evaluation covers the software, the producer, the reader, the whole condition
   except `min_passes`, and the design. Two submissions of one design share it. Another material release, batch or
-  focus grid does not. Documents with the same `evaluation` share one measurement.
+  focus grid does not. Neither does the same lens declared for another wavelength band. Documents with the same
+  `evaluation` share one measurement.
 - **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After
   three cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the
   same limit. The error stands until a repetition finishes.
 - **Early end.** A nominal design that fails, or that the reader does not support, ends the evaluation. Its units are
   reported as unknown, never as failed.
 - **Several processes** may work on one evaluation folder. Each takes designs no other process holds.
-
 - **Raw evidence** of the reader stays in the evaluation folder, and results cite its digest. `--drop-evidence` keeps
   the digest only. An edited or missing record or evidence file is refused.
 
@@ -97,13 +97,15 @@ evaluating process and its ended child processes. A step that died with its proc
 
 `compare` pairs two conditions of the same designs unit by unit, for example 4 and 8 focus steps per side. The default
 rule allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. An unknown reading
-leaves the comparison `UNRESOLVED`. `--policy` takes a JSON file with other limits.
+leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out agreement. `--policy` takes a JSON
+file with other limits.
 
 ## Readers
 
 A reader measures. It has `producer`, `identify(project, condition)`, `nominal(project, condition)` and `unit(project,
 condition, index)`. Every reading is checked before it is written: a pass without an MTF, a failure without evidence,
-or a focus position the condition does not allow is recorded as an execution error.
+or a focus position the condition does not allow is recorded as an execution error. Projects for which `identify`
+returns the same `prescription` share a measurement, so it must differ wherever a reading could.
 
 The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
 optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging

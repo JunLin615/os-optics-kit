@@ -66,9 +66,27 @@ def reasons(gates: Mapping[str, str], state: str) -> list[str]:
     names = []
     for name, outcome in gates.items():
         if outcome == state:
-            parts = name.split("/")
-            names.append(_GATES.get(parts[-1]) or _GATES.get(parts[0]) or "OTHER_REQUIREMENT")
+            parts = name.split("/")  # "ttl", "air/<body>" or "<field>/<quantity>"
+            names.append(_GATES.get(parts[0] if parts[0] in ("air", "glass") else parts[-1], "OTHER_REQUIREMENT"))
     return sorted(set(names))
+
+
+def _limits(project: dict) -> list[str]:
+    """What the Kit's physical digest leaves out although it can decide whether a Project is measured."""
+    found = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in ("valid_band_nm", "compute_budget", "numerical_settings"):
+                    found.append(wc.canonical_digest([key, item]))
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(project)
+    return sorted(found)
 
 
 class KitReader:
@@ -85,7 +103,8 @@ class KitReader:
         _consistent(condition)
         checked = self._materials(condition["materials"])
         report = wc.check(project)
-        row = {"prescription": wc.canonical_digest(project), "method": "PROJECT_BYTES", "project_hash": None,
+        row = {"prescription": wc.canonical_digest(project), "method": "PROJECT_BYTES",
+               "physical_key": None, "project_hash": None,
                "engine_input_hash": None, "materials_checked": False}
         if not report.get("ok"):
             return row  # the nominal reading states why
@@ -93,7 +112,9 @@ class KitReader:
                    engine_input_hash=report["engine_input_hash"])
         key = physical_key()
         if key is not None and not any("product" in c for c in report["project"]["components"]):
-            row.update(prescription=key(report["project"], None), method="PHYSICAL_KEY")
+            physical = key(report["project"], None)
+            row.update(prescription=wc.canonical_digest([physical, _limits(report["project"])]), method="PHYSICAL_KEY",
+                       physical_key=physical)
         if checked and self._imaging(condition):
             try:
                 self._prescription(project, condition)

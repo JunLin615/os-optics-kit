@@ -170,12 +170,12 @@ def _project(data: bytes, key: str) -> dict:
 
 
 def _identity(value: Any) -> dict:
-    keys = {"prescription", "method", "project_hash", "engine_input_hash", "materials_checked"}
+    keys = {"prescription", "method", "physical_key", "project_hash", "engine_input_hash", "materials_checked"}
     good = isinstance(value, dict) and value.keys() == keys and type(value["materials_checked"]) is bool
     good = good and isinstance(value["prescription"], str) and HEX64.fullmatch(value["prescription"]) is not None
     good = good and isinstance(value["method"], str) and CODE.fullmatch(value["method"]) is not None
     good = good and all(value[k] is None or isinstance(value[k], str) and HEX64.fullmatch(value[k])
-                        for k in ("project_hash", "engine_input_hash"))
+                        for k in ("physical_key", "project_hash", "engine_input_hash"))
     if not good:
         raise refuse("READER_INVALID", "the reader returned no usable identity")
     return value
@@ -217,6 +217,7 @@ def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, rea
     identities: dict[tuple[str, str], dict] = {}
     entries: list[dict] = []
     jobs: dict[str, dict] = {}
+    first: dict[str, str] = {}
     with _unwatched():
         for key, name in rows:
             condition = m["conditions"][name]
@@ -228,18 +229,19 @@ def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, rea
                 identity = _identity(reader.identify(_project(raw, key), condition))
                 identities[slot] = {**identity, "cost": {**meter.read(), "bytes_read": len(raw)}}
             identity = identities[slot]
-            known = m["keys"] == "PHYSICAL" and identity["method"] == "PHYSICAL_KEY"
-            if known and key != identity["prescription"]:
+            known = m["keys"] == "PHYSICAL" and identity["physical_key"] is not None
+            if known and key != identity["physical_key"]:
                 raise refuse("KEY_MISMATCH", "the Project is not the one its key names", key=key)
             job = job_id(m, method, condition, identity["prescription"])
-            own = {k: identity[k] for k in ("project_hash", "engine_input_hash", "materials_checked", "cost")}
+            own = {k: identity[k] for k in ("physical_key", "project_hash", "engine_input_hash", "materials_checked",
+                                            "cost")}
             entries.append({"key": key, "condition": name, "job": job, "project_sha256": sha, "notices": notices,
                             "key_check": "VERIFIED" if known else "UNCHECKED", **own})
-            held = jobs.get(job)
-            if held is None or sha < held["project_sha256"]:  # equal physics: the choice cannot depend on the order
-                jobs[job] = {"condition": name if held is None else held["condition"],
-                             "project_sha256": sha, "prescription": identity["prescription"],
-                             "method": identity["method"]}
+            jobs.setdefault(job, {"condition": name, "prescription": identity["prescription"],
+                                  "method": identity["method"]})
+            first[identity["prescription"]] = min(sha, first.get(identity["prescription"], sha))
+    for row in jobs.values():  # one Project speaks for the design under every condition, whatever the order
+        row["project_sha256"] = first[row["prescription"]]
     folder = wc.prepare_output(out, False)
     (folder / "inputs").mkdir()
     for key in sorted(queued):

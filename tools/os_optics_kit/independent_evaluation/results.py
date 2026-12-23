@@ -100,6 +100,7 @@ def _result(evaluation: dict, folder: Path, entry: dict) -> dict:
             "batch": batch and {"namespace": batch["namespace"], "count": batch["count"],
                                 "sha256": wc.canonical_digest(batch["table"])},
             "identity": {"prescription": job["prescription"], "method": job["method"],
+                         "physical_key": entry["physical_key"],
                          "project_sha256": entry["project_sha256"], "project_hash": entry["project_hash"],
                          "engine_input_hash": entry["engine_input_hash"], "notices": entry["notices"]},
             "checks": {"key": entry["key_check"],
@@ -180,6 +181,16 @@ def _delta(a: float, b: float) -> Decimal:
     return abs(Decimal(str(a)) - Decimal(str(b)))
 
 
+def _certainty(unit: dict) -> str:
+    """Whether the unit's best MTF is settled, impossible to have, or open."""
+    if unit["compensated"]:
+        return unit["compensated"]["certainty"]
+    if unit["status"] == "PHYSICAL_VETO":
+        return "INFEASIBLE"
+    settled = unit["status"] == "MEASURED" and unit["numerical"]["converged"] is not False
+    return "KNOWN" if settled and unit["original"]["values"]["min_mtf"] is not None else "UNKNOWN"
+
+
 def _pair(left: dict, right: dict, policy: dict) -> dict:
     """Two conditions of one prescription. A difference is certain, agreement needs every pair resolved."""
     differs, open_ = [], []
@@ -195,7 +206,7 @@ def _pair(left: dict, right: dict, policy: dict) -> dict:
                 differs.append("NOMINAL_" + name.upper())
         for name, key in (("min_mtf", "mtf_tolerance"), ("min_relative_illumination", "illumination_tolerance")):
             pair = a["original"]["values"][name], b["original"]["values"][name]
-            if None not in pair:
+            if None not in pair and False not in (a["numerical"]["converged"], b["numerical"]["converged"]):
                 delta = _delta(*pair)
                 nominal[name] = float(delta)
                 if delta > Decimal(str(policy[key])):
@@ -222,9 +233,9 @@ def _pair(left: dict, right: dict, policy: dict) -> dict:
             differs.append("UNIT_FLIPS")
         gaps, uncertain, infeasible = {}, 0, 0
         for sample in shared:
-            one, two = (side[sample]["compensated"] or side[sample]["original"] for side in rows)
-            states = [row.get("certainty", "KNOWN") for row in (one, two)]
-            values = [row["values"]["min_mtf"] for row in (one, two)]
+            both = [side[sample] for side in rows]
+            states = [_certainty(unit) for unit in both]
+            values = [(unit["compensated"] or unit["original"])["values"]["min_mtf"] for unit in both]
             if "INFEASIBLE" in states:
                 infeasible += 1
             elif states != ["KNOWN", "KNOWN"] or None in values:
@@ -234,7 +245,9 @@ def _pair(left: dict, right: dict, policy: dict) -> dict:
         within = sum(g <= Decimal(str(policy["mtf_tolerance"])) for g in gaps.values())
         if not gaps:
             open_.append("NO_COMPARABLE_READING")
-        elif within < Decimal(str(policy["fraction"])) * len(gaps):
+        # Units still open could all agree. Only a shortfall that survives them is a difference.
+        spare = max(planned) - len(shared) + uncertain
+        if gaps and within + spare < Decimal(str(policy["fraction"])) * (len(gaps) + spare):
             differs.append("UNIT_MTF")
         if uncertain:
             open_.append("UNITS_UNRESOLVED")
@@ -244,6 +257,8 @@ def _pair(left: dict, right: dict, policy: dict) -> dict:
         report["units"] = {"paired": len(shared), "planned": planned, "decisions": counts, "comparable": len(gaps),
                            "within": within, "infeasible": infeasible, "unresolved": uncertain,
                            "largest_mtf_difference": float(max(gaps.values())) if gaps else None, "gates": gates}
+    elif "min_mtf" not in nominal:
+        open_.append("NO_COMPARABLE_READING")
     state = "DIFFERS" if differs else "UNRESOLVED" if open_ else "AGREES"
     return {"state": state, "differs": sorted(set(differs)), "open": sorted(set(open_)), **report}
 

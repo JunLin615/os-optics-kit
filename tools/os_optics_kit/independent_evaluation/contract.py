@@ -52,7 +52,10 @@ class Reader(Protocol):
     producer: Mapping[str, Any]
 
     def identify(self, project: dict, condition: dict) -> dict:
-        """``{"prescription": sha256, "method": CODE, "project_hash", "engine_input_hash", "materials_checked"}``."""
+        """``{"prescription", "method", "physical_key", "project_hash", "engine_input_hash", "materials_checked"}``.
+
+        Projects with one ``prescription`` digest share a measurement, so they must agree in all that decides it.
+        """
 
     def nominal(self, project: dict, condition: dict) -> dict:
         """The reading of the prescription as designed, its sensor fixed."""
@@ -279,6 +282,14 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     row: dict = {"status": status, "outcome": outcome, "reasons": _codes(value["reasons"]), "sample": value["sample"],
                  "assembly": value["assembly"], "original": _state(value["original"]),
                  "numerical": _numerical(value["numerical"])}
+    counts, levels = row["numerical"]["positions"], row["numerical"]["pupil_samples"]
+    _sound(outcome != "FAIL" or not counts["unknown"], "a failure needs every position decided")
+    _sound(status != "PHYSICAL_VETO" or counts["vetoed"] == counts["planned"], "a veto must cover every position")
+    _sound(status != "MEASURED" or counts["measured"], "a measurement needs a measured position")
+    _sound(outcome != "PASS" or levels, "a pass needs its pupil sampling")
+    if outcome != "UNKNOWN" and status == "MEASURED" and counts["planned"] == 1:
+        converged = row["numerical"]["converged"]
+        _sound(converged or converged is None and len(levels) == 1, "an unconverged reading decides nothing")
     allowed = {"MEASURED": OUTCOMES, "PHYSICAL_VETO": ("FAIL",)}.get(status, ("UNKNOWN",))
     _sound(outcome in allowed, f"{status} cannot establish {outcome}")
     _sound(outcome == "PASS" or row["reasons"], "an outcome other than PASS needs a reason")

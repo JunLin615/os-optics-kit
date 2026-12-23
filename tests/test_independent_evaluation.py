@@ -355,6 +355,12 @@ class ReadingTests(Case):
         moved = good["compensated"]
         bad = {
             "a pass without a measurement": {**good, "status": "UNKNOWN"},
+            "a pass without pupil samples": {**good, "numerical": {**good["numerical"], "pupil_samples": []}},
+            "a failure with open positions": {**good, "outcome": "FAIL", "reasons": ["MTF"], "compensated": {
+                **moved, "outcome": "FAIL", "reasons": ["MTF"]}, "numerical": {**good["numerical"], "positions": {
+                    "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
+            "a veto of some positions": {**blank("PHYSICAL_VETO", ["X"], condition, unit=True), "numerical": {
+                **good["numerical"], "positions": {"planned": 9, "measured": 1, "vetoed": 8, "unknown": 0}}},
             "a failure without evidence": {**blank("UNKNOWN", ["X"], condition, unit=True), "outcome": "FAIL"},
             "a pass without an MTF": {**good, "compensated": {**moved, "values": {}}},
             "another position than allowed": {**good, "compensated": {**moved, "shift_mm": 0.05}},
@@ -378,9 +384,19 @@ class ReadingTests(Case):
                 check_reading(row, condition, unit=True)
         for name, row in {"target without base": {**nominal, "outcome": "UNKNOWN", "reasons": ["X"], "original": {
                 **nominal["original"], "outcome": "UNKNOWN", "reasons": ["X"]}},
-                "a veto that passes": {**nominal, "status": "PHYSICAL_VETO"}}.items():
+                "a veto that passes": {**nominal, "status": "PHYSICAL_VETO"},
+                "a pass that did not converge": {**nominal, "numerical": {**nominal["numerical"], "converged": False}},
+                "two densities never compared": {**nominal, "numerical": {**nominal["numerical"], "converged": None}},
+                }.items():
             with self.subTest(name), self.assertRaises(contract.ReadingRefused):
                 check_reading(row, condition, unit=False)
+
+    def test_one_pupil_density_is_enough_when_the_reader_says_so(self):
+        """A study may check its sampling with ``compare`` between two conditions instead of within a reading."""
+        condition = self.small()
+        nominal = rehearsal.SyntheticReader({}).nominal({}, condition)
+        single = {**nominal, "numerical": {**nominal["numerical"], "converged": None, "pupil_samples": [64]}}
+        self.assertEqual(check_reading(single, condition, unit=False)["outcome"], "PASS")
 
     def test_an_impossible_reading_is_recorded_as_an_error(self):
         folder, (key,), reader = self.queue({"c": self.small(count=2)}, [Planned()])
@@ -470,7 +486,7 @@ class IsolationTests(Case):
             def identify(self, project, condition):
                 own = wc.canonical_digest(project)
                 return {**super().identify(project, condition), "prescription": "d" * 64, "method": "PHYSICAL_KEY",
-                        "project_hash": own, "engine_input_hash": own}
+                        "physical_key": "e" * 64, "project_hash": own, "engine_input_hash": own}
 
         reader = OneDesign({})
         made = ie.create(rehearsal.manifest({"c": self.small()}, [(k, "c") for k in keys] * 2), self.root / "in",
@@ -555,6 +571,67 @@ class CompareTests(Case):
         finally:
             self.root = wc_root
         self.assertEqual((row["state"], row["differs"], row["units"]["within"]), ("DIFFERS", ["UNIT_MTF"], 30))
+
+    def test_a_shortfall_that_open_units_could_mend_is_not_a_difference(self):
+        def drift(row, condition, index):
+            if condition["compensation"]["steps_per_side"] == 8 and index == 0:
+                values = {**row["compensated"]["values"], "min_mtf": 0.31}
+                return {**row, "compensated": {**row["compensated"], "values": values, "best_mtf_bounds": [0.31, 0.31]}}
+            return row
+
+        _, row = self.compared([Planned(passed=10, unknown=22)], drift)  # 9 of 10 within, but 31 of 32 are possible
+        self.assertEqual((row["state"], row["differs"], row["units"]["within"]), ("UNRESOLVED", [], 9))
+
+    def fixed(self, plans, change=None, batch=True):
+        """Two conditions without focus travel, for a check of the sampling itself."""
+        conditions = {}
+        for name, density in (("coarse", 1), ("fine", 2)):
+            condition = {**self.small(count=20), "compensation": None, "profile": {"density": density}}
+            conditions[name] = condition if batch else {**condition, "batch": None, "min_passes": None}
+
+        class Fixed(rehearsal.SyntheticReader):
+            def unit(self, project, condition, index):
+                travel = {"half_stroke_um": 120, "steps_per_side": 1}
+                row = super().unit(project, {**condition, "compensation": travel}, index)
+                if index == 0:
+                    return blank("PHYSICAL_VETO", ["TTL"], condition, unit=True, sample=row["sample"],
+                                 assembly=row["assembly"])
+                state = {**moved_out(row["compensated"]), "outcome": row["outcome"], "reasons": row["reasons"]}
+                return {**row, "original": state, "compensated": None, "numerical": rehearsal._numerical(1)}
+
+        projects = rehearsal.submissions(self.root / "in", 1)
+        key, = projects
+        reader = Fixed({wc.canonical_digest(projects[key]): plans})
+        ie.create(rehearsal.manifest(conditions, [(key, name) for name in conditions]), self.root / "in",
+                  self.root / "e", reader)
+        ie.run(self.root / "e", reader, durable=False)
+        return ie.compare(self.root / "e", "coarse", "fine")["prescriptions"][key]
+
+    def test_a_veto_on_both_sides_is_settled_without_travel(self):
+        row = self.fixed(Planned(passed=20))
+        self.assertEqual((row["state"], row["units"]["infeasible"], row["units"]["comparable"]), ("AGREES", 1, 19))
+
+    def test_two_vetoed_designs_compare_nothing(self):
+        row = self.fixed(Planned(nominal="FAIL"), batch=False)
+        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["NO_COMPARABLE_READING"]))
+        self.root = self.root / "good"
+        self.assertEqual(self.fixed(Planned(), batch=False)["state"], "AGREES")
+
+    def test_one_project_speaks_for_a_design_under_every_condition(self):
+        """A second text of the design queued under one condition only must not break the pairing."""
+        projects = rehearsal.submissions(self.root / "in", 2)
+
+        class OneDesign(rehearsal.SyntheticReader):
+            def identify(self, project, condition):
+                return {**super().identify(project, condition), "prescription": "d" * 64}
+
+        conditions = self.conditions()
+        for i, keys in enumerate((list(projects), list(projects)[::-1])):
+            rows = [(keys[0], "coarse"), (keys[1], "coarse"), (keys[1], "fine")]
+            reader, folder = OneDesign({}), self.root / f"e{i}"
+            ie.create(rehearsal.manifest(conditions, rows), self.root / "in", folder, reader)
+            ie.run(folder, reader, durable=False)
+            self.assertEqual(ie.compare(folder, "coarse", "fine")["state"], "AGREES")
 
     def test_nothing_comparable_is_not_agreement(self):
         _, row = self.compared([Planned(passed=0, unknown=32)])

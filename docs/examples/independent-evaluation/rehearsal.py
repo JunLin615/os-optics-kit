@@ -45,8 +45,8 @@ class SyntheticReader:
         self.calls: list[tuple[str, int | None]] = []
 
     def identify(self, project: dict, condition: dict) -> dict:
-        return {"prescription": wc.canonical_digest(project), "method": "PROJECT_BYTES", "project_hash": None,
-                "engine_input_hash": None, "materials_checked": False}
+        return {"prescription": wc.canonical_digest(project), "method": "PROJECT_BYTES", "physical_key": None,
+                "project_hash": None, "engine_input_hash": None, "materials_checked": False}
 
     def _plan(self, project: dict, index: int | None) -> tuple[str, Planned]:
         digest = wc.canonical_digest(project)

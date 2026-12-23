@@ -20,9 +20,10 @@ PRODUCER = {"kind": "engine", "name": "os-optics", "revision": "0" * 40, "wheel_
 
 class MappingTests(unittest.TestCase):
     def test_gates_become_codes_without_the_name_of_a_body(self):
-        gates = {"efl": "FAIL", "lens-7/glass": "FAIL", "f003/illumination": "FAIL", "new-gate": "FAIL", "ttl": "PASS"}
+        gates = {"efl": "FAIL", "glass/ttl": "FAIL", "f003/illumination": "FAIL", "new-gate": "FAIL", "ttl": "PASS",
+                 "air/rear": "FAIL"}
         self.assertEqual(kit_reader.reasons(gates, "FAIL"),
-                         ["EFL", "GLASS_THICKNESS", "ILLUMINATION", "OTHER_REQUIREMENT"])
+                         ["AIR_GAP", "EFL", "GLASS_THICKNESS", "ILLUMINATION", "OTHER_REQUIREMENT"])
 
     def test_another_imaging_interface_is_not_used(self):
         real = importlib.import_module
@@ -110,7 +111,7 @@ class AdapterTests(Case):
         unsupported = self.nominal(position(0.0, None, status="UNSUPPORTED", gate={"measurement": "UNKNOWN"}))
         self.assertEqual((unsupported["status"], unsupported["target"], unsupported["reasons"]),
                          ("UNSUPPORTED", "UNKNOWN", ["MEASUREMENT_UNAVAILABLE"]))
-        veto = self.nominal(position(0.0, None, status="PHYSICAL_VETO", gate={"lens/glass": "FAIL"}))
+        veto = self.nominal(position(0.0, None, status="PHYSICAL_VETO", gate={"glass/lens": "FAIL"}))
         self.assertEqual((veto["status"], veto["target"], veto["reasons"]),
                          ("PHYSICAL_VETO", "FAIL", ["GLASS_THICKNESS"]))
 
@@ -189,6 +190,20 @@ class InstalledEngineTests(Case):
 
         reply = json_api.paraxial_analysis(self.project(), {"components": ["OBJ"], "wavelength_nm": 587.56})
         return reply["system"]["efl_mm"]
+
+    def test_equal_physics_with_another_validity_is_measured_apart(self):
+        """The Kit's physical digest leaves out the band a surface model is declared for. A measurement does not."""
+        project, renamed, narrowed = self.project(), self.project(), self.project()
+        renamed["components"][0]["instance_id"] = "LAMP"
+        model = next(m["model"] for m in narrowed["optical_models"] if "valid_band_nm" in m["model"])
+        model["valid_band_nm"] = {**model["valid_band_nm"], "max_nm": "690"}
+        reader, condition = KitReader(PRODUCER), rehearsal.condition("wide", "development", 4, count=2)
+        with patch.object(kit_reader, "physical_key", lambda: lambda document, catalog: "c" * 64):
+            rows = [reader.identify(p, condition) for p in (project, renamed, narrowed)]
+        self.assertEqual({row["physical_key"] for row in rows}, {"c" * 64})
+        self.assertNotEqual(rows[0]["project_hash"], rows[1]["project_hash"])
+        self.assertEqual(rows[0]["prescription"], rows[1]["prescription"])
+        self.assertNotEqual(rows[0]["prescription"], rows[2]["prescription"])
 
     def test_the_condition_must_agree_with_its_profile_and_table(self):
         reader = KitReader(PRODUCER)

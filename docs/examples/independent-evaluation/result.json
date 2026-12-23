@@ -7,7 +7,7 @@
   "id": "wide",
   "revision": "rehearsal-1"
  },
- "evaluation": "1014cd0c3ce545ca44b120f1ab36875f2a2507c7e746662a4d6fdc55a042224d",
+ "evaluation": "cec6223c12bae9df47d834b1f9a7aa0b452cd030f81138e5e2b642727772e37c",
  "synthetic": true,
  "producer": {
   "kind": "synthetic",
@@ -23,7 +23,7 @@
  },
  "reader": {
   "name": "SyntheticReader",
-  "source_sha256": "0f6d53ab2cbf38309d5a09eb40d47d499768b2ab7ef10c8a8857540ae6693f45",
+  "source_sha256": "15d183486a91ba0ae951c2ada3aac0ce2879bb35c3a42ca59908bcbdf3af0040",
   "measure": null
  },
  "materials": null,
@@ -39,6 +39,7 @@
  "identity": {
   "prescription": "a31ec661f01d367d7c618e679bacc2f87d9f7bb44024edb5d5922c7bb5cadd64",
   "method": "PROJECT_BYTES",
+  "physical_key": null,
   "project_sha256": "50ec582ea1f49bd9e39a033b2a1640f25c262f08998ed34090aa26e7424af514",
   "project_hash": null,
   "engine_input_hash": null,
@@ -127,12 +128,12 @@
  },
  "cost": {
   "import": {
-   "cpu_us": 627,
-   "wall_us": 632,
+   "cpu_us": 558,
+   "wall_us": 724,
    "bytes_read": 5594
   },
-  "cpu_us": 1823,
-  "wall_us": 1815,
+  "cpu_us": 1636,
+  "wall_us": 2191,
   "bytes_written": 4407,
   "attempts": 4,
   "interrupted_attempts": 0,
