@@ -290,8 +290,8 @@
       "requires": "none",
       "path": "tools/jobs.md",
       "pages": [],
-      "tokens": 658,
-      "sha256": "4e5811dbc8f45831765b4911985a1305bcaee7ef2c0825e7bcb632740312bb09"
+      "tokens": 687,
+      "sha256": "37d3640d60f9898427439a66bd779c100c15e04ae069074e76b9513c1fe83a0b"
     },
     {
       "name": "knowledge",
@@ -840,8 +840,8 @@
     },
     {
       "path": "tools/jobs.md",
-      "sha256": "4e5811dbc8f45831765b4911985a1305bcaee7ef2c0825e7bcb632740312bb09",
-      "tokens": 658
+      "sha256": "37d3640d60f9898427439a66bd779c100c15e04ae069074e76b9513c1fe83a0b",
+      "tokens": 687
     },
     {
       "path": "tools/live.md",

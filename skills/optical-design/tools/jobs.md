@@ -34,6 +34,7 @@ kind: tool
 
 - One JSON document: `status`, `execution`, `user_us`, `system_us`, `result` (path), `run.remaining_us`, `run.first_stop`.
 - Exit 0 `succeeded`, 1 `failed`, 2 `transient`, 3 `cancelled`, 4 refused (`{"error"}` on stderr).
+- `awaiting` names executions the host has to settle first. Until then a result is provisional and can be withdrawn.
 - After `transient` the same request may run once more with `--attempt 2`. Nothing is retried automatically.
 - `RUN_STOPPED` or `NO_ALLOWANCE`: the budget is used up. Stop the numerical work and report it.
 
