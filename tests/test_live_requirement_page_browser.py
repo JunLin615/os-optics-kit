@@ -733,10 +733,18 @@ def _assert_fits(fit: dict, where: str) -> None:
         assert 0 <= item["box"][0] and item["box"][1] <= fit["width"], (where, item, fit["width"])
 
 
+#: ((width, height), (theme, language) pairs): the ordinary run has the longer English labels in the narrow pane and
+#: Chinese in the wide frame, each frame, theme and language once
+_SCOPE_GRID = vb._sweep(
+    (((420, 820), (("dark", "en"),)), ((1280, 820), (("light", "zh-CN"),))),
+    tuple((size, (("dark", "en"), ("light", "zh-CN"))) for size in ((420, 820), (1280, 820))))
+
+
 def test_scope_control_solution_tabs_and_cards_in_the_workbench_pane_and_wide(tmp_path, monkeypatch):
     """Embedded after the host's proof (the workspace layout), in the workbench's narrow right-hand pane (420 px) and
-    wide, in Dark (English) and Light (Chinese): the scope control and the filter, the solutions' tabs, the cards and
-    the way back from an opened requirement all stay inside the frame, uncut. Screenshots of each are kept."""
+    wide, in Dark (English) and Light (Chinese) (``_SCOPE_GRID``): the scope control and the filter, the solutions'
+    tabs, the cards and the way back from an opened requirement all stay inside the frame, uncut. Screenshots of each
+    are kept."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -772,10 +780,10 @@ def test_scope_control_solution_tabs_and_cards_in_the_workbench_pane_and_wide(tm
                     sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
                 try:
-                    for width, height in ((420, 820), (1280, 820)):
+                    for (width, height), pairs in _SCOPE_GRID:
                         port = stack.enter_context(vb._workbench_pages(
                             server.url, lambda port: f"http://localhost:{port}/sibling.html", frame=(width, height)))
-                        for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                        for theme, locale in pairs:
                             where = f"{width}-{theme}"
                             page = browser.new_page(viewport={"width": width + 40, "height": height + 60},
                                                     locale="en-US", color_scheme=theme)
@@ -875,13 +883,19 @@ def test_scope_control_solution_tabs_and_cards_in_the_workbench_pane_and_wide(tm
     assert {p.name for p in shots.glob("*.png")} >= {
         f"{name}-{w}-{t}.png" for name in ("scope-and-solution-tabs", "this-conversation-only", "solution-files",
                                             "requirement-cards", "requirement-opened")
-        for w in (420, 1280) for t in ("dark", "light")}
+        for (w, _h), pairs in _SCOPE_GRID for t, _locale in pairs}
 
 
 # ------------------------------------------------------------------------------------------------ on real data
 #: the requirement of the real-data check, and the host's environment of a conversation bound to it
 REAL_NAME = "Relay for the 30 mm cage"
 HOST_ENVS = (*DESIGN_ENVS, "DSH_SESSION_ID", "DSH_OSO_ROOT_SESSION_ID")
+#: (frame, (theme, language) pairs): the ordinary run pairs them the other way round from _SCOPE_GRID, so the two tests
+#: together have both frames in both
+_REAL_GRID = vb._sweep(
+    ((("pane-420", 1100, 900, 420, 1), (("light", "zh-CN"),)), (("full-1280", 1280, 860, 0, 1), (("dark", "en"),))),
+    tuple((size, (("dark", "en"), ("light", "zh-CN")))
+          for size in (("pane-420", 1100, 900, 420, 1), ("full-1280", 1280, 860, 0, 1))))
 
 
 def _host(monkeypatch, ws: Path, requirement: str | None, conversation: str | None = None,
@@ -970,7 +984,6 @@ def test_a_requirement_recorded_by_real_runs_reads_on_its_tabs_its_tree_and_its_
     assert [(s["name"], s["nodes"], s["milestone_count"]) for s in status["solutions"]] == [("s1", 2, 1),
                                                                                              ("s2", 1, 1)], status
 
-    sizes = (("pane-420", 1100, 900, 420, 1), ("full-1280", 1280, 860, 0, 1))
     with _runs() as runs:
         runs.append(_Run(channel, "short-thin", ws, title="Short relay, thinner", session="conversation-b",
                          design=req, variant="s2", solution="s2", power_w=0.0025))
@@ -978,8 +991,8 @@ def test_a_requirement_recorded_by_real_runs_reads_on_its_tabs_its_tree_and_its_
                 sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
             try:
-                for size in sizes:
-                    for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                for size, pairs in _REAL_GRID:
+                    for theme, locale in pairs:
                         en = locale == "en"
                         where = f"{size[0]}-{theme}"
                         s = wsb._Session(browser, port, server, instance_id, size=size, theme=theme, locale=locale,
@@ -1075,7 +1088,7 @@ def test_a_requirement_recorded_by_real_runs_reads_on_its_tabs_its_tree_and_its_
                 browser.close()
     assert {p.name for p in shots.glob("real-*.png")} >= {
         f"real-{kind}-{size[0]}-{theme}.png" for kind in ("tabs-and-tree", "this-conversation-only", "requirement-cards")
-        for size in sizes for theme in ("dark", "light")}
+        for size, pairs in _REAL_GRID for theme, _locale in pairs}
 
 
 def _wait_detail(frame, node_id: str) -> dict:

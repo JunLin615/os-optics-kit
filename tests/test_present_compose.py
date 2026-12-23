@@ -617,12 +617,23 @@ class SyntheticComposeTests(unittest.TestCase):
 
 # --------------------------------------------------------------------------------------------- engine
 
+def _restore_env(name: str, value: str | None) -> None:
+    if value is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = value
+
+
 @requires_engine_plot
 class PresentBuildTests(unittest.TestCase):
     """Three saved runs made in the test, a presentation with target plots and compositions, rebuilt."""
 
     @classmethod
     def setUpClass(cls):
+        # Restored afterwards: a later test in the same process (a browser job runs several files in one) may run a case
+        # whose catalog the Engine fetches only while its checks are on.
+        interval = os.environ.get("OPENSCI_CATALOG_CHECK_INTERVAL")
+        cls.addClassCleanup(_restore_env, "OPENSCI_CATALOG_CHECK_INTERVAL", interval)
         os.environ.setdefault("OPENSCI_CATALOG_CHECK_INTERVAL", "0")
         from os_optics_kit import edit_project as ep
         from tests.workflow_fixtures import by_id, expander

@@ -194,7 +194,7 @@ the push that merges it into `main` changes, the jobs, Engine test files and cas
 run only when every selected job succeeded ([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Which
 results a change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks). `ci.yml` runs only for pull
 requests and for the push that merges one into `main`; nothing runs on a schedule, by manual dispatch or for a merge
-queue.
+queue. The cost the jobs are designed for is in [CI policy and budget](ci-policy.md).
 
 - **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
   Engine and Lens built from source)") runs when the change reaches the lens starting-point workflow: the workflow
@@ -231,11 +231,13 @@ queue.
   without one, and the check fails on an empty digest.
   - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
     catalog tests skip themselves) on one group of test files (`--ignore`, and `--deselect` for a class another
-    group runs). `TEST_GROUPS` in `scripts/ci_plan.py` assigns files, or single classes of a long file, to groups by
-    measured duration; the last group holds every other file, so each test runs in exactly one group and a new file
-    needs no entry. A change runs the groups holding the test files it reaches (for a Kit module: the files that
-    import it, run a command that imports it or load a script that does), with only those files, and only files
-    with tests that need the Engine (the others pass completely in the unit job).
+    group runs), with one pytest worker per core. `TEST_GROUPS` in `scripts/ci_plan.py` assigns files, or single
+    classes of a long file, to groups by measured duration; the last group holds every other file, so each test runs in
+    exactly one group and a new file needs no entry. The tests in `SERIAL_TESTS`, which load every core or hold processes
+    to short limits, run alone afterwards. A change runs the groups holding the test files it reaches (for a Kit module:
+    the files that import it, run a command that imports it or load a script that does; on a pull request within two
+    imports), with only those files, and only files with tests that need the Engine (the others pass completely in the
+    unit job).
   - "Engine tests on Windows (design tree)": the same runner check `offline-tests` on `windows-latest` with the
     selected Engine, for the selected `tests/test_tree_*.py` files (the design-tree store, its crash recovery and the
     8-process x 300-commit stress), so the store's locking, no-clobber publication and atomic replacement are tested
@@ -251,8 +253,11 @@ queue.
   - "Browser, viewer and presentation": the render, local viewer and presentation tests (`tests/test_render_browser.py`,
     `tests/test_viewer_browser.py`, `tests/test_present*.py`; no test group runs them) with Chrome, the MP4 encoder
     and the CJK font required rather than skipped (`OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`,
-    `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`), then the presentation demo from the beam-expander case (artifact
-    `presentation-demo`).
+    `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`). `browser_shards` in `scripts/ci_plan.py` packs the selected tests into jobs
+    by measured duration, one test at a time in each. A job keeps its test report, and the pages, screenshots and logs
+    when it fails. A change to the presentation code, to the demo itself (its script, its step, its font) or to what it
+    runs (the case, the `edit`, `sweep` and `present` modules) and a release preparation also build the presentation
+    demo from the beam-expander case (`scripts/presentation_demo.py`, artifact `presentation-demo`).
   - "Kit distributions with the selected Engine": installs the built Kit wheel and source archive (from "Build and
     install the package") in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through the
     installed commands. For each archive, pip installs the Engine through the Kit's dependency metadata, held to the

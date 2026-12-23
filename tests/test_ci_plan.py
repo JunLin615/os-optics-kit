@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +19,7 @@ KEYS = tuple(ci_plan.JOBS)
 PROSE_PATHS = ("README.md", "CONTRIBUTING.md", "CHANGELOG.md", "docs/engine-alignment.md",
                ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/x.yml")
 UNKNOWN_PATHS = ("new-top-level.toml", "conftest.py", "cases/README.md", ".github/actions/setup/action.yml",
-                 "scripts/run.sh")
+                 "scripts/run.sh", "pyproject.toml")
 # Spelled apart so that this file itself neither needs the Engine nor names the data directory for the planner.
 ENGINE_MARKER = "requires_" "engine"
 DOC_DATA, DOC_DATA_NAME = next(iter(ci_plan.DOC_DATA.items()))
@@ -54,13 +53,20 @@ class PlanTests(unittest.TestCase):
         cls.repo = ci_plan.Repository(ROOT)
         cls.groups = ci_plan.groups(cls.repo)
 
-    def plan(self, *paths, base_texts=None):
+    def plan(self, *paths, base_texts=None, event="pull_request"):
         paths = list(paths)
-        plan = ci_plan.plan_paths(paths, self.repo, base_texts=base_texts)
-        return ci_plan.outputs(plan, self.repo, event="pull_request", paths=paths)
+        plan = ci_plan.plan_paths(paths, self.repo, event=event, base_texts=base_texts)
+        return ci_plan.outputs(plan, self.repo, event=event, paths=paths)
 
     def files_of(self, result):
         return set(result["test_files"].split())
+
+    def browser_of(self, result):
+        """The browser test files a plan runs whole (in one job or several), and the nodes it runs of others."""
+        arguments = " ".join(job["tests"] for job in result["browser_shards"]).split()
+        chosen = {entry for entry in arguments if not entry.startswith("--")}
+        files = {entry for entry in chosen if "::" not in entry}
+        return files, {entry for entry in chosen if entry.split("::")[0] not in files}
 
     def assert_everything(self, result, repo=None):
         """Every job, every Engine test and every case; the Windows job whenever there is a Windows test file."""
@@ -70,6 +76,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["windows_files"].split(), windows)
         self.assertEqual(result["test_files"], "all")
         self.assertTrue(result["cases_all"])
+        self.assertEqual(self.browser_of(result), (set(ci_plan.BROWSER_TESTS), set()))
 
     def test_only_numeric_appearance_tuning_selects_the_short_browser_run(self):
         scene, instruments = ci_plan.LIVE_APPEARANCE, ci_plan.LIVE_INSTRUMENTS
@@ -89,6 +96,7 @@ class PlanTests(unittest.TestCase):
                         self.assertTrue(result["appearance_only"])
                         self.assertEqual(_selected(result), {"repository", "package", "engine", "browser"})
                         self.assertFalse(result["test_files"] or result["windows_files"] or result["cases"])
+                        self.assertEqual(self.browser_of(result), (set(ci_plan.LIVE_PROFILE_TESTS), set()))
                         self.assertTrue(ci_plan.problems(_needs(result["run"], engine_browser="skipped"), result["run"]))
                         plan.everything("forced full run")
                         self.assertFalse(plan.appearance_only)
@@ -125,21 +133,101 @@ class PlanTests(unittest.TestCase):
         plan = ci_plan.plan_paths(None, self.repo)
         self.assert_everything(ci_plan.outputs(plan, self.repo, event="push", paths=None))
 
-    def test_a_kit_module_selects_every_engine_test_file_that_imports_it(self):
-        """Soundness floor: a test file importing a module (directly) is among the files a change to it runs, unless
-        it passes completely in the unit job."""
+    def test_a_kit_module_selects_the_engine_tests_near_it_and_after_the_merge_every_one_that_reaches_it(self):
+        """A pull request runs at least every test file that imports a changed module or a module importing it; the push
+        that merges it, every test file that reaches it. A file that passes without the Engine runs in the unit job."""
+        graph = self.repo.graph()
+        tests = [rel for rel in self.repo.test_files() if rel not in ci_plan.BROWSER_TESTS and self.repo.needs_engine(rel)]
+        imports = {rel: self.repo.imports_of(rel) & set(graph) for rel in tests}
+        reached = {rel: self.repo.closure(imports[rel]) for rel in tests}
         for path in sorted((ROOT / ci_plan.PACKAGE).rglob("*.py")):
             rel = path.relative_to(ROOT).as_posix()
             module = self.repo.module_of(rel)
-            importers = {test for test in self.repo.test_files() if test not in ci_plan.BROWSER_TESTS
-                         and module in self.repo.closure(self.repo.imports_of(test))
-                         and self.repo.needs_engine(test)}
-            if not importers:
-                continue
-            with self.subTest(module=rel):
-                result = self.plan(rel)
-                self.assertTrue(result["test_files"] == "all" or importers <= self.files_of(result),
-                                importers - self.files_of(result))
+            near = {test for test in tests if module in imports[test] | {
+                name for direct in imports[test] - {"cli", "__main__"} for name in graph[direct]}}
+            reaching = {test for test in tests if module in reached[test]}
+            for event, expected in (("pull_request", near), ("push", reaching)):
+                with self.subTest(module=rel, event=event):
+                    result = self.plan(rel, event=event)
+                    self.assertTrue(result["test_files"] == "all" or expected <= self.files_of(result),
+                                    expected - self.files_of(result))
+
+    def test_a_change_to_the_pages_runs_every_viewer_test(self):
+        """Each file below once broke a page in a state that only one viewer test visited."""
+        assets = ci_plan.PAGE_FILES
+        for name in ("figure-entry.css", "live-history.js", "live-tree.js", "live.css", "live-scene.js"):
+            with self.subTest(file=name):
+                self.assertTrue((ROOT / assets / name).is_file())
+                files, _nodes = self.browser_of(self.plan(assets + name))
+                self.assertLessEqual(set(ci_plan.VIEWER_TESTS), files)
+
+    def test_a_change_that_only_reaches_the_pages_runs_the_smoke(self):
+        smoke = {entry for entry in ci_plan.BROWSER_SMOKE if "::" not in entry}, {
+            entry for entry in ci_plan.BROWSER_SMOKE if "::" in entry}
+        result = self.plan("tools/os_optics_kit/workflow_common.py")
+        self.assertEqual(self.browser_of(result), smoke)
+        self.assertFalse(result["demo"] or result["full_sweep"])
+        self.assertFalse(self.plan("tools/os_optics_kit/optical_design/skill_history.json")["demo"])
+
+    def test_figure_and_presentation_code_runs_its_own_suite_and_the_demo_only_there(self):
+        figure = self.plan(ci_plan.PAGE_FILES + "figure.js")
+        self.assertLessEqual(set(ci_plan.FIGURE_TESTS), self.browser_of(figure)[0])
+        self.assertFalse(figure["demo"])
+        for name in sorted(ci_plan.PRESENTATION_SOURCES):
+            with self.subTest(file=name):
+                self.assertTrue((ROOT / ci_plan.PACKAGE / name).is_file())
+                result = self.plan(ci_plan.PACKAGE + name)
+                self.assertLessEqual(set(ci_plan.PRESENTATION_TESTS), self.browser_of(result)[0])
+                self.assertTrue(result["demo"])
+        self.assertTrue(self.plan(ci_plan.DEMO)["demo"])
+        # the demo's step and its font: the change that alters how the demo is built builds it
+        for path in (".github/workflows/ci.yml", ".github/actions/cjk-font/install.sh",
+                     ".github/actions/cjk-font/action.yml"):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertTrue(self.plan(path)["demo"])
+        # what the demo runs: the beam-expander case and the modules of the commands it calls (not their imports)
+        commands = self.repo.commands()
+        for path in (f"{ci_plan.DEMO_CASE}project.json", f"{ci_plan.DEMO_CASE}studies/beam_expander_swap_l2.json",
+                     *(f"{ci_plan.PACKAGE}{commands[name].replace('.', '/')}.py" for name in ci_plan.DEMO_COMMANDS)):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                result = self.plan(path)
+                self.assertTrue(result["demo"] and result["browser_shards"])
+        for path in ("scripts/ci_plan.py", "unknown.bin", ".github/workflows/codeql.yml", f"{ci_plan.DEMO_CASE}CASE.md",
+                     f"{ci_plan.DEMO_CASE}expected.json", "tools/os_optics_kit/workflow_common.py"):
+            with self.subTest(path=path):
+                self.assertFalse(self.plan(path)["demo"])
+
+    def test_a_release_preparation_visits_every_state_and_builds_the_demo(self):
+        result = self.plan(ci_plan.RELEASE_PREPARATION)
+        self.assertEqual(self.browser_of(result), (set(ci_plan.BROWSER_TESTS), set()))
+        self.assertTrue(result["full_sweep"] and result["demo"])
+
+    def test_a_merge_runs_the_landing_jobs_with_a_smoke_of_the_pages(self):
+        for path in (ci_plan.PAGE_FILES + "live.css", "scripts/ci_plan.py", "tools/os_optics_kit/tree/store.py"):
+            with self.subTest(path=path):
+                landing, pull = self.plan(path, event="push"), self.plan(path)
+                self.assertLessEqual(_selected(landing), ci_plan.LANDING_JOBS)
+                self.assertLessEqual(_selected(landing), _selected(pull))
+                self.assertEqual(sorted(entry for job in landing["browser_shards"] for entry in job["tests"].split()),
+                                 sorted(ci_plan.BROWSER_SMOKE))
+                self.assertFalse(landing["demo"] or landing["full_sweep"] or landing["windows_files"])
+
+    def test_pyproject_selects_by_the_tables_that_changed(self):
+        base = self.repo.text("pyproject.toml")
+        for edit, expected in (
+                (("[dependency-groups]\n", "[dependency-groups]\nother = []\n"),
+                 {"lint", "types", "unit", "package", "repository"}),
+                (("[tool.ruff]\n", "[tool.ruff]\npreview = true\n"), {"lint", "repository"}),
+                (("[tool.mypy]\n", "[tool.mypy]\nverbosity = 1\n"), {"types", "repository"})):
+            text = base.replace(*edit)
+            with self.subTest(edit=edit[0]), patch.dict(self.repo._texts, {"pyproject.toml": text}):
+                self.assertNotEqual(text, base)
+                self.assertEqual(_selected(self.plan("pyproject.toml", base_texts={"pyproject.toml": base})), expected)
+        for text in (base.replace("[project]\n", "[project]\nother = 1\n"), "not toml ="):
+            with self.subTest(text=text[:20]), patch.dict(self.repo._texts, {"pyproject.toml": text}):
+                self.assert_everything(self.plan("pyproject.toml", base_texts={"pyproject.toml": base}))
 
     def test_an_isolated_module_runs_its_tests_not_the_whole_suite(self):
         result = self.plan("tools/os_optics_kit/sfr.py")
@@ -200,24 +288,114 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(result["run"]["tests"], linux)
                 self.assertEqual(path in result["test_files"].split(), linux)
         self.assertIn(free, [entry for group in ci_plan.groups(repo) for entry in group])
-        everything = ci_plan.outputs(ci_plan.plan_paths(["pyproject.toml"], repo), repo, event="push",
-                                     paths=["pyproject.toml"])
+        everything = ci_plan.outputs(ci_plan.plan_paths(["scripts/ci_plan.py"], repo), repo, event="pull_request",
+                                     paths=["scripts/ci_plan.py"])
         self.assert_everything(everything, repo)
         self.assertEqual(everything["windows_files"].split(), sorted(repo.windows_tests()))
         self.assertIn(free, everything["windows_files"].split())
 
+    def test_a_test_file_whose_engine_mark_comes_from_another_test_module_needs_the_engine(self):
+        """A test file can skip without the Engine through a mark or fixture it imports from another module under tests/
+        (``from tests.test_x import engine``); it then runs in the Engine jobs like one that names a marker itself."""
+        helper, user, chained, plain = ("tests/test_zz_marks_probe.py", "tests/test_zz_marked_probe.py",
+                                        "tests/test_zz_chained_probe.py", "tests/test_zz_plain_probe.py")
+        repo = _repository_with({
+            helper: "import pytest\nfrom tests.workflow_fixtures import HAS_" "ENGINE\n\n"
+                    "engine = pytest.mark.skipif(not HAS_" "ENGINE, reason='no engine')\nVERSION = 1\n",
+            user: "from os_optics_kit import sfr\nfrom tests.test_zz_marks_probe import engine\n\n\n"
+                  "@engine\ndef test_a():\n    pass\n",
+            chained: "from os_optics_kit import sfr\nfrom tests.test_zz_marked_probe import engine\n\n\n"
+                     "@engine\ndef test_b():\n    pass\n",
+            plain: "from os_optics_kit import sfr\nfrom tests.test_zz_marks_probe import VERSION\n\n\n"
+                   "def test_c():\n    pass\n"})
+        self.assertTrue(repo.needs_engine(user) and repo.needs_engine(chained))
+        self.assertFalse(repo.needs_engine(plain))
+        path = f"{ci_plan.PACKAGE}sfr.py"
+        result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+        self.assertLessEqual({user, chained}, set(result["test_files"].split()))
+        self.assertNotIn(plain, result["test_files"].split())
+        # in this checkout: the imaging studies take their skip mark from tests/test_study_assemblies.py
+        for rel in ("tests/test_study_imaging_focus.py", "tests/test_study_common_plane.py"):
+            with self.subTest(rel=rel):
+                self.assertTrue((ROOT / rel).is_file())
+                self.assertTrue(self.repo.needs_engine(rel))
+
+    def test_a_deleted_or_moved_module_selects_the_tests_that_still_import_it(self):
+        """A module the checkout no longer has (deleted, or the old side of a move) is in no import graph: the test files
+        that still name it are selected, also ones the unit job skips before the import, and so are the tests of what
+        still imports it."""
+        gone = f"{ci_plan.PACKAGE}zz_gone_module.py"
+        probe, tree_probe = "tests/test_zz_gone_probe.py", "tests/test_tree_zz_gone_probe.py"
+        text = (f"import pytest\n\npytest.importorskip('os_optics')  # {ENGINE_MARKER}\n"
+                "from os_optics_kit import zz_gone_module\n\n\ndef test_x():\n    pass\n")
+        repo = _repository_with({probe: text, tree_probe: text})
+        self.assertFalse((ROOT / gone).exists())
+        result = ci_plan.outputs(ci_plan.plan_paths([gone], repo), repo, event="pull_request", paths=[gone])
+        self.assertTrue(result["run"]["tests"] and result["run"]["unit"] and result["run"]["types"])
+        self.assertLessEqual({probe, tree_probe}, set(result["test_files"].split()))
+        self.assertIn(tree_probe, result["windows_files"].split())
+        # sfr.py as if deleted: its own tests and those of the modules that import it
+        sfr = f"{ci_plan.PACKAGE}sfr.py"
+        importers = {module for module, names in self.repo.graph().items() if "sfr" in names}
+        exists = Path.exists
+        with patch.object(Path, "exists", lambda path: path != ROOT / sfr and exists(path)):
+            deleted = self.plan(sfr)
+        self.assertIn("tests/test_sfr.py", self.files_of(deleted))
+        self.assertLessEqual(self.repo.tests_reaching(importers, distance=ci_plan.NEAR) - ci_plan.BROWSER_TESTS
+                             - {rel for rel in self.repo.test_files() if not self.repo.needs_engine(rel)},
+                             self.files_of(deleted))
+
     def test_a_kit_module_selects_the_windows_tests_that_reach_it(self):
+        """The design tree, what it imports and what a Windows test imports select those tests; a module further away does
+        not, and nor does a page."""
         probe = "tests/test_tree_zz_probe.py"
-        repo = _repository_with({probe: "from os_optics_kit import workflow_common\n\n\ndef test_x():\n    pass\n"})
-        reached = ci_plan.outputs(ci_plan.plan_paths([f"{ci_plan.PACKAGE}workflow_common.py"], repo), repo,
-                                  event="pull_request", paths=[f"{ci_plan.PACKAGE}workflow_common.py"])
-        self.assertTrue(reached["run"]["windows"])
-        self.assertIn(probe, reached["windows_files"].split())
-        for path in ("tools/os_optics_kit/sfr.py", "tests/test_sfr.py", "README.md"):
+        repo = _repository_with({probe: f"from os_optics_kit import workflow_common  # {ENGINE_MARKER}\n\n\n"
+                                        "def test_x():\n    pass\n"})
+        for path in (f"{ci_plan.PACKAGE}workflow_common.py", "tools/os_optics_kit/tree/store.py"):
+            with self.subTest(path=path):
+                reached = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+                self.assertTrue(reached["run"]["windows"])
+                self.assertEqual(probe in reached["windows_files"].split(), path.endswith("workflow_common.py"))
+        for path in ("tools/os_optics_kit/sfr.py", "tests/test_sfr.py", "README.md",
+                     ci_plan.PAGE_FILES + "live-tree.js"):
             with self.subTest(path=path):
                 result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
                 self.assertFalse(result["run"]["windows"])
                 self.assertEqual(result["windows_files"], "")
+
+    def test_other_data_under_docs_selects_the_tests_and_scripts_that_read_it(self):
+        """A file under docs/ that is not Markdown (a contract, an example, a fixture) is read by tests: the test files
+        that name it or its folder, as a path or as joined segments, and those that name a script reading it."""
+        path_reader, segments_reader, script_reader, other = (
+            "tests/test_zz_contract_probe.py", "tests/test_zz_example_probe.py", "tests/test_zz_replay_probe.py",
+            "tests/test_zz_unrelated_probe.py")
+        script = "scripts/zz_replay_probe.py"
+        repo = _repository_with({
+            path_reader: f"V = ROOT / 'docs/zz-contracts/v1.json'  # {ENGINE_MARKER}\n\n\ndef test_a():\n    pass\n",
+            segments_reader: f'E = ROOT / "docs" / "zz-examples" / "dfx"  # {ENGINE_MARKER}\n\n\ndef test_b():\n    pass\n',
+            script: "FIXTURE = ROOT / 'docs/zz-contracts/delivery.json'\n",
+            script_reader: f"SCRIPT = 'scripts/zz_replay_probe.py'  # {ENGINE_MARKER}\n\n\ndef test_c():\n    pass\n",
+            other: f"# {ENGINE_MARKER}\ndef test_z():\n    pass\n"})
+        for path, reader in (("docs/zz-contracts/v1.json", path_reader),
+                             ("docs/zz-examples/dfx/project.json", segments_reader),
+                             ("docs/zz-contracts/delivery.json", script_reader)):
+            with self.subTest(path=path):
+                result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+                self.assertTrue(result["run"]["repository"] and result["run"]["unit"] and result["run"]["tests"])
+                self.assertIn(reader, result["test_files"].split())
+                self.assertNotIn(other, result["test_files"].split())
+        # nothing names it: the repository checks only (sizes, paths, JSON), no test
+        nothing = "docs/" + "zz-nothing/x.json"  # (joined here, so that this file does not name it)
+        lonely = ci_plan.outputs(ci_plan.plan_paths([nothing], repo), repo, event="pull_request", paths=[nothing])
+        self.assertEqual(_selected(lonely), {"repository"})
+        # in this checkout: the contracts and examples the tests read
+        for path, reader in (("docs/farema/L1.json", "tests/test_farema.py"),
+                             ("docs/examples/dfx/project.json", "tests/test_dfx_acceptance.py")):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                result = self.plan(path)
+                self.assertTrue(result["run"]["unit"])
+                self.assertTrue(reader in self.files_of(result) or not self.repo.needs_engine(reader), reader)
 
     def test_design_tree_data_under_docs_selects_the_tests_that_read_it(self):
         """A fixture or schema file under the design tree's data directory in docs/ (any extension or none) selects
@@ -266,8 +444,10 @@ class PlanTests(unittest.TestCase):
         catalog = changed(lambda d: d["catalog"].update(version="2099-01-01.1"))
         self.assertTrue(catalog["cases_all"] and catalog["run"]["tools"])
         self.assertFalse(catalog["run"]["tests"] or catalog["run"]["mains"] or catalog["run"]["lint"])
+        self.assertTrue(catalog["run"]["browser"])
         engine = changed(lambda d: d["engine"].update(verified_version="9.9.9"))
         self.assertEqual(engine["test_files"], "all")
+        self.assertEqual(self.browser_of(engine)[0], set(ci_plan.BROWSER_TESTS))
         self.assertFalse(engine["run"]["mains"])
         self.assertEqual(_selected(changed(lambda d: d.update(kit_version="9.9.9"))), {"unit", "repository", "package"})
         self.assert_everything(changed(lambda d: d.update(python=[*d["python"][:-1], "3.99"])))
@@ -295,16 +475,69 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(sorted(placed), sorted(nodes))
         self.assertEqual(len(self.groups), len(ci_plan.TEST_GROUPS) + 1)
 
-    def test_every_browser_test_file_runs_in_the_browser_job(self):
-        """A *_browser.py test needs Chrome: an Engine test group would only skip it (and report green), so each one
-        is a browser test, and a pytest command of the browser job names each browser test."""
+    def test_every_browser_test_file_belongs_to_a_browser_suite(self):
+        """A *_browser.py test needs Chrome: an Engine test group would only skip it (and report green)."""
         files = set(self.repo.test_files())
-        self.assertLessEqual({rel for rel in files if rel.endswith("_browser.py")}, set(ci_plan.BROWSER_TESTS))
-        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        commands = " ".join(re.findall(r"-m pytest ((?:\\\n|[^\n])*)", workflow))
-        for rel in sorted(ci_plan.BROWSER_TESTS & files):
-            with self.subTest(test=rel):
-                self.assertIn(rel, commands.split())
+        self.assertLessEqual({rel for rel in files if rel.endswith("_browser.py")}, ci_plan.BROWSER_TESTS)
+        self.assertLessEqual(ci_plan.BROWSER_TESTS, files)
+
+    def test_the_browser_jobs_run_each_selected_test_once(self):
+        """However the selected tests are packed into jobs, pytest runs each top-level test of a selected file, and each
+        selected node, in exactly one of them."""
+        for name, entries in (("every test", ci_plan.BROWSER_TESTS), ("smoke", ci_plan.BROWSER_SMOKE),
+                              ("viewer and smoke", {*ci_plan.VIEWER_TESTS, *ci_plan.BROWSER_SMOKE}),
+                              ("one file", ["tests/test_viewer_browser.py"])):
+            with self.subTest(selection=name):
+                plan = ci_plan.Plan()
+                plan.add_browser(entries, name)
+                files = {entry for entry in entries if "::" not in entry}
+                expected = {node for rel in files for node in ci_plan._top_level_nodes(self.repo, rel)} | {
+                    entry for entry in entries if "::" in entry}
+                ran = []
+                for job in ci_plan.browser_shards(plan, self.repo):
+                    arguments = job["tests"].split()
+                    # pytest deselects every node id that starts with the given one
+                    skipped = tuple(arg.removeprefix("--deselect=") for arg in arguments if arg.startswith("--deselect="))
+                    for entry in arguments:
+                        if "::" in entry and not entry.startswith("--"):
+                            ran.append(entry)
+                        elif not entry.startswith("--"):
+                            ran += [node for node in ci_plan._top_level_nodes(self.repo, entry)
+                                    if not (skipped and node.startswith(skipped))]
+                self.assertEqual(sorted(ran), sorted(expected))
+
+    def test_the_tests_named_one_by_one_exist(self):
+        for entry in {*ci_plan.BROWSER_SMOKE, *ci_plan.BROWSER_SECONDS, *ci_plan.SERIAL_TESTS}:
+            with self.subTest(entry=entry):
+                rel, _, node = entry.partition("::")
+                self.assertIn(rel, self.repo.test_files())
+                for part in filter(None, node.split("::")):
+                    self.assertRegex(self.repo.text(rel), rf"(?m)^\s*(?:async )?(?:def|class) {part}\b")
+
+    def test_tests_that_run_alone_run_once_and_not_beside_others(self):
+        """The parallel and the serial command of a job together run what the group holds, each test once."""
+        everything = set(self.repo.test_files())
+        alone = {entry.split("::")[0] for entry in ci_plan.SERIAL_TESTS}
+        serial = []
+        for group in range(1, len(self.groups) + 1):
+            whole = {arg for arg in ci_plan.pytest_args(group, "all", self.repo)}
+            parallel = set(ci_plan.parallel_args(group, "all", self.repo))
+            mine = ci_plan.serial_args(group, "all", self.repo)
+            self.assertEqual({arg.partition("=")[2] for arg in parallel - whole}, set(mine))
+            self.assertLessEqual(whole, parallel)
+            serial += mine
+        self.assertEqual(sorted(serial), sorted(ci_plan.SERIAL_TESTS))
+        # the unit job, with no group
+        self.assertEqual({arg.partition("=")[2] for arg in ci_plan.parallel_args(None, "all", self.repo)},
+                         set(ci_plan.serial_args(None, "all", self.repo)))
+        # a selection without any of them, and one that holds nothing else
+        last, plain = len(self.groups), sorted(set(self.groups[-1]) - alone)[0]
+        self.assertEqual(ci_plan.serial_args(last, plain, self.repo), [])
+        self.assertEqual({arg.partition("=")[2] for arg in ci_plan.parallel_args(last, plain, self.repo)},
+                         everything - {plain})
+        only = "tests/test_tree_stress.py"
+        self.assertEqual(ci_plan.parallel_args(last, only, self.repo), [])
+        self.assertEqual(ci_plan.serial_args(last, only, self.repo), [only])
 
     def test_a_class_named_in_a_group_exists(self):
         for entry in (entry for group in ci_plan.TEST_GROUPS for entry in group if "::" in entry):
@@ -604,6 +837,8 @@ class PlanCommandTests(unittest.TestCase):
                 versions = json.loads(values["python"])
                 self.assertEqual(values["newest"], versions[-1])
                 self.assertEqual(json.loads(values["test_groups"]), document["test_groups"])
+                self.assertEqual(json.loads(values["browser_shards"]), document["browser_shards"])
+                self.assertEqual((values["demo"], values["full_sweep"]), ("false", "false"))
                 self.assertRegex(values["tree"], r"^[0-9a-f]{40,64}$")
 
     def test_an_empty_pull_request_diff_selects_no_job(self):
@@ -611,6 +846,7 @@ class PlanCommandTests(unittest.TestCase):
         self.assertEqual(document["paths"], [])
         self.assertFalse(any(json.loads(values["run"]).values()))
         self.assertEqual(json.loads(values["test_groups"]), [])
+        self.assertEqual(json.loads(values["browser_shards"]), [])
         self.assertEqual(values["test_files"], "")
         self.assertEqual(values["windows_files"], "")
         self.assertEqual(values["cases_all"], "false")

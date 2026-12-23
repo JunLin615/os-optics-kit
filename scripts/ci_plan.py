@@ -4,17 +4,19 @@ python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the "Plan che
 python scripts/ci_plan.py paths [--base REV] PATH [PATH ...]      # the plan for changed paths (vs HEAD), as JSON
 python scripts/ci_plan.py pytest-args --group N [--files all|"tests/test_a.py tests/test_b.py"]
 python scripts/ci_plan.py pytest-args --files "tests/test_a.py tests/test_b.py"   # exactly these files (Windows job)
+python scripts/ci_plan.py pytest-args [--group N --files ...] --part parallel|serial   # SERIAL_TESTS apart
 python scripts/ci_plan.py codeql --language python|actions --event EVENT BASE HEAD
 python scripts/ci_plan.py result                                  # the "CI result" job: NEEDS and RUN from the env
 
 ``plan`` lists the files ``git diff --name-only --no-renames BASE...HEAD`` changes (a moved file counts on both
 sides, a deleted file too) and selects the jobs that read them (CONTRIBUTING.md, "Choose the checks"): a file's
 consumers are the tests, alignment checks and jobs that name it, the commands that import a changed Kit module, and
-the cases `cases verify` checks. Ordinary prose selects no job. A file no rule knows, a shared input (the Engine
-baseline, pyproject.toml, the CI definition) and a change that cannot be listed (no base, an unknown base commit)
-select every job and every case. Writes ``python``, ``newest``, ``run`` (job key -> true/false, JSON), ``test_groups``,
-``test_files``, ``windows_files``, ``cases_all``, ``cases`` and ``tree``, with ``appearance_only`` to $GITHUB_OUTPUT
-and the reasons to $GITHUB_STEP_SUMMARY.
+the cases `cases verify` checks. A change to the Viewer's pages runs every viewer test; one that only reaches them
+through other modules runs a browser smoke (BROWSER_SMOKE). Ordinary prose selects no job. A file no rule knows, a
+shared input (the verified Engine, the package metadata, the CI definition) and a change that cannot be listed (no base, an
+unknown base commit) select every job and every case. Writes ``python``, ``newest``, ``run`` (job key -> true/false,
+JSON), ``test_groups``, ``test_files``, ``windows_files``, ``browser_shards`` (JSON), ``demo``, ``full_sweep``,
+``cases_all``, ``cases``, ``tree`` and ``appearance_only`` to $GITHUB_OUTPUT and the reasons to $GITHUB_STEP_SUMMARY.
 
 ``result`` accepts the run only when "Plan checks" succeeded and every job the plan selected succeeded: a selected job
 that is missing, skipped, cancelled or failed fails it, and so does any job that failed. Standard library only: the
@@ -26,12 +28,14 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from collections import Counter
 import sys
+import tomllib
 
 try:
     from scripts.changed_cases import EVERY_CASE, existing_cases, select_cases
@@ -63,29 +67,37 @@ JOBS = {
 }
 ENGINE_JOBS = frozenset({"tests", "windows", "tools", "cases", "browser", "dist"})
 
-# The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs: one per tuple and a last group with every other
-# test file, so each test runs in exactly one group; a new test file joins the last group. An entry FILE::CLASS runs
-# that class there and the rest of the file in the group that lists the file (else the last group). Assigned from the
-# hosted durations of run 47382214806 (Engine 0.15): RayFansOfARealLensTurnedAboutItsAxis is 117 s of the 604 s of
-# test_ray_fans_engine.py, which a whole-file split could not shorten; about 486 s, 440 s and 506 s. The design-tree
-# stress (8 processes x 300 commits, an estimated 1-3 min, not yet measured on a hosted runner) joins the shortest.
+# The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs, each with one pytest worker per runner core
+# (--dist loadscope: a class, with its setUpClass, stays on one worker): one job per tuple and a last one with every other
+# test file, so each test runs in exactly one group and a new test file joins the last. An entry FILE::CLASS runs that class
+# there and the rest of the file in the group that lists the file (else the last group). The three files below trace dense
+# ray bundles in a few long classes (the longest 167 s of 540 s in run 51391358330) and would hold up the last group.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
-    ("tests/test_ray_fans_engine.py",),
     (
+        "tests/test_ray_fans_engine.py",
         "tests/test_field_aberrations_refractive_engine.py",
         "tests/test_field_aberrations_known_mapping_engine.py",
-        "tests/test_ray_fans_engine.py::RayFansOfARealLensTurnedAboutItsAxis",
-        "tests/test_tree_stress.py",
     ),
 )
-# The browser job runs these with Chrome, the MP4 encoder and the CJK font required; no test group runs them (there they
-# would only skip). Every tests/*_browser.py file belongs here, and the job's pytest steps name each of them.
-BROWSER_TESTS = frozenset({
-    "tests/test_figure_browser.py",
-    "tests/test_figure_output_browser.py",
-    "tests/test_render_browser.py",
+# Tests that load every core themselves, or hold real processes to limits of about a second: they run after the parallel
+# tests of their job, alone (FILE, or a node id).
+SERIAL_TESTS = (
+    "tests/test_tree_stress.py",
+    "tests/test_tree_parallel.py",
+    "tests/test_live_viewer.py::LiveViewerTests::test_channel_to_page_order_gaps_ends_and_routes",
+    "tests/test_viewer_tree.py::TreeViewerTests::test_tree_events_on_the_sse_stream_and_live_state",
+    "tests/test_tolerance_compensation.py::test_worker_time_stop_allows_every_engine_run_of_a_compensated_sample",
+    "tests/test_tolerance_compensation.py::test_trial_stopped_by_its_time_limit_keeps_the_as_built_result",
+    "tests/test_tolerance_compensation.py::test_engine_worker_time_stop_counts_every_engine_run_of_a_sample",
+    # a 200 ms elapsed-time limit that must not run out before the job is admitted (run 51446271051 under 4 workers)
+    "tests/test_numerical_jobs.py::test_a_job_reconciled_after_the_elapsed_limit_counts_there_only_if_it_ended_before",
+)
+# The browser jobs run these with Chrome, the MP4 encoder and the CJK font required; no test group runs them (there they
+# would only skip). Every tests/*_browser.py file belongs to one suite.
+VIEWER_TESTS = (
     "tests/test_viewer_browser.py",
     "tests/test_viewer_classic_theme_browser.py",
+    "tests/test_viewer_inspect_browser.py",
     "tests/test_live_workspace_browser.py",
     "tests/test_live_scope_browser.py",
     "tests/test_live_design_scope_browser.py",
@@ -93,23 +105,125 @@ BROWSER_TESTS = frozenset({
     "tests/test_live_history_browser.py",
     "tests/test_live_path_reveal_browser.py",
     "tests/test_live_instruments_browser.py",
-    "tests/test_viewer_inspect_browser.py",
+    "tests/test_figure_browser.py",
+    "tests/test_figure_output_browser.py",
+)
+PRESENTATION_TESTS = (
+    "tests/test_render_browser.py",
     "tests/test_present.py",
     "tests/test_present_gallery.py",
     "tests/test_present_compose.py",
     "tests/test_present_animate.py",
-})
-# The Windows job runs these (pytest file patterns) with the selected Engine whenever the plan selects one of them,
-# with or without a test that needs the Engine: the design tree's file locks, atomic replaces, crash recovery and
-# multi-process stress behave differently on Windows. Linux runs them in the unit job and the Engine test groups.
+)
+BROWSER_TESTS = frozenset(VIEWER_TESTS + PRESENTATION_TESTS)
+FIGURE_TESTS = ("tests/test_figure_browser.py", "tests/test_figure_output_browser.py")
+LIVE_PROFILE_TESTS = ("tests/test_live_path_reveal_browser.py", "tests/test_live_instruments_browser.py")
+# What a change that only reaches the pages through other modules runs: real runs, the design tree, both pages, the
+# embedding proof, the drawn light, a figure export, a rendered view and a composed figure. A change to the pages
+# themselves (VIEWER_SOURCES, PRESENTATION_SOURCES) runs its whole suite. Hosted seconds.
+BROWSER_SMOKE = {
+    "tests/test_live_path_reveal_browser.py": 5,
+    "tests/test_live_instruments_browser.py": 1,
+    "tests/test_figure_output_browser.py": 9,
+    "tests/test_viewer_browser.py::test_delayed_valid_scene_preserves_newer_waiting_warning_and_recovers": 6,
+    "tests/test_viewer_browser.py::test_canonical_engine_view_redirect_renders_exact_requested_revision": 2,
+    "tests/test_viewer_browser.py::test_live_parallel_branch_result_on_the_case_on_air_is_revealed_and_lands": 18,
+    "tests/test_viewer_browser.py::test_live_design_tree_run_and_archived_sources_in_both_pages": 13,
+    "tests/test_viewer_browser.py::test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof": 5,
+    "tests/test_live_requirement_page_browser.py::"
+    "test_a_requirement_recorded_by_real_runs_reads_on_its_tabs_its_tree_and_its_card": 42,
+    "tests/test_render_browser.py::test_applied_camera_angles_roll_and_visible_labels": 7,
+    "tests/test_present_compose.py::PresentBuildTests": 54,
+}
+# Hosted seconds of the browser files (run 51391358330; the sweeps at their ordinary states), to pack the selected
+# tests into jobs of about SHARD_SECONDS. A long file is split by the tests listed as FILE::TEST; FILE alone is the rest of
+# it. A file missing here counts UNMEASURED_SECONDS.
+SHARD_SECONDS = 540
+UNMEASURED_SECONDS = 30
+BROWSER_SECONDS = {
+    "tests/test_viewer_browser.py": 356,
+    "tests/test_viewer_browser.py::test_live_stage_draws_real_benches_legibly_in_both_themes": 137,
+    "tests/test_viewer_browser.py::test_live_brand_corner_reserves_the_upper_left_and_opens_links_in_new_tabs": 53,
+    "tests/test_viewer_browser.py::"
+    "test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_returns_to_the_project": 52,
+    "tests/test_viewer_browser.py::test_live_camera_direction_toggles_between_directed_and_fixed_wide": 43,
+    "tests/test_viewer_browser.py::test_live_page_preference_controls_screenshots_narrow_and_wide": 41,
+    "tests/test_viewer_browser.py::test_released_viewer_check_writes_its_evidence_into_a_fresh_directory": 40,
+    "tests/test_viewer_browser.py::test_live_page_embedded_follows_the_host_theme_and_never_stores_it": 40,
+    "tests/test_viewer_browser.py::"
+    "test_live_archived_case_is_browsed_from_the_earlier_picker_and_never_aired_by_auto": 36,
+    "tests/test_viewer_browser.py::test_live_stage_theme_holds_at_device_scale_and_css_zoom": 33,
+    "tests/test_viewer_browser.py::"
+    "test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the_classic_page": 32,
+    "tests/test_live_workspace_browser.py": 220,
+    "tests/test_live_workspace_browser.py::"
+    "test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_and_bench": 150,
+    "tests/test_live_workspace_browser.py::test_workspace_and_presentation_read_at_the_workbench_panes": 75,
+    "tests/test_live_requirement_page_browser.py": 193,
+    "tests/test_viewer_inspect_browser.py": 164,
+    "tests/test_live_design_scope_browser.py": 134,
+    "tests/test_live_history_browser.py": 82,
+    "tests/test_live_scope_browser.py": 76,
+    "tests/test_viewer_classic_theme_browser.py": 60,
+    "tests/test_figure_browser.py": 41,
+    "tests/test_figure_output_browser.py": 9,
+    "tests/test_live_path_reveal_browser.py": 5,
+    "tests/test_live_instruments_browser.py": 1,
+    "tests/test_present_compose.py": 103,
+    "tests/test_render_browser.py": 28,
+    "tests/test_present_animate.py": 13,
+    "tests/test_present_gallery.py": 10,
+    "tests/test_present.py": 9,
+}
+# The code of the Viewer's pages and of what they show live (paths under the package): every viewer test.
+VIEWER_SOURCES = ("viewer/", "live/", "viewer_tool.py", "live_tool.py")
+# Figure Studio's own page and command: the figure tests and the smoke. Its entry on the other pages (figure-entry.css,
+# figure-launcher.js) is part of those pages.
+FIGURE_SOURCES = frozenset({"figure.py"} | {f"viewer/assets/{name}" for name in (
+    "figure.html", "figure.css", "figure.js", "figure-geometry.js", "figure-labels.js", "figure-paths.js",
+    "figure-render.js", "figure-section.js", "figure-state.js")})
+# Rendered views, composed figures, animations and the gallery: every presentation test and the presentation demo.
+PRESENTATION_SOURCES = frozenset({
+    "render_views.py", "present.py", "presentation.py", "compose_figures.py", "animate.py", "gallery.py",
+    "plot_results.py", "prescription_figures.py"})
+# HTML, CSS, JavaScript and data of the pages, and what a test that reads them through the server names.
+PAGE_FILES = PACKAGE + "viewer/assets/"
+PAGE_READERS = re.compile(r"\bassets\b|(?:import|from) [^\n]*\bviewer\b|os_optics_kit\.viewer|\bview(?:er_tool)?['\"]")
+DEMO = "scripts/presentation_demo.py"
+# The demo's own definition (its step in ci.yml and the font of its Chinese 4K build), besides DEMO: a change to one builds
+# it, so the pull request that changes how it is built shows that it still builds.
+DEMO_DEFINITION = (".github/workflows/ci.yml", ".github/actions/cjk-font/")
+# What the demo runs: the beam-expander case (its project and studies; the swapped lens must miss its target) through
+# these Kit commands (their own modules; what they import selects the browser smoke, not the demo).
+DEMO_CASE = "cases/beam-expander/"
+DEMO_COMMANDS = ("edit", "sweep", "present")
+# The version moves in the pull request that prepares a release: the browser tests visit every state of their sweeps
+# (OS_OPTICS_KIT_VIEWER_SWEEP=full) and the demo is built.
+RELEASE_PREPARATION = PACKAGE + "_version.py"
+# The Windows job runs these (pytest file patterns) with the selected Engine, with or without a test that needs the
+# Engine: the design tree's file locks, atomic replaces, crash recovery and multi-process stress behave differently on
+# Windows. A changed Kit module selects them when it belongs to the design tree, a tree module imports it, or one of
+# these files imports it; Linux runs every test file a change reaches in the unit job and the Engine test groups.
 WINDOWS_TESTS = ("tests/test_tree_*.py",)
-# Other inputs of the browser job: the presentation demo copies this case and runs these commands.
-BROWSER_INPUTS = ("cases/beam-expander/",)
+WINDOWS_PACKAGE = "tree"
+# How many imports may lie between a changed Kit module and the modules a test imports or the commands it runs for a
+# pull request to run that test. The push that merges the change runs every test file that reaches it, at any distance.
+NEAR = 2
+# What the push that merges a pull request runs. Its tree passed "CI result" (main takes only branches that are up to
+# date), so the run does not repeat the pull request: it widens the Engine tests to every file that reaches the change
+# and keeps a smoke of the pages. A push whose diff cannot be listed runs everything.
+LANDING_JOBS = frozenset({"unit", "repository", "package", "engine", "tests", "cases", "browser"})
+# The live feed of an analysis is off unless asked for, swallows its own failures and has its own tests: what it imports
+# is not part of what a command needs to give its result.
+OPTIONAL_FEED = frozenset({"live.activity", "live.auto", "live.provider"})
+# Files of a case no browser test reads (the case's records and published images).
+CASE_RECORDS = ("images.json", "expected.json", "images/")
 BROWSER_COMMANDS = ("edit", "sweep", "present", "view", "figure")
 # The distribution job traces prescriptions through these commands of both installed distributions and screens the
 # imported Project with the packaged DFX profile.
 DIST_COMMANDS = ("import-prescription", "summary", "dfx")
-# Development mains: the lens starting-point example (scripts/lens_workflow_smoke.py) and tests/test_lens_workflow.py.
+# Development mains: the lens starting-point example (scripts/lens_workflow_smoke.py runs these Kit commands) and
+# tests/test_lens_workflow.py.
 MAINS_COMMANDS = ("field-points", "edit")
 MAINS_INPUTS = (
     "scripts/lens_workflow_smoke.py",
@@ -140,7 +254,7 @@ SKILL_READERS = (
 
 # A change to one of these reaches every job.
 SHARED = frozenset({
-    "pyproject.toml", ".gitattributes", ".github/workflows/ci.yml", "scripts/ci_plan.py",
+    ".gitattributes", ".github/workflows/ci.yml", "scripts/ci_plan.py",
     "scripts/changed_cases.py",  # the planner imports it
 })
 # The alignment runner and what it installs: every job that builds the runner's environment.
@@ -157,6 +271,12 @@ SCRIPT_JOBS = {
     "scripts/verified_tree.py": ("cases",),
     "scripts/lens_workflow_smoke.py": ("mains",),
     "scripts/mains_provenance.py": ("mains",),
+}
+# pyproject.toml by table: what reads a table when only it changes. Any other change selects every job.
+PYPROJECT_TABLES: dict[str, tuple[str, ...]] = {
+    "dependency-groups": ("lint", "types", "unit", "package"),  # the development tools of these jobs
+    "tool.ruff": ("lint",),
+    "tool.mypy": ("types",),
 }
 # Ordinary prose and files no check reads: no job.
 PROSE = frozenset({
@@ -196,9 +316,12 @@ class Plan:
     def __init__(self):
         self.jobs: dict[str, str] = {}
         self.tests: set[str] | None = set()  # None: every test file
+        self.windows: set[str] | None = set()  # None: every Windows test file
+        self.browser: set[str] = set()  # browser test files, and node ids of the smoke
         self.cases_all = False
         self.appearance_only = False
-        self.reasons_cases: list[str] = []
+        self.demo = False  # build the presentation demo
+        self.full_sweep = False  # every state of the viewer tests' sweeps
 
     def add(self, key: str, reason: str) -> None:
         self.jobs.setdefault(key, reason)
@@ -213,13 +336,21 @@ class Plan:
 
     def all_tests(self, reason: str) -> None:
         self.tests = None
+        self.windows = None
         self.add("tests", reason)
+
+    def add_browser(self, entries, reason: str) -> None:
+        entries = set(entries)
+        if entries:
+            self.browser |= entries
+            self.add("browser", reason)
 
     def everything(self, reason: str) -> None:
         self.appearance_only = False
         for key in JOBS:
             self.add(key, reason)
         self.all_tests(reason)
+        self.add_browser(BROWSER_TESTS, reason)
         self.cases_all = True
 
 
@@ -233,8 +364,12 @@ class Repository:
         self._closures: dict[tuple, set[str]] = {}
         self._python: list[str] | None = None
         self._checks: set[str] | None = None
-        self._import_cache: dict[str, set[str]] = {}
+        self._source_facts: dict[str, tuple[set[str], set[str], set[str], bool]] = {}
         self._reach: dict[str, set[str]] = {}
+        self._tests: list[str] | None = None
+        self._needs_engine: dict[str, bool] = {}
+        self._roots: dict[str, set[str]] = {}
+        self._near: dict[tuple[str, int], set[str]] = {}
 
     def text(self, rel: str) -> str:
         if rel not in self._texts:
@@ -246,10 +381,13 @@ class Repository:
 
     def test_files(self) -> list[str]:
         """Every file pytest collects under tests/ (test_*.py and *_test.py)."""
+        if self._tests is not None:
+            return list(self._tests)
         tests = self.root / "tests"
         found = {path for pattern in ("test_*.py", "*_test.py") for path in tests.rglob(pattern)
                  if not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(tests).parts)}
-        return sorted(path.relative_to(self.root).as_posix() for path in found)
+        self._tests = sorted(path.relative_to(self.root).as_posix() for path in found)
+        return list(self._tests)
 
     def mentions(self, tokens, patterns=()) -> set[str]:
         """Test files whose text holds any of the tokens or matches any of the patterns."""
@@ -334,24 +472,40 @@ class Repository:
             assert module is not None
             package = module if path.name == "__init__.py" else module.rpartition(".")[0]
             text = self.text(rel)  # imports, and modules loaded by a name in a string (workers, evaluators)
-            graph[module] = self._imports(text, package) | (_named_modules(text) - {module})
+            graph[module] = self._imports(_walk(text), package) | (_named_modules(text) - {module})
         self._graph = graph
         return graph
 
     def imports_of(self, rel: str) -> set[str]:
         """The Kit modules a file outside the package imports (absolute imports, at any level)."""
-        if rel not in self._import_cache:
-            self._import_cache[rel] = self._imports(self.text(rel), "")
-        return self._import_cache[rel]
+        return self._facts(rel)[0]
+
+    def _facts(self, rel: str) -> tuple[set[str], set[str], set[str], bool]:
+        """Of a Python file outside the package: the Kit modules it imports, its string constants, the files its imports
+        may name (next to it, or under tests/ and scripts/), and whether it iterates COMMANDS."""
+        if rel not in self._source_facts:
+            nodes = _walk(self.text(rel))
+            here = PurePosixPath(rel).parent.as_posix()
+            files, iterates = set(), False
+            for node in nodes:
+                names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                         else [node.module or ""] + [f"{node.module}.{alias.name}" if node.module else alias.name
+                                                      for alias in node.names] if isinstance(node, ast.ImportFrom) else [])
+                for name in names:
+                    parts = name.split(".")
+                    files |= {f"{here}/{parts[-1]}.py", "/".join(parts) + ".py"}
+                iterates = iterates or isinstance(node, (ast.For, ast.comprehension)) and any(
+                    isinstance(part, (ast.Attribute, ast.Name)) and "COMMANDS" in (getattr(part, "attr", None),
+                                                                                  getattr(part, "id", None))
+                    for part in ast.walk(node.iter))
+            strings = {node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+            self._source_facts[rel] = self._imports(nodes, ""), strings, files, iterates
+        return self._source_facts[rel]
 
     @staticmethod
-    def _imports(source: str, package: str) -> set[str]:
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
-            return set()
+    def _imports(nodes: list[ast.AST], package: str) -> set[str]:
         found = set()
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Import):
                 found |= {alias.name[len("os_optics_kit."):] for alias in node.names
                           if alias.name.startswith("os_optics_kit.")}
@@ -369,8 +523,9 @@ class Repository:
                 found |= {f"{prefix}.{alias.name}" if prefix else alias.name for alias in node.names}
         return found
 
-    def closure(self, roots) -> set[str]:
-        """Modules the roots import, transitively, with every parent package."""
+    def closure(self, roots, *, feed: bool = True) -> set[str]:
+        """Modules the roots import, transitively, with every parent package; without ``feed`` not what the optional
+        live feed (OPTIONAL_FEED) imports."""
         graph = self.graph()
         seen: set[str] = set()
         pending = [root for root in roots if root is not None]
@@ -381,17 +536,64 @@ class Repository:
                 name = ".".join(parts[:size])
                 if name in graph and name not in seen:
                     seen.add(name)
-                    pending.extend(graph[name])
+                    if feed or name not in OPTIONAL_FEED:
+                        pending.extend(graph[name])
         return seen | {""}
 
     def needs_engine(self, rel: str) -> bool:
-        """Does the test file hold a test that needs the Engine or the catalog (it skips without them)?"""
-        return bool(ENGINE_MARKERS.search(self.text(rel)))
+        """Does the test file hold a test that needs the Engine or the catalog (it skips without them)? Its own text
+        names a marker, or it imports from another module under tests/ a name whose definition there does (a skip mark
+        such as ``engine = pytest.mark.skipif(not HAS_ENGINE, ...)``, a fixture that needs the Engine)."""
+        if rel not in self._needs_engine:
+            self._needs_engine[rel] = bool(ENGINE_MARKERS.search(self.text(rel))) or any(
+                self._engine_name(module, name, set()) for module, name in _test_imports(self.text(rel)))
+        return self._needs_engine[rel]
 
-    def tests_reaching(self, modules) -> set[str]:
-        """The test files that reach any of the modules (the browser job runs its own)."""
+    def _engine_name(self, rel: str, name: str, seen: set) -> bool:
+        """Does ``name``, as ``rel`` (a module under tests/) defines or imports it, name an Engine marker?"""
+        if (rel, name) in seen:
+            return False
+        seen.add((rel, name))
+        text = self.text(rel)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return False
+        for node in tree.body:
+            targets = ([node.name] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                       else [t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign)
+                       else [node.target.id] if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                       else [])
+            if name in targets and ENGINE_MARKERS.search(ast.get_source_segment(text, node) or ""):
+                return True
+        return any(self._engine_name(module, imported, seen)
+                   for module, imported in _test_imports(text) if imported == name)
+
+    def tests_reaching(self, modules, *, distance: int | None = None) -> set[str]:
+        """The test files that reach any of the modules, within ``distance`` imports when given (the browser jobs run
+        their own)."""
         modules = set(modules)
-        return {rel for rel in self.test_files() if rel not in BROWSER_TESTS and self.reach(rel) & modules}
+        return {rel for rel in self.test_files() if rel not in BROWSER_TESTS and modules & (
+            self.reach(rel) if distance is None else self.near(rel, distance))}
+
+    def near(self, rel: str, distance: int) -> set[str]:
+        """The Kit modules at most ``distance`` imports away from what the file names (``roots``). The command line itself
+        runs one command: of what cli.py imports, only its direct imports count."""
+        if (rel, distance) not in self._near:
+            graph = self.graph()
+
+            def modules(names):
+                return {name for name in names if name in graph} | {
+                    parent for parent in (name.rpartition(".")[0] for name in names) if parent in graph}
+
+            found = current = modules(self.roots(rel))
+            for _ in range(distance):
+                current = modules({name for module in current - {"cli", "__main__"} for name in graph[module]}) - found
+                found = found | current
+            if found & {"cli", "__main__"}:
+                found = found | modules(graph["cli"])
+            self._near[rel, distance] = found | {""}
+        return self._near[rel, distance]
 
     def check_reach(self) -> set[str]:
         """The modules the default alignment checks of the tools job reach (not offline-tests or cases-verify)."""
@@ -431,42 +633,32 @@ class Repository:
         return self._python
 
     def reach(self, rel: str) -> set[str]:
-        """The Kit modules a test, helper or script reaches (transitively): what it imports, also inside code strings
-        (`-c`); the commands it runs through the CLI (a command name among its strings, every command when it
-        iterates COMMANDS); every module when it walks the package's files; the helpers it imports and the scripts it
-        loads or runs by path or by name."""
-        if rel in self._reach:
-            return self._reach[rel]
-        self._reach[rel] = set()  # a cycle adds nothing
-        text = self.text(rel)
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            tree = ast.parse("")
-        strings = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
-        roots = self.imports_of(rel) | {name for value in strings for name in _named_modules(value)}
+        """The Kit modules a test, helper or script reaches: its ``roots`` and what they import, transitively."""
+        if rel not in self._reach:
+            self._reach[rel] = self.closure(self.roots(rel))
+        return self._reach[rel]
+
+    def roots(self, rel: str) -> set[str]:
+        """The Kit modules a test, helper or script names: what it imports, also inside code strings (`-c`); the
+        commands it runs through the CLI (a command name among its strings, every command when it iterates COMMANDS);
+        every module when it walks the package's files; and those of the helpers it imports and the scripts it loads or
+        runs by path or by name."""
+        if rel in self._roots:
+            return self._roots[rel]
+        self._roots[rel] = set()  # a cycle adds nothing
+        imports, strings, imported_files, iterates_commands = self._facts(rel)
+        roots = imports | {name for value in strings for name in _named_modules(value)}
         commands = self.commands()
         runs_cli = roots & {"cli", "__main__"} or any("os_optics_kit" in value or "os-optics-kit" in value
                                                      for value in strings)
         if runs_cli:
             roots |= {"cli", "__main__"} | {commands[word] for value in strings for word in _WORD.findall(value)
                                              if word in commands}
-            if any(isinstance(node, (ast.For, ast.comprehension)) and any(
-                    isinstance(part, (ast.Attribute, ast.Name)) and "COMMANDS" in (getattr(part, "attr", None),
-                                                                                  getattr(part, "id", None))
-                    for part in ast.walk(node.iter)) for node in ast.walk(tree)):
+            if iterates_commands:
                 roots |= set(commands.values())  # it runs every command
         if runs_cli and strings & {"*.py", "**/*.py"}:  # it reads or copies every module of the package
             roots |= set(self.graph())
-        files = set()
-        here = PurePosixPath(rel).parent
-        for node in ast.walk(tree):  # helpers next to the file or under tests/ and scripts/
-            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
-                     else [node.module or ""] + [f"{node.module}.{alias.name}" if node.module else alias.name
-                                                  for alias in node.names] if isinstance(node, ast.ImportFrom) else [])
-            for name in names:
-                parts = name.split(".")
-                files |= {(here / f"{parts[-1]}.py").as_posix(), "/".join(parts) + ".py"}
+        files = set(imported_files)
         python = self.python_files()
         for value in strings:  # files loaded or run by path ("cases/x/workflow.py", "workflow.py") or case scripts by name
             name = value.lstrip("./")
@@ -475,37 +667,66 @@ class Repository:
                 roots |= {module for path in self.package_files() if path.endswith("/" + name)
                           for module in [self.module_of(path)] if module is not None}
             elif _STEM.fullmatch(value):
-                files |= {path for path in python if path.startswith("cases/") and PurePosixPath(path).stem == value}
-        reached = self.closure(roots)
+                files |= {path for path in python if path.startswith("cases/") and path.endswith(f"/{value}.py")}
+        roots = {root for root in roots if root is not None}
         for other in sorted(files & set(python) - {rel}):
             if PurePosixPath(other).name.startswith("test_") and other.startswith("tests/"):
                 # a helper taken from another test file: what it imports, not what that file's tests run
-                reached |= self.closure(self.imports_of(other))
+                roots |= self.imports_of(other)
             else:
-                reached |= self.reach(other)
-        self._reach[rel] = reached
-        return reached
+                roots |= self.roots(other)
+        self._roots[rel] = roots
+        return roots
 
     def package_files(self) -> list[str]:
         return [f"{PACKAGE}{module.replace('.', '/') or '__init__'}.py" for module in self.graph()] + [
             path.relative_to(self.root).as_posix() for path in (self.root / PACKAGE).rglob("__init__.py")]
 
-    def command_closure(self, commands, tests=()) -> set[str]:
-        """The modules the given commands and test files reach through the CLI and their imports."""
-        key = (tuple(commands), tuple(tests))
+    def command_closure(self, commands, *, feed: bool = True) -> set[str]:
+        """The modules the given commands reach through the CLI and their imports."""
+        key = (tuple(commands), feed)
         if key not in self._closures:
             table = self.commands()
-            roots = {"cli", "__main__"} | {table.get(name) for name in commands} - {None}
-            closure = self.closure(roots)
-            for rel in tests:
-                closure |= self.reach(rel)
-            self._closures[key] = closure
+            self._closures[key] = self.closure(
+                {"cli", "__main__"} | {table.get(name) for name in commands} - {None}, feed=feed)
         return self._closures[key]
+
+    def windows_modules(self) -> set[str]:
+        """The Kit modules whose change runs the Windows tests: the design tree, what it imports and what the Windows
+        test files import, directly."""
+        graph = self.graph()
+        found = {module for module in graph if module == WINDOWS_PACKAGE or module.startswith(WINDOWS_PACKAGE + ".")}
+        found |= {name for module in set(found) for name in graph[module]}
+        found |= {name for rel in self.windows_tests() for name in self.imports_of(rel)}
+        return found & set(graph)
 
 
 _WORD = re.compile(r"[A-Za-z][\w-]*")
 _STEM = re.compile(r"[a-z][a-z0-9_]*")
 _MODULE_NAME = re.compile(r"\bos_optics_kit((?:\.\w+)*)")
+
+
+def _test_imports(source: str) -> list[tuple[str, str]]:
+    """(file, name) for each name a source imports from a module under tests/ (``from tests.x import a``, ``from x
+    import a`` beside it)."""
+    found = []
+    for node in _walk(source):
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            parts = node.module.split(".")
+            if parts[0] == "tests" and len(parts) > 1:
+                parts = parts[1:]
+            elif len(parts) > 1 or parts[0] in ("os_optics_kit", "scripts"):
+                continue
+            found += [(f"tests/{'/'.join(parts)}.py", alias.name) for alias in node.names]
+    return found
+
+
+def _walk(source: str) -> list[ast.AST]:
+    """Every syntax node of a Python source (none when it does not parse)."""
+    try:
+        return list(ast.walk(ast.parse(source)))
+    except SyntaxError:
+        return []
 
 
 def _named_modules(text: str) -> set[str]:
@@ -617,6 +838,7 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
     if paths is None:
         plan.everything("the change could not be listed")
         return plan
+    distance = NEAR if event == "pull_request" else None
     base_texts = base_texts or {}
     # Any additional file, missing base, invalid entry or structural edit keeps the usual coverage.
     if paths and set(paths) <= LIVE_PROFILES and all(
@@ -624,21 +846,28 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         for path in paths
     ):
         plan.appearance_only = True
-        for key in ("repository", "package", "browser"):
-            plan.add(key, ", ".join(paths) + " (values only: Live rays and instruments in Chrome)")
+        reason = ", ".join(paths) + " (values only: Live rays and instruments in Chrome)"
+        for key in ("repository", "package"):
+            plan.add(key, reason)
+        plan.add_browser(LIVE_PROFILE_TESTS, reason)
         return plan
-    browser_closure = None
     case_names = existing_cases(repo.root)
     tests_available = set(repo.test_files())
     for path in paths:
         pure = PurePosixPath(path)
         top = pure.parts[0] if pure.parts else ""
         why = path
+        if path.startswith(DEMO_DEFINITION) or path.startswith(DEMO_CASE) and pure.suffix != ".md" and not (
+                PurePosixPath(*pure.parts[2:]).as_posix().startswith(CASE_RECORDS)):
+            _demo(plan, why)
         if path in SHARED:
             plan.everything(why)
             continue
         if path.endswith(".py"):
             plan.add("lint", why)
+        if path == "pyproject.toml":
+            _pyproject(plan, repo.text(path), base_texts.get(path), why)
+            continue
         if path == "baseline.json":
             _baseline(plan, repo.text(path), base_texts.get(path), why)
             continue
@@ -652,9 +881,14 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             plan.add("repository", why)
             plan.add("unit", why)
             readers = repo.readers([data])
+            if plan.windows is not None:
+                plan.windows |= readers & set(repo.windows_tests())
             plan.add_tests(readers - BROWSER_TESTS, why)
-            if readers & BROWSER_TESTS:
-                plan.add("browser", why)
+            plan.add_browser(readers & BROWSER_TESTS, why)
+            continue
+        if top == "docs" and not markdown:  # data next to the prose: contracts, examples, fixtures
+            plan.add("repository", why)
+            _doc_data(plan, repo, path, why)
             continue
         if path in PROSE or path.startswith(PROSE_DIRS):
             continue
@@ -665,9 +899,10 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         plan.add("repository", why)
         plan.add("unit", why)
         if path in RUNNER:
-            for key in ("tests", "tools", "cases", "browser"):
+            for key in ("tests", "tools", "cases"):
                 plan.add(key, why)
             plan.all_tests(why)
+            plan.add_browser(BROWSER_SMOKE, why)
             plan.cases_all = True
             continue
         if top == ".github":
@@ -683,7 +918,13 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
                 plan.everything(why)
                 continue
             for key in SCRIPT_JOBS.get(path, ()):
-                plan.add(key, why)
+                if key == "browser":
+                    plan.add_browser(BROWSER_SMOKE, why)
+                elif key != "windows":  # selected by its test files, below
+                    plan.add(key, why)
+            if path == DEMO:
+                plan.demo = True
+                plan.add_browser(PRESENTATION_TESTS, why)
             if path in EVERY_CASE:
                 plan.add("cases", why)
                 plan.cases_all = True
@@ -695,7 +936,7 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         if top == "tests":
             if pure.name == "conftest.py":  # pytest loads it for every test below it
                 plan.all_tests(why)
-                plan.add("browser", why)
+                plan.add_browser(BROWSER_TESTS, why)
                 continue
             if path in tests_available or pure.name.startswith("test_"):
                 _test_file(plan, repo, path, why)
@@ -716,9 +957,8 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             plan.add_tests(repo.mentions([f"cases/{name}", f'"{name}"', f"'{name}'"]) | set(CASE_READERS), why)
             if f"cases/{name}/" in repo.default_check_argv():
                 plan.add("tools", why)
-            if any(path.startswith(prefix) for prefix in BROWSER_INPUTS) or repo.mentions(
-                    [f"cases/{name}", f'"{name}"']) & BROWSER_TESTS:
-                plan.add("browser", why)
+            if not PurePosixPath(*pure.parts[2:]).as_posix().startswith(CASE_RECORDS):
+                plan.add_browser(repo.mentions([f"cases/{name}", f'"{name}"']) & BROWSER_TESTS, why)
             continue
         if top == "skills":
             plan.add("package", why)
@@ -726,8 +966,7 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
                 relative = PurePosixPath(*pure.parts[2:]).as_posix() if len(pure.parts) > 2 else pure.name
                 readers = repo.mentions([relative, pure.name]) | set(SKILL_READERS)
                 plan.add_tests(readers - BROWSER_TESTS, why)
-                if readers & BROWSER_TESTS:
-                    plan.add("browser", why)
+                plan.add_browser(readers & BROWSER_TESTS, why)
             if any(path == prefix or (prefix.endswith("/") and path.startswith(prefix)) for prefix in MAINS_INPUTS):
                 plan.add("mains", why)
             continue
@@ -735,35 +974,126 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             plan.add("package", why)
             readers = repo.mentions([pure.name, "templates", "contrib"] if top == "templates" else [pure.name])
             plan.add_tests(readers - BROWSER_TESTS, why)
-            if readers & BROWSER_TESTS:
-                plan.add("browser", why)
+            plan.add_browser(readers & BROWSER_TESTS, why)
             continue
         if path.startswith(PACKAGE):
             modules = repo.readers_of(path) or [repo.module_of(path)]
             if path.endswith(".py"):
                 plan.add("types", why)
             plan.add("package", why)
-            if DYNAMIC & set(modules):  # loaded by a name no import states: every consumer
+            # Deleted or moved away (a .py file the checkout no longer has): no module of the checkout is it any more,
+            # so nothing reaches it through the import graph. What still imports it stands in for it, and the test files
+            # that still name it are selected: they fail where the unit job may skip them before the import.
+            gone = set(modules) if path.endswith(".py") and not (repo.root / path).exists() else set()
+            importers = {module for module, names in repo.graph().items() if gone & names}
+            named = {rel for rel in repo.test_files() if gone & repo.roots(rel)} if gone else set()
+            affected = set(modules) | importers
+            if DYNAMIC & affected:  # loaded by a name no import states: every consumer
                 plan.all_tests(why)
                 plan.add("tools", why)
             else:
-                plan.add_tests(repo.tests_reaching(modules), why)
-                if set(modules) & repo.check_reach():
+                reaching = repo.tests_reaching(affected, distance=distance) | (named - BROWSER_TESTS)
+                page_file = path.startswith(PAGE_FILES)
+                if page_file:  # the server hands these files out; no Python code runs them
+                    reaching = {rel for rel in reaching if PAGE_READERS.search(repo.text(rel)) or pure.name in repo.text(rel)}
+                plan.add_tests(reaching, why)
+                if plan.windows is not None and not page_file and (
+                        affected & repo.windows_modules() or named & set(repo.windows_tests())):
+                    plan.windows |= reaching & set(repo.windows_tests())
+                if not page_file and affected & repo.check_reach():
                     plan.add("tools", why)
             if path in EVERY_CASE:
                 plan.add("cases", why)
                 plan.cases_all = True
-            if browser_closure is None:
-                browser_closure = repo.command_closure(BROWSER_COMMANDS, sorted(BROWSER_TESTS))
-            if set(modules) & browser_closure:
-                plan.add("browser", why)
-            if set(modules) & repo.command_closure(DIST_COMMANDS):
+            plan.add_browser(named & BROWSER_TESTS, why)
+            _package_browser(plan, repo, path, affected, why)
+            commands = repo.commands()
+            if affected & {commands[name] for name in DEMO_COMMANDS if name in commands}:
+                _demo(plan, why)
+            if affected & repo.command_closure(DIST_COMMANDS, feed=False):
                 plan.add("dist", why)
-            if set(modules) & repo.command_closure(MAINS_COMMANDS, ["tests/test_lens_workflow.py"]):
+            if affected & repo.command_closure(MAINS_COMMANDS, feed=False):
                 plan.add("mains", why)
             continue
         plan.everything(why)  # no rule knows this file
     return plan
+
+
+def _demo(plan: Plan, why: str) -> None:
+    """Build the presentation demo; it runs in the first browser job, so at least the smoke runs."""
+    plan.demo = True
+    plan.add_browser(BROWSER_SMOKE, why + " (the presentation demo)")
+
+
+def _doc_data(plan: Plan, repo: Repository, path: str, why: str) -> None:
+    """A file under docs/ that is not Markdown (a published contract, an example, a fixture): the test files that name
+    it or its folder, as a path or as joined segments (ROOT / "docs" / "examples" / "dfx"), directly or through a helper
+    under tests/, and those that name a script under scripts/ that reads it, with that script's jobs."""
+    pure = PurePosixPath(path)
+    names = [path] + ([pure.parent.as_posix()] if len(pure.parts) > 2 else [])
+    patterns = [re.compile(r"\s*/\s*".join(rf"""['"]{re.escape(part)}['"]""" for part in PurePosixPath(name).parts))
+                for name in names]
+    readers = repo.readers(names, patterns)
+    for script in repo.python_files():
+        text = repo.text(script)
+        if script.startswith("scripts/") and (any(name in text for name in names)
+                                              or any(pattern.search(text) for pattern in patterns)):
+            readers |= repo.readers(*_names(script))
+            for key in SCRIPT_JOBS.get(script, ()):
+                if key == "browser":
+                    plan.add_browser(BROWSER_SMOKE, why)
+                elif key != "windows":
+                    plan.add(key, why)
+    if readers:
+        plan.add("unit", why)
+    plan.add_tests(readers - BROWSER_TESTS, why)
+    if plan.windows is not None:
+        plan.windows |= readers & set(repo.windows_tests())
+    plan.add_browser(readers & BROWSER_TESTS, why)
+
+
+def _package_browser(plan: Plan, repo: Repository, path: str, modules: set[str], why: str) -> None:
+    """The browser tests a changed file of the package runs: the whole suite of the pages or figures it is part of, the
+    smoke when they only reach it."""
+    relative = path[len(PACKAGE):]
+    if path == RELEASE_PREPARATION:
+        plan.full_sweep = plan.demo = True
+        plan.add_browser(BROWSER_TESTS, why + " (release preparation)")
+        return
+    if relative in FIGURE_SOURCES:
+        plan.add_browser({*FIGURE_TESTS, *BROWSER_SMOKE}, why)
+    elif relative.startswith(VIEWER_SOURCES):
+        plan.add_browser({*VIEWER_TESTS, *BROWSER_SMOKE}, why)
+    if relative in PRESENTATION_SOURCES:
+        plan.demo = True
+        plan.add_browser({*PRESENTATION_TESTS, *BROWSER_SMOKE}, why)
+    if modules & (repo.command_closure(BROWSER_COMMANDS) | repo.closure(
+            name for rel in VIEWER_TESTS for name in repo.imports_of(rel))):
+        plan.add_browser(BROWSER_SMOKE, why)
+
+
+def _pyproject(plan: Plan, text: str, base_text: str | None, why: str) -> None:
+    """Select by the tables that changed (PYPROJECT_TABLES); a missing base or any other table selects every job."""
+    try:
+        head, base = tomllib.loads(text), tomllib.loads(base_text or "")
+    except tomllib.TOMLDecodeError:
+        head = base = {}
+    changed = set()
+    for table in PYPROJECT_TABLES:
+        parts = table.split(".")
+        found = []
+        for document in (head, base):
+            for part in parts[:-1]:
+                document = document.get(part) or {}
+            found.append(document.pop(parts[-1], None))
+        if found[0] != found[1]:
+            changed.add(table)
+    if not base or head != base:
+        plan.everything(why)
+        return
+    for table in sorted(changed):
+        for key in PYPROJECT_TABLES[table] + ("repository",):
+            plan.add(key, f"{why}: {table}")
 
 
 def _fields(document) -> dict[str, object] | None:
@@ -791,7 +1121,10 @@ def _baseline(plan: Plan, text: str, base_text: str | None, why: str) -> None:
     for field in sorted(changed):
         reason = f"{why}: {field}"
         for key in BASELINE_CHECKS + BASELINE_FIELDS[field]:
-            plan.add(key, reason)
+            if key == "browser":  # another Engine draws other pages; another catalog feeds the same ones
+                plan.add_browser(BROWSER_TESTS if "tests" in BASELINE_FIELDS[field] else BROWSER_SMOKE, reason)
+            else:
+                plan.add(key, reason)
         if "tests" in BASELINE_FIELDS[field]:
             plan.all_tests(reason)
         if "cases" in BASELINE_FIELDS[field]:
@@ -799,10 +1132,12 @@ def _baseline(plan: Plan, text: str, base_text: str | None, why: str) -> None:
 
 
 def _test_file(plan: Plan, repo: Repository, path: str, why: str) -> None:
-    if path in BROWSER_TESTS:
-        plan.add("browser", why)
+    if path in BROWSER_TESTS:  # and the browser tests that use it as their library
+        plan.add_browser({path} | (repo.mentions(*_names(path)) & BROWSER_TESTS), why)
     else:
         plan.add_tests([path], why)
+        if plan.windows is not None:
+            plan.windows |= {path} & set(repo.windows_tests())
     if path in repo.default_check_argv():
         plan.add("tools", why)
     if path in MAINS_INPUTS:
@@ -814,8 +1149,9 @@ def _by_mention(plan: Plan, repo: Repository, path: str, why: str) -> None:
     pure = PurePosixPath(path)
     readers = repo.readers(*_names(path))
     plan.add_tests(readers - BROWSER_TESTS, why)
-    if readers & BROWSER_TESTS:
-        plan.add("browser", why)
+    if plan.windows is not None:
+        plan.windows |= readers & set(repo.windows_tests())
+    plan.add_browser(readers & BROWSER_TESTS, why)
     argv = repo.default_check_argv()
     if path in argv or (pure.suffix == ".py" and f"{pure.parts[0]}.{pure.stem}" in argv):
         plan.add("tools", why)
@@ -837,6 +1173,33 @@ def groups(repo: Repository) -> list[list[str]]:
     return [sorted({entry.split("::")[0] for entry in group}) for group in group_entries(repo)]
 
 
+def _file(entry: str) -> str:
+    return entry.split("::")[0]
+
+
+def browser_shards(plan: Plan, repo: Repository) -> list[dict]:
+    """The browser jobs of a plan: the selected tests, a long file split by its tests in BROWSER_SECONDS, packed longest
+    first into the fewest jobs of about SHARD_SECONDS. ``tests`` holds the pytest arguments of the job."""
+    files = {entry for entry in plan.browser if "::" not in entry and entry in repo.test_files()}
+    split = {entry for entry in BROWSER_SECONDS if "::" in entry and _file(entry) in files}
+    seconds = {entry: BROWSER_SECONDS.get(entry, UNMEASURED_SECONDS) for entry in files | split}
+    seconds |= {entry: BROWSER_SMOKE.get(entry, UNMEASURED_SECONDS) for entry in plan.browser
+                if "::" in entry and _file(entry) not in files}
+    if not seconds:
+        return []
+    jobs: list[list[str]] = [[] for _ in range(math.ceil(sum(seconds.values()) / SHARD_SECONDS))]
+    for entry in sorted(seconds, key=lambda entry: (-seconds[entry], entry)):
+        min(jobs, key=lambda job: sum(seconds[other] for other in job)).append(entry)
+    found = []
+    for index, job in enumerate(sorted(jobs, key=lambda job: min(job)), 1):
+        whole = {entry for entry in job if "::" not in entry}
+        arguments = sorted(whole) + sorted(entry for entry in job if "::" in entry and _file(entry) not in whole)
+        arguments += [f"--deselect={entry}" for entry in sorted(split - set(job)) if _file(entry) in whole]
+        found.append({"name": f"{index} of {len(jobs)}", "tests": " ".join(arguments),
+                      "seconds": sum(seconds[entry] for entry in job)})
+    return found
+
+
 def _top_level_nodes(repo: Repository, rel: str) -> list[str]:
     """The node ids pytest collects at the top of a test file: its classes and test functions."""
     try:
@@ -849,9 +1212,14 @@ def _top_level_nodes(repo: Repository, rel: str) -> list[str]:
 
 def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
     jobs = dict(plan.jobs)
+    if event == "push" and paths is not None:
+        jobs = {key: reason for key, reason in jobs.items() if key in LANDING_JOBS}
+        if plan.browser and not plan.appearance_only:
+            plan.browser = set(BROWSER_SMOKE)
+        plan.windows, plan.demo, plan.full_sweep = set(), False, False
     # The Windows job runs every selected Windows test file, also one that passes without the Engine (no unit job
     # runs on Windows).
-    windows = [rel for rel in repo.windows_tests() if plan.tests is None or rel in plan.tests]
+    windows = [rel for rel in repo.windows_tests() if plan.windows is None or rel in plan.windows]
     if windows and "tests" in jobs:
         jobs.setdefault("windows", jobs["tests"])
     else:
@@ -860,6 +1228,9 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
         jobs.setdefault("engine", next(jobs[key] for key in JOBS if key in jobs and key in ENGINE_JOBS))
     if "dist" in jobs:
         jobs.setdefault("package", jobs["dist"])
+    shards = browser_shards(plan, repo)
+    if not shards:
+        jobs.pop("browser", None)
     all_groups = groups(repo)
     if plan.tests is None:
         test_files = "all"
@@ -878,8 +1249,9 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
     if plan.cases_all:
         cases = {"all": True, "cases": sorted(case_names)}
     else:
-        # baseline.json and case Markdown were judged above (by field; not read by `cases verify`)
-        cases = select_cases([path for path in paths or [] if path != "baseline.json" and not (
+        # baseline.json (by field), pyproject.toml (by table) and case Markdown (`cases verify` does not read it) were
+        # judged above
+        cases = select_cases([path for path in paths or [] if path not in ("baseline.json", "pyproject.toml") and not (
             path.startswith("cases/") and path.endswith(".md"))], case_names, event=event)
     if "cases" in jobs and not cases["all"] and not cases["cases"]:
         jobs.pop("cases")
@@ -895,6 +1267,9 @@ def outputs(plan: Plan, repo: Repository, *, event: str, paths) -> dict:
         "test_groups": selected_groups,
         "test_files": test_files,
         "windows_files": " ".join(windows),
+        "browser_shards": shards,
+        "demo": plan.demo and bool(shards),
+        "full_sweep": plan.full_sweep,
         "cases_all": cases["all"],
         "cases": cases["cases"],
     }
@@ -921,7 +1296,7 @@ def changed_paths(root: Path, base: str | None, head: str | None) -> list[str] |
 def _base_texts(root: Path, base: str | None, paths) -> dict:
     texts = {}
     for path in paths or ():
-        if base and (path.endswith(".md") or path == "baseline.json" or path in LIVE_PROFILES):
+        if base and (path.endswith(".md") or path in ("baseline.json", "pyproject.toml") or path in LIVE_PROFILES):
             try:
                 texts[path] = _git(root, "show", f"{base}:{path}")
             except (subprocess.CalledProcessError, OSError, UnicodeDecodeError):
@@ -949,6 +1324,9 @@ def summary_table(result: dict, paths) -> str:
         detail = result["reasons"].get(key, "")
         if key == "tests" and runs:
             detail += f" (groups {', '.join(map(str, result['test_groups']))}; files: {result['test_files'] or '-'})"
+        if key == "browser" and runs:
+            extra = [text for on, text in ((result["full_sweep"], "every state"), (result["demo"], "demo")) if on]
+            detail += f" ({'; '.join([job['tests'] for job in result['browser_shards']] + extra)})"
         if key == "windows" and runs:
             detail += f" (files: {result['windows_files']})"
         if key == "cases" and runs:
@@ -973,6 +1351,9 @@ def command_plan(args) -> int:
                              f"test_groups={json.dumps(result['test_groups'])}\n"
                              f"test_files={result['test_files']}\n"
                              f"windows_files={result['windows_files']}\n"
+                             f"browser_shards={json.dumps(result['browser_shards'], separators=(',', ':'))}\n"
+                             f"demo={json.dumps(result['demo'])}\n"
+                             f"full_sweep={json.dumps(result['full_sweep'])}\n"
                              f"cases_all={'true' if result['cases_all'] else 'false'}\n"
                              f"cases={' '.join(result['cases'])}\ntree={tree}\n")
     _append("GITHUB_STEP_SUMMARY", summary_table(result, paths))
@@ -987,6 +1368,29 @@ def command_paths(args) -> int:
                      paths=args.paths)
     print(json.dumps(result, indent=1))
     return 0
+
+
+def serial_args(group: int | None, files: str, repo: Repository | None = None) -> list[str]:
+    """The SERIAL_TESTS of one group's selected files (every one without a group: the unit job), to run alone after the
+    parallel tests."""
+    repo = repo or Repository()
+    if group is None:
+        return list(SERIAL_TESTS)
+    ignored = {arg.removeprefix("--ignore=") for arg in pytest_args(group, files, repo)}
+    return [entry for entry in SERIAL_TESTS if _file(entry) in repo.test_files() and _file(entry) not in ignored]
+
+
+def parallel_args(group: int | None, files: str, repo: Repository | None = None) -> list[str]:
+    """``pytest_args`` without the SERIAL_TESTS; empty when nothing else is selected."""
+    repo = repo or Repository()
+    args = pytest_args(group, files, repo) if group is not None else []
+    alone = {entry for entry in SERIAL_TESTS if "::" not in entry}
+    left = set(repo.test_files()) - alone - {arg.removeprefix("--ignore=") for arg in args}
+    if not left:
+        return []
+    ignored = sorted(alone - {arg.removeprefix("--ignore=") for arg in args})
+    return args + [f"--ignore={rel}" for rel in ignored] + [
+        f"--deselect={entry}" for entry in SERIAL_TESTS if "::" in entry and _file(entry) in left]
 
 
 def pytest_args(group: int | None, files: str, repo: Repository | None = None) -> list[str]:
@@ -1018,8 +1422,9 @@ def pytest_args(group: int | None, files: str, repo: Repository | None = None) -
 
 
 def command_pytest_args(args) -> int:
+    choose = {"serial": serial_args, "parallel": parallel_args, None: pytest_args}[args.part]
     try:
-        print(" ".join(pytest_args(args.group, args.files)))
+        print(" ".join(choose(args.group, args.files)))
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
@@ -1107,6 +1512,8 @@ def main(argv: list[str] | None = None) -> int:
                                                 "exactly the listed test files (no --group)")
     pytest.add_argument("--group", type=int)
     pytest.add_argument("--files", default="all", help="'all' or the selected test files, space-separated")
+    pytest.add_argument("--part", choices=("parallel", "serial"), help="the tests to run with parallel workers, or the "
+                                                                      "SERIAL_TESTS to run alone after them")
     codeql = sub.add_parser("codeql", help="does this pull request or push need this CodeQL language analysed?")
     codeql.add_argument("--language", choices=("python", "actions"), required=True)
     codeql.add_argument("--event", required=True)
