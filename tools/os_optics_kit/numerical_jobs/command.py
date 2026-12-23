@@ -203,7 +203,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _asked(row: dict) -> dict:
-    return {"execution": row["execution"], "job": row["job"], "execution_status": row["status"]}
+    return {"execution": row["execution"], "job": row["job"], "execution_status": row["status"],
+            "awaiting": row["awaiting"]}
 
 
 def _receipts(args: Any) -> dict:

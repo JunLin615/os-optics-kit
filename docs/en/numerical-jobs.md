@@ -150,10 +150,21 @@ Charge the increase between two receipts of one `execution`, once. A `running` r
 one has `reconciled` true once its CPU time is complete. `verified` is true only for a boundary the host accepted when
 it created the run: `strict` always, others with `init --accept`. The clients that run jobs cannot change this. Accept
 `local` only for commands you trust. A finished job of another boundary stays unverified, and the ledger does not take
-it, until the host attests its CPU time with `settle`. In Python, `ledger_receipts` refuses to pass over such a job.
-When the attested time puts a result outside the budget or the limit of its job, the job becomes `cancelled` and the
-result is withdrawn. So are later unattested results that no longer fit the budget. A result whose own receipt was already
-verified stays.
+it, until the host attests its CPU time with `settle`. In Python, `ledger_receipts` refuses to pass over such a job and
+names the ones to settle.
+
+A result is accepted when the CPU time charged so far fits the budget. While the host can still correct an earlier part of
+that time, the result is provisional, also that of a `strict` job. Its receipt has `verified` false, and
+`evidence.awaiting` names the executions to settle first. `run` prints the same list as `awaiting`. `status` lists
+everything the host can still correct under `unattested`, in the order it was charged, and a result waits for the first
+`awaiting_count` of them. Do not build on a provisional result as a final one: it can still be withdrawn.
+
+A correction counts in every result that was accepted after the corrected time was charged. The time of a job is charged
+when the job ends, before its result is copied. When a correction puts a result outside the budget or the limit of its
+job, the job becomes `cancelled` and the result is withdrawn. With the last awaited `settle`, each execution gets one
+verified final receipt, `succeeded` with its result or `cancelled` without one. It never changes afterwards, and the order
+in which the host settles the executions makes no difference. When every boundary is accepted and every measurement is
+complete, nothing waits and the first final receipt is the verified one.
 
 Give one adapter the task of submitting receipts, and keep the last `seq` as its cursor. With `--actor` each receipt is
 an observation event. `--ndjson` prints one per line and nothing else.

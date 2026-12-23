@@ -478,3 +478,21 @@ def test_a_queued_request_starts_nothing_after_its_wait_or_a_signal(
         assert (found, json.loads(err)["error"]["code"] if err else None) == (code, error), out + err
         jobs = [e["job"] for e in runner.status()["executions"]]
         assert (jobs, marker.exists()) == ((["holder"], False) if error else (["holder", "queued"], True))
+
+
+@linux
+def test_the_command_line_names_what_a_provisional_result_waits_for(start):
+    with start() as runner:
+        shown = {}
+        for name in "ab":
+            process = client(runner.state, name, "print(1)")
+            shown[name] = json.loads(process.communicate(timeout=30)[0])
+        ids = [row["execution"] for row in shown.values()]
+        assert [row["awaiting"] for row in shown.values()] == [ids[:1], ids]
+        status = cli("status", runner.state)
+        assert status["unattested"] == ids and [e["awaiting_count"] for e in status["executions"]] == [1, 2]
+        for name, left in (("b", ids[:1]), ("a", [])):
+            row = shown[name]
+            assert cli("settle", runner.state, "--execution", row["execution"], "--user-us", row["user_us"],
+                       "--system-us", row["system_us"])["awaiting"] == left
+        assert [r["job"] for r in ledger_receipts(runner.receipts())] == ["a", "b"]

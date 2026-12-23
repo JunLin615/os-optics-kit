@@ -6,6 +6,7 @@ executions. Membership and delivered designs stay in the delivery ledger, which 
 
 from __future__ import annotations
 
+import bisect
 from collections.abc import Callable, Iterable
 import functools
 import json
@@ -23,13 +24,15 @@ from .model import END, MODES, RECEIPT_SCHEMA, STOP_REASONS, JobRequest, Limits,
 P = ParamSpec("P")
 T = TypeVar("T")
 FILE = "meter.sqlite"
-_VERSION = 2
+_VERSION = 3
 #: Without a boot identity, clocks that disagree by more than this are taken for a restart of the machine.
 _CLOCK_SLACK_US = 5_000_000
+#: ``step`` numbers two kinds of moments in one order: when the final CPU time of an execution entered the balance
+#: (``charged``), and when a result was accepted against the balance of that moment (``judged``, ``judged_spent_us``).
 _TABLES = """
 CREATE TABLE run (id INTEGER PRIMARY KEY CHECK (id = 1), run_id TEXT NOT NULL, budget_us INTEGER NOT NULL,
   wall_limit_us INTEGER, cores INTEGER NOT NULL, accept TEXT NOT NULL, origin_ns INTEGER NOT NULL, origin_utc_ns INTEGER NOT NULL,
-  boot TEXT, last_us INTEGER NOT NULL DEFAULT 0, stop TEXT);
+  boot TEXT, last_us INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0, stop TEXT);
 CREATE TABLE execution (execution TEXT PRIMARY KEY, job TEXT NOT NULL, attempt INTEGER NOT NULL, kind TEXT NOT NULL,
   input_sha256 TEXT NOT NULL, request_sha256 TEXT NOT NULL, cores INTEGER NOT NULL, cpu_limit_us INTEGER,
   deadline_us INTEGER, result TEXT NOT NULL, temporary_exits TEXT NOT NULL, owner TEXT NOT NULL,
@@ -37,12 +40,14 @@ CREATE TABLE execution (execution TEXT PRIMARY KEY, job TEXT NOT NULL, attempt I
   status TEXT NOT NULL, started_us INTEGER, wall_us INTEGER NOT NULL DEFAULT 0, user_us INTEGER NOT NULL DEFAULT 0,
   system_us INTEGER NOT NULL DEFAULT 0, receipt_us INTEGER, end_reason TEXT, reason TEXT, exit_code INTEGER,
   lossy INTEGER NOT NULL DEFAULT 0, measured INTEGER, complete INTEGER, source TEXT, result_sha256 TEXT,
-  ended INTEGER, ended_spent_us INTEGER, UNIQUE (job, attempt));
+  charged INTEGER, judged INTEGER, judged_spent_us INTEGER, UNIQUE (job, attempt));
 CREATE TABLE receipt (seq INTEGER PRIMARY KEY AUTOINCREMENT, execution TEXT NOT NULL, at_us INTEGER NOT NULL,
   document TEXT NOT NULL);
 """
 #: Executions whose CPU time is not known: incomplete ones, also before they are reconciled.
 _UNKNOWN = "(complete = 0 OR complete IS NULL AND (measured = 0 OR lossy = 1))"
+#: Executions whose final CPU time is in the balance and can still be corrected by the host.
+_UNATTESTED = "(charged IS NOT NULL AND source IS NOT 'host' AND NOT (accepted = 1 AND measured = 1))"
 
 
 def boot_id() -> str | None:
@@ -89,7 +94,8 @@ class Meter:
             raise refuse("RUN_MISSING", "no numerical run in this directory; create it with init")
         version = self._version()
         if version != _VERSION:
-            raise refuse("RUN_UNSUPPORTED", f"meter version {version} is not supported")
+            raise refuse("RUN_UNSUPPORTED", f"this run directory has meter version {version} and this Kit needs"
+                         f" {_VERSION}; create a new run in another directory", found=version, needed=_VERSION)
 
     @classmethod
     def create(cls, state: str | Path, run_id: str, limits: Limits, *, accept: Iterable[str] = (),
@@ -194,14 +200,14 @@ class Meter:
         if reserved + request.cores > run["cores"]:
             raise refuse("CAPACITY_BUSY", "the running jobs reserve the cores of this run", reserved=reserved,
                          cores=run["cores"])
+        if gate is not None:
+            gate()
         execution = f"x-{uuid.uuid4().hex[:20]}"
         db.execute("INSERT INTO execution (execution, job, attempt, kind, input_sha256, request_sha256, cores,"
                    " cpu_limit_us, deadline_us, result, temporary_exits, owner, boundary, accepted, coverage, quota,"
                    " status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'declared', 'running')",
                    (execution, request.job, request.attempt, request.kind, request.input_sha256, request.digest(),
                     request.cores, request.remaining_us, request.deadline_us, request.result,
-        if gate is not None:
-            gate()
                     json.dumps(request.temporary_exits), owner, boundary, int(boundary in json.loads(run["accept"])), coverage))
         return {**_execution(db, execution), "allowance_us": allowance, "new": True}
 
@@ -255,7 +261,10 @@ class Meter:
     def finish(self, db: sqlite3.Connection, execution: str, outcome: dict, *, has_output: bool,
                result_sha256: str | None = None, staged: Path | None = None) -> dict:
         """Reconcile one execution once, and accept its result only inside every limit. ``staged`` is a private copy with
-        the digest ``result_sha256``. ``publish`` makes an accepted one visible after this is committed."""
+        the digest ``result_sha256``. ``publish`` makes an accepted one visible after this is committed.
+
+        An accepted result stays provisional while the CPU time it was judged against can still be corrected. ``awaiting``
+        names the executions the host has to settle first."""
         run, row = _run(db), _execution(db, execution)
         if row["status"] in END:
             return row
@@ -294,9 +303,9 @@ class Meter:
             os.replace(staged, self._held(execution))
             wc.sync_directory(self.state / "staging")
         db.execute("UPDATE execution SET status = ?, reason = ?, exit_code = ?, complete = ?, source = 'measured',"
-                   " result_sha256 = ?, ended = (SELECT COUNT(ended) FROM execution), ended_spent_us = ? WHERE execution = ?",
-                   (status, reason, code, int(complete), result_sha256 if status == "succeeded" else None, _spent(db),
-                    execution))
+                   " result_sha256 = ?, judged = ?, judged_spent_us = ? WHERE execution = ?",
+                   (status, reason, code, int(complete),
+                    *((result_sha256, _step(db), _spent(db)) if status == "succeeded" else (None, None, None)), execution))
         row = _execution(db, execution)
         _emit(db, row, now)
         return row
@@ -323,8 +332,11 @@ class Meter:
     def settle(self, execution: str, user_us: int, system_us: int) -> dict:
         """The host attests the CPU time of a finished execution, from its own evidence.
 
-        For a measurement that is incomplete, or that comes from a boundary this run does not accept. A result that the
-        corrected time puts outside a limit is withdrawn. One whose own time is attested already stays."""
+        For a measurement that is incomplete, or that comes from a boundary this run does not accept. A correction counts
+        in every result that was accepted after this time entered the balance, and withdraws those it puts outside a
+        limit. An execution gets its one verified final receipt when nothing it was judged against can change any more:
+        every execution that is still unattested by then was charged after its acceptance. So the order in which the host
+        settles the executions does not matter."""
         integer(user_us, "user_us")
         integer(system_us, "system_us")
         row, withdrawn = self._settle(execution, user_us, system_us)
@@ -342,30 +354,32 @@ class Meter:
         if user_us < row["user_us"] or system_us < row["system_us"]:
             raise refuse("SPEND_INVALID", "a counter cannot fall below what was already measured",
                          user_us=row["user_us"], system_us=row["system_us"])
+        waiting = _waiting(db)  # nothing else can change here
         _observe(db, run)
         db.execute("UPDATE execution SET user_us = ?, system_us = ?, complete = 1, source = 'host'"
                    " WHERE execution = ?", (user_us, system_us, execution))
-        # The missing time was already spent when this execution, and every later one, was judged.
-        db.execute("UPDATE execution SET ended_spent_us = ended_spent_us + ? WHERE ended >= ?",
-                   (user_us + system_us - row["user_us"] - row["system_us"], row["ended"]))
+        db.execute("UPDATE execution SET judged_spent_us = judged_spent_us + ? WHERE judged > ?",
+                   (user_us + system_us - row["user_us"] - row["system_us"], row["charged"]))
         _observe(db, run)
-        withdrawn = []
-        for found in db.execute("SELECT * FROM execution WHERE status = 'succeeded' AND"
-                                " (execution = ? OR accepted = 0 AND source != 'host')", (execution,)).fetchall():
-            reason = ("run_stopped" if found["ended_spent_us"] >= run["budget_us"] else
-                      _limited(dict(found), None, found["user_us"] + found["system_us"], 0))
-            if reason:
-                self._withdraw(db, dict(found), reason)
-                withdrawn.append(found["execution"])
-        now = _now_us(db, run)
-        for changed in dict.fromkeys([*withdrawn, execution]):
-            _emit(db, _execution(db, changed), now)
+        still, withdrawn, now = set(_waiting(db)), [], _now_us(db, run)
+        for name in waiting:
+            found = dict(db.execute("SELECT * FROM execution WHERE execution = ?", (name,)).fetchone())
+            if found["judged"] is not None:
+                reason = ("run_stopped" if found["judged_spent_us"] >= run["budget_us"] else
+                          _limited(found, None, found["user_us"] + found["system_us"], 0))
+                if reason and found["status"] == "succeeded":
+                    self._withdraw(db, found)
+                    withdrawn.append(name)
+                if reason != found["reason"]:  # also after the withdrawal, so it does not depend on the order either
+                    db.execute("UPDATE execution SET reason = ? WHERE execution = ?", (reason, name))
+            if name == execution or name in withdrawn or name not in still:
+                _emit(db, _execution(db, name), now)
         return _execution(db, execution), withdrawn
 
-    def _withdraw(self, db: sqlite3.Connection, row: dict, reason: str) -> None:
+    def _withdraw(self, db: sqlite3.Connection, row: dict) -> None:
         """Take an accepted result back. ``publish`` returns it if this transaction fails and deletes it otherwise."""
-        db.execute("UPDATE execution SET status = 'cancelled', reason = ?, result_sha256 = NULL WHERE execution = ?",
-                   (reason, row["execution"]))
+        db.execute("UPDATE execution SET status = 'cancelled', result_sha256 = NULL WHERE execution = ?",
+                   (row["execution"],))
         if db.execute("SELECT 1 FROM execution WHERE status = 'succeeded' AND result_sha256 = ?",
                       (row["result_sha256"],)).fetchone() is None:
             try:
@@ -411,18 +425,25 @@ class Meter:
 
     @_transaction(durable=False)
     def status(self, db: sqlite3.Connection) -> dict:
-        """Spend, limits and executions. Elapsed time and CPU time are separate accounts."""
+        """Spend, limits and executions. Elapsed time and CPU time are separate accounts.
+
+        ``unattested`` lists what the host can still correct, in the order it was charged. A result waits for the first
+        ``awaiting_count`` of them. The names are not repeated for each result, because a long run has many."""
         run = _run(db)
         stop = _observe(db, run)
         now = _now_us(db, run)
         rows = [dict(r) for r in db.execute("SELECT * FROM execution ORDER BY rowid").fetchall()]
         user, system = sum(r["user_us"] for r in rows), sum(r["system_us"] for r in rows)
         spent, live = user + system, [r["execution"] for r in rows if r["status"] == "running"]
-        unknown = _unknown(db)
+        unknown, unattested = _unknown(db), _unattested(db)
+        for r in rows:
+            r["awaiting_count"] = 0 if r["judged"] is None else bisect.bisect_left(
+                unattested, r["judged"], key=lambda found: found[1])
         return {"run_id": run["run_id"], "state": "stopped" if stop else "open", "first_stop": stop,
                 "budget_us": run["budget_us"], "spent_us": spent, "user_us": user, "system_us": system,
                 "remaining_us": max(0, run["budget_us"] - spent), "overrun_us": max(0, spent - run["budget_us"]),
                 "spend": "lower_bound" if unknown else "running" if live else "settled", "unsettled": unknown,
+                "unattested": [name for name, _ in unattested],
                 "wall_us": now, "wall_limit_us": run["wall_limit_us"], "cores": run["cores"],
                 "accepted_boundaries": json.loads(run["accept"]), "running": live,
                 "clock": "monotonic" if _same_clock(run) else "utc_after_restart",
@@ -437,7 +458,8 @@ def public(row: dict) -> dict:
     return {k: row[k] for k in ("execution", "job", "attempt", "kind", "input_sha256", "status", "reason", "exit_code",
                                 "started_us", "wall_us", "user_us", "system_us", "boundary", "coverage", "quota",
                                 "source", "result_sha256")} | {
-        "complete": None if row["complete"] is None else bool(row["complete"])}
+        "complete": None if row["complete"] is None else bool(row["complete"])} | {
+        k: row[k] for k in ("awaiting", "awaiting_count") if k in row}
 
 
 def _run(db: sqlite3.Connection) -> dict:
@@ -445,23 +467,46 @@ def _run(db: sqlite3.Connection) -> dict:
 
 
 def _execution(db: sqlite3.Connection, execution: str) -> dict:
+    """One row. ``awaiting`` names what the host has to settle before a finished execution is final."""
     row = db.execute("SELECT * FROM execution WHERE execution = ?", (execution,)).fetchone()
     if row is None:
         raise refuse("EXECUTION_MISSING", "unknown execution")
-    return dict(row)
+    judged, unattested = row["judged"] or 0, _unattested(db) if row["status"] in END else []
+    return {**dict(row), "awaiting": [name for name, charged in unattested if name == execution or charged < judged]}
 
 
 def _existing(db: sqlite3.Connection, request: JobRequest) -> dict | None:
     if request.run_id != _run(db)["run_id"]:
         raise refuse("RUN_MISMATCH", "the request names another run")
     row = db.execute("SELECT * FROM execution WHERE job = ? AND attempt = ?", (request.job, request.attempt)).fetchone()
-    if row is not None and row["request_sha256"] != request.digest():
+    if row is None:
+        return None
+    if row["request_sha256"] != request.digest():
         raise refuse("JOB_CONFLICT", "this job and attempt already belong to a different request")
-    return None if row is None else dict(row)
+    return _execution(db, row["execution"])
 
 
 def _unknown(db: sqlite3.Connection) -> list[str]:
     return [r[0] for r in db.execute(f"SELECT execution FROM execution WHERE {_UNKNOWN} ORDER BY rowid").fetchall()]
+
+
+def _unattested(db: sqlite3.Connection) -> list[tuple[str, int]]:
+    """Executions whose final CPU time the host can still correct, with their place in the order of the charges."""
+    return [(r[0], r[1]) for r in db.execute(
+        f"SELECT execution, charged FROM execution WHERE {_UNATTESTED} ORDER BY charged").fetchall()]
+
+
+def _waiting(db: sqlite3.Connection) -> list[str]:
+    """Finished executions without a verified final receipt, in the order of the charges: those that are unattested, and
+    results accepted after the charge of one that is."""
+    return [r[0] for r in db.execute(
+        f"SELECT execution FROM execution WHERE complete IS NOT NULL AND ({_UNATTESTED} OR judged >"
+        f" (SELECT MIN(charged) FROM execution WHERE {_UNATTESTED})) ORDER BY charged").fetchall()]
+
+
+def _step(db: sqlite3.Connection) -> int:
+    db.execute("UPDATE run SET step = step + 1")
+    return db.execute("SELECT step FROM run").fetchone()[0]
 
 
 def _spent(db: sqlite3.Connection) -> int:
@@ -523,8 +568,8 @@ def _measure(db: sqlite3.Connection, run: dict, row: dict, outcome: dict, now: i
     if run["wall_limit_us"] is not None and end > run["wall_limit_us"]:
         _observe(db, run)  # part of this time was spent after the elapsed limit
     _charge(db, row, final, end)
-    db.execute("UPDATE execution SET measured = ? WHERE execution = ?",
-               (int(bool(outcome["complete"]) and not lost and not row["lossy"]), row["execution"]))
+    db.execute("UPDATE execution SET measured = ?, charged = ? WHERE execution = ?",
+               (int(bool(outcome["complete"]) and not lost and not row["lossy"]), _step(db), row["execution"]))
     _observe(db, run)
 
 
@@ -562,19 +607,18 @@ def _changed(db: sqlite3.Connection, row: dict) -> bool:
 
 def _emit(db: sqlite3.Connection, row: dict, now: int) -> None:
     """Append one cumulative receipt. ``args`` holds only fields of the delivery contract."""
-    terminal, complete = row["status"] in END, bool(row["complete"])
-    known = complete if terminal else True
+    terminal = row["status"] in END
     args: dict[str, Any] = {
         "run_id": _run(db)["run_id"], "job": row["job"], "attempt": row["attempt"], "execution": row["execution"],
-        "input_sha256": row["input_sha256"], "verified": known and (bool(row["accepted"]) or row["source"] == "host"),
+        "input_sha256": row["input_sha256"], "verified": not row["awaiting"] if terminal else bool(row["accepted"]),
         # A command that never started has no start time of its own.
         "started_us": now if row["started_us"] is None else row["started_us"], "status": row["status"],
         "user_us": row["user_us"], "system_us": row["system_us"], "wall_us": row["wall_us"]}
     if terminal:
-        args["reconciled"] = complete
+        args["reconciled"] = bool(row["complete"])
     if row["result_sha256"]:
         args["result_sha256"] = row["result_sha256"]
-    evidence = {k: row[k] for k in ("kind", "boundary", "coverage", "quota", "reason", "exit_code", "source")}
+    evidence = {k: row[k] for k in ("kind", "boundary", "coverage", "quota", "reason", "exit_code", "source", "awaiting")}
     db.execute("INSERT INTO receipt (execution, at_us, document) VALUES (?, ?, ?)",
                (row["execution"], now, wc.canonical_json({"args": args, "evidence": evidence})))
     db.execute("UPDATE execution SET receipt_us = ? WHERE execution = ?", (now, row["execution"]))
