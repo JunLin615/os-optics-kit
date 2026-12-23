@@ -116,6 +116,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
     "dfx": ("dfx_tool", "opt-in DFM/DFA/DFT screening of a Project against a capability profile; read-only"),
+    "jobs": ("numerical_jobs.command", "run numerical commands under one measured CPU budget, with receipts"),
     "node": ("node_tool", "design tree: commit Projects as nodes of a solution, mark, status, verify, diff, check out"),
     "requirement": ("requirement_tool", "the workspace's requirements outside a host: list, new, use, set"),
     "team": ("team_tool", "design team record: mission ledger, routes, tasks, role briefs, independent reviews, "

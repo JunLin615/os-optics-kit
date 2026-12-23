@@ -4,7 +4,7 @@ Prefix commands with `os-optics-kit`.
 
 ## Start a design
 
-- `tools/architecture.md` — `architecture` — build and recover lens starts.
+- `tools/architecture.md` — `architecture` — build lens starts.
 - `workflows/delivery-depth.md` — none — depth, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — published lenses.
@@ -34,10 +34,11 @@ Prefix commands with `os-optics-kit`.
 
 - `tools/sweep.md` — `sweep SPEC.json` — grids.
 - `tools/sensitivity.md` — `sensitivity SPEC.json` — target response.
-- `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples, group replay, compensation.
-- `tools/optimize.md` — `optimize SPEC.json` — bounded or robust.
+- `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples.
+- `tools/optimize.md` — `optimize SPEC.json` — bounded, robust.
 - `tools/zoom.md` — `zoom SPEC.json` — group positions.
-- `tools/study.md` — `study run|status|aggregate|candidates` — parallel, resumable runs.
+- `tools/study.md` — `study run|status|aggregate|candidates` — resumable runs.
+- `tools/jobs.md` — `jobs run STATE` — CPU budget.
 
 ## Imaging analysis
 
@@ -47,7 +48,7 @@ Prefix commands with `os-optics-kit`.
 - `tools/field-points.md` — `field-points P.json` — stop-aimed field points, MTF.
 - `tools/fans.md` — `fans RUN` — ray fans and OPD.
 - `tools/image.md` — `image simulate RUN IMG` — field PSFs.
-- `tools/sfr.md` — `sfr IMG` — slanted-edge SFR vs design MTF.
+- `tools/sfr.md` — `sfr IMG` — slanted-edge SFR vs MTF.
 
 ## Results and presentation
 

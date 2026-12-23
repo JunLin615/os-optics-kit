@@ -282,6 +282,18 @@
       "sha256": "d8f93b7959a60335af77d87152db71db68acc1e3fc0c55d054d747fd029ae204"
     },
     {
+      "name": "jobs",
+      "kind": "tool",
+      "description": "Run Engine tasks and other numerical commands under one cumulative CPU budget, with cancellation, one retry and receipts a host can charge once.",
+      "version": "0.1.0",
+      "command": "os-optics-kit jobs",
+      "requires": "none",
+      "path": "tools/jobs.md",
+      "pages": [],
+      "tokens": 658,
+      "sha256": "4e5811dbc8f45831765b4911985a1305bcaee7ef2c0825e7bcb632740312bb09"
+    },
+    {
       "name": "knowledge",
       "kind": "guide",
       "description": "Learn from design work without fooling yourself: separate a good prescription from a good method, record methods with conditions, evidence strength and counterexamples, and keep them as the user's private skills at task, project or user scope, never published automatically.",
@@ -663,8 +675,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "7c23dbe2babc1c3e19227f6c17d2876e59ad45701ebdf21bef70c5918aa80bda",
-      "tokens": 900
+      "sha256": "8f328f28f8c910781731c457be6e2d5b7b992638421841f838f7020fe9a7c060",
+      "tokens": 898
     },
     {
       "path": "contrib/contrib-case.md",
@@ -825,6 +837,11 @@
       "path": "tools/import-prescription.md",
       "sha256": "d8f93b7959a60335af77d87152db71db68acc1e3fc0c55d054d747fd029ae204",
       "tokens": 760
+    },
+    {
+      "path": "tools/jobs.md",
+      "sha256": "4e5811dbc8f45831765b4911985a1305bcaee7ef2c0825e7bcb632740312bb09",
+      "tokens": 658
     },
     {
       "path": "tools/live.md",
