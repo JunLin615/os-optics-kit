@@ -21,13 +21,29 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from os_optics_kit import animate as an
+from os_optics_kit import presentation as pr
+from os_optics_kit import render_views as rv
 from tests.workflow_fixtures import HAS_ENGINE, TempDir, expander, quiet_environment
 
-quiet_environment()
+_CATALOG_CHECKS = "OPENSCI_CATALOG_CHECK_INTERVAL"
+_saved_checks: list[str | None] = []
 
-from os_optics_kit import animate as an  # noqa: E402
-from os_optics_kit import presentation as pr  # noqa: E402
-from os_optics_kit import render_views as rv  # noqa: E402
+
+def setUpModule():
+    """The quiet environment for these tests only: set at import, it would also turn the catalog checks off for every
+    other test of the process (a browser job runs several files in one), and a live run of a case whose catalog the
+    Engine fetches would be refused."""
+    _saved_checks.append(os.environ.get(_CATALOG_CHECKS))
+    quiet_environment()
+
+
+def tearDownModule():
+    value = _saved_checks.pop()
+    if value is None:
+        os.environ.pop(_CATALOG_CHECKS, None)
+    else:
+        os.environ[_CATALOG_CHECKS] = value
 
 REQUIRE = os.environ.get("OS_OPTICS_KIT_REQUIRE_PRESENTATION") == "1"
 HAS_MEDIA = all(find_spec(name) is not None for name in ("matplotlib", "PIL", "imageio_ffmpeg"))

@@ -186,7 +186,16 @@ class PlanTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
                 self.assertTrue(self.plan(path)["demo"])
-        for path in ("scripts/ci_plan.py", "unknown.bin", ".github/workflows/codeql.yml"):
+        # what the demo runs: the beam-expander case and the modules of the commands it calls (not their imports)
+        commands = self.repo.commands()
+        for path in (f"{ci_plan.DEMO_CASE}project.json", f"{ci_plan.DEMO_CASE}studies/beam_expander_swap_l2.json",
+                     *(f"{ci_plan.PACKAGE}{commands[name].replace('.', '/')}.py" for name in ci_plan.DEMO_COMMANDS)):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                result = self.plan(path)
+                self.assertTrue(result["demo"] and result["browser_shards"])
+        for path in ("scripts/ci_plan.py", "unknown.bin", ".github/workflows/codeql.yml", f"{ci_plan.DEMO_CASE}CASE.md",
+                     f"{ci_plan.DEMO_CASE}expected.json", "tools/os_optics_kit/workflow_common.py"):
             with self.subTest(path=path):
                 self.assertFalse(self.plan(path)["demo"])
 

@@ -255,9 +255,9 @@ queue. The cost the jobs are designed for is in [CI policy and budget](ci-policy
     and the CJK font required rather than skipped (`OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`,
     `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`). `browser_shards` in `scripts/ci_plan.py` packs the selected tests into jobs
     by measured duration, one test at a time in each. A job keeps its test report, and the pages, screenshots and logs
-    when it fails. A change to the presentation code or to the demo itself (its script, its step, its font) and a release
-    preparation also build the presentation demo from the beam-expander case (`scripts/presentation_demo.py`, artifact
-    `presentation-demo`).
+    when it fails. A change to the presentation code, to the demo itself (its script, its step, its font) or to what it
+    runs (the case, the `edit`, `sweep` and `present` modules) and a release preparation also build the presentation
+    demo from the beam-expander case (`scripts/presentation_demo.py`, artifact `presentation-demo`).
   - "Kit distributions with the selected Engine": installs the built Kit wheel and source archive (from "Build and
     install the package") in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through the
     installed commands. For each archive, pip installs the Engine through the Kit's dependency metadata, held to the

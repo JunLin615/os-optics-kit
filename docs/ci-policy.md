@@ -45,7 +45,7 @@ exception below.
 | --- | --- | --- |
 | Engine tests more than two imports away from a changed module | after the merge | `python -m pytest FILES` |
 | Every combination of frame size, theme, language and bench of the viewer tests | release preparation | `OS_OPTICS_KIT_VIEWER_SWEEP=full` with the viewer tests |
-| The presentation demo: animations, 4K figures in Chinese and the bundle from real runs | a change to the code that draws them or to the demo itself (its script, its step in `ci.yml`, the CJK font action), release preparation | `python scripts/presentation_demo.py OUT_DIR` |
+| The presentation demo: animations, 4K figures in Chinese and the bundle from real runs | a change to the code that draws them, to the demo itself (its script, its step in `ci.yml`, the CJK font action) or to what it runs (the `beam-expander` case, the `edit`, `sweep` and `present` modules), release preparation | `python scripts/presentation_demo.py OUT_DIR` |
 | Every viewer, figure and presentation test | a change to their code, the verified Engine or the CI definition, release preparation | `python -m pytest tests/test_viewer_browser.py ...` |
 | Design-tree tests on Windows | a change to the design tree, what it imports or those tests | on a Windows machine, `python -m pytest tests/test_tree_store.py ...` |
 

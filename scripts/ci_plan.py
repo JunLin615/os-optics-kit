@@ -191,6 +191,10 @@ DEMO = "scripts/presentation_demo.py"
 # The demo's own definition (its step in ci.yml and the font of its Chinese 4K build), besides DEMO: a change to one builds
 # it, so the pull request that changes how it is built shows that it still builds.
 DEMO_DEFINITION = (".github/workflows/ci.yml", ".github/actions/cjk-font/")
+# What the demo runs: the beam-expander case (its project and studies; the swapped lens must miss its target) through
+# these Kit commands (their own modules; what they import selects the browser smoke, not the demo).
+DEMO_CASE = "cases/beam-expander/"
+DEMO_COMMANDS = ("edit", "sweep", "present")
 # The version moves in the pull request that prepares a release: the browser tests visit every state of their sweeps
 # (OS_OPTICS_KIT_VIEWER_SWEEP=full) and the demo is built.
 RELEASE_PREPARATION = PACKAGE + "_version.py"
@@ -813,8 +817,9 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
         pure = PurePosixPath(path)
         top = pure.parts[0] if pure.parts else ""
         why = path
-        if path.startswith(DEMO_DEFINITION):
-            plan.demo = True
+        if path.startswith(DEMO_DEFINITION) or path.startswith(DEMO_CASE) and pure.suffix != ".md" and not (
+                PurePosixPath(*pure.parts[2:]).as_posix().startswith(CASE_RECORDS)):
+            _demo(plan, why)
         if path in SHARED:
             plan.everything(why)
             continue
@@ -958,6 +963,9 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
                 plan.cases_all = True
             plan.add_browser(named & BROWSER_TESTS, why)
             _package_browser(plan, repo, path, affected, why)
+            commands = repo.commands()
+            if affected & {commands[name] for name in DEMO_COMMANDS if name in commands}:
+                _demo(plan, why)
             if affected & repo.command_closure(DIST_COMMANDS, feed=False):
                 plan.add("dist", why)
             if affected & repo.command_closure(MAINS_COMMANDS, feed=False):
@@ -965,6 +973,12 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
             continue
         plan.everything(why)  # no rule knows this file
     return plan
+
+
+def _demo(plan: Plan, why: str) -> None:
+    """Build the presentation demo; it runs in the first browser job, so at least the smoke runs."""
+    plan.demo = True
+    plan.add_browser(BROWSER_SMOKE, why + " (the presentation demo)")
 
 
 def _package_browser(plan: Plan, repo: Repository, path: str, modules: set[str], why: str) -> None:
