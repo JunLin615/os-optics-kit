@@ -4,9 +4,9 @@ Every Project is loaded through the Engine (``json_api.check_project``). Optical
 physical veto. Any other refusal says nothing about the lens and stays unknown.
 
 Polychromatic diffraction on one fixed sensor comes from the Kit's common-plane study (``os_optics_kit.study.imaging``)
-with a measurement function (``measure``) that answers its requests. Until both are present each reading is
-``UNSUPPORTED``. The older per-line MTF of a run is not used in their place: it normalizes every colour by itself, so it
-cannot show lateral colour.
+with a measurement function (``measure``) that answers its requests. ``study.imaging.acquire.measure`` asks the installed
+Engine. Without a function, or without a material release in the condition, each reading is ``UNSUPPORTED``. The older
+per-line MTF of a run is not used in their place: it normalizes every colour by itself, so it cannot show lateral colour.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .. import geometry3d as geo, workflow_common as wc
-from .contract import CODE, blank, too_long
+from .contract import CODE, blank, shift_of, step_of, too_long
 
 #: The interface of ``study.imaging`` this reader was written for.
 IMAGING_API = "os-optics-kit.common-plane.v1"
@@ -73,6 +73,14 @@ def reasons(gates: Mapping[str, str], state: str) -> list[str]:
             parts = name.split("/")  # "ttl", "air/<body>" or "<field>/<quantity>"
             names.append(_GATES.get(parts[0] if parts[0] in ("air", "glass") else parts[-1], "OTHER_REQUIREMENT"))
     return sorted(set(names))
+
+
+def verdict(row: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """Outcome and reason codes of one position. A reading that no declared limit judges is measured and undecided."""
+    outcome = row["outcome"]
+    if outcome == "NOT_ASSESSED":
+        return "UNKNOWN", ["NO_LIMIT_DECLARED"]
+    return outcome, [] if outcome == "PASS" else reasons(row["gates"], outcome)
 
 
 def _limits(project: dict) -> list[str]:
@@ -196,7 +204,7 @@ class KitReader:
         state = _position(api, p, position)
         state["values"].update(values)
         target = _target(p, position, state["values"])
-        return {"status": _STATUS[position["status"]], "outcome": position["outcome"], "target": target,
+        return {"status": _STATUS[position["status"]], "outcome": state["outcome"], "target": target,
                 "sample": assembly["sample_id"] if len(assembly["sample_id"]) == 64 else None,
                 "assembly": assembly["project_sha256"], "original": state, "numerical": _numerical([position]),
                 "grid": _grid(api, p, [position]), "reasons": state["reasons"], "detail": position["reason"], "evidence": position}
@@ -213,22 +221,29 @@ class KitReader:
         if travel is None:
             position = api.measurement.evaluate(assembly, 0.0, dict(self.producer), self._answer)
             state = _position(api, p, position)
-            return {**common, "status": _STATUS[position["status"]], "outcome": position["outcome"], "original": state,
+            return {**common, "status": _STATUS[position["status"]], "outcome": state["outcome"], "original": state,
                     "compensated": None, "numerical": _numerical([position]), "grid": _grid(api, p, [position]),
                     "reasons": state["reasons"],
                     "detail": position["reason"], "evidence": position}
-        report = api.focus.focus(assembly, travel["steps_per_side"], dict(self.producer), self._answer)
-        positions = {row["shift_mm"]: row for row in report["positions"]}
+        steps = travel["steps_per_side"]
+        # The condition states the whole travel. A profile that declares none is moved to the same positions.
+        n, listed = (steps, None) if "half_stroke_um" in p else (
+            None, [shift_of(step, travel) for step in range(-steps, steps + 1)])
+        report = api.focus.focus(assembly, n, dict(self.producer), self._answer, shifts_mm=listed)
+        positions = {step_of(row["shift_mm"], travel): row for row in report["positions"]}
         original = _position(api, p, positions[0])
-        chosen = report["selected"]["shift_mm"] if report["selected"] else None
+        chosen = step_of(report["selected"]["shift_mm"], travel) if report["selected"] else None
         moved = _position(api, p, positions[chosen]) if chosen is not None else {
             "values": {}, "worst": None, "reasons": []}
-        outcome, codes = report["outcome"], []
-        if outcome != "PASS":
-            codes = sorted({c for row in positions.values() for c in reasons(row["gates"], outcome)})
-        moved.update(outcome=outcome, reasons=codes, shift_mm=chosen, certainty=report["optimum"],
+        judged = [verdict(row) for row in positions.values()]
+        unjudged = report["outcome"] == "NOT_ASSESSED"
+        outcome = "UNKNOWN" if unjudged else report["outcome"]
+        codes = sorted({c for state, found in judged if state == outcome != "PASS" for c in found})
+        # Without a limit no position is known to be usable, so the best MTF is reported and the optimum stays open.
+        moved.update(outcome=outcome, reasons=codes, certainty="UNKNOWN" if unjudged else report["optimum"],
+                     shift_mm=None if chosen is None else shift_of(chosen, travel),
                      best_mtf_bounds=report["best_mtf_bounds"],
-                     at_limit=chosen is not None and abs(chosen) == max(positions))
+                     at_limit=chosen is not None and abs(chosen) == steps)
         states = {_STATUS[row["status"]] for row in positions.values()}
         if outcome == "UNKNOWN":
             status: str = next(s for s in ("UNSUPPORTED", "EXECUTION_ERROR", "UNKNOWN", "MEASURED") if s in states)
@@ -287,7 +302,7 @@ def _paraxial(project: dict, wavelength_nm: Any) -> float | None:
 
 def _position(api: SimpleNamespace, profile: dict, row: dict) -> dict:
     """One sensor position of the imaging study in the evaluation's terms."""
-    outcome = row["outcome"]
+    outcome, codes = verdict(row)
     lengths = {k: None if row[k] is None else float(row[k]) for k in ("ttl_mm", "rear_mm")}
     values = {**lengths, "min_mtf": row["min_mtf"]}
     worst = None
@@ -300,8 +315,7 @@ def _position(api: SimpleNamespace, profile: dict, row: dict) -> dict:
         name, _, axis = row["limiting"].partition("/")
         field = next(f for f in api.profile.fields(profile) if f["id"] == name)
         worst = {"field": name, "r": field["r"], "azimuth_deg": field["azimuth_deg"], "axis": axis}
-    return {"outcome": outcome, "values": values, "worst": worst,
-            "reasons": [] if outcome == "PASS" else reasons(row["gates"], outcome)}
+    return {"outcome": outcome, "values": values, "worst": worst, "reasons": codes}
 
 
 def _grid(api: SimpleNamespace, profile: dict, rows: list[dict]) -> dict:
@@ -311,9 +325,9 @@ def _grid(api: SimpleNamespace, profile: dict, rows: list[dict]) -> dict:
         state = {"MEASURED": "MEASURED", "PHYSICAL_VETO": "VETOED"}.get(_STATUS[row["status"]], "UNKNOWN")
         level = row["levels"][-1] if state == "MEASURED" else None
         fields = level["raw"]["fields"] if level else []
+        outcome, codes = verdict(row)
         positions.append({
-            "shift_mm": row["shift_mm"], "state": state, "outcome": row["outcome"],
-            "reasons": [] if row["outcome"] == "PASS" else reasons(row["gates"], row["outcome"]),
+            "shift_mm": row["shift_mm"], "state": state, "outcome": outcome, "reasons": codes,
             "pupil_samples": level["samples"] if level else None, "mtf": [f["mtf"] for f in fields] if level else None,
             **{k: [f[k] for f in fields] if level else None for k in ("relative_illumination", "distortion")}})
     return {"directions": [{"field": f["id"], "r": f["r"], "azimuth_deg": f["azimuth_deg"], "axes": list(_AXES[f["r"] > 0])}
