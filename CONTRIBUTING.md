@@ -131,10 +131,13 @@ asked for.
 
 ## Choose the checks
 
-Run the checks that read what you changed and the checks of the code that uses it (`rg -l FILE tests tools scripts`
-finds that code). The whole test suite, every case or another repository's `main` is needed only when the change
-reaches that far. What the checks may cost, where the broad ones run and what a new one has to state is in
-[CI policy and budget](docs/ci-policy.md).
+Choose any useful checks, including none. An authorized Developer can merge their own focused PR
+when Git can combine the branches. Resolve actual conflicts. A moving base alone requires no update,
+review or rerun. Report known failures honestly. Fix new defects that prevent the requested result
+and file useful follow-ups separately. Finish at the confirmed merge without waiting on CI.
+External contributions retain maintainer review. Publication needs separate authorization.
+
+Use this table as a guide to relevant checks. See [CI policy and budget](docs/ci-policy.md).
 
 | You changed | Checks |
 | --- | --- |
@@ -147,90 +150,18 @@ reaches that far. What the checks may cost, where the broad ones run and what a 
 | A cross-repository interface: Kit code that uses Engine functionality only on Engine `main`, or the lens starting-point workflow and the `os-optics-lens` commands it calls | The Engine jobs, which test Engine `main` for an ordinary pull request; for the lens workflow also "Development mains" (Kit, Engine and Lens `main` built from source). Other changes need no other repository's `main` and no Engine built from source. |
 | CI, packaging or a repository script | The job or script it changes; `pyproject.toml` and the packaged data also the package build. |
 
-Use the results that exist. A check that passed on the same tree and Engine, such as the pull request's CI run, is
-not repeated by hand. A pull request is judged by the checks it selects: a failure the change cannot cause, such as a
-browser start-up timeout in the browser job of a change to a case, is rerun or filed as an issue, not fixed in that pull
-request. Checks guard what a program reads or a user copies; do not add approval records, checklists, recurring
-evidence jobs or tests of the wording, order or history of guidance.
-
-A job that takes more than 15 minutes, setup included, is a reason to look at it: remove obsolete or repeated work,
-narrow it, or split it by measured cost. Heavy work stays in one job only when an indivisible operation takes longer
-than 15 minutes. The limit is a diagnostic, not a timeout or a gate.
-
 ### What CI runs today
 
-CI runs on a pull request when it is opened, updated or reopened (its current head, as GitHub's merge commit with
-`main`) and on the push that merges it into `main`. The `main` ruleset admits changes only through pull requests, so
-every push to `main` is a merge, squash or rebase of a pull request that passed the required checks; that run
-selects by its own diff. Nothing runs on a schedule, by manual dispatch or for a merge queue; `release.yml` runs
-only for a published GitHub release.
+Request a run in Actions by choosing a workflow and the branch to check. For example,
+`gh workflow run ci.yml --ref my-branch` checks that ref once the workflow is available on
+the default branch. The result is advisory. Use heavy suites for owner-requested inspections
+and release qualification. Reuse relevant evidence and run focused examples locally as needed.
 
-The first job of `ci.yml`, "Plan checks" (`scripts/ci_plan.py`), lists the files the change touches (`git diff
---name-only` from the base of the pull request or the push) and applies the table above to them: it
-selects the jobs, the Engine test files and the cases the change reaches, and writes each selected job with the file
-that selected it to its summary. `python scripts/ci_plan.py paths FILE...` shows the same selection for files you
-name (`--base REV`, default `HEAD`, for Markdown, `baseline.json` and the Live profiles). In detail:
+Select `full`, `unit`, `engine`, `browser`, `cases`, `mains`. For example, add `-f suite=unit` to the dispatch command.
 
-- A change to ordinary prose selects no job. In any Markdown page only changed code counts: a changed fenced line
-  selects the unit job (`tests/test_documented_commands.py`), a changed install line the repository checks, a changed
-  `os-optics-kit modulator analyze` line or `studies.md` example the Engine test that runs it; prose around code,
-  case pages and skill pages run no Engine job (skill pages and case pages still run the repository checks).
-- Live uses two profiles under `tools/os_optics_kit/viewer/assets/`. Edit `live-appearance.json` for optical scenes
-  and `live-instruments.json` for charts, history and flow indicators. When only valid numeric gains change in
-  either or both files, CI checks the profiles and both distributions and tests optical paths and instruments
-  in Chrome in both themes with the selected Engine. A missing base, a structural change, an invalid value or
-  any other changed file keeps the usual selection. For the focused browser checks, set
-  `OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1` and run
-  `python -m pytest tests/test_live_path_reveal_browser.py tests/test_live_instruments_browser.py`.
-- A Kit module selects the test files that reach it within two imports (imports, the commands they run, the scripts
-  they load), the jobs whose commands or checks import it and, for a module `cases verify` uses, every case. The push
-  that merges the change runs the test files that reach it at any distance. A deleted or moved-away module selects
-  the test files that still name it and those of the modules that still import it. A test file that passes completely
-  without the Engine runs only in the unit job; one that takes an Engine skip mark or fixture from another test module
-  counts as needing the Engine.
-- The code of the Viewer's pages (`viewer/`, `live/`) selects every viewer test, Figure Studio's page the figure tests,
-  the code that draws figures and presentations the presentation tests and the presentation demo. Any other module the
-  pages use selects a smoke of them (`BROWSER_SMOKE` in the planner). The viewer tests visit a part of the combinations
-  of frame size, theme and language; `OS_OPTICS_KIT_VIEWER_SWEEP=full` visits them all.
-- A helper or script selects the test files that name it, directly or through a helper under `tests/` they import.
-  A schema or fixture file under `docs/design-tree/` (any extension or none) selects the test files that name that
-  directory in the same way; its Markdown is prose. Any other file under `docs/` that is not Markdown (a contract, an
-  example, a fixture) runs the repository checks and selects the test files that name it or its folder (as a path or
-  as joined segments) and those that name a script that reads it.
-- The design tree, the modules it imports and the modules a design-tree test file (`tests/test_tree_*.py`) imports
-  select those test files also on Windows, whether or not they need the Engine; so does a change to one of the files.
-- `baseline.json` selects by field: `engine.verified_version` the published Engine for every Engine job, every test
-  and every case; `catalog` the published Engine with the tools and case jobs, a smoke of the pages and every case; the
-  other known fields the unit, repository and package jobs. A new field or a new newest Python selects every job.
-- `pyproject.toml` selects by table: the development tools, `tool.ruff` and `tool.mypy` the jobs that read them, any
-  other table every job.
-- `ci.yml`, the planner, a file no rule knows, a push whose base commit is unknown and a change that cannot be listed
-  select every job, every Engine test and every case. `_version.py`, which a release preparation changes, selects every
-  state of the browser tests and the demo.
-- A push to `main` selects by its diff in the same way, but does not repeat what the pull request showed on the same
-  tree: it runs the unit, repository, package, Engine test, case and page smoke jobs.
+`CI result` summarizes the checks requested in `ci.yml`. CodeQL independently reports Python and Actions findings. Neither result controls development merges. The optional suite uses recorded inputs for reproducible comparisons. It does not set the required development version.
 
-The last job, "CI result", reads the plan and the result of every job: it fails when a selected job failed, was
-cancelled or did not run, and when the plan itself did not succeed. A merge needs "CI result" and both CodeQL
-analyses to pass on a branch that is up to date with `main`. A job the plan did not select is skipped and does not
-block the merge. Prose is checked by review only: link, language-pair and changelog checks run with the next change
-that selects them ([In CI](docs/engine-alignment.md#in-ci)).
-
-| Job | Selected by |
-| --- | --- |
-| Lint (`ruff`) and types (`mypy`) | Python files; `mypy` for the Kit package |
-| Unit tests without the engine, on each Python version in `baseline.json` | all changes except ordinary prose and tuning Live profile values alone, including `AGENT_GUIDE.md` and changed fenced code |
-| "Repository, skills and cases": `scripts/check_repo.py` (Markdown links resolve, no file over 1 MiB and no image over 400 KiB, no run outputs, no machine-specific paths or secrets, JSON parses, `baseline.json` agrees with the package, English and Simplified Chinese pages come in pairs), `skills.json` and `cases.json` match the skill and the cases (`skills index --check` also validates every page, its links and its budget), and the README case tables match `cases.json` | every file except ordinary prose; also a document whose install line changed |
-| "Build and install the package": wheel and source build, `twine check`, contents check, clean `--no-deps` install and command smoke test | the Kit package, cases, skills, templates and packaging files |
-| "Engine candidate gate" and "Engine under test": select Engine `main` (built once into one wheel shared by every Engine job) or, for a change to the Engine baseline, the published release | any Engine job below |
-| "Engine tests (group N)": the test suite with the Engine installed, in groups with one worker per core; a change that reaches only some test files runs those | a Kit module (the test files that reach it), a test file, or the files that mention a changed case, template, script or design-tree data file; only files with tests that need the Engine |
-| "Engine tests on Windows (design tree)": the selected `tests/test_tree_*.py` files, including the 8-process x 300-commit stress, with the selected Engine installed by the same runner on `windows-latest` | the same rules as the Engine tests, for the design-tree test files, with or without tests that need the Engine |
-| "Engine tools and pinned catalog": the tool workflows and catalog-dependent checks of the alignment runner | the Kit package, the runner, a case the runner reads |
-| "Verify cases": `cases verify` of the changed cases, or of every case after a change they all depend on | a case, or a file `cases verify` depends on |
-| "Browser, viewer and presentation (N of M)": render, viewer and presentation tests with Chrome, the MP4 encoder and the CJK font, in jobs of similar measured duration, and the presentation demo | the optical path and instrument checks for Live profile tuning; every viewer, figure or presentation test for a change to that code; the changed browser tests; a smoke for the other Kit modules the `edit`, `sweep`, `present`, `view` and `figure` commands import. The demo only for presentation code, its own script, CI step or font, the `beam-expander` case and the `edit`, `sweep` and `present` modules it runs, and a release preparation |
-| "Kit distributions with the selected Engine": the built wheel and source archive installed in empty environments trace a `.zmx`, `.len` and `.seq` | the Kit modules `import-prescription` and `summary` import, `scripts/check_prescription_dist.py` |
-| "Development mains": the Kit tree under test, os-optics `main` and os-optics-lens `main` built from source as wheels into one new environment run the complete lens starting-point example and its tests with no catalog service | the lens starting-point workflow, its smoke script and tests, and the Kit modules its commands import |
-| CodeQL "Analyze (python)" and "Analyze (actions)" | on a pull request or push to `main` the analysis of a language runs when a file of that language (Python; workflows and actions) or `codeql.yml` changed, and otherwise reports success without analyzing |
+[Earlier CI measurements and selection rules](https://github.com/JunLin615/os-optics-kit/blob/bb57f3daa711d876e8aac0e840d4b42bf45df3bd/CONTRIBUTING.md) are available for reference.
 
 Other operating systems (CI runs only the design-tree tests on Windows), a newer os-optics release as a candidate,
 the optional checks and the released viewer are checked locally when a change needs them:

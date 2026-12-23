@@ -1,15 +1,7 @@
-## Summary
+## Outcome
 
-<!-- What changes and why. Link the issue it addresses, if any. -->
+<!-- Describe the change and any useful example. Link a related issue if one exists. -->
 
-## Kind of change
+## Evidence and limitations
 
-- [ ] Case
-- [ ] Tool or skill
-- [ ] Documentation
-- [ ] Repository, CI or packaging
-
-## Checks
-
-<!-- The checks this change selects (CONTRIBUTING.md, "Choose the checks") and their results, with the os-optics
-version they ran on where it matters. A prose-only change needs none. -->
+<!-- Optional. Mention checks you chose, known failures or effects on reproduction. -->
