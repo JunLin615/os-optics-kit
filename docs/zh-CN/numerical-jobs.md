@@ -102,6 +102,9 @@ systemd-run --user --scope -p Delegate=yes python -m os_optics_kit.numerical_job
 `cpu_uncountable` 结束任务，因为任何预算都无法生效。只存在百分之几秒的进程可能逃过这项检查。这类命令请使用
 `cgroup` 或 `strict`。
 
+在 `local` 下，宿主可以在命令外再套一层自己的 bubblewrap 沙箱。强制终止这类任务时，先结束其中的进程，沙箱再有半秒时间
+上报它们的 CPU 时间，之后才会被终止。
+
 | 平台 | `local` | `cgroup` | `strict` |
 | --- | --- | --- | --- |
 | 带 cgroup v2 的 Linux | 包括已脱离的后代，可实时读数 | 有可写的 cgroup 时可用 | 有 bubblewrap 和用户命名空间时可用 |
@@ -137,6 +140,9 @@ python -m os_optics_kit.numerical_jobs receipts run-cpu --after 0 --actor host-1
 `init --accept` 指定。运行任务的客户端不能更改这一选择。只对您信任的命令接受 `local`。其他边界下完成的任务保持未验证，
 账本不会接收，直到宿主用 `settle` 确认其 CPU 时间。在 Python 中，`ledger_receipts` 遇到这样的任务会拒绝继续，
 并列出需要确认的执行。
+
+在宿主会话（`DSH_SESSION_ID`）中，`os-optics-kit jobs` 与其他设计命令一样，只对该交付的设计者开放。宿主自身使用
+`python -m os_optics_kit.numerical_jobs` 或 Python 接口。
 
 当已计入的 CPU 时间符合预算时，结果被接受。只要宿主还可能更正其中较早的部分，这个结果就是暂定的，`strict` 任务的结果也
 一样。它的收据中 `verified` 为 false，`evidence.awaiting` 列出需要先确认的执行。`run` 以 `awaiting` 输出同一列表。

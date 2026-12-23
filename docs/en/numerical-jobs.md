@@ -113,6 +113,9 @@ A process that ignores `SIGCHLD` or sets `SA_NOCLDWAIT` makes the kernel discard
 `local` sees this, it ends the job with `cpu_uncountable`, because no budget could hold. Processes that live only for a
 few hundredths of a second can escape this check. Use `cgroup` or `strict` for such commands.
 
+Under `local`, a host may put its own bubblewrap sandbox around a command. When such a job is killed, its processes end
+first. The sandbox then has half a second to pass on their CPU time before it is killed too.
+
 | Platform | `local` | `cgroup` | `strict` |
 | --- | --- | --- | --- |
 | Linux with cgroup v2 | Detached descendants, live readings | Yes, where a cgroup is writable | Yes, with bubblewrap and user namespaces |
@@ -152,6 +155,9 @@ it created the run: `strict` always, others with `init --accept`. The clients th
 `local` only for commands you trust. A finished job of another boundary stays unverified, and the ledger does not take
 it, until the host attests its CPU time with `settle`. In Python, `ledger_receipts` refuses to pass over such a job and
 names the ones to settle.
+
+In a host session (`DSH_SESSION_ID`), `os-optics-kit jobs` is open to the designers of the delivery only, like the other
+design commands. The host itself uses `python -m os_optics_kit.numerical_jobs` or the Python interface.
 
 A result is accepted when the CPU time charged so far fits the budget. While the host can still correct an earlier part of
 that time, the result is provisional, also that of a `strict` job. Its receipt has `verified` false, and

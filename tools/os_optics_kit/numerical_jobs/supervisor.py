@@ -27,6 +27,8 @@ LINUX = sys.platform.startswith("linux")
 PR_SET_PDEATHSIG, PR_SET_DUMPABLE, PR_SET_CHILD_SUBREAPER = 1, 4, 36
 #: How long repeated SIGKILLs may take before the outcome is written as incomplete (a process stuck in the kernel).
 KILL_TIMEOUT_S = 30.0
+#: How long a sandbox may outlast its killed jobs. It normally ends by itself as soon as it has reaped them.
+SANDBOX_REAP_S = 0.5
 HELD_FD = 3
 #: Python changes some of these. A command starts with the defaults of the system.
 _DEFAULTS = [getattr(signal, name) for name in ("SIGCHLD", "SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE", "SIGXFSZ")
@@ -192,10 +194,11 @@ def _is_sandbox(pid: int) -> bool:
         return False
 
 
-def _signal_tree(number: int) -> None:
+def _signal_tree(number: int, sandboxes: bool = False) -> None:
     """Signal every descendant through a pidfd, after checking that it still belongs to this tree.
 
-    A sandbox process is not asked to end: it would take its jobs along before their grace."""
+    A sandbox process is left out unless ``sandboxes``. Asked to end, it would take its jobs along before their grace.
+    Killed with them, the first process of a process-ID namespace lets the kernel discard their CPU time."""
     seen, pending = {os.getpid()}, _children(os.getpid())
     while pending:
         pid = pending.pop()
@@ -211,7 +214,7 @@ def _signal_tree(number: int) -> None:
                 continue
             seen.add(pid)
             pending += _children(pid)
-            if number == signal.SIGKILL or not _is_sandbox(pid):
+            if sandboxes or not _is_sandbox(pid):
                 signal.pidfd_send_signal(handle, number)  # type: ignore[attr-defined,unused-ignore]
         except OSError:
             pass
@@ -419,7 +422,7 @@ def main(argv: list[str]) -> int:
             if leaf:
                 leaf_write(leaf, "cgroup.kill", "1")
             if adopts:
-                _signal_tree(signal.SIGKILL)
+                _signal_tree(signal.SIGKILL, sandboxes=now - killing >= SANDBOX_REAP_S)
             else:
                 _signal_group(leader, signal.SIGKILL)
             due = now + 0.05

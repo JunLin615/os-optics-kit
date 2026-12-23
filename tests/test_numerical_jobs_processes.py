@@ -1,10 +1,12 @@
 """Real child processes under the numerical job runner: CPU time, descendants, cancellation and limits."""
 from __future__ import annotations
 
+from dataclasses import replace
 import errno
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,6 +51,40 @@ print("done")
         assert runner.status()["spent_us"] == spent(row)
         if limits["cgroup"]:
             assert not list(limits["cgroup"].glob("os-optics-job-*"))
+
+
+@linux
+def test_a_killed_job_in_its_own_sandbox_is_charged_in_full(start):
+    """The caller's sandbox has its own process-ID namespace. Killing its first process would discard the CPU time."""
+    box = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"]
+    if not shutil.which("bwrap") or subprocess.run([*box, "true"], capture_output=True).returncode:
+        pytest.skip("no bubblewrap sandbox here")
+    with start(budget=600_000, accept=["local"]) as runner:
+        rows = [runner.submit(replace(work, argv=[*box, *work.argv])) for work in (job("a", "burn(60)"), job("b", "burn(60)"))]
+        ended = [runner.wait(row["execution"], 20) for row in rows]
+        assert [(row["status"], row["complete"]) for row in ended] == [("cancelled", True)] * 2
+        assert sum(map(spent, ended)) >= 600_000
+        final = [receipt["args"] for receipt in runner.receipts() if receipt["args"]["status"] != "running"]
+        assert [args["verified"] for args in final] == [True, True]
+
+
+@linux
+def test_a_sandbox_outlasts_its_killed_job_only_briefly(start, tmp_path):
+    """A stand-in with the sandbox's process name, so that the order is also checked where bubblewrap is missing."""
+    seen = tmp_path / "reaped"
+    code = f"""
+import ctypes
+ctypes.CDLL(None).prctl(15, b"bwrap", 0, 0, 0)
+if os.fork() == 0:
+    ctypes.CDLL(None).prctl(15, b"work", 0, 0, 0)
+    burn(60)
+os.wait()
+open({str(seen)!r}, "w").close()
+time.sleep(60)
+"""
+    with start() as runner:
+        row = runner.run(job("a", code, remaining_us=200_000), 20)
+        assert (row["status"], row["complete"], seen.exists()) == ("cancelled", True, True)
 
 
 @linux
