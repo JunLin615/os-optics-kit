@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import math
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -134,7 +135,7 @@ class JobRequest:
         object.__setattr__(self, "argv", tuple(self.argv))
         object.__setattr__(self, "env", dict(self.env))
         object.__setattr__(self, "temporary_exits", tuple(sorted(set(self.temporary_exits))))
-        object.__setattr__(self, "writable", tuple(str(Path(p).resolve()) for p in self.writable))
+        object.__setattr__(self, "writable", tuple(os.path.abspath(p) for p in self.writable))
         object.__setattr__(self, "cwd", None if self.cwd is None else str(Path(self.cwd).resolve()))
 
     @classmethod

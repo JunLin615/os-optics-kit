@@ -174,9 +174,13 @@ class Runner:
             if self._closed:
                 return
             self._closed = True
-        for execution, watcher in self._watchers.items():
-            if watcher.is_alive():
-                self.meter.request_cancel(execution=execution)
+        try:
+            for execution, watcher in self._watchers.items():
+                if watcher.is_alive():
+                    self.meter.request_cancel(execution=execution)
+        except BaseException:
+            self._closed = False  # the jobs still run: closing can be tried again
+            raise
         for watcher in self._watchers.values():
             watcher.join()
         _lifelines.discard(self._lifeline)

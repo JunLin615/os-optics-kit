@@ -105,9 +105,26 @@ class Boundary:
                 if path == state or state in path.parents or name == "writable" and path in state.parents:
                     raise refuse("STRICT_PATH", f"{name} would open the run directory to the job it measures",
                                  path=str(path))
+        for named in writable:
+            if os.path.realpath(named) != named:  # an earlier job may have made it
+                raise refuse("STRICT_PATH", "writable leads through a link, name the real folder", path=named)
+        if cwd is not None and Path("/tmp") in Path(cwd).parents and not any(
+                Path(w) in (Path(cwd), *Path(cwd).parents) for w in writable):
+            raise refuse("STRICT_PATH", "a cwd below /tmp has to lie in a writable folder of the job", path=cwd)
 
     def prepare(self, command: Sequence[str], *, outcome: Path, folder: Path, cwd: Path, writable: Sequence[str] = (),
                 state: Path | None = None, grace_s: float, cpu_limit_s: int, cores: int) -> Launch:
+        words = list(command)
+        if self.mode == "strict":
+            assert self.bwrap is not None
+            words = [*_sandbox(self.bwrap, folder, cwd, writable, state), sys.executable, "-I", "-S", str(SUPERVISOR),
+                     "--hold", repr(grace_s), _expected(folder, writable, state), *words]
+        leaf, quota = self._leaf(cores)
+        return Launch([sys.executable, "-I", "-S", str(SUPERVISOR), str(outcome), repr(grace_s), str(cpu_limit_s),
+                       leaf or "-", "held" if self.mode == "strict" else "-", *words], leaf, quota)
+
+    def _leaf(self, cores: int) -> tuple[str | None, str]:
+        """A new cgroup for one job, and whether the kernel limits its rate."""
         leaf, quota = None, "declared"
         if self.root is not None:
             path = self.root / f"os-optics-job-{uuid.uuid4().hex[:20]}"
@@ -120,13 +137,7 @@ class Boundary:
                     remove_leaf(leaf)
                     raise
                 quota = "enforced"
-        words = list(command)
-        if self.mode == "strict":
-            assert self.bwrap is not None
-            words = [*_sandbox(self.bwrap, folder, cwd, writable, state), sys.executable, "-I", "-S",
-                     str(SUPERVISOR), "--hold", repr(grace_s), *words]
-        return Launch([sys.executable, "-I", "-S", str(SUPERVISOR), str(outcome), repr(grace_s), str(cpu_limit_s),
-                       leaf or "-", "held" if self.mode == "strict" else "-", *words], leaf, quota)
+        return leaf, quota
 
     def live(self, pid: int, leaf: str | None,
              before: dict[int, supervisor.Member] | None = None) -> supervisor.Tree | None:
@@ -140,16 +151,34 @@ class Boundary:
 
 
 def _sandbox(bwrap: str, folder: Path, cwd: Path, writable: Sequence[str], state: Path | None) -> list[str]:
+    """The sandbox command. The masks come after the named folders, so nothing mounted there stays visible."""
     words = [bwrap, "--die-with-parent", "--new-session", "--unshare-user", "--disable-userns", "--unshare-pid",
-             "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup", "--ro-bind", "/", "/",
-             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/fs/cgroup"]
-    if Path("/tmp") in cwd.parents:  # the rest of the host's folders is already readable
-        words += ["--ro-bind", str(cwd), str(cwd)]
+             "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup", "--ro-bind", "/", "/", "--tmpfs", "/tmp"]
     for path in writable:
         words += ["--bind", path, path]
+    words += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/sys/fs/cgroup"]
     if state is not None:  # a job never reaches its own meter, but may read results
         words += ["--tmpfs", str(state), "--ro-bind", str(state / "results"), str(state / "results")]
     return [*words, "--bind", str(folder), str(folder), "--chdir", str(cwd), "--"]
+
+
+def _expected(folder: Path, writable: Sequence[str], state: Path | None) -> str:
+    """What may be writable in the sandbox. The names were checked before, but another job may replace a folder by a
+    link at any time. So ``--hold`` compares the real mounts with the folders identified here, before the command."""
+    inside = [] if state is None else [str(state / "results")]
+    known = []
+    for path in (*writable, *inside, str(folder)):
+        handle = os.open(path, os.O_PATH | os.O_DIRECTORY)
+        try:
+            if os.readlink(f"/proc/self/fd/{handle}") != path:
+                raise refuse("STRICT_PATH", "this folder was replaced after it was checked", path=path)
+            found = os.fstat(handle)
+            known.append([found.st_dev, found.st_ino])
+        finally:
+            os.close(handle)
+    masks = ["/tmp", "/run", "/sys/fs/cgroup", *([] if state is None else [str(state)])]
+    return json.dumps({"masks": masks, "folders": known,
+                       "host_tmp": [device for _, device, point in supervisor.mounts() if point == "/tmp"]})
 
 
 def remove_leaf(leaf: str | None) -> None:
@@ -219,7 +248,7 @@ def _self_test(boundary: Boundary) -> list[str]:
             outcome.unlink(missing_ok=True)
             if launch is not None:
                 remove_leaf(launch.leaf)
-        if result["cause"] == "boundary_error":
+        if result["cause"] == "boundary_error" and result["error"]:
             return ["CGROUP_MOVE_DENIED"]
         if result["cause"] != "exit" or result["exit"] != 0:
             return ["SANDBOX_UNAVAILABLE" if boundary.mode == "strict" else "SELF_TEST_FAILED"]
