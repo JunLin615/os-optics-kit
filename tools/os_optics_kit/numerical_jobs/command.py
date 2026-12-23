@@ -62,7 +62,6 @@ def _parser() -> wc.ArgumentParser:
     run.add_argument("--result", default="stdout", metavar="NAME",
                      help="the file the command writes in $OS_OPTICS_JOB_DIR (default: its standard output)")
     run.add_argument("--cwd", metavar="DIR", help="working directory (default: the job's own empty directory)")
-    run.add_argument("--writable", action="append", default=[], metavar="DIR", help="a directory a strict job may write")
     run.add_argument("--boundary", choices=("auto", *bounds.MODES), default="auto")
     run.add_argument("--cgroup", metavar="DIR", help="a writable cgroup-v2 directory for the job's leaf")
     run.add_argument("--grace-s", type=float, default=2.0, help="time between asking a job to end and killing it")
@@ -103,7 +102,7 @@ def _init(args: Any) -> dict:
 
 def _request(args: Any, run_id: str) -> JobRequest:
     argv = args.argv[1:] if args.argv[0] == "--" else args.argv
-    local = {"cores": args.cores, "result": args.result, "cwd": args.cwd, "writable": args.writable}
+    local = {"cores": args.cores, "result": args.result, "cwd": args.cwd}
     named = {"job": args.job, "kind": args.kind, "attempt": args.attempt, "input_sha256": args.input_sha256,
              "remaining_us": args.remaining_us, "deadline_us": args.deadline_us}
     hashed = None

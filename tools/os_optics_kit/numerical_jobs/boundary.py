@@ -93,32 +93,20 @@ class Boundary:
             return "cgroup"
         return "waited_descendants" if supervisor.LINUX else "waited_children"
 
-    def check(self, cwd: str | None, writable: Sequence[str], state: Path) -> None:
-        """Refuse a named folder that would open a masked part of the host, or the run directory, to a strict job."""
-        if self.mode != "strict":
+    def check(self, cwd: str | None, state: Path) -> None:
+        """Refuse a working folder that a strict job does not see: a masked part of the host, or the run directory."""
+        if self.mode != "strict" or cwd is None:
             return
-        for name, paths in (("cwd", [] if cwd in (None, "/") else [str(cwd)]), ("writable", writable)):
-            for path in map(Path, paths):
-                if path == Path("/") or any(path == m or path in m.parents or (m in path.parents and m != Path("/tmp"))
-                                            for m in _MASKED):
-                    raise refuse("STRICT_PATH", f"{name} would expose a part of the host that strict hides", path=str(path))
-                if path == state or state in path.parents or name == "writable" and path in state.parents:
-                    raise refuse("STRICT_PATH", f"{name} would open the run directory to the job it measures",
-                                 path=str(path))
-        for named in writable:
-            if os.path.realpath(named) != named:  # an earlier job may have made it
-                raise refuse("STRICT_PATH", "writable leads through a link, name the real folder", path=named)
-        if cwd is not None and Path("/tmp") in Path(cwd).parents and not any(
-                Path(w) in (Path(cwd), *Path(cwd).parents) for w in writable):
-            raise refuse("STRICT_PATH", "a cwd below /tmp has to lie in a writable folder of the job", path=cwd)
+        if any(folder in (Path(cwd), *Path(cwd).parents) for folder in (*_MASKED, state)):
+            raise refuse("STRICT_PATH", "a strict job does not see this working folder", path=cwd)
 
-    def prepare(self, command: Sequence[str], *, outcome: Path, folder: Path, cwd: Path, writable: Sequence[str] = (),
-                state: Path | None = None, grace_s: float, cpu_limit_s: int, cores: int) -> Launch:
+    def prepare(self, command: Sequence[str], *, outcome: Path, folder: Path, cwd: Path, state: Path | None = None,
+                grace_s: float, cpu_limit_s: int, cores: int) -> Launch:
         words = list(command)
         if self.mode == "strict":
             assert self.bwrap is not None
-            words = [*_sandbox(self.bwrap, folder, cwd, writable, state), sys.executable, "-I", "-S", str(SUPERVISOR),
-                     "--hold", repr(grace_s), _expected(folder, writable, state), *words]
+            words = [*_sandbox(self.bwrap, folder, cwd, state), sys.executable, "-I", "-S", str(SUPERVISOR), "--hold",
+                     repr(grace_s), *words]
         leaf, quota = self._leaf(cores)
         return Launch([sys.executable, "-I", "-S", str(SUPERVISOR), str(outcome), repr(grace_s), str(cpu_limit_s),
                        leaf or "-", "held" if self.mode == "strict" else "-", *words], leaf, quota)
@@ -150,35 +138,15 @@ class Boundary:
             return None
 
 
-def _sandbox(bwrap: str, folder: Path, cwd: Path, writable: Sequence[str], state: Path | None) -> list[str]:
-    """The sandbox command. The masks come after the named folders, so nothing mounted there stays visible."""
+def _sandbox(bwrap: str, folder: Path, cwd: Path, state: Path | None) -> list[str]:
+    """The sandbox command. The job's own folder is the only writable part of the host. So no strict job can replace a
+    folder that the sandbox of another one mounts by name."""
     words = [bwrap, "--die-with-parent", "--new-session", "--unshare-user", "--disable-userns", "--unshare-pid",
-             "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup", "--ro-bind", "/", "/", "--tmpfs", "/tmp"]
-    for path in writable:
-        words += ["--bind", path, path]
-    words += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/sys/fs/cgroup"]
+             "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup", "--ro-bind", "/", "/",
+             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/fs/cgroup"]
     if state is not None:  # a job never reaches its own meter, but may read results
         words += ["--tmpfs", str(state), "--ro-bind", str(state / "results"), str(state / "results")]
     return [*words, "--bind", str(folder), str(folder), "--chdir", str(cwd), "--"]
-
-
-def _expected(folder: Path, writable: Sequence[str], state: Path | None) -> str:
-    """What may be writable in the sandbox. The names were checked before, but another job may replace a folder by a
-    link at any time. So ``--hold`` compares the real mounts with the folders identified here, before the command."""
-    inside = [] if state is None else [str(state / "results")]
-    known = []
-    for path in (*writable, *inside, str(folder)):
-        handle = os.open(path, os.O_PATH | os.O_DIRECTORY)
-        try:
-            if os.readlink(f"/proc/self/fd/{handle}") != path:
-                raise refuse("STRICT_PATH", "this folder was replaced after it was checked", path=path)
-            found = os.fstat(handle)
-            known.append([found.st_dev, found.st_ino])
-        finally:
-            os.close(handle)
-    masks = ["/tmp", "/run", "/sys/fs/cgroup", *([] if state is None else [str(state)])]
-    return json.dumps({"masks": masks, "folders": known,
-                       "host_tmp": [device for _, device, point in supervisor.mounts() if point == "/tmp"]})
 
 
 def remove_leaf(leaf: str | None) -> None:

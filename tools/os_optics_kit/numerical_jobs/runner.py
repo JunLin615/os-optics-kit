@@ -96,8 +96,7 @@ class Runner:
         with self._lock:
             if self._closed:
                 raise refuse("RUNNER_CLOSED", "this runner is closed")
-            self.boundary.check(None if request.cwd is None else str(request.cwd), [str(p) for p in request.writable],
-                                self.state)
+            self.boundary.check(None if request.cwd is None else str(request.cwd), self.state)
             try:
                 row = self._admit(request)
             except wc.WorkflowError as exc:
@@ -207,8 +206,7 @@ class Runner:
             private_mkdir(folder)
             cwd = folder if request.cwd is None else Path(str(request.cwd))
             launch = self.boundary.prepare(request.argv, outcome=outcome, folder=folder, cwd=cwd,
-                                           writable=[str(p) for p in request.writable], state=self.state,
-                                           grace_s=self.grace_s,
+                                           state=self.state, grace_s=self.grace_s,
                                            cpu_limit_s=math.ceil(row["allowance_us"] / 1e6) + 1, cores=request.cores)
             environment = {**os.environ, **dict.fromkeys(THREAD_VARIABLES, str(request.cores)), **request.env,
                            "OS_OPTICS_JOB_DIR": str(folder)}

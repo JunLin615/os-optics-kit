@@ -90,15 +90,11 @@ delegated scope provides it without any change to the system:
 systemd-run --user --scope -p Delegate=yes python -m os_optics_kit.numerical_jobs probe
 ```
 
-A strict job reads the file system, writes only its own directory and each `--writable DIR`, and sees empty `/tmp` and
-`/run` folders. A `--writable` folder below `/tmp` is visible with everything in it, and a `--cwd` there has to lie in
-such a folder. Folders that would bring a hidden part of the host back are refused with `STRICT_PATH`. So is each
-`--writable` folder that contains the run directory or lies in it, because the job could then change its own budget.
-The job sees only its own folder and the published results there. A `--writable` name that leads through a link is
-refused as well. Do not name the directory of another run. If another job replaces a named folder while this one
-starts, the command does not run and the job fails with `spawn_error` or `boundary_error`. A tool or licence server
-that needs the network needs another boundary. Strict covers the processes of the job. It does not cover work a job
-requests through a socket stored elsewhere in the file system.
+A strict job reads the file system and writes only its own directory. Point the caches of a tool there. `/tmp` and
+`/run` are empty for it, so keep input files elsewhere. Of the run directory it sees its own folder and the published
+results. A `--cwd` it could not see is refused with `STRICT_PATH`. A tool or licence server that needs the network
+needs another boundary. Strict covers the processes of the job. It does not cover work a job requests through a socket
+stored elsewhere in the file system.
 
 A process that ignores `SIGCHLD` or sets `SA_NOCLDWAIT` makes the kernel discard the CPU time of its children. When
 `local` sees this, it ends the job with `cpu_uncountable`, because no budget could hold. Processes that live only for a

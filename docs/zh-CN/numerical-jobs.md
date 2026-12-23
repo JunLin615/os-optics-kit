@@ -83,13 +83,10 @@ python -m os_optics_kit.numerical_jobs probe
 systemd-run --user --scope -p Delegate=yes python -m os_optics_kit.numerical_jobs probe
 ```
 
-`strict` 任务可以读取文件系统，只能写自己的目录和各个 `--writable DIR`，看到的 `/tmp` 和 `/run` 是空目录。
-`/tmp` 下的 `--writable` 目录连同其全部内容可见，位于 `/tmp` 的 `--cwd` 必须在这样的目录中。
-会使宿主隐藏部分重新可见的目录以 `STRICT_PATH` 被拒绝。
-包含运行目录或位于其中的 `--writable` 目录同样被拒绝，否则任务可以修改自己的预算。在运行目录中，任务只能看到自己的
-目录和已发布的结果。经过符号链接的 `--writable` 名称也会被拒绝。不要指定其他运行的目录。如果其他任务在本任务启动时
-替换了指定的目录，命令不会运行，任务以 `spawn_error` 或 `boundary_error` 失败。需要联网的工具或许可证服务器要使用
-其他边界。`strict` 覆盖任务自身的进程，不覆盖任务通过文件系统其他位置的套接字请求的工作。
+`strict` 任务可以读取文件系统，只能写自己的目录。请把工具的缓存指向该目录。任务看到的 `/tmp` 和 `/run` 是空目录，
+因此输入文件要放在别处。在运行目录中，任务只能看到自己的目录和已发布的结果。任务看不到的 `--cwd` 以 `STRICT_PATH`
+被拒绝。需要联网的工具或许可证服务器要使用其他边界。`strict` 覆盖任务自身的进程，不覆盖任务通过文件系统其他位置的
+套接字请求的工作。
 
 忽略 `SIGCHLD` 或设置 `SA_NOCLDWAIT` 的进程会使内核丢弃其子进程的 CPU 时间。`local` 发现这种情况时，以
 `cpu_uncountable` 结束任务，因为任何预算都无法生效。只存在百分之几秒的进程可能逃过这项检查。这类命令请使用

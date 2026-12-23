@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import math
-import os
 from pathlib import Path
 import re
 from typing import Any
@@ -92,7 +91,7 @@ class JobRequest:
 
     ``result`` names the file the command writes in its own directory (``$OS_OPTICS_JOB_DIR``), or ``stdout``.
     ``remaining_us`` and ``deadline_us`` (run-relative) limit this job alone. ``temporary_exits`` lists exit codes that
-    report a temporary condition. ``writable`` lists extra directories a strict job may write."""
+    report a temporary condition."""
 
     run_id: str
     job: str
@@ -107,7 +106,6 @@ class JobRequest:
     cwd: str | Path | None = None
     env: Mapping[str, str] = field(default_factory=dict)
     temporary_exits: Sequence[int] = (TEMPORARY_EXIT,)
-    writable: Sequence[str | Path] = ()
 
     def __post_init__(self):
         token(self.run_id, "run_id")
@@ -135,7 +133,6 @@ class JobRequest:
         object.__setattr__(self, "argv", tuple(self.argv))
         object.__setattr__(self, "env", dict(self.env))
         object.__setattr__(self, "temporary_exits", tuple(sorted(set(self.temporary_exits))))
-        object.__setattr__(self, "writable", tuple(os.path.abspath(p) for p in self.writable))
         object.__setattr__(self, "cwd", None if self.cwd is None else str(Path(self.cwd).resolve()))
 
     @classmethod
@@ -152,5 +149,4 @@ class JobRequest:
     def digest(self) -> str:
         """What a repeated submission or a retry must keep. Allowances may differ."""
         return wc.canonical_digest([self.run_id, self.job, self.kind, self.input_sha256, list(self.argv), self.cores,
-                                    self.result, self.cwd, dict(self.env), list(self.temporary_exits),
-                                    list(self.writable)])
+                                    self.result, self.cwd, dict(self.env), list(self.temporary_exits)])

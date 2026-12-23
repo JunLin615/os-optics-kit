@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.numerical_jobs import Limits, Runner, boundary, runner as runners
+from os_optics_kit.numerical_jobs import Limits, Runner, runner as runners
 from tests.numerical_jobs_fixtures import alive, bound, folder, job, linux, spent, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
@@ -273,27 +273,32 @@ print(json.dumps([os.getcwd(), os.listdir("/run"), os.path.exists("/sys/fs/cgrou
                   sorted(n for n in os.listdir("/proc") if n.isdigit())[:9]]))
 sys.exit(int(sys.argv[1]))
 """
-    limits, work = bound("strict"), tmp_path / "work folder"
-    work.mkdir()
-    (tmp_path / "link").symlink_to(work)
-    with start(**limits) as runner:
-        for number, (cwd, code) in enumerate((("/", 0), (work, 0), (work, 200))):
-            row = runner.run(job(f"j{number}", look, cwd=cwd, argv=[*job("a", look).argv, str(code)], writable=[work]))
+    outside = Path(__file__).resolve().parent
+    with start(**bound("strict")) as runner:
+        for number, (cwd, code) in enumerate((("/", 0), (outside, 0), (outside, 200))):
+            row = runner.run(job(f"j{number}", look, cwd=cwd, argv=[*job("a", look).argv, str(code)]))
             assert row["exit_code"] == code
             if code == 0:
                 where, run, cgroup, processes = wc.read_json(runner.result(row["execution"]))
-                assert (where, run, cgroup) == (str(Path(cwd).resolve()), [], False) and len(processes) < 9
-        for bad in ({"cwd": "/run"}, {"cwd": "/tmp"}, {"writable": ["/"]}, {"writable": ["/sys/fs/cgroup"]},
-                    {"writable": ["/run/user"]}, {"writable": [tmp_path]}, {"writable": [runner.state]},
-                    {"writable": [runner.state / "results"]}, {"cwd": runner.state},
-                    {"cwd": work}, {"writable": [tmp_path / "link"]}):
+                assert (where, run, cgroup) == (str(cwd), [], False) and len(processes) < 9
+        for hidden in ("/run", "/tmp", "/sys/fs/cgroup", tmp_path, runner.state, runner.state / "results"):
             with pytest.raises(wc.WorkflowError) as error:
-                runner.submit(job("bad", look, **bad))
+                runner.submit(job("bad", look, cwd=hidden))
             assert error.value.code == "STRICT_PATH"
 
 
 @linux
-def test_a_strict_job_reads_results_but_never_its_meter(start, tmp_path):
+def test_a_strict_job_writes_only_its_own_folder(start):
+    look = "import json; print(json.dumps([name for name in sys.argv[1:] if os.access(name, os.W_OK)]))"
+    with start(**bound("strict")) as runner:
+        places = [str(Path(__file__).resolve().parent), str(Path.home()), "/var/tmp", str(runner.state / "results")]
+        assert os.access(places[-1], os.W_OK)
+        row = runner.run(job("a", look, argv=[*job("a", look).argv, *places, "."]))
+        assert wc.read_json(runner.result(row["execution"])) == ["."]
+
+
+@linux
+def test_a_strict_job_reads_results_but_never_its_meter(start):
     look = """
 import json
 state = sys.argv[1]
@@ -306,47 +311,6 @@ print(json.dumps([sorted(os.listdir(state)), os.listdir(state + "/executions"), 
         row = runner.run(job("second", look, argv=[*request.argv, *paths]))
         seen, executions, text = json.loads(runner.result(row["execution"]).read_text())
         assert (seen, executions, text) == (["executions", "results"], [row["execution"]], "data\n")
-
-
-@linux
-def test_a_folder_swapped_for_a_link_never_reaches_a_strict_job(start, tmp_path):
-    folder_ = tmp_path / "shared" / "out"
-    folder_.mkdir(parents=True)
-    raid = """
-import sqlite3
-sqlite3.connect(sys.argv[1] + "/meter.sqlite").execute("UPDATE run SET budget_us = 1").connection.commit()
-"""
-    with start(**bound("strict")) as runner:
-        request = job("a", raid, argv=[*job("a", raid).argv, str(folder_)], writable=[folder_], cwd=folder_)
-        folder_.rmdir()
-        folder_.symlink_to(runner.state)
-        with pytest.raises(wc.WorkflowError) as error:
-            runner.submit(request)
-        assert error.value.code == "STRICT_PATH" and runner.status()["budget_us"] == 60_000_000
-
-
-@linux
-@pytest.mark.parametrize("by", ["absolute link", "relative link", "folder"])
-def test_a_folder_replaced_during_the_start_of_the_sandbox_stops_the_job(start, tmp_path, monkeypatch, by):
-    shared, other = tmp_path / "out", tmp_path / "other"
-    shared.mkdir()
-    other.mkdir()
-    identify = boundary._expected
-
-    def swap(*args):  # after the last check by name, before bubblewrap mounts it
-        found = identify(*args)
-        shared.rename(tmp_path / "was")
-        if by == "folder":
-            other.rename(shared)
-        else:
-            shared.symlink_to("other" if by == "relative link" else other)
-        return found
-
-    with start(**bound("strict")) as runner:
-        monkeypatch.setattr(boundary, "_expected", swap)
-        row = runner.run(job("a", f"open({str(shared)!r} + '/x', 'w').close(); print(1)", writable=[shared]))
-        assert (row["status"], row["reason"]) == ("failed", "boundary_error")
-        assert not list(tmp_path.glob("*/x")) and runner.status()["spend"] == "settled"
 
 
 @linux

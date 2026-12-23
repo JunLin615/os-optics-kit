@@ -5,8 +5,7 @@ only). Standard input is the owner's lifeline: the job starts after the line ``g
 end of file (the owner died) kills it. On Linux the process is a child subreaper, so a descendant that left its session
 or lost its parent still returns here. ``LEAF`` is a cgroup-v2 directory for the job, or ``-``. ``HELD`` is ``held`` when COMMAND ends in ``--hold``, or ``-``.
 
-``supervisor.py --hold GRACE_S EXPECTED COMMAND [ARG ...]`` is the first process inside a sandbox. It runs the command
-only when the mounts are the ones ``EXPECTED`` describes. A sandbox ends with its first
+``supervisor.py --hold GRACE_S COMMAND [ARG ...]`` is the first process inside a sandbox. A sandbox ends with its first
 process, so this one waits for the helpers of the command. It reports the wait status of the command, and whether helpers
 outlasted the grace, through file descriptor 3.
 
@@ -18,7 +17,6 @@ from __future__ import annotations
 
 import errno
 import os
-import re
 import select
 import signal
 import sys
@@ -293,49 +291,10 @@ def _signal_group(group: int, number: int) -> bool:
         return False
 
 
-def mounts() -> list[tuple[str, str, str]]:
-    """Mount ID, device and mount point of each mount, in the order in which they were made."""
-    with open("/proc/self/mountinfo", "rb") as handle:
-        rows = [line.split() for line in handle]
-    return [(row[0].decode(), row[2].decode(),
-             os.fsdecode(re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), row[4]))) for row in rows]
-
-
-def _mounts_as_expected(expected: dict) -> bool:
-    """Whether each mount made after the read-only view of the host is a mask, made once, or an identified folder."""
-    masks = dict.fromkeys(expected["masks"], 0)
-    rows = mounts()
-    while rows and (rows[0][2] != "/tmp" or rows[0][1] in expected["host_tmp"]):
-        rows.pop(0)  # the view of the host, which ends with the sandbox's own /tmp
-    for number, _, point in rows:
-        if point in masks:
-            masks[point] += 1
-            continue
-        if point.split("/")[1] in ("dev", "proc"):
-            continue  # made for the sandbox after every named folder
-        try:
-            handle = os.open(point, os.O_PATH | os.O_DIRECTORY)
-        except OSError:
-            return False
-        try:
-            found = os.fstat(handle)
-            with open(f"/proc/self/fdinfo/{handle}", encoding="ascii") as info:
-                reached = dict(line.split(":", 1) for line in info)["mnt_id"].strip()
-        finally:
-            os.close(handle)
-        # The name may lead elsewhere by now, so the folder counts only when it is reached through this very mount.
-        if reached != number or [found.st_dev, found.st_ino] not in expected["folders"]:
-            return False
-    return all(count == 1 for count in masks.values())
-
-
-def hold(grace_s: float, expected: dict, command: list[str]) -> int:
+def hold(grace_s: float, command: list[str]) -> int:
     """Run the command, wait for its helpers and report on ``HELD_FD``."""
     os.set_inheritable(HELD_FD, False)
     _prctl(PR_SET_CHILD_SUBREAPER, 1)
-    if not _mounts_as_expected(expected):
-        os.write(HELD_FD, b"refused")
-        return 1
     _prctl(PR_SET_DUMPABLE, 0)  # the command cannot open this process's report
     signal.signal(signal.SIGTERM, lambda *_: None)
     leader = os.fork()
@@ -366,9 +325,7 @@ def hold(grace_s: float, expected: dict, command: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     if argv[0] == "--hold":
-        import json
-
-        return hold(float(argv[1]), json.loads(argv[2]), argv[3:])
+        return hold(float(argv[1]), argv[2:])
     import resource
 
     outcome, grace_s, cpu_limit_s = argv[0], float(argv[1]), int(argv[2])
