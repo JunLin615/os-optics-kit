@@ -89,6 +89,8 @@ SERIAL_TESTS = (
     "tests/test_tolerance_compensation.py::test_worker_time_stop_allows_every_engine_run_of_a_compensated_sample",
     "tests/test_tolerance_compensation.py::test_trial_stopped_by_its_time_limit_keeps_the_as_built_result",
     "tests/test_tolerance_compensation.py::test_engine_worker_time_stop_counts_every_engine_run_of_a_sample",
+    # a 200 ms elapsed-time limit that must not run out before the job is admitted (run 51446271051 under 4 workers)
+    "tests/test_numerical_jobs.py::test_a_job_reconciled_after_the_elapsed_limit_counts_there_only_if_it_ended_before",
 )
 # The browser jobs run these with Chrome, the MP4 encoder and the CJK font required; no test group runs them (there they
 # would only skip). Every tests/*_browser.py file belongs to one suite.
