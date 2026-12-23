@@ -7,7 +7,7 @@ import math
 
 import pytest
 
-from os_optics_kit import workflow_common as wc
+from os_optics_kit import geometry3d as geo, workflow_common as wc
 from os_optics_kit.delivery.native import physical_key
 from os_optics_kit.study.imaging import dimensions, fields, import_prescription, prepare, task_profile
 from os_optics_kit.study.imaging.assemblies import (
@@ -255,6 +255,25 @@ def test_signed_shared_curvature_absolute_sensor_and_tilted_clearance():
     for length, value in dimensions(moved).items():
         assert float(value) - float(unit[length]) == pytest.approx(.12, abs=1e-13)
     assert dimensions(design["project"]) == {"ttl_mm": "25.5", "rear_mm": "18"}
+
+
+@engine
+def test_a_tilted_pair_of_nested_faces_proves_the_gap_between_them():
+    """The Z ranges of two nested faces come closer than the faces do. A tilt must not hide a proven gap."""
+    design = fixture()
+    p = {**design["profile"], "min_air_mm": 1.9}
+    doc = design["project"]
+    front, back = (next(m["model"]["surfaces"] for m in doc["optical_models"] if m["model_id"] == "prescription-" + name)
+                   for name in ("L1", "L2"))
+    front[-1]["radius_mm"] = back[0]["radius_mm"] = "10"
+    # Equal spheres 2 mm apart along Z, with rims that reach 0.29 mm behind their vertices.
+    doc["components"][-1]["nominal_pose"].update(position_mm=[.01, 0, 6.5], quaternion_wxyz=geo.axis_angle((0, 1, 0), .0004))
+    result = geometry(doc, p)
+    gap = result["clearances"]["air/L2"]
+    assert result["gates"]["air/L2"] == "PASS" and 1.9 < gap["lower_mm"] < 2
+    # Without a limit in reach the cheap bound is enough. A limit above the real gap is never proven.
+    assert geometry(doc, {**p, "min_air_mm": 1})["clearances"]["air/L2"]["method"] == "SEPARATING_PLANES"
+    assert geometry(doc, {**p, "min_air_mm": 2.01})["gates"]["air/L2"] == "UNKNOWN"
 
 
 @engine
