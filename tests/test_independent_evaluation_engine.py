@@ -37,6 +37,12 @@ class MappingTests(unittest.TestCase):
             self.assertIsNone(kit_reader.imaging())
 
 
+def late_veto(shift):
+    """Two grids that disagree and a confirmed obstruction at the third."""
+    row = position(shift, None, status="PHYSICAL_VETO", gate={"transmission": "FAIL"})
+    return {**row, "levels": [{"samples": n} for n in (64, 128, 256)], "comparisons": [{"converged": False}]}
+
+
 def position(shift, mtf, *, status="CONVERGED", ttl=95.0, gate=None):
     """One position in the shape of the common-plane study, reduced to what the reader uses."""
     gates = {"ttl": "PASS", **(gate or {})}
@@ -136,6 +142,26 @@ class AdapterTests(Case):
         blocked = self.unit(veto, optimum="INFEASIBLE")
         self.assertEqual((blocked["status"], blocked["outcome"], blocked["reasons"]),
                          ("PHYSICAL_VETO", "FAIL", ["TTL"]))
+
+    def test_a_veto_after_grids_that_disagree_is_still_a_veto(self):
+        nominal = self.nominal(late_veto(0.0))
+        self.assertEqual((nominal["status"], nominal["target"], nominal["reasons"]),
+                         ("PHYSICAL_VETO", "FAIL", ["OBSTRUCTED"]))
+        self.assertIsNone(nominal["numerical"]["converged"])
+        unit = self.unit([position(-0.012, 0.1), position(0.0, 0.3), late_veto(0.012)])
+        self.assertEqual((unit["status"], unit["outcome"], unit["compensated"]["certainty"]),
+                         ("MEASURED", "PASS", "KNOWN"))
+        self.assertEqual(unit["numerical"]["positions"], {"planned": 3, "measured": 2, "vetoed": 1, "unknown": 0})
+        self.assertTrue(unit["numerical"]["converged"])
+        blocked = self.unit([late_veto(s) for s in (-0.012, 0.0, 0.012)], optimum="INFEASIBLE")
+        self.assertEqual((blocked["status"], blocked["outcome"]), ("PHYSICAL_VETO", "FAIL"))
+
+    def test_a_grid_that_does_not_converge_is_unknown(self):
+        open_ = {**position(0.0, None, status="UNKNOWN", gate={"convergence": "UNKNOWN"}),
+                 "levels": [{"samples": n} for n in (64, 128)], "comparisons": [{"converged": False}]}
+        row = self.nominal(open_)
+        self.assertEqual((row["status"], row["outcome"], row["target"]), ("UNKNOWN", "UNKNOWN", "UNKNOWN"))
+        self.assertIs(row["numerical"]["converged"], False)
 
     def test_a_refused_prescription_is_not_a_failed_one(self):
         for code, status in (("IMAGING_UNSUPPORTED", "UNSUPPORTED"), ("IMAGING_INVALID", "UNKNOWN")):

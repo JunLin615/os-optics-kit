@@ -85,9 +85,12 @@ Project, no message of the reader and no other key.
 
 | Status of a reading | Possible outcome |
 | --- | --- |
-| `MEASURED` | `PASS`, `FAIL`, or `UNKNOWN` when the grids do not converge |
+| `MEASURED` | `PASS`, `FAIL`, or `UNKNOWN` when another requirement stays open |
 | `PHYSICAL_VETO` | `FAIL`: the design cannot exist or work, for example two bodies overlap |
 | `UNSUPPORTED`, `UNKNOWN`, `EXECUTION_ERROR` | `UNKNOWN` only |
+
+`numerical` says how far a reading can be trusted. A focus position counts as `measured` when its pupil grids agree, or
+when the profile has one grid only. Then `converged` is null. A position whose grids disagree counts as `unknown`.
 
 `robust.counts` always adds up: passed, failed and unknown make the planned number of units. `pass_bounds` is the
 smallest and largest yield the unknown units allow. With `min_passes` at 52 of 128, 52 passes with one unknown are a
@@ -102,16 +105,17 @@ evaluating process and its ended child processes. A step that died with its proc
 
 `compare` pairs two conditions of the same designs unit by unit, for example 4 and 8 focus steps per side. The default
 rule allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. The nominal designs
-must agree in their decisions, within 0.005 in MTF and within 0.01 in relative illumination. An unknown reading leaves
-the comparison `UNRESOLVED`, unless the readings at hand already rule out agreement. `--policy` takes a JSON file with
-other limits.
+must agree in their decisions, within 0.005 in MTF and within 0.01 in relative illumination. An unknown or missing
+value leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out agreement. `--policy` takes a
+JSON file with other limits.
 
 ## Readers
 
 A reader measures. It has `producer`, `identify(project, condition)`, `nominal(project, condition)` and `unit(project,
 condition, index)`. Every reading is checked before it is written: a pass without an MTF, a failure without evidence,
-or a focus position the condition does not allow is recorded as an execution error. Projects for which `identify`
-returns the same `prescription` share a measurement, so it must differ wherever a reading could.
+a measured position without converged grids, or a focus position the condition does not allow is recorded as an
+execution error. Projects for which `identify` returns the same `prescription` share a measurement, so it must differ
+wherever a reading could.
 
 The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
 optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging

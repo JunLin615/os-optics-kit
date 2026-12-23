@@ -311,7 +311,9 @@ def _target(profile: dict, row: dict) -> str:
 def _numerical(positions: list[dict]) -> dict:
     states = [_STATUS[row["status"]] for row in positions]
     measured, vetoed = states.count("MEASURED"), states.count("PHYSICAL_VETO")
-    compared = [row["comparisons"][-1]["converged"] for row in positions if row["comparisons"]]
+    # A veto at a denser grid leaves the comparisons before it behind. They say nothing about the veto.
+    compared = [row["comparisons"][-1]["converged"] for row, state in zip(positions, states)
+                if row["comparisons"] and state != "PHYSICAL_VETO"]
     return {"converged": all(compared) if compared else None,
             "pupil_samples": sorted({level["samples"] for row in positions for level in row["levels"]}),
             "positions": {"planned": len(positions), "measured": measured, "vetoed": vetoed,

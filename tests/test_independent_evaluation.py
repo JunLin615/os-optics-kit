@@ -257,7 +257,8 @@ class QueueTests(Case):
         self.refused("READER_MISMATCH", ie.run, folder, Other({}))
         reader.measure = example_reader
         self.refused("READER_MISMATCH", ie.run, folder, reader)
-        for hidden in (len, lambda request: {}, functools.partial(example_reader, {}), Other({}), reader.unit):
+        wrapped = functools.wraps(example_reader)(lambda request, setting=1: {"setting": setting})
+        for hidden in (len, lambda request: {}, functools.partial(example_reader, {}), Other({}), reader.unit, wrapped):
             reader.measure = hidden
             self.refused("READER_UNIDENTIFIED", ie.run, folder, reader)
         rows = []
@@ -382,7 +383,7 @@ class ReadingTests(Case):
         good, nominal = reader.unit({}, condition, 0), reader.nominal({}, condition)
         check_reading(good, condition, unit=True)
         check_reading(nominal, condition, unit=False)
-        moved = good["compensated"]
+        moved, error = good["compensated"], blank("EXECUTION_ERROR", ["X"], condition, unit=True)
         bad = {
             "a pass without a measurement": {**good, "status": "UNKNOWN"},
             "a pass without pupil samples": {**good, "numerical": {**good["numerical"], "pupil_samples": []}},
@@ -391,7 +392,15 @@ class ReadingTests(Case):
                     "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
             "an optimum with open positions": {**good, "numerical": {**good["numerical"], "positions": {
                 "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
-            "an optimum that did not converge": {**good, "numerical": {**good["numerical"], "converged": False}},
+            "positions that did not converge": {**good, "numerical": {**good["numerical"], "converged": False}},
+            "the same with an open optimum": {**good, "numerical": {**good["numerical"], "converged": False},
+                                              "compensated": {**moved, "certainty": "UNKNOWN"}},
+            "the same with a failure": {**good, "outcome": "FAIL", "reasons": ["MTF"], "compensated": {
+                **moved, "outcome": "FAIL", "reasons": ["MTF"], "certainty": "UNKNOWN"},
+                "numerical": {**good["numerical"], "converged": False}},
+            "two densities never compared": {**good, "numerical": {**good["numerical"], "converged": None}},
+            "one density that converged": {**good, "numerical": {**good["numerical"], "pupil_samples": [64]}},
+            "an original outcome of nothing": {**error, "original": {**error["original"], "outcome": "FAIL"}},
             "a veto of some positions": {**blank("PHYSICAL_VETO", ["X"], condition, unit=True), "numerical": {
                 **good["numerical"], "positions": {"planned": 9, "measured": 1, "vetoed": 8, "unknown": 0}}},
             "a failure without evidence": {**blank("UNKNOWN", ["X"], condition, unit=True), "outcome": "FAIL"},
@@ -422,6 +431,10 @@ class ReadingTests(Case):
                 "a veto that passes": {**nominal, "status": "PHYSICAL_VETO"},
                 "a pass that did not converge": {**nominal, "numerical": {**nominal["numerical"], "converged": False}},
                 "two densities never compared": {**nominal, "numerical": {**nominal["numerical"], "converged": None}},
+                "a target missed by two densities never compared": {
+                    **nominal, "outcome": "UNKNOWN", "target": "FAIL", "reasons": ["X"],
+                    "original": {**nominal["original"], "outcome": "UNKNOWN", "reasons": ["X"]},
+                    "numerical": {**nominal["numerical"], "converged": None}},
                 }.items():
             with self.subTest(name), self.assertRaises(contract.ReadingRefused):
                 check_reading(row, condition, unit=False)
@@ -432,6 +445,24 @@ class ReadingTests(Case):
         nominal = rehearsal.SyntheticReader({}).nominal({}, condition)
         single = {**nominal, "numerical": {**nominal["numerical"], "converged": None, "pupil_samples": [64]}}
         self.assertEqual(check_reading(single, condition, unit=False)["outcome"], "PASS")
+
+    def test_unsettled_units_decide_no_delivery(self):
+        """Whatever a reader calls them, grids that disagree or were not compared pass and fail nothing."""
+        for i, (converged, passed) in enumerate(((False, 4), (False, 0), (None, 4), (None, 0))):
+            with self.subTest(converged=converged, passed=passed):
+                self.root = self.root / str(i)
+                folder, (key,), reader = self.queue(
+                    {"c": {**self.small(count=4), "min_passes": 2}}, [Planned(passed=passed)])
+                settled = reader.unit
+
+                def unit(project, condition, index, settled=settled, converged=converged):
+                    row = settled(project, condition, index)
+                    return {**row, "numerical": {**row["numerical"], "converged": converged}}
+
+                with patch.object(reader, "unit", unit):
+                    ie.run(folder, reader)
+                row = ie.result(folder, key, "c")
+                self.assertEqual((row["robust"]["counts"]["unknown"], row["joint"]["delivery"]), (4, "UNKNOWN"))
 
     def test_an_impossible_reading_is_recorded_as_an_error(self):
         folder, (key,), reader = self.queue({"c": self.small(count=2)}, [Planned()])
@@ -659,22 +690,29 @@ class CompareTests(Case):
 
     def test_only_settled_nominal_readings_make_a_difference(self):
         def low(row, **changes):
-            return {**row, "original": {**row["original"], "values": {"min_mtf": 0.1}}, **changes}
+            values = {**row["original"]["values"], "min_mtf": 0.1}
+            return {**row, "original": {**row["original"], "values": values}, **changes}
 
         self.assertEqual(self.nominal_pair(low)["differs"], ["NOMINAL_MIN_MTF"])
         open_ = {"outcome": "UNKNOWN", "target": "UNKNOWN", "reasons": ["X"]}
         unread = {"converged": None, "pupil_samples": [], "positions": {
             "planned": 1, "measured": 0, "vetoed": 0, "unknown": 1}}
-        for i, change in enumerate(({"status": "UNKNOWN", "numerical": unread},
-                                    {"numerical": {**rehearsal._numerical(1), "converged": False}})):
+        for i, numerical in enumerate((unread, {**unread, "converged": False, "pupil_samples": [64, 128]})):
             self.root = self.root / str(i)
 
-            def fine(row, change=change):
-                row = low(row, **open_, **change)
+            def fine(row, numerical=numerical):
+                row = low(row, **open_, status="UNKNOWN", numerical=numerical)
                 return {**row, "original": {**row["original"], "outcome": "UNKNOWN", "reasons": ["X"]}}
 
             row = self.nominal_pair(fine)
             self.assertEqual((row["state"], row["differs"]), ("UNRESOLVED", []))
+
+    def test_a_missing_nominal_value_prevents_agreement(self):
+        def dark(row):
+            return {**row, "original": {**row["original"], "values": {"min_mtf": 0.45}}}
+
+        row = self.nominal_pair(dark)
+        self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["NOMINAL_UNRESOLVED"]))
 
     def test_one_draw_with_two_assemblies_is_refused(self):
         folder, _, reader = self.queue(self.conditions(), [Planned()])

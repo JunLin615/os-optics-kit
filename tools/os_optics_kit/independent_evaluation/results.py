@@ -181,17 +181,13 @@ def _delta(a: float, b: float) -> Decimal:
     return abs(Decimal(str(a)) - Decimal(str(b)))
 
 
-def _settled(reading: dict) -> bool:
-    return reading["status"] == "MEASURED" and reading["numerical"]["converged"] is not False
-
-
 def _certainty(unit: dict) -> str:
     """Whether the unit's best MTF is settled, impossible to have, or open."""
     if unit["compensated"]:
         return unit["compensated"]["certainty"]
     if unit["status"] == "PHYSICAL_VETO":
         return "INFEASIBLE"
-    return "KNOWN" if _settled(unit) and unit["original"]["values"]["min_mtf"] is not None else "UNKNOWN"
+    return "KNOWN" if unit["status"] == "MEASURED" and unit["original"]["values"]["min_mtf"] is not None else "UNKNOWN"
 
 
 def _pair(left: dict, right: dict, policy: dict) -> dict:
@@ -209,7 +205,11 @@ def _pair(left: dict, right: dict, policy: dict) -> dict:
                 differs.append("NOMINAL_" + name.upper())
         for name, key in (("min_mtf", "mtf_tolerance"), ("min_relative_illumination", "illumination_tolerance")):
             pair = a["original"]["values"][name], b["original"]["values"][name]
-            if None not in pair and _settled(a) and _settled(b):
+            if not a["status"] == b["status"] == "MEASURED":
+                continue
+            if None in pair:
+                open_.append("NOMINAL_UNRESOLVED")
+            else:
                 delta = _delta(*pair)
                 nominal[name] = float(delta)
                 if delta > Decimal(str(policy[key])):

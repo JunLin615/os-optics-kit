@@ -268,6 +268,12 @@ def _numerical(value: Any) -> dict:
     _sound(isinstance(positions, dict) and positions.keys() == names
            and all(type(n) is int and n >= 0 for n in positions.values())
            and positions["planned"] == sum(positions[k] for k in names - {"planned"}), "position counts do not add up")
+    # A measured position is one whose grids agree. One that did not converge is unknown, and a veto needs no grid.
+    _sound(value["converged"] is not False or positions["unknown"], "a position that did not converge is unknown")
+    _sound(value["converged"] is None or len(set(levels)) > 1, "convergence compares two pupil densities")
+    _sound(not positions["measured"] or levels, "a measured position needs its pupil sampling")
+    _sound(not positions["measured"] or len(set(levels)) == 1 or value["converged"] is not None,
+           "several pupil densities need their comparison")
     return {"converged": value["converged"], "pupil_samples": levels, "positions": dict(positions)}
 
 
@@ -286,20 +292,17 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     row: dict = {"status": status, "outcome": outcome, "reasons": _codes(value["reasons"]), "sample": value["sample"],
                  "assembly": value["assembly"], "original": _state(value["original"]),
                  "numerical": _numerical(value["numerical"])}
-    counts, levels = row["numerical"]["positions"], row["numerical"]["pupil_samples"]
+    counts = row["numerical"]["positions"]
     _sound(outcome != "FAIL" or not counts["unknown"], "a failure needs every position decided")
     _sound(status != "PHYSICAL_VETO" or counts["vetoed"] == counts["planned"], "a veto must cover every position")
     _sound(status != "MEASURED" or counts["measured"], "a measurement needs a measured position")
-    _sound(outcome != "PASS" or levels, "a pass needs its pupil sampling")
-    if outcome != "UNKNOWN" and status == "MEASURED" and counts["planned"] == 1:
-        converged = row["numerical"]["converged"]
-        _sound(converged or converged is None and len(levels) == 1, "an unconverged reading decides nothing")
+    _sound(row["original"]["outcome"] == "UNKNOWN" or counts["measured"] + counts["vetoed"],
+           "nothing was measured that could decide the original position")
     allowed = {"MEASURED": OUTCOMES, "PHYSICAL_VETO": ("FAIL",)}.get(status, ("UNKNOWN",))
     _sound(outcome in allowed, f"{status} cannot establish {outcome}")
     _sound(outcome == "PASS" or row["reasons"], "an outcome other than PASS needs a reason")
     _sound(status != "MEASURED" or row["assembly"] is not None, "a measurement needs its assembly")
-    positions = row["numerical"]["positions"]
-    _sound((status == "MEASURED") == (positions["measured"] > 0) or outcome == "UNKNOWN",
+    _sound((status == "MEASURED") == (counts["measured"] > 0) or outcome == "UNKNOWN",
            "a decided reading must agree with its measured positions")
     judged = row["original"]
     if unit:
@@ -309,20 +312,19 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
         judged = row["compensated"] or judged
         if travel and judged["certainty"] != "UNKNOWN":
             _sound(not counts["unknown"], "a settled optimum needs every position decided")
-            _sound(judged["certainty"] == "INFEASIBLE" or status == "MEASURED"
-                   and row["numerical"]["converged"] is not False, "a settled optimum needs converged measurements")
+            _sound(judged["certainty"] == "INFEASIBLE" or status == "MEASURED", "a settled optimum needs a measurement")
         _sound(row["sample"] is not None or status != "MEASURED", "a measured unit needs its sample")
-        _sound(positions["planned"] == (2 * travel["steps_per_side"] + 1 if travel else 1), "wrong number of positions")
+        _sound(counts["planned"] == (2 * travel["steps_per_side"] + 1 if travel else 1), "wrong number of positions")
         _sound(not (travel and row["original"]["outcome"] == "PASS") or outcome == "PASS",
                "a unit that passes unmoved passes with travel")
     else:
         target = value["target"]
         _sound(target in OUTCOMES, "the nominal reading needs a target outcome")
-        _sound(target == "UNKNOWN" or status in ("MEASURED", "PHYSICAL_VETO")
-               and row["numerical"]["converged"] is not False, "without a settled measurement the target is unknown")
+        _sound(target == "UNKNOWN" or status in ("MEASURED", "PHYSICAL_VETO"),
+               "without a measurement the target is unknown")
         _sound(target != "PASS" or outcome == "PASS", "the target includes the base requirements")
         _sound(target == "FAIL" or outcome != "FAIL", "a failed prescription misses its target")
-        _sound(positions["planned"] == 1, "the nominal sensor is fixed")
+        _sound(counts["planned"] == 1, "the nominal sensor is fixed")
         row["target"] = target
     _sound(judged["outcome"] == outcome, "the outcome differs from the judged position")
     return row

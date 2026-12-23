@@ -24,6 +24,7 @@ import inspect
 import os
 from pathlib import Path
 import re
+import sys
 import time
 from typing import Any
 
@@ -131,7 +132,9 @@ def made_by(reader: Reader) -> dict:
     measure = getattr(reader, "measure", None)
     if measure is None:
         return {**_source(reader), "measure": None}
-    plain = inspect.isfunction(measure) and "<" not in measure.__qualname__ or inspect.isclass(measure)
+    home = vars(sys.modules.get(getattr(measure, "__module__", None) or "", object))
+    plain = (inspect.isclass(measure) or inspect.isfunction(measure) and measure.__closure__ is None
+             and home.get(measure.__name__) is measure)
     if not plain and (inspect.isroutine(measure) or isinstance(measure, functools.partial)
                       or getattr(measure, "configuration", None) is None):
         raise refuse("READER_UNIDENTIFIED", "measure with a module-level function, or an object that states its "

@@ -58,19 +58,21 @@ python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
 
 | 读数状态 | 可能的判定 |
 | --- | --- |
-| `MEASURED` | `PASS`、`FAIL`，或网格未收敛时的 `UNKNOWN` |
+| `MEASURED` | `PASS`、`FAIL`，或另有要求未能判定时的 `UNKNOWN` |
 | `PHYSICAL_VETO` | `FAIL`：该设计无法存在或无法工作，例如两个实体重叠 |
 | `UNSUPPORTED`、`UNKNOWN`、`EXECUTION_ERROR` | 只能是 `UNKNOWN` |
+
+`numerical` 说明读数的可信程度。各级光瞳网格结果一致的调焦位置计为 `measured`。配置只有一级网格时也计为 `measured`，此时 `converged` 为 null。网格结果不一致的位置计为 `unknown`。
 
 `robust.counts` 始终闭合：合格、不合格与未知之和等于计划件数。`pass_bounds` 是未知件所允许的最小和最大合格数。`min_passes` 为 128 件中的 52 件时，52 件合格加 1 件未知为 `PASS`，51 件合格加 1 件未知为 `UNKNOWN`，51 件合格且没有未知为 `FAIL`。`joint` 合并的是这同一个设计的名义目标和合格率。一个设计像质达标、另一个设计合格率达标，合起来不算交付。
 
 对每一件，`original` 是装配后传感器原位的读数，`compensated` 是行程内最佳位置的读数，附有位移、最差视场与方向，以及位移是否落在行程端点。`coverage` 统计实际测量的数量。`cost` 记录 CPU 时间、历时和字节数，包括重复的尝试。CPU 时间取自评估进程及其已结束的子进程。随进程一起中止的步骤没有成本读数，此时 `complete` 为 false。被共用的评估在每份文件中都写出全部成本，在 `summary.json` 中只计一次。
 
-`compare` 对同一批设计的两个条件逐件配对，例如每侧 4 步与 8 步调焦。默认规则不允许任何判定改变，并要求 95% 的可比最佳 MTF 相差不超过 0.005。名义设计的判定必须一致，MTF 相差不超过 0.005，相对照度相差不超过 0.01。存在未知读数时，比较结果为 `UNRESOLVED`，除非已有读数足以排除一致。`--policy` 接受写有其他限值的 JSON 文件。
+`compare` 对同一批设计的两个条件逐件配对，例如每侧 4 步与 8 步调焦。默认规则不允许任何判定改变，并要求 95% 的可比最佳 MTF 相差不超过 0.005。名义设计的判定必须一致，MTF 相差不超过 0.005，相对照度相差不超过 0.01。存在未知读数或缺少数值时，比较结果为 `UNRESOLVED`，除非已有读数足以排除一致。`--policy` 接受写有其他限值的 JSON 文件。
 
 ## 读取器
 
-测量由读取器完成。它提供 `producer`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、条件不允许的调焦位置，都记为执行错误。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
+测量由读取器完成。它提供 `producer`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、网格未收敛却计为已测量的位置、条件不允许的调焦位置，都记为执行错误。`identify` 返回相同 `prescription` 的 Project 共用一次测量，因此凡是可能影响读数的差别，都必须体现在该值中。
 
 默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）、条件中的材料库版本，以及由 `--measure MODULE:NAME` 给出的测量函数。缺少成像研究或材料库版本时，有效设计的读数为 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。缺少测量函数时，原因为 `MEASUREMENT_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
 

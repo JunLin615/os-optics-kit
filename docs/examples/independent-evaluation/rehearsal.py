@@ -58,7 +58,8 @@ class SyntheticReader:
         if plan.nominal != "PASS":
             status = "PHYSICAL_VETO" if plan.nominal == "FAIL" else "UNKNOWN"
             return blank(status, ["REHEARSED"], condition, unit=False, assembly=digest)
-        state = {"outcome": "PASS", "values": {"min_mtf": 0.45, "ttl_mm": 95.0}, "worst": WORST, "reasons": []}
+        state = {"outcome": "PASS", "worst": WORST, "reasons": [],
+                 "values": {"min_mtf": 0.45, "ttl_mm": 95.0, "min_relative_illumination": 0.6}}
         return {"status": "MEASURED", "outcome": "PASS", "target": plan.target, "sample": None, "assembly": digest,
                 "original": state, "numerical": _numerical(1), "reasons": [], "detail": None, "evidence": None}
 
