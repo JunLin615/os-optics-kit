@@ -29,7 +29,8 @@ PR_SET_PDEATHSIG, PR_SET_DUMPABLE, PR_SET_CHILD_SUBREAPER = 1, 4, 36
 KILL_TIMEOUT_S = 30.0
 HELD_FD = 3
 #: Python changes some of these. A command starts with the defaults of the system.
-_DEFAULTS = (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGPIPE, signal.SIGXFSZ)
+_DEFAULTS = [getattr(signal, name) for name in ("SIGCHLD", "SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE", "SIGXFSZ")
+             if hasattr(signal, name)]
 
 
 def _prctl(option: int, value: int) -> bool:

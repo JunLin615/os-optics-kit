@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 from collections.abc import Callable, Iterable
 import contextlib
 import hashlib
@@ -13,6 +14,7 @@ import queue
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 from typing import Any, TypeVar
@@ -33,14 +35,25 @@ _NOT_RELEASED = {"cause": "not_released", "exit": None, "leftover": 0, "user_us"
 _lifelines: set[Any] = set()
 
 
-def _close_in_child() -> None:
+_open_runners: set[Runner] = set()
+
+
+def _drop_lifelines() -> None:
+    """Every supervisor of this process ends its job, and other clients see the runners as gone."""
     while _lifelines:
         with contextlib.suppress(OSError):
             _lifelines.pop().close()
 
 
+def _close_runners() -> None:
+    for runner in list(_open_runners):
+        with contextlib.suppress(Exception):  # an unfinished job stays for the next client
+            runner.close()
+
+
+atexit.register(_close_runners)  # the threads of the runners do not survive the rest of the exit
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_close_in_child)
+    os.register_at_fork(after_in_child=_drop_lifelines)
 
 
 class Runner:
@@ -70,11 +83,12 @@ class Runner:
         self._jobs: dict[str, threading.Thread] = {}
         self._finished: set[str] = set()  # executions of this runner that nothing works on any more
         self._errors: dict[str, BaseException] = {}
-        self._over = self._closed = False  # the work of the runner ended, and its thread did too
+        self._closed = False
         self._calls: queue.SimpleQueue[tuple[Callable[[], Any], queue.SimpleQueue]] = queue.SimpleQueue()
         self._lifeline = open(_filelock.open_lock(self._owner_file(self.owner), mode=0o600), "r+b", buffering=0)
         _filelock.try_lock(self._lifeline.fileno())
         _lifelines.add(self._lifeline)
+        _open_runners.add(self)
         threading.Thread(target=self._serve, name=f"runner-{self.owner}", daemon=True).start()
         with contextlib.ExitStack() as interrupted:
             interrupted.push(self)
@@ -111,7 +125,6 @@ class Runner:
             except BaseException as exc:  # noqa: BLE001 - raised again in _call()
                 answer = (None, exc)
             reply.put(answer)
-            self._closed = self._over
 
     def _call(self, work: Callable[[], T]) -> T:
         """Let the runner's thread do some work and wait for it. An interrupt ends the waiting only.
@@ -123,7 +136,10 @@ class Runner:
         reply: queue.SimpleQueue[tuple[T, BaseException | None]] = queue.SimpleQueue()
         self._calls.put((work, reply))
         while True:
-            closed = self._closed
+            finalizing = sys.is_finalizing()  # the thread of the runner never runs again
+            if finalizing:
+                _drop_lifelines()
+            closed = finalizing or self._closed
             try:
                 value, error = reply.get(timeout=0.2)
             except queue.Empty:
@@ -211,13 +227,17 @@ class Runner:
         return self.meter.status()
 
     def close(self) -> None:
-        """Cancel and settle this runner's own jobs. In a forked child this does nothing."""
-        if not self._closed and os.getpid() == self._process:
-            try:
-                self._call(self._close)
-            except wc.WorkflowError as exc:
-                if exc.code != "RUNNER_CLOSED":  # another caller closed it meanwhile
-                    raise
+        """Cancel and settle this runner's own jobs, and raise what made one of them fail in the runner itself. In a
+        forked child this does nothing."""
+        if os.getpid() != self._process:
+            return
+        try:
+            self._call(self._close)
+        except wc.WorkflowError as exc:
+            if exc.code != "RUNNER_CLOSED":  # closed before, or by another caller meanwhile
+                raise
+        if self._errors:
+            raise next(iter(self._errors.values()))
 
     def _close(self) -> None:
         for row in self.meter.running():
@@ -230,9 +250,8 @@ class Runner:
         self._lifeline.close()
         if not left:
             self._owner_file(self.owner).unlink(missing_ok=True)
-        self._over = True
-        if self._errors:
-            raise next(iter(self._errors.values()))
+        _open_runners.discard(self)
+        self._closed = True
 
     # ------------------------------------------------------------------------------------------- one execution
 

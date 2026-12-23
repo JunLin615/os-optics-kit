@@ -228,6 +228,36 @@ def test_an_interrupted_submission_or_close_still_settles_every_job(start, inter
     assert status["spend"] == "settled" and not list((runner.state / "owners").iterdir())
 
 
+@linux
+@pytest.mark.parametrize("hook", [True, False], ids=["at exit", "during finalization"])
+def test_a_runner_left_open_does_not_keep_its_process_alive(start, hook):
+    host = """
+import atexit, sys
+from os_optics_kit.numerical_jobs import JobRequest, Runner, runner as runners
+if sys.argv[2] == "False":
+    atexit.unregister(runners._close_runners)
+def rows():
+    with Runner(sys.argv[1], boundary="local", grace_s=0.3) as runner:
+        for name, seconds in ("idle", 0), ("busy", 60):
+            code = f"import time; time.sleep({seconds}); print(1)"
+            row = runner.submit(JobRequest("demo", name, "external", "a" * 64, [sys.executable, "-c", code]))
+            yield runner.wait(row["execution"], 1)
+held = rows()
+for name in sys.argv[3:]:
+    print(next(held)["status"], flush=True)
+"""
+    with start() as runner:
+        for number, wanted in enumerate((["idle"], ["idle", "busy"])):
+            state = str(runner.state) + str(number)
+            Runner.create(state, "demo", Limits(60_000_000, None, 4), boundary="local").close()
+            done = subprocess.run([sys.executable, "-c", host, state, str(hook), *wanted], capture_output=True, text=True,
+                                  timeout=30)
+            assert done.returncode == 0, done.stderr
+            with Runner(state, boundary="local") as later:
+                rows = later.status()["executions"]
+            assert [r["status"] for r in rows] == ["succeeded", "cancelled" if hook else "transient"][:len(wanted)]
+
+
 def test_an_interrupted_transaction_releases_the_meter(start):
     with start() as runner:
         meter = runner.meter
