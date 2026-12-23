@@ -706,6 +706,62 @@ class ReadingTests(Case):
                 self.root = self.root / last.__name__
                 self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", ["READING_INVALID"]))
 
+    def test_a_decimal_residual_of_the_original_position_decides_nothing(self):
+        """A position is its step. Zero with a rounding residual is still the original position, in both directions."""
+        def unmoved_pass(shift):
+            def last(condition, other, row):
+                self.assertEqual(row["original"]["outcome"], "FAIL")
+                return {**row, "outcome": "PASS", "reasons": [], "grid": None, "compensated": {
+                    **row["compensated"], "outcome": "PASS", "reasons": [], "shift_mm": shift,
+                    "values": {"min_mtf": 0.3}, "best_mtf_bounds": [0.3, 0.3]}}
+            return last
+
+        def unresolved(condition, other, row):
+            return blank("UNKNOWN", ["NOT_CONVERGED"], condition, unit=True, sample=row["sample"],
+                         assembly=row["assembly"], reached=True)
+
+        for i, (last, reason) in enumerate([(unmoved_pass(0.0), "READING_INVALID"),
+                                            (unmoved_pass(1e-17), "READING_INVALID"),
+                                            (unmoved_pass(-1e-17), "READING_INVALID"), (unresolved, "NOT_CONVERGED")]):
+            with self.subTest(i):
+                self.root = self.root / str(i)
+                self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", [reason]))
+
+        condition = self.small()
+        good = rehearsal.SyntheticReader({}).unit({}, condition, 0)
+        passed = {**good["original"], "outcome": "PASS", "reasons": [],
+                  "values": {**good["original"]["values"], "min_mtf": 0.3}}
+        rows = []
+        for shift in (0.0, 1e-17, -1e-17):  # the one measured position passes and the eight others stay open
+            row = {**good, "grid": None, "original": passed, "compensated": {
+                **passed, "shift_mm": shift, "certainty": "UNKNOWN", "at_limit": False, "best_mtf_bounds": [0.3, 1.0]},
+                "numerical": {**good["numerical"], "positions": {
+                    "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8, "unreached": 0}}}
+            rows.append(check_reading(row, condition, unit=True))
+        self.assertEqual((rows[0]["outcome"], rows[0]["compensated"]["shift_mm"]), ("PASS", 0.0))
+        self.assertEqual([wc.canonical_digest(row) for row in rows], [wc.canonical_digest(rows[0])] * 3)
+
+    def test_a_position_is_kept_by_its_step_without_the_residual_of_the_reader(self):
+        moving = self.small()
+        still = {**moving, "compensation": None}
+        reader = rehearsal.SyntheticReader({})
+        for condition, unit in ((moving, True), (still, True), (moving, False)):
+            exact = reader.unit({}, condition, 0) if unit else reader.nominal({}, condition)
+            rough = deepcopy(exact)
+            for position in rough["grid"]["positions"]:
+                position["shift_mm"] += 1e-13
+            if rough.get("compensated"):
+                rough["compensated"]["shift_mm"] -= 1e-13
+            kept = [check_reading(row, condition, unit=unit) for row in (exact, rough)]
+            self.assertEqual(wc.canonical_digest(kept[0]), wc.canonical_digest(kept[1]))
+            self.assertNotEqual(rough["grid"], exact["grid"])  # the reader's own reading is not edited
+        shifts = [p["shift_mm"] for p in check_reading(reader.unit({}, moving, 0), moving, unit=True)["grid"]["positions"]]
+        self.assertEqual(shifts, [-0.12, -0.09, -0.06, -0.03, 0.0, 0.03, 0.06, 0.09, 0.12])
+        self.assertEqual((contract.step_of(1e-17, None), contract.step_of(0.001, None)), (0, None))
+        twice = deepcopy(reader.unit({}, moving, 0))
+        twice["grid"]["positions"][3]["shift_mm"] = 1e-17
+        self.assertRaises(contract.ReadingRefused, check_reading, twice, moving, unit=True)
+
     def test_a_settled_optimum_fits_every_stated_position(self):
         """``compare`` takes the best MTF from it."""
         condition = self.small()
