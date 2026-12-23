@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import contextlib
+import functools
 import inspect
 import os
 from pathlib import Path
@@ -108,19 +109,34 @@ def _check_software(manifest: dict, reader: Reader) -> None:
             raise refuse("SOFTWARE_MISMATCH", "the installed software is not the declared one", fields=differs)
 
 
-def made_by(reader: Reader) -> dict:
-    """The reader and its measurement function by name and source file, so a resumed run cannot change them unseen."""
-    def source(item: Any) -> dict:
-        kind = item if hasattr(item, "__qualname__") else type(item)
-        try:
-            path = inspect.getsourcefile(kind)
-        except TypeError:
-            path = None
-        data = Path(path).read_bytes().replace(b"\r\n", b"\n") if path and Path(path).is_file() else None
-        return {"name": kind.__qualname__, "source_sha256": None if data is None else wc.sha256_bytes(data)}
+def _source(item: Any) -> dict:
+    """Name, source file and stated configuration of a function, a class or an object."""
+    direct = inspect.isfunction(item) or inspect.isclass(item)
+    kind = item if direct else type(item)
+    try:
+        path = inspect.getsourcefile(kind)
+    except TypeError:
+        path = None
+    if path is None or not Path(path).is_file():
+        raise refuse("READER_UNIDENTIFIED", "a reader or measurement function needs a source file", name=repr(kind))
+    stated = None if direct else getattr(item, "configuration", None)
+    check_json(stated, "the configuration of a reader")
+    data = Path(path).read_bytes().replace(b"\r\n", b"\n")
+    return {"name": kind.__qualname__, "source_sha256": wc.sha256_bytes(data),
+            "configuration_sha256": None if stated is None else wc.canonical_digest(stated)}
 
+
+def made_by(reader: Reader) -> dict:
+    """The reader and its measurement function, so a resumed run cannot change them unseen."""
     measure = getattr(reader, "measure", None)
-    return {**source(reader), "measure": None if measure is None else source(measure)}
+    if measure is None:
+        return {**_source(reader), "measure": None}
+    plain = inspect.isfunction(measure) and "<" not in measure.__qualname__ or inspect.isclass(measure)
+    if not plain and (inspect.isroutine(measure) or isinstance(measure, functools.partial)
+                      or getattr(measure, "configuration", None) is None):
+        raise refuse("READER_UNIDENTIFIED", "measure with a module-level function, or an object that states its "
+                     "configuration as JSON in 'configuration'")
+    return {**_source(reader), "measure": _source(measure)}
 
 
 class _Meter:
@@ -294,6 +310,9 @@ def attempts(folder: Path, job: str) -> dict[str, list[dict]]:
     for step, rows in found.items():
         if sorted(rows) != list(range(1, len(rows) + 1)):
             raise refuse("RECORD_CHANGED", "an attempt record is missing", job=job, step=step)
+    serials = sorted(record["serial"] for rows in found.values() for record in rows.values())
+    if serials != list(range(1, len(serials) + 1)):  # numbered through the job: only a loss at the end leaves no gap
+        raise refuse("RECORD_CHANGED", "a step record is missing", job=job)
     return {step: [rows[n] for n in sorted(rows)] for step, rows in found.items()}
 
 
@@ -327,8 +346,9 @@ def _name(exc: BaseException) -> str:
     return re.sub(r"[^A-Z0-9_]", "", words).lstrip("_0123456789")[:64] or "UNNAMED"
 
 
-def _write(folder: Path, job: str, step: str, attempt: int, state: str, *, durable: bool = False, **facts: Any) -> dict:
-    body = {"schema": STEP, "job": job, "step": step, "attempt": attempt, "state": state, **facts}
+def _write(folder: Path, job: str, step: str, attempt: int, serial: int, state: str, *, durable: bool,
+           **facts: Any) -> dict:
+    body = {"schema": STEP, "job": job, "step": step, "attempt": attempt, "serial": serial, "state": state, **facts}
     record = {**body, "sha256": wc.canonical_digest(body)}
     wc.write_json_atomic(folder / "jobs" / job / "steps" / f"{step}.{attempt}.json", record, durable=durable)
     return record
@@ -341,12 +361,17 @@ def _error_code(exc: BaseException) -> str:
     return _name(exc)
 
 
-def _measure(reader: Reader, project: dict, condition: dict, step: str) -> tuple[dict, dict | None, str | None]:
-    """One checked reading. A failure of the reader is evidence about the calculation, never about the lens."""
+def _measure(reader: Reader, project: dict, condition: dict, step: str) -> tuple[dict, str | None, str | None]:
+    """One checked reading, its evidence as text and its detail.
+
+    A failure of the reader is evidence about the calculation, never about the lens.
+    """
     unit = step != "nominal"
     try:
         raw = reader.unit(project, condition, int(step[1:])) if unit else reader.nominal(project, condition)
-        return check_reading(raw, condition, unit=unit), raw["evidence"], raw["detail"]
+        reading = check_reading(raw, condition, unit=unit)
+        text = None if raw["evidence"] is None else wc.json_text(raw["evidence"])
+        return reading, text, raw["detail"]
     except ReadingRefused as exc:
         reasons, detail = ["READING_INVALID"], str(exc)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - recorded as an unknown reading with its cause
@@ -357,32 +382,33 @@ def _measure(reader: Reader, project: dict, condition: dict, step: str) -> tuple
 
 def _step(folder: Path, job: str, step: str, history: dict[str, list[dict]], reader: Reader, project: dict,
           condition: dict, keep_evidence: bool, durable: bool) -> dict:
+    serial = 1 + sum(len(rows) for rows in history.values())
     rows = history.setdefault(step, [])
     attempt = rows[-1]["attempt"] + 1 if rows else 1
     if len(rows) >= MAX_ATTEMPTS:  # every attempt so far ended with its process; this record is no attempt
         reading = check_reading(blank("EXECUTION_ERROR", ["INTERRUPTED_REPEATEDLY"], condition, unit=step != "nominal"),
                                 condition, unit=step != "nominal")
-        record = _write(folder, job, step, attempt, "FINISHED", reading=reading, detail=None, evidence=None,
-                        cost=None)
+        record = _write(folder, job, step, attempt, serial, "FINISHED", durable=durable, reading=reading,
+                        detail=None, evidence=None, cost=None)
         rows.append(record)
         return record
-    rows.append(_write(folder, job, step, attempt, "STARTED", durable=durable))
+    rows.append(_write(folder, job, step, attempt, serial, "STARTED", durable=durable))
     meter = _Meter()
-    reading, evidence, detail = _measure(reader, project, condition, step)
+    reading, text, detail = _measure(reader, project, condition, step)
     if step != "nominal" and reading["sample"] is not None and any(
             row["reading"]["sample"] == reading["sample"] for name, row in current(history).items() if name != step):
         reading = check_reading(blank("EXECUTION_ERROR", ["SAMPLE_REPEATED"], condition, unit=True), condition,
                                 unit=True)
     cost = meter.read()
     kept = None
-    if evidence is not None:
-        text = wc.json_text(evidence)
+    if text is not None:
         kept = {"sha256": wc.sha256_bytes(text.encode("ascii")), "bytes": len(text), "kept": keep_evidence}
         if keep_evidence:
             wc.write_text_atomic(folder / "jobs" / job / "evidence" / f"{step}.{attempt}.json", text, durable=durable)
     written = kept["bytes"] if kept and keep_evidence else 0
-    rows[-1] = _write(folder, job, step, attempt, "FINISHED", durable=durable, reading=reading, detail=detail,
-                      evidence=kept, cost={**cost, "bytes_written": written + len(wc.json_text(reading))})
+    rows[-1] = _write(folder, job, step, attempt, serial, "FINISHED", durable=durable, reading=reading,
+                      detail=detail, evidence=kept,
+                      cost={**cost, "bytes_written": written + len(wc.json_text(reading))})
     return rows[-1]
 
 

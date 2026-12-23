@@ -47,7 +47,11 @@ LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
 
 
 class Reader(Protocol):
-    """What measures. ``producer`` must equal the manifest's, so a synthetic reader can never sign as an Engine."""
+    """What measures. ``producer`` states its origin and must equal the manifest's.
+
+    A reader that measures nothing must state ``synthetic``. The queue cannot check that statement. An object with
+    settings of its own can state them as JSON in ``configuration``. Their digest is then part of the evaluation.
+    """
 
     producer: Mapping[str, Any]
 
@@ -303,6 +307,10 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
         _sound((value["compensated"] is None) == (travel is None), "the reading ignores the compensation condition")
         row["compensated"] = _state(value["compensated"], compensated=travel) if travel else None
         judged = row["compensated"] or judged
+        if travel and judged["certainty"] != "UNKNOWN":
+            _sound(not counts["unknown"], "a settled optimum needs every position decided")
+            _sound(judged["certainty"] == "INFEASIBLE" or status == "MEASURED"
+                   and row["numerical"]["converged"] is not False, "a settled optimum needs converged measurements")
         _sound(row["sample"] is not None or status != "MEASURED", "a measured unit needs its sample")
         _sound(positions["planned"] == (2 * travel["steps_per_side"] + 1 if travel else 1), "wrong number of positions")
         _sound(not (travel and row["original"]["outcome"] == "PASS") or outcome == "PASS",
@@ -310,6 +318,8 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     else:
         target = value["target"]
         _sound(target in OUTCOMES, "the nominal reading needs a target outcome")
+        _sound(target == "UNKNOWN" or status in ("MEASURED", "PHYSICAL_VETO")
+               and row["numerical"]["converged"] is not False, "without a settled measurement the target is unknown")
         _sound(target != "PASS" or outcome == "PASS", "the target includes the base requirements")
         _sound(target == "FAIL" or outcome != "FAIL", "a failed prescription misses its target")
         _sound(positions["planned"] == 1, "the nominal sensor is fixed")

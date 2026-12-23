@@ -58,8 +58,11 @@ differ, 4 that the command was refused.
 
 - **Shared work.** The identity of an evaluation covers the software, the producer, the reader, the whole condition
   except `min_passes`, and the design. Two submissions of one design share it. Another material release, batch or
-  focus grid does not. Neither does the same lens declared for another wavelength band. Documents with the same
+  focus grid is measured apart, and so is the same lens declared for another wavelength band. Documents with the same
   `evaluation` share one measurement.
+- **Same design.** Names inside a Project do not matter when the Kit has a digest of physical data
+  (`os_optics_kit.delivery`). Without one, only Projects with the same Engine project hash share, and a renamed copy
+  is measured again. `identity.method` says which was used.
 - **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After
   three cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the
   same limit. The error stands until a repetition finishes.
@@ -67,7 +70,9 @@ differ, 4 that the command was refused.
   reported as unknown, never as failed.
 - **Several processes** may work on one evaluation folder. Each takes designs no other process holds.
 - **Raw evidence** of the reader stays in the evaluation folder, and results cite its digest. `--drop-evidence` keeps
-  the digest only. An edited or missing record or evidence file is refused.
+  the digest only. An edited record, changed or missing evidence and a gap in the records are refused. Losing the
+  newest records of a design leaves no gap: those steps are measured again and their earlier cost is gone, so keep the
+  folder complete.
 
 Except for `software`, the commands refuse to run inside a design or review session or on a folder inside a design
 workspace.
@@ -96,9 +101,10 @@ evaluating process and its ended child processes. A step that died with its proc
 `complete` is false. A shared evaluation shows its full cost in every document and counts once in `summary.json`.
 
 `compare` pairs two conditions of the same designs unit by unit, for example 4 and 8 focus steps per side. The default
-rule allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. An unknown reading
-leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out agreement. `--policy` takes a JSON
-file with other limits.
+rule allows no changed decision, and needs 95% of the comparable best MTF values within 0.005. The nominal designs
+must agree in their decisions, within 0.005 in MTF and within 0.01 in relative illumination. An unknown reading leaves
+the comparison `UNRESOLVED`, unless the readings at hand already rule out agreement. `--policy` takes a JSON file with
+other limits.
 
 ## Readers
 
@@ -115,9 +121,11 @@ study (`os_optics_kit.study.imaging`), a material release in the condition, and 
 normalizes each wavelength separately. It hides lateral colour, so it is not used instead.
 
 Supply your own reader with `--reader MODULE:NAME`, a function called with the manifest's `producer`. The evaluation
-records the name and the source file digest of the reader and of the measurement function. It does not follow what
-they import, so state the version of a larger adapter in `producer`. For a rehearsal of the whole procedure with real
-Projects and invented readings, run:
+records the name and the source file digest of the reader and of the measurement function. The function must be
+defined at module level. An object with settings can state them as JSON in an attribute `configuration`, and a
+measuring object must. Imported modules are not followed and the `producer` is what the evaluator declares, so state
+the version of a larger adapter there. For a rehearsal of the whole procedure with real Projects and invented
+readings, run:
 
 ```bash
 python docs/examples/independent-evaluation/rehearsal.py --out run-rehearsal --task wide

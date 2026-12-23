@@ -295,7 +295,12 @@ def _position(api: SimpleNamespace, profile: dict, row: dict) -> dict:
 
 
 def _target(profile: dict, row: dict) -> str:
-    """The stricter nominal requirement on the same reading: base requirements, MTF and track length."""
+    """The stricter nominal requirement on the same reading: base requirements, MTF and track length.
+
+    Without a measurement it stays unknown, even where the track length alone already misses it.
+    """
+    if _STATUS[row["status"]] not in ("MEASURED", "PHYSICAL_VETO"):
+        return "UNKNOWN"
     if row["outcome"] == "FAIL" or Decimal(str(row["ttl_mm"])) > Decimal(str(profile["target_max_ttl_mm"])):
         return "FAIL"
     if row["min_mtf"] is not None and row["min_mtf"] < profile["target_min_mtf"]:

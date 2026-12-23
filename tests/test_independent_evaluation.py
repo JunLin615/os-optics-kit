@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from copy import deepcopy
+import functools
 import importlib.util
 import io
 import json
@@ -254,8 +255,18 @@ class QueueTests(Case):
             pass
 
         self.refused("READER_MISMATCH", ie.run, folder, Other({}))
-        reader.measure = len
+        reader.measure = example_reader
         self.refused("READER_MISMATCH", ie.run, folder, reader)
+        for hidden in (len, lambda request: {}, functools.partial(example_reader, {}), Other({}), reader.unit):
+            reader.measure = hidden
+            self.refused("READER_UNIDENTIFIED", ie.run, folder, reader)
+        rows = []
+        for setting in (1, 2):
+            reader.measure = Other({})
+            reader.measure.configuration = {"setting": setting}
+            rows.append(store.made_by(reader)["measure"])
+        self.assertEqual(rows[0]["source_sha256"], rows[1]["source_sha256"])
+        self.assertNotEqual(rows[0]["configuration_sha256"], rows[1]["configuration_sha256"])
 
     def test_every_condition_reaches_the_check_of_the_reader(self):
         seen = []
@@ -279,6 +290,17 @@ class QueueTests(Case):
         next((folder / "jobs").glob("*/steps/u0000.1.json")).unlink()
         self.refused("RECORD_CHANGED", ie.result, folder, key, "c")
 
+    def test_a_missing_finished_step_is_noticed_unless_it_was_the_last(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=3)}, [Planned()])
+        ie.run(folder, reader)
+        records = {p.name: p for p in (folder / "jobs").glob("*/steps/*.json")}
+        kept = records["u0001.1.json"].read_bytes()
+        records["u0001.1.json"].unlink()
+        self.refused("RECORD_CHANGED", ie.run, folder, reader)
+        records["u0001.1.json"].write_bytes(kept)
+        records["u0002.1.json"].unlink()
+        self.assertEqual(ie.result(folder, key, "c")["state"], "INCOMPLETE")
+
     def test_kept_evidence_is_checked_and_dropped_evidence_is_only_named(self):
         for keep in (True, False):
             self.root = self.root / str(keep)
@@ -294,6 +316,14 @@ class QueueTests(Case):
                 if keep:
                     change()
                     self.refused("EVIDENCE_CHANGED", ie.export, folder, self.root / "out" / "r")
+
+    def test_evidence_that_is_no_json_is_an_error_of_the_reader(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=2)}, [Planned()])
+        original = reader.unit
+        with patch.object(reader, "unit", lambda p, c, i: {**original(p, c, i), "evidence": {"raw": {1, 2}}}):
+            self.assertEqual(ie.run(folder, reader)["status"], "COMPLETED")
+        self.assertEqual([u["reasons"] for u in ie.result(folder, key, "c")["units"]],
+                         [["EXECUTION_ERROR", "TYPE_ERROR"]] * 2)
 
     def test_records_are_flushed_unless_told_otherwise(self):
         for durable in (True, False):
@@ -359,6 +389,9 @@ class ReadingTests(Case):
             "a failure with open positions": {**good, "outcome": "FAIL", "reasons": ["MTF"], "compensated": {
                 **moved, "outcome": "FAIL", "reasons": ["MTF"]}, "numerical": {**good["numerical"], "positions": {
                     "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
+            "an optimum with open positions": {**good, "numerical": {**good["numerical"], "positions": {
+                "planned": 9, "measured": 1, "vetoed": 0, "unknown": 8}}},
+            "an optimum that did not converge": {**good, "numerical": {**good["numerical"], "converged": False}},
             "a veto of some positions": {**blank("PHYSICAL_VETO", ["X"], condition, unit=True), "numerical": {
                 **good["numerical"], "positions": {"planned": 9, "measured": 1, "vetoed": 8, "unknown": 0}}},
             "a failure without evidence": {**blank("UNKNOWN", ["X"], condition, unit=True), "outcome": "FAIL"},
@@ -384,6 +417,8 @@ class ReadingTests(Case):
                 check_reading(row, condition, unit=True)
         for name, row in {"target without base": {**nominal, "outcome": "UNKNOWN", "reasons": ["X"], "original": {
                 **nominal["original"], "outcome": "UNKNOWN", "reasons": ["X"]}},
+                "a target missed without a measurement": {
+                    **blank("EXECUTION_ERROR", ["X"], condition, unit=False), "target": "FAIL"},
                 "a veto that passes": {**nominal, "status": "PHYSICAL_VETO"},
                 "a pass that did not converge": {**nominal, "numerical": {**nominal["numerical"], "converged": False}},
                 "two densities never compared": {**nominal, "numerical": {**nominal["numerical"], "converged": None}},
@@ -582,7 +617,7 @@ class CompareTests(Case):
         _, row = self.compared([Planned(passed=10, unknown=22)], drift)  # 9 of 10 within, but 31 of 32 are possible
         self.assertEqual((row["state"], row["differs"], row["units"]["within"]), ("UNRESOLVED", [], 9))
 
-    def fixed(self, plans, change=None, batch=True):
+    def fixed(self, plans, batch=True):
         """Two conditions without focus travel, for a check of the sampling itself."""
         conditions = {}
         for name, density in (("coarse", 1), ("fine", 2)):
@@ -610,6 +645,48 @@ class CompareTests(Case):
     def test_a_veto_on_both_sides_is_settled_without_travel(self):
         row = self.fixed(Planned(passed=20))
         self.assertEqual((row["state"], row["units"]["infeasible"], row["units"]["comparable"]), ("AGREES", 1, 19))
+
+    def nominal_pair(self, fine):
+        """Two conditions without a batch whose nominal readings are the rehearsed one and ``fine`` of it."""
+        original = rehearsal.SyntheticReader.nominal
+
+        def nominal(reader, project, condition):
+            row = original(reader, project, condition)
+            return fine(row) if condition["profile"]["density"] == 2 else row
+
+        with patch.object(rehearsal.SyntheticReader, "nominal", nominal):
+            return self.fixed(Planned(), batch=False)
+
+    def test_only_settled_nominal_readings_make_a_difference(self):
+        def low(row, **changes):
+            return {**row, "original": {**row["original"], "values": {"min_mtf": 0.1}}, **changes}
+
+        self.assertEqual(self.nominal_pair(low)["differs"], ["NOMINAL_MIN_MTF"])
+        open_ = {"outcome": "UNKNOWN", "target": "UNKNOWN", "reasons": ["X"]}
+        unread = {"converged": None, "pupil_samples": [], "positions": {
+            "planned": 1, "measured": 0, "vetoed": 0, "unknown": 1}}
+        for i, change in enumerate(({"status": "UNKNOWN", "numerical": unread},
+                                    {"numerical": {**rehearsal._numerical(1), "converged": False}})):
+            self.root = self.root / str(i)
+
+            def fine(row, change=change):
+                row = low(row, **open_, **change)
+                return {**row, "original": {**row["original"], "outcome": "UNKNOWN", "reasons": ["X"]}}
+
+            row = self.nominal_pair(fine)
+            self.assertEqual((row["state"], row["differs"]), ("UNRESOLVED", []))
+
+    def test_one_draw_with_two_assemblies_is_refused(self):
+        folder, _, reader = self.queue(self.conditions(), [Planned()])
+        original = reader.unit
+
+        def unit(project, condition, index):
+            mark = str(condition["compensation"]["steps_per_side"])
+            return {**original(project, condition, index), "assembly": mark * 64}
+
+        with patch.object(reader, "unit", unit):
+            ie.run(folder, reader, durable=False)
+        self.refused("PAIR_MISMATCH", ie.compare, folder, "coarse", "fine")
 
     def test_two_vetoed_designs_compare_nothing(self):
         row = self.fixed(Planned(nominal="FAIL"), batch=False)

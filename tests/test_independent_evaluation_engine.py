@@ -111,6 +111,8 @@ class AdapterTests(Case):
         unsupported = self.nominal(position(0.0, None, status="UNSUPPORTED", gate={"measurement": "UNKNOWN"}))
         self.assertEqual((unsupported["status"], unsupported["target"], unsupported["reasons"]),
                          ("UNSUPPORTED", "UNKNOWN", ["MEASUREMENT_UNAVAILABLE"]))
+        too_long = position(0.0, None, status="UNSUPPORTED", ttl=95.01, gate={"measurement": "UNKNOWN"})
+        self.assertEqual(self.nominal(too_long)["target"], "UNKNOWN")
         veto = self.nominal(position(0.0, None, status="PHYSICAL_VETO", gate={"glass/lens": "FAIL"}))
         self.assertEqual((veto["status"], veto["target"], veto["reasons"]),
                          ("PHYSICAL_VETO", "FAIL", ["GLASS_THICKNESS"]))
