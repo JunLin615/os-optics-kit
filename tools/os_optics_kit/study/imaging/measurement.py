@@ -331,7 +331,7 @@ def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[d
     inspect_all = chosen.get("refinement") == "all"
     first = request(assembly, shift_mm, densities[0], source, settings=settings)
     shift_mm = first["labels"]["imaging"]["shift_mm"]  # equal numbers give one record
-    mechanical = geometry(first["project"], p, order=assembly["order"])
+    mechanical = geometry(first["project"], p, order=assembly["order"], made=assembly["unit"] is not None)
     gates = dict(mechanical["gates"])
     levels: list[dict] = []
     comparisons: list[dict] = []

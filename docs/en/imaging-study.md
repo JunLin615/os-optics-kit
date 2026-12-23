@@ -36,15 +36,15 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 
 `run-bench/producer.json` names the producer, and `run-bench/receipts` holds one receipt per request hash
 ([Exchange one position](#exchange-one-position)). An Engine with sensor imaging can fill it
-([Measure with the installed Engine](#measure-with-the-installed-engine)). Pass `--samples 64 128` or
-`--settings FILE` to `evaluate` or `focus` to sample the same lens another way. The profile's `sampling_qualification`
-does not carry over to other settings. `denser.json` is such a second reading.
+([Measure with the installed Engine](#measure-with-the-installed-engine)). Pass `--samples 64 128` (with both
+convergence tolerances in the profile) or `--settings FILE` to `evaluate` or `focus` to sample the same lens another
+way. The profile's `sampling_qualification` does not carry over to other settings. `denser.json` is such a second reading.
 
 Add a group to the profile only for the operation that uses it.
 
 | Add | To |
 | --- | --- |
-| Any of `base_min_mtf`, `min_illumination`, `max_distortion`, `f_number`, `efl_relative_tolerance`, `base_max_ttl_mm`, `min_rear_mm`, `min_glass_mm`, `min_air_mm` | decide that limit. An absent limit gives no gate and is listed in `limits_not_declared`. With none, the outcome is `NOT_ASSESSED`. `null` keeps an illumination, distortion or focal length decision open. `min_glass_mm` can be `{"default": 0.35, "MATERIAL": 0.2}`. |
+| Any of `base_min_mtf`, `min_illumination`, `max_distortion`, `f_number`, `efl_relative_tolerance`, `base_max_ttl_mm`, `min_rear_mm`, `min_glass_mm`, `min_air_mm` | decide that limit. An absent limit gives no gate and is listed in `limits_not_declared`. With none, the outcome is `NOT_ASSESSED`. `null` keeps an illumination, distortion or focal length decision open. `min_glass_mm` can be `{"default": 0.35, "MATERIAL": 0.2}`. It is a manufacturing limit and decides on the nominal lens. A manufactured unit keeps the reading, and its solids and air gaps are still checked. |
 | `target_min_mtf`, `target_max_ttl_mm` | set a stricter goal for the nominal lens in `qualify`. They never decide a position. Each level reports `target_mtf` beside its outcome. |
 | Two or more `pupil_samples` with `mtf_tolerance` and `illumination_tolerance` | compare densities. `refinement` is `adaptive` (stop at the first agreeing pair) or `all` (measure every density and decide on the last pair). |
 | `sigma` | make manufactured assemblies. Give radius as `radius_fraction` or `radius_mm` and thickness as `thickness_fraction` or `thickness_mm`, in any mix. Leave out an error that does not apply. `truncate_sigma` (3 when absent) sets where the normal draws end. |
@@ -67,7 +67,8 @@ moves. It reports the differences, exceeded tolerances and changed decisions, an
 
 Two example files show complete studies. [v0.4](../farema/optics-v0.4.json) has 17 fields, one fixed density of 64 and
 nine focus positions, with calibration pending. [v0.3](../farema/optics-v0.3.json) has 33 fields and refines up to 513
-samples. They are data for one client. The rest of this page follows v0.3.
+samples. They are data for one client. Neither limits the number of elements or aspheres, the outer diameter or the kind
+of glass, so a client with such rules checks them on its own. The rest of this page follows v0.3.
 
 ## Run a small consumer example
 
@@ -144,7 +145,8 @@ and grid policy are data. No study has been certified.
   are unsupported. On finite sensors, each measured chief must land in the active area, including
   any offset and excluding a central obstruction. Manufacture starts from a centered stack. Engine checks
   solid validity and overlap. Kit uses its continuous section bounds for glass, air and rear
-  clearances. A loose lower bound alone cannot prove a violation. Unresolved contact remains unknown.
+  clearances. A loose lower bound alone cannot prove a violation.
+  A curved wall exactly at its limit can stay unknown, so leave a small margin. Unresolved contact remains unknown.
 - `assemblies.batch` creates an addressable table. The supplied profile uses 32 development and 128
   validation units. Search requires an explicit `--count`. Each scalar is an independent standard
   normal conditioned on ±3 input standard deviations. Its address includes task, namespace, batch

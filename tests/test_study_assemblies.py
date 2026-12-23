@@ -373,3 +373,30 @@ def test_attachment_is_local_to_the_component_and_a_named_iris_is_only_one_stop(
     doc["system_aperture"]["stop_surface_id"] = "L1/S1"
     with pytest.raises(wc.WorkflowError, match="aperture stop"):
         layout(doc)
+
+
+@engine
+def test_the_glass_limit_decides_on_the_nominal_lens_and_not_on_its_units():
+    """Protocol v0.4: the manufacturing grade follows the nominal prescription. A thickness error of a unit must not
+    fail a design exactly at the limit, and a design below the limit stays refused."""
+    from os_optics_kit.study.imaging.measurement import evaluate
+    from scripts.common_plane_fixture import FIXTURE, SYNTHETIC, measured
+
+    design = fixture()
+    design["profile"].update(FIXTURE["profile_overrides"], min_glass_mm=.45)
+    surfaces = next(m["model"]["surfaces"] for m in design["project"]["optical_models"]
+                    if m["model_id"] == "prescription-L2")
+    surfaces[0]["radius_mm"], surfaces[1]["vertex_z_mm"] = "-40", "0.45"  # thinnest on the axis
+    design["key"] = physical_key(design["project"], design["catalog"])
+    nominal = evaluate(assemble(design), 0, SYNTHETIC, measured)
+    assert nominal["gates"]["glass/L2"] == "PASS"
+    table = batch(design["profile"], "validation", "glass", 5)
+    walls = []
+    for unit in range(6):
+        row = evaluate(assemble(design, table, unit), 0, SYNTHETIC, measured)
+        assert "glass/L2" not in row["gates"] and row["reason"] != "glass/L2"
+        assert row["gates"]["solids"] == "PASS" and "air/L2" in row["gates"]
+        walls.append(row["geometry"]["clearances"]["glass/L2"]["value_mm"])
+    assert min(walls) < .45 < max(walls)
+    design["profile"]["min_glass_mm"] = .46
+    assert evaluate(assemble(design), 0, SYNTHETIC, measured)["reason"] == "glass/L2"

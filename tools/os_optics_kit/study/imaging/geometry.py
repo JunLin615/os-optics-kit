@@ -86,7 +86,7 @@ def _sections(doc: dict, project: Any, lowered: Any, catalog: Any) -> dict:
     return groups
 
 
-def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: dict) -> None:
+def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: dict, *, made: bool) -> None:
     from ...dfx import sections
 
     bodies, sensor = layout(doc)
@@ -104,7 +104,7 @@ def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: d
             data.update(centre_mm=section.part.thickness_at(0, 0), edge_mm=edge.value)
             readings[name] = data
             limit = _glass_limit(profile, material)
-            if limit is not None:
+            if limit is not None and not made:
                 gates[name] = _minimum(data, limit)
         if previous is not None:
             name = "air/" + key
@@ -129,8 +129,11 @@ def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: d
         gates["rear_surface"] = _minimum(rear, profile["min_rear_mm"])
 
 
-def geometry(doc: dict, profile: dict, *, order: list[str] | None = None) -> dict:
+def geometry(doc: dict, profile: dict, *, order: list[str] | None = None, made: bool = False) -> dict:
     """Measure the train, then gate only the limits that ``profile`` declares. Solids must always be valid.
+
+    ``min_glass_mm`` limits what a drawing may ask for, so it decides on the nominal lens. A manufactured unit (``made``)
+    keeps the reading without that gate. Otherwise a design exactly at the limit would lose half its units.
 
     Retain axial quantities even when a solid cannot be lowered or inspected."""
     guard_delivery("geometry")
@@ -154,7 +157,8 @@ def geometry(doc: dict, profile: dict, *, order: list[str] | None = None) -> dic
             gates["solids"] = "FAIL"
         else:
             gates["solids"] = "PASS" if report["status"] == "VALID" and not uncertain else "UNKNOWN"
-            _clearances(doc, profile, _sections(doc, project, lowered, catalog), gates, readings)
+            _clearances(doc, profile, _sections(doc, project, lowered, catalog), gates, readings,
+                        made=made)
     except (wc.WorkflowError, ArithmeticError, ValueError) as exc:
         gates["inspection"] = "UNKNOWN"
         result["error"] = {"code": getattr(exc, "code", type(exc).__name__), "message": str(exc)}

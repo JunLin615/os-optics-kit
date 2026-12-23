@@ -34,13 +34,13 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 
 `run-bench/producer.json` 标明测量方，`run-bench/receipts` 按请求哈希存放回执（见[交换一个位置的测量](#交换一个位置的测量)）。
 支持传感器成像的 Engine 可以直接生成回执（见[用已安装的 Engine 测量](#用已安装的-engine-测量)）。
-`evaluate` 和 `focus` 可用 `--samples 64 128` 或 `--settings FILE` 对同一镜头改用其他采样。配置中的 `sampling_qualification` 不适用于改用的采样。`denser.json` 就是这样的第二次读数。
+`evaluate` 和 `focus` 可用 `--samples 64 128`（配置中须有两项收敛误差限）或 `--settings FILE` 对同一镜头改用其他采样。配置中的 `sampling_qualification` 不适用于改用的采样。`denser.json` 就是这样的第二次读数。
 
 只有用到某项操作时，才在配置中加入对应的字段。
 
 | 加入 | 用途 |
 | --- | --- |
-| `base_min_mtf`、`min_illumination`、`max_distortion`、`f_number`、`efl_relative_tolerance`、`base_max_ttl_mm`、`min_rear_mm`、`min_glass_mm`、`min_air_mm` 中的任意几项 | 判断该限值。未给出的限值不产生判定，列在 `limits_not_declared` 中。一项都没有时，结果为 `NOT_ASSESSED`。照度、畸变和焦距限值可设为 `null`，表示尚未确定。`min_glass_mm` 可写成 `{"default": 0.35, "材料": 0.2}`。 |
+| `base_min_mtf`、`min_illumination`、`max_distortion`、`f_number`、`efl_relative_tolerance`、`base_max_ttl_mm`、`min_rear_mm`、`min_glass_mm`、`min_air_mm` 中的任意几项 | 判断该限值。未给出的限值不产生判定，列在 `limits_not_declared` 中。一项都没有时，结果为 `NOT_ASSESSED`。照度、畸变和焦距限值可设为 `null`，表示尚未确定。`min_glass_mm` 可写成 `{"default": 0.35, "材料": 0.2}`。它是制造限值，只按标称镜头判断。装配件仍保留厚度读数，并继续检查实体和空气间隔。 |
 | `target_min_mtf`、`target_max_ttl_mm` | 在 `qualify` 中为标称镜头设定更严的目标，不参与任何单个位置的判定。各采样级别在结果旁另列 `target_mtf`。 |
 | 两个以上 `pupil_samples`，加上 `mtf_tolerance` 和 `illumination_tolerance` | 比较采样密度。`refinement` 取 `adaptive`（首对一致即停）或 `all`（测完全部密度，以最后一对为准）。 |
 | `sigma` | 生成制造装配。半径用 `radius_fraction` 或 `radius_mm`，厚度用 `thickness_fraction` 或 `thickness_mm`，可任意搭配。不适用的误差可以省略。`truncate_sigma` 设定正态抽样的截断位置，默认为 3。 |
@@ -58,7 +58,7 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 `agreement` 比较同一镜头、同一次抽样的两个位置或两份调焦结果。视场相同时逐点比较，视场集合不同时比较最差的 MTF、照度和畸变。
 两份调焦结果可以使用任意两组位移。它列出差值、超出的误差限和改变的判定。没有共同证据时为 `UNKNOWN`。
 
-两个示例文件给出了完整的研究设置。[v0.4](../farema/optics-v0.4.json) 用 17 个视场、单一密度 64 和九个调焦位置，尚待定标。
+两个示例文件给出了完整的研究设置。[v0.4](../farema/optics-v0.4.json) 用 17 个视场、单一密度 64 和九个调焦位置，尚待定标。两份文件都不限制镜片数、非球面数、外径和玻璃类别，有此类规则的使用方需另行检查。
 [v0.3](../farema/optics-v0.3.json) 用 33 个视场，最多加密到 513 采样。它们只是某个使用者的数据。本页其余部分以 v0.3 为例。
 
 ## 运行一个小型消费端示例
@@ -130,7 +130,7 @@ os-optics-kit study imaging focus run-optical/unit.json --n 1 --producer run-opt
   接收半角。如果探测器有边界，每条主光线都须落在有效区域内，计入偏移并排除中央遮挡。
   从居中系统开始施加制造误差。
   Engine 检查实体有效性和重叠。Kit 用连续截面界检查玻璃厚度、空气间隔和后部间隙。
-  仅有宽松下界不能证明违规。无法确定的接触仍为未知。
+  仅有宽松下界不能证明违规。曲面壁厚恰好等于限值时可能仍为未知，请留出少量余量。无法确定的接触仍为未知。
 - `assemblies.batch` 建立可以按地址取样的表。示例配置用 32 个开发样本和 128 个验证样本。
   搜索批次需明确给出 `--count`。每个标量独立取自限定在输入标准差 ±3 倍以内的标准正态分布。
   地址包括任务、命名空间、批次名、种子、从零开始的样本编号、误差类型、从物侧起的组序号、
