@@ -1,0 +1,95 @@
+# 对定稿设计做独立评估
+
+[os-optics-kit](../../README.zh-CN.md) · [English](../en/independent-evaluation.md) · 简体中文
+
+比较几种搜索方法时，需要一个对方法一无所知的评判者。`os_optics_kit.independent_evaluation` 读取以匿名键命名的原生 Project，在评估者掌握的条件下逐一测量。这些条件包括评价配置、材料库版本、制造误差批次和调焦行程。相同的工作只做一次。中断后再次运行，会从停下的地方继续。每个键的结果写明测了什么、哪些不合格、哪些仍未知。
+
+这是供比较的主持者在搜索结束后离线使用的工具。它不给设计排名，也不向设计会话返回任何内容。研发期间比较自己的两套设计，请用[配对公差比较](paired-tolerance.md)。
+
+## 准备输入
+
+每个设计一个文件夹，以键命名，只放原生 Project 和可选的声明文件：
+
+```text
+prescriptions/<key>/project.json
+prescriptions/<key>/notice-<sha256>
+```
+
+出现其他文件时，导入以 `INPUT_NOT_CLEARED` 停止。键与方法、运行或提交的对应表请放在该文件夹之外，评估者用不到它。
+
+清单写明测量内容。这份[示例](../examples/independent-evaluation/manifest.json)是完整的：
+
+| 字段 | 内容 |
+| --- | --- |
+| `software` | 引擎版本与构建、Kit 版本与源码摘要。下面的 `software` 命令会打印本机的值。演练时可以为 null |
+| `producer` | `kind`（`engine` 或 `synthetic`）、`name`、`revision`、`wheel_sha256`。读取器必须是同一个来源 |
+| `keys` | 键就是设计物理数据的摘要时用 `PHYSICAL`，否则用 `OPAQUE` |
+| `conditions` | 按名称列出：`task`、`profile`、`materials`、`batch`（`namespace`、`count`、`table`）、`compensation`（`half_stroke_um`、`steps_per_side`）、`min_passes` |
+| `queue` | 每行一个 `key` 和 `condition`。重复的行只测一次 |
+
+未知字段会被拒绝。`arm`、`run_id`、`membership`、`rank`、`score` 等名称出现在任何层级也会被拒绝。批次的命名空间为 `development`、`validation` 或 `sealed`。同一任务中，一张误差表不能用于两个命名空间。
+
+## 运行
+
+```bash
+python -m os_optics_kit.independent_evaluation software
+python -m os_optics_kit.independent_evaluation create manifest.json --inputs prescriptions --out evaluation
+python -m os_optics_kit.independent_evaluation run evaluation --max-steps 50
+python -m os_optics_kit.independent_evaluation run evaluation
+python -m os_optics_kit.independent_evaluation status evaluation
+python -m os_optics_kit.independent_evaluation export evaluation --out results
+python -m os_optics_kit.independent_evaluation compare evaluation LEFT RIGHT
+```
+
+`create` 只做检查，不测量。`run` 先测名义设计，再逐件测量批次，每一步写一条记录。退出码 2 表示还有步骤未完成（或比较未决），1 表示两个条件有差异，4 表示命令被拒绝。
+
+- **共用测量。** 一次评估的身份由软件、来源、除 `min_passes` 以外的全部条件和设计共同决定。同一设计提交两次，共用一次评估。换了材料库版本、批次或调焦网格则不共用。哪些测量被共用，可在 `evaluation.json` 中查到，该文件由评估者保管。
+- **重新开始。** 再次运行同一条命令即可。已完成的步骤保留，被打断的步骤重新测量。连续三次被打断后记为未知。`--retry-errors` 重做以错误结束的步骤，次数上限相同。
+- **提前结束。** 名义设计不合格，或读取器不支持该设计时，评估到此结束。各件记为未知，不记为不合格。
+- **多个进程**可以处理同一个评估文件夹，每个进程只取其他进程没有占用的设计。
+
+这些命令拒绝在设计会话或审查会话中运行，也拒绝使用设计工作区内的文件夹。
+
+## 阅读结果
+
+`export` 写出 `<condition>/<key>.json`（[示例](../examples/independent-evaluation/result.json)，合成数据）和 `summary.json`。每份文件只包含自己的键、摘要、数值和原因代码，不含路径、Project 中的文字或读取器的消息，也不说明是否有其他键共用这次测量。
+
+| 读数状态 | 可能的判定 |
+| --- | --- |
+| `MEASURED` | `PASS`、`FAIL`，或网格未收敛时的 `UNKNOWN` |
+| `PHYSICAL_VETO` | `FAIL`：该设计无法存在或无法工作，例如两个实体重叠 |
+| `UNSUPPORTED`、`UNKNOWN`、`EXECUTION_ERROR` | 只能是 `UNKNOWN` |
+
+`robust.counts` 始终闭合：合格、不合格与未知之和等于计划件数。`pass_bounds` 是未知件所允许的最小和最大合格数。`min_passes` 为 128 件中的 52 件时，52 件合格加 1 件未知为 `PASS`，51 件合格加 1 件未知为 `UNKNOWN`，51 件合格且没有未知为 `FAIL`。`joint` 合并的是这同一个设计的名义目标和合格率。一个设计像质达标、另一个设计合格率达标，合起来不算交付。
+
+对每一件，`original` 是装配后传感器原位的读数，`compensated` 是行程内最佳位置的读数，附有位移、最差视场与方向，以及位移是否落在行程端点。`coverage` 统计实际测量的数量。`cost` 记录 CPU 时间、历时和字节数，包括重复的尝试。CPU 时间取自评估进程及其已结束的子进程。随进程一起中止的步骤没有成本读数，此时 `complete` 为 false。被共用的评估在每份文件中都写出全部成本，在 `summary.json` 中只计一次。
+
+`compare` 对同一批设计的两个条件逐件配对，例如每侧 4 步与 8 步调焦。默认规则不允许任何判定改变，并要求 95% 的可比最佳 MTF 相差不超过 0.005。存在未知读数时，比较结果为 `UNRESOLVED`。`--policy` 接受写有其他限值的 JSON 文件。
+
+## 读取器
+
+测量由读取器完成。它提供 `producer`、`identify(project, condition)`、`nominal(project, condition)` 和 `unit(project, condition, index)`。每个读数写入前都要检查。没有 MTF 的合格、没有证据的不合格、条件不允许的调焦位置，都记为执行错误。
+
+默认读取器使用已安装的引擎和 Kit。它通过引擎加载每个 Project，把无效的光学实体报告为物理否决。同一传感器面上的多色衍射需要 Kit 的共面成像研究（`os_optics_kit.study.imaging`）和一个测量函数，后者由 `--measure MODULE:NAME` 给出。两者缺一时，所有读数都是 `UNSUPPORTED`，原因为 `DIFFRACTION_UNAVAILABLE`。[运行结果中的 MTF](mtf.md) 对每个波长分别归一化，会掩盖横向色差，因此不用它代替。
+
+用 `--reader MODULE:NAME` 可以换成自己的读取器，即一个以清单中 `producer` 为参数的函数。要用真实 Project 和虚构读数演练整个流程，请运行：
+
+```bash
+python docs/examples/independent-evaluation/rehearsal.py --out run-rehearsal --task wide
+```
+
+它写出的每份文件都带有 `"synthetic": true`，没有测量任何镜头。
+
+## 在 Python 中使用
+
+```python
+from os_optics_kit import independent_evaluation as ie
+from os_optics_kit.independent_evaluation.kit_reader import KitReader
+
+
+def evaluate(manifest, inputs, folder, measure=None):
+    reader = KitReader(manifest["producer"], measure=measure)
+    ie.create(manifest, inputs, folder, reader)
+    ie.run(folder, reader)
+    return [ie.result(folder, row["key"], row["condition"]) for row in manifest["queue"]]
+```

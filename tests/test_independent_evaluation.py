@@ -1,0 +1,497 @@
+"""The independent evaluation queue with synthetic readings (no Engine): sharing, resume, honest states, anonymity."""
+
+from __future__ import annotations
+
+import contextlib
+from copy import deepcopy
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+from tests.workflow_fixtures import ROOT, TempDir
+
+from os_optics_kit import independent_evaluation as ie, workflow_common as wc
+from os_optics_kit._filelock import open_lock, try_lock
+from os_optics_kit.independent_evaluation import __main__ as cli, contract, store
+from os_optics_kit.independent_evaluation.contract import blank, check_reading
+
+EXAMPLE = ROOT / "docs" / "examples" / "independent-evaluation"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("independent_rehearsal", EXAMPLE / "rehearsal.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+rehearsal = _load()
+Planned = rehearsal.Planned
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TempDir()
+        self.root = Path(self._tmp.__enter__())
+        self.addCleanup(self._tmp.__exit__, None, None, None)
+        clean = patch.dict(os.environ)
+        clean.start()
+        self.addCleanup(clean.stop)
+        for name in store.SESSION_ENVS:
+            os.environ.pop(name, None)
+
+    def refused(self, code, fn, *args, **kwargs):
+        with self.assertRaises(wc.WorkflowError) as caught:
+            fn(*args, **kwargs)
+        self.assertEqual(caught.exception.code, code, caught.exception)
+        return caught.exception
+
+    def queue(self, conditions, plans, rows=None, name="evaluation"):
+        """An evaluation of ``len(plans)`` Projects under every condition: (folder, keys, reader)."""
+        projects = rehearsal.submissions(self.root / "in", len(plans))
+        keys = list(projects)
+        reader = rehearsal.SyntheticReader({wc.canonical_digest(projects[k]): p for k, p in zip(keys, plans)})
+        rows = rows(keys) if rows else [(k, c) for c in conditions for k in keys]
+        ie.create(rehearsal.manifest(conditions, rows), self.root / "in", self.root / name, reader)
+        return self.root / name, keys, reader
+
+    def small(self, count=4, steps=4, **changes):
+        return {**rehearsal.condition("wide", "development", steps, count=count), **changes}
+
+
+class QueueTests(Case):
+    def test_equal_work_is_shared_and_different_conditions_are_not(self):
+        base = self.small()
+        other_materials = {"version": "2026-01-01.1", "sha256": "a" * 64}
+        conditions = {"base": base, "same": deepcopy(base), "gate": {**base, "min_passes": 2},
+                      "finer": self.small(steps=8), "catalog": {**base, "materials": other_materials},
+                      "draws": {**base, "batch": {**base["batch"], "table": {**base["batch"]["table"], "seed": 9}}},
+                      "task": {**base, "task": {"id": "wide", "revision": "2"}}}
+        folder, keys, reader = self.queue(conditions, [Planned(passed=2)] * 2,
+                                          rows=lambda keys: [(k, c) for c in conditions for k in keys] * 3)
+        state = ie.run(folder, reader)
+        # base, same and gate read one evaluation. Two designs, five different conditions.
+        self.assertEqual((state["queued"], state["entries"], state["evaluations"]), (42, 14, 10))
+        self.assertEqual(len(reader.calls), 10 * 5)
+        ids = {name: ie.result(folder, keys[0], name)["evaluation"] for name in conditions}
+        self.assertEqual(ids["base"], ids["same"])
+        self.assertEqual(ids["base"], ids["gate"])
+        self.assertEqual(len(set(ids.values())), 5)
+        self.assertEqual(ie.result(folder, keys[0], "gate")["robust"]["gate"], "PASS")
+        self.assertEqual(ie.result(folder, keys[0], "base")["robust"]["gate"], "UNKNOWN")  # no threshold was stated
+
+    def test_two_keys_of_one_design_share_it_whatever_their_order_and_text(self):
+        projects = rehearsal.submissions(self.root / "in", 1)
+        (key, project), = projects.items()
+        (self.root / "in" / "again").mkdir()
+        (self.root / "in" / "again" / "project.json").write_text(json.dumps(project, sort_keys=True), encoding="utf-8")
+        reader = rehearsal.SyntheticReader({})
+        seen = []
+        for i, rows in enumerate(([(key, "c"), ("again", "c")], [("again", "c"), (key, "c")])):
+            out = self.root / f"e{i}"
+            state = ie.create(rehearsal.manifest({"c": self.small()}, rows), self.root / "in", out, reader)
+            self.assertEqual((state["entries"], state["evaluations"], state["shared"]), (2, 1, 1))
+            seen.append(store.load(out)["jobs"].keys())
+        self.assertEqual(*seen)
+
+    def test_a_stopped_run_continues_without_repeating_or_counting_twice(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=6)}, [Planned(passed=4)])
+        state = ie.run(folder, reader, max_steps=3)
+        self.assertEqual((state["status"], state["steps"]), ("INCOMPLETE", {"planned": 7, "finished": 3}))
+        partial = ie.result(folder, key, "c")
+        self.assertEqual(partial["state"], "INCOMPLETE")
+        self.assertEqual(partial["robust"]["counts"], {"planned": 6, "passed": 2, "failed": 0, "unknown": 4})
+        self.assertEqual(partial["robust"]["unknown_by"], {"NOT_MEASURED_YET": 4})
+        self.assertEqual(partial["joint"]["delivery"], "UNKNOWN")
+        self.assertEqual(ie.run(folder, reader)["status"], "COMPLETED")
+        self.assertEqual(ie.run(folder, reader)["steps_done"], 0)
+        self.assertEqual([index for _, index in reader.calls], [None, *range(6)])
+        self.assertEqual(ie.result(folder, key, "c")["robust"]["counts"],
+                         {"planned": 6, "passed": 4, "failed": 2, "unknown": 0})
+
+    def test_an_interrupted_step_is_measured_again_and_its_lost_cost_is_stated(self):
+        folder, (key,), reader = self.queue({"c": self.small()}, [Planned(passed=4)])
+        original, crashed = reader.unit, []
+
+        def unit(project, condition, index):
+            if index == 1 and not crashed:
+                crashed.append(index)
+                raise KeyboardInterrupt
+            return original(project, condition, index)
+
+        with patch.object(reader, "unit", unit):
+            with self.assertRaises(KeyboardInterrupt):
+                ie.run(folder, reader)
+            ie.run(folder, reader)
+        done = ie.result(folder, key, "c")
+        self.assertEqual(done["robust"]["counts"], {"planned": 4, "passed": 4, "failed": 0, "unknown": 0})
+        self.assertEqual((done["cost"]["attempts"], done["cost"]["interrupted_attempts"], done["cost"]["complete"]),
+                         (6, 1, False))
+
+    def test_a_step_that_always_kills_its_process_ends_as_unknown(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=1)}, [Planned()])
+        with patch.object(reader, "unit", side_effect=KeyboardInterrupt) as unit:
+            for _ in range(store.MAX_ATTEMPTS):
+                self.assertRaises(KeyboardInterrupt, ie.run, folder, reader)
+            self.assertEqual(ie.run(folder, reader)["status"], "COMPLETED")
+            self.assertEqual(unit.call_count, store.MAX_ATTEMPTS)
+        row = ie.result(folder, key, "c")["units"][0]
+        self.assertEqual((row["status"], row["outcome"], row["reasons"]),
+                         ("EXECUTION_ERROR", "UNKNOWN", ["INTERRUPTED_REPEATEDLY"]))
+
+    def test_an_error_is_unknown_and_is_retried_only_on_request(self):
+        folder, (key,), reader = self.queue({"c": self.small()}, [Planned(passed=4)])
+        original, failing = reader.unit, [2]
+
+        def unit(project, condition, index):
+            if index in failing:
+                raise TimeoutError("/private/evaluator/path")
+            return original(project, condition, index)
+
+        with patch.object(reader, "unit", unit):
+            ie.run(folder, reader)
+            before = ie.result(folder, key, "c")
+            self.assertEqual(before["robust"]["counts"], {"planned": 4, "passed": 3, "failed": 0, "unknown": 1})
+            self.assertEqual(before["robust"]["unknown_by"], {"EXECUTION_ERROR": 1})
+            self.assertEqual(before["units"][2]["reasons"], ["EXECUTION_ERROR", "TIMEOUT_ERROR"])
+            self.assertNotIn("/private", json.dumps(before))
+            self.assertEqual(ie.run(folder, reader)["steps_done"], 0)
+            self.assertEqual(ie.run(folder, reader, retry_errors=True)["steps_done"], 1)
+            failing.clear()
+            self.assertEqual(ie.run(folder, reader, retry_errors=True)["steps_done"], 1)
+        after = ie.result(folder, key, "c")
+        self.assertEqual(after["robust"]["counts"], {"planned": 4, "passed": 4, "failed": 0, "unknown": 0})
+        self.assertEqual(after["cost"]["attempts"], 7)
+
+    def test_a_nominal_error_retried_leaves_finished_units_alone(self):
+        folder, (key,), reader = self.queue({"c": self.small()}, [Planned(passed=4)])
+        with patch.object(reader, "nominal", side_effect=OSError("no")) as nominal:
+            ie.run(folder, reader)
+            self.assertEqual(ie.run(folder, reader, retry_errors=True)["steps_done"], 1)
+            self.assertEqual(nominal.call_count, 2)
+        self.assertEqual(ie.run(folder, reader, retry_errors=True)["steps_done"], 1)
+        self.assertEqual([i for _, i in reader.calls if i is not None], list(range(4)))
+        self.assertEqual(ie.result(folder, key, "c")["joint"]["nominal"], "PASS")
+
+    def test_a_job_another_process_holds_is_left_to_it(self):
+        folder, _, reader = self.queue({"c": self.small()}, [Planned(), Planned()])
+        job = next(iter(store.load(folder)["jobs"]))
+        (folder / "jobs" / job).mkdir(parents=True)
+        fd = open_lock(folder / "jobs" / job / "lock")
+        try:
+            try_lock(fd)
+            state = ie.run(folder, reader)
+        finally:
+            os.close(fd)
+        self.assertEqual((state["jobs_held_elsewhere"], state["steps_done"], state["open"]), (1, 5, 1))
+        self.assertEqual(ie.run(folder, reader)["status"], "COMPLETED")
+
+    def test_edited_files_and_other_software_are_refused(self):
+        folder, (key,), reader = self.queue({"c": self.small()}, [Planned()])
+        ie.run(folder, reader, max_steps=2)
+        record = next((folder / "jobs").glob("*/steps/u0000.1.json"))
+        text = record.read_text(encoding="utf-8")
+        record.write_text(text.replace('"PASS"', '"FAIL"'), encoding="utf-8")
+        self.refused("RECORD_CHANGED", ie.result, folder, key, "c")
+        record.write_text(text[:40], encoding="utf-8")
+        self.refused("RECORD_CHANGED", ie.run, folder, reader)
+        record.write_text(text, encoding="utf-8")
+        project = next((folder / "inputs").iterdir())
+        project.write_text(project.read_text(encoding="utf-8") + " ", encoding="utf-8")
+        self.refused("INPUT_CHANGED", ie.run, folder, reader)
+        with patch.object(rehearsal.SyntheticReader, "producer", {**rehearsal.SYNTHETIC, "revision": "2"}):
+            self.refused("PRODUCER_MISMATCH", ie.run, folder, reader)
+        queue = folder / store.FILE
+        text = queue.read_text(encoding="utf-8")
+        queue.write_text(text.replace('"min_passes": null', '"min_passes": 1'), encoding="utf-8")
+        self.refused("EVALUATION_CHANGED", ie.run, folder, reader)
+
+    def test_declared_software_must_be_installed(self):
+        rehearsal.submissions(self.root / "in", 1)
+        key = next((self.root / "in").iterdir()).name
+        manifest = rehearsal.manifest({"c": self.small()}, [(key, "c")])
+        reader = rehearsal.SyntheticReader({})
+        manifest["software"] = {**ie.software(), "kit_source_sha256": "0" * 64}
+        error = self.refused("SOFTWARE_MISMATCH", ie.create, manifest, self.root / "in", self.root / "e", reader)
+        self.assertEqual(error.details["fields"], ["kit_source_sha256"])
+        manifest["software"] = ie.software()
+        self.assertEqual(ie.create(manifest, self.root / "in", self.root / "e", reader)["entries"], 1)
+
+    def test_the_time_limit_starts_no_further_step(self):
+        folder, _, reader = self.queue({"c": self.small()}, [Planned()])
+        ticks = iter(range(100))
+        self.assertEqual(ie.run(folder, reader, time_limit_s=3, clock=lambda: next(ticks))["steps_done"], 1)
+
+
+class ReadingTests(Case):
+    def test_a_confirmed_veto_fails_and_an_unknown_does_not(self):
+        plans = [Planned(nominal="FAIL"), Planned(nominal="UNKNOWN", passed=4), Planned(target="FAIL", passed=4)]
+        folder, keys, reader = self.queue({"c": self.small(min_passes=2)}, plans)
+        ie.run(folder, reader)
+        vetoed, unknown, missed = (ie.result(folder, key, "c") for key in keys)
+        self.assertEqual(vetoed["state"], "COMPLETE")
+        self.assertEqual((vetoed["nominal"]["status"], vetoed["joint"]["delivery"]), ("PHYSICAL_VETO", "FAIL"))
+        self.assertEqual(vetoed["robust"]["counts"], {"planned": 4, "passed": 0, "failed": 0, "unknown": 4})
+        self.assertEqual(vetoed["robust"]["unknown_by"], {"NOMINAL_FAILED": 4})  # not measured is not failed
+        self.assertEqual((unknown["joint"]["nominal"], unknown["robust"]["gate"], unknown["joint"]["delivery"]),
+                         ("UNKNOWN", "PASS", "UNKNOWN"))
+        self.assertEqual((missed["joint"]["nominal"], missed["robust"]["gate"], missed["joint"]["delivery"]),
+                         ("PASS", "PASS", "FAIL"))
+
+    def test_the_gate_belongs_to_one_design_at_52_of_128(self):
+        condition = rehearsal.condition("wide", "sealed", 4)
+        folder, keys, reader = self.queue({"c": condition}, [
+            Planned(passed=52, target="FAIL"), Planned(passed=51, unknown=1), Planned(passed=51)])
+        ie.run(folder, reader, durable=False)
+        rows = [ie.result(folder, key, "c") for key in keys]
+        self.assertEqual([r["robust"]["gate"] for r in rows], ["PASS", "UNKNOWN", "FAIL"])
+        self.assertEqual([r["robust"]["pass_bounds"] for r in rows], [[52, 52], [51, 52], [51, 51]])
+        # The second and third reach the target, the first the yield. No design has both, so none is delivered.
+        self.assertEqual([r["joint"]["nominal_target"] for r in rows], ["FAIL", "PASS", "PASS"])
+        self.assertEqual([r["joint"]["delivery"] for r in rows], ["FAIL", "UNKNOWN", "FAIL"])
+
+    def test_an_unsupported_nominal_ends_the_job_with_every_unit_unknown(self):
+        folder, (key,), reader = self.queue({"c": self.small(min_passes=1)}, [Planned()])
+        absent = blank("UNSUPPORTED", ["DIFFRACTION_UNAVAILABLE"], self.small(), unit=False)
+        with patch.object(reader, "nominal", return_value=absent):
+            self.assertEqual(ie.run(folder, reader)["steps_done"], 1)
+        row = ie.result(folder, key, "c")
+        self.assertEqual((row["state"], row["joint"]["delivery"]), ("COMPLETE", "UNKNOWN"))
+        self.assertEqual(row["robust"]["unknown_by"], {"NOMINAL_UNSUPPORTED": 4})
+        self.assertEqual(row["coverage"]["positions_measured"], 0)
+
+    def test_a_reading_cannot_claim_more_than_its_status(self):
+        condition = self.small()
+        reader = rehearsal.SyntheticReader({})
+        good, nominal = reader.unit({}, condition, 0), reader.nominal({}, condition)
+        check_reading(good, condition, unit=True)
+        check_reading(nominal, condition, unit=False)
+        moved = good["compensated"]
+        bad = {
+            "a pass without a measurement": {**good, "status": "UNKNOWN"},
+            "a failure without evidence": {**blank("UNKNOWN", ["X"], condition, unit=True), "outcome": "FAIL"},
+            "a pass without an MTF": {**good, "compensated": {**moved, "values": {}}},
+            "another position than allowed": {**good, "compensated": {**moved, "shift_mm": 0.05}},
+            "beyond the travel": {**good, "compensated": {**moved, "shift_mm": 0.15}},
+            "a wrong limit flag": {**good, "compensated": {**moved, "at_limit": True}},
+            "known without a position": {**good, "compensated": {**moved, "shift_mm": None}},
+            "infeasible with a pass": {**good, "compensated": {**moved, "shift_mm": None, "certainty": "INFEASIBLE"}},
+            "no compensation": {**good, "compensated": None},
+            "another outcome than the judged position": {**good, "outcome": "FAIL", "reasons": ["MTF"]},
+            "not finite": {**good, "compensated": {**moved, "values": {"min_mtf": float("nan")}}},
+            "an unknown quantity": {**good, "compensated": {**moved, "values": {"min_mtf": 0.3, "score": 1}}},
+            "free text as a reason": {**good, "reasons": ["team Full"]},
+            "an extra field": {**good, "rank": 1},
+            "missing positions": {**good, "numerical": rehearsal._numerical(5)},
+            "passes unmoved, fails moved": {**good, "outcome": "FAIL", "reasons": ["MTF"], "original": {
+                **moved_out(moved), "outcome": "PASS", "reasons": []}, "compensated": {**moved, "outcome": "FAIL",
+                                                                                      "reasons": ["MTF"]}},
+        }
+        for name, row in bad.items():
+            with self.subTest(name), self.assertRaises(contract.ReadingRefused):
+                check_reading(row, condition, unit=True)
+        for name, row in {"target without base": {**nominal, "outcome": "UNKNOWN", "reasons": ["X"], "original": {
+                **nominal["original"], "outcome": "UNKNOWN", "reasons": ["X"]}},
+                "a veto that passes": {**nominal, "status": "PHYSICAL_VETO"}}.items():
+            with self.subTest(name), self.assertRaises(contract.ReadingRefused):
+                check_reading(row, condition, unit=False)
+
+    def test_an_impossible_reading_is_recorded_as_an_error(self):
+        folder, (key,), reader = self.queue({"c": self.small(count=2)}, [Planned()])
+        first = reader.unit({}, self.small(count=2), 0)
+        with patch.object(reader, "unit", side_effect=[first, first]):
+            ie.run(folder, reader)
+        self.assertEqual([u["reasons"] for u in ie.result(folder, key, "c")["units"]], [[], ["SAMPLE_REPEATED"]])
+
+
+def moved_out(state):
+    return {k: state[k] for k in ("values", "worst")}
+
+
+class IsolationTests(Case):
+    def test_the_manifest_refuses_what_belongs_to_the_study(self):
+        rows = [("k", "c")]
+        good = rehearsal.manifest({"c": self.small()}, rows)
+        contract.check_manifest(good)
+        condition = good["conditions"]["c"]
+        cases = [
+            {**good, "arm": "B1"}, {**good, "queue": [{"key": "k", "condition": "c", "rank": 1}]},
+            {**good, "conditions": {"c": {**condition, "profile": {"deep": [{"Score": 0.5}]}}}},
+            {**good, "conditions": {"c": {**condition, "batch": {**condition["batch"], "table": {"membership": []}}}}},
+            {**good, "conditions": {"arm": condition}, "queue": [{"key": "k", "condition": "arm"}]},
+            {**good, "schema": "os-optics-kit.independent-evaluation.v2"},
+            {**good, "queue": [{"key": "../k", "condition": "c"}]}, {**good, "queue": [{"key": "k", "condition": "d"}]},
+            {**good, "conditions": {"c": {**condition, "profile": {"x": float("inf")}}}},
+            {**good, "conditions": {"c": {**condition, "min_passes": 5}}},
+            {**good, "producer": {**good["producer"], "kind": "engine"}},
+        ]
+        for i, manifest in enumerate(cases):
+            with self.subTest(i):
+                self.refused("EVALUATION_INVALID", contract.check_manifest, manifest)
+
+    def test_one_table_cannot_serve_development_and_sealed_evaluation(self):
+        a, b = self.small(), self.small()
+        b["batch"] = {**b["batch"], "namespace": "sealed", "table": {**b["batch"]["table"], "namespace": "sealed"}}
+        self.refused("EVALUATION_INVALID", contract.check_manifest, rehearsal.manifest({"a": a, "b": b}, [("k", "a")]))
+
+    def test_only_cleared_files_are_read(self):
+        projects = rehearsal.submissions(self.root / "in", 1)
+        key, reader = next(iter(projects)), rehearsal.SyntheticReader({})
+        manifest = rehearsal.manifest({"c": self.small()}, [(key, "c")])
+
+        def create():
+            return ie.create(manifest, self.root / "in", self.root / "out", reader)
+
+        for path in (self.root / "in" / key / "result.json", self.root / "in" / "membership.json",
+                     self.root / "in" / key / ("notice-" + "0" * 64)):
+            path.write_text("{}", encoding="utf-8")
+            self.refused("INPUT_NOT_CLEARED", create)
+            path.unlink()
+        notice = b"licence"
+        (self.root / "in" / key / f"notice-{wc.sha256_bytes(notice)}").write_bytes(notice)
+        create()
+        self.assertEqual(ie.result(self.root / "out", key, "c")["identity"]["notices"], [wc.sha256_bytes(notice)])
+
+    def test_a_search_session_and_its_workspace_are_refused(self):
+        folder, (key,), reader = self.queue({"c": self.small()}, [Planned()])
+        with patch.dict(os.environ, {"DSH_SESSION_ID": "team"}):
+            for call in (lambda: ie.run(folder, reader), lambda: ie.result(folder, key, "c"),
+                         lambda: ie.export(folder, self.root / "r"), lambda: ie.compare(folder, "c", "d")):
+                self.refused("EVALUATION_DENIED", call)
+        (self.root / "ws" / ".os-optics" / "designs").mkdir(parents=True)
+        self.refused("SEARCH_WORKSPACE", ie.export, folder, self.root / "ws" / "results")
+        self.refused("OUTPUT_IS_INPUT", ie.export, folder, folder / "results")
+        manifest = rehearsal.manifest({"c": self.small()}, [(key, "c")])
+        self.refused("OUTPUT_IS_INPUT", ie.create, manifest, self.root / "in", self.root / "in" / "out", reader)
+
+    def test_results_name_no_text_path_or_sibling(self):
+        projects = rehearsal.submissions(self.root / "in", 2)
+        for i, (key, project) in enumerate(projects.items()):
+            project["components"][0]["custom_part"] = {"custom_part_key": "x", "description": f"SECRET-ARM-{i}"}
+            wc.write_json(self.root / "in" / key / "project.json", project)
+        keys, reader = list(projects), rehearsal.SyntheticReader({})
+        ie.create(rehearsal.manifest({"c": self.small()}, [(k, "c") for k in keys] * 2), self.root / "in",
+                  self.root / "e", reader)
+        ie.run(self.root / "e", reader)
+        ie.export(self.root / "e", self.root / "r")
+        for i, key in enumerate(keys):
+            text = (self.root / "r" / "c" / f"{key}.json").read_text(encoding="utf-8")
+            for word in ("SECRET", str(self.root), self.root.as_posix(), keys[1 - i], "queued", "shared"):
+                self.assertNotIn(word, text)
+
+    def test_no_live_channel_hears_of_a_run(self):
+        folder, _, reader = self.queue({"c": self.small(count=1)}, [Planned()])
+        seen = []
+        original = reader.nominal
+        with patch.object(reader, "nominal", lambda p, c: seen.append(os.environ.get(store.FED_ENV)) or original(p, c)):
+            ie.run(folder, reader)
+        self.assertEqual(seen, ["1"])
+        self.assertIsNone(os.environ.get(store.FED_ENV))
+
+
+class CompareTests(Case):
+    def conditions(self):
+        return {"coarse": rehearsal.condition("wide", "development", 4),
+                "fine": rehearsal.condition("wide", "development", 8)}
+
+    def compared(self, plans, change=None, policy=None):
+        folder, keys, reader = self.queue(self.conditions(), plans)
+        original = reader.unit
+
+        def unit(project, condition, index):
+            row = original(project, condition, index)
+            return change(row, condition, index) if change else row
+
+        with patch.object(reader, "unit", unit):
+            ie.run(folder, reader, durable=False)
+        report = ie.compare(folder, "coarse", "fine", policy)
+        return report, report["prescriptions"][keys[0]]
+
+    def test_grids_that_agree(self):
+        report, row = self.compared([Planned(passed=20)])
+        self.assertEqual((report["state"], report["synthetic"]), ("AGREES", True))
+        self.assertEqual((row["units"]["comparable"], row["units"]["within"]), (32, 32))
+        self.assertAlmostEqual(row["units"]["largest_mtf_difference"], 0.002)
+
+    def test_one_open_unit_prevents_agreement(self):
+        report, row = self.compared([Planned(passed=20, unknown=1)])
+        self.assertEqual((report["state"], row["open"]), ("UNRESOLVED", ["UNITS_UNRESOLVED"]))
+
+    def test_one_flip_and_a_shifted_mtf_differ(self):
+        def flip(row, condition, index):
+            if condition["compensation"]["steps_per_side"] == 8 and index == 0:
+                state = {**row["compensated"], "outcome": "FAIL", "reasons": ["MTF"]}
+                return {**row, "outcome": "FAIL", "reasons": ["MTF"], "compensated": state}
+            return row
+
+        def drift(row, condition, index):
+            if condition["compensation"]["steps_per_side"] == 8 and index < 2:  # 30 of 32 within: below 95%
+                values = {**row["compensated"]["values"], "min_mtf": 0.31}
+                return {**row, "compensated": {**row["compensated"], "values": values, "best_mtf_bounds": [0.31, 0.31]}}
+            return row
+
+        _, row = self.compared([Planned(passed=20)], flip)
+        self.assertEqual((row["state"], row["differs"], row["units"]["decisions"]["loss"]),
+                         ("DIFFERS", ["UNIT_FLIPS"], 1))
+        wc_root, self.root = self.root, self.root / "second"
+        try:
+            _, row = self.compared([Planned(passed=20)], drift)
+        finally:
+            self.root = wc_root
+        self.assertEqual((row["state"], row["differs"], row["units"]["within"]), ("DIFFERS", ["UNIT_MTF"], 30))
+
+    def test_nothing_comparable_is_not_agreement(self):
+        _, row = self.compared([Planned(passed=0, unknown=32)])
+        self.assertEqual(row["state"], "UNRESOLVED")
+        self.assertIn("NO_COMPARABLE_READING", row["open"])
+
+
+class CommandTests(Case):
+    def call(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main([str(a) for a in argv])
+        return code, json.loads(out.getvalue() or err.getvalue())
+
+    def test_the_example_manifest_through_every_command(self):
+        manifest = wc.read_json(EXAMPLE / "manifest.json")
+        rehearsal.submissions(self.root / "in", 3)
+        name = "tests.test_independent_evaluation:example_reader"
+        code, made = self.call("create", EXAMPLE / "manifest.json", "--inputs", self.root / "in", "--out",
+                               self.root / "e", "--reader", name)
+        self.assertEqual((code, made["queued"], made["entries"], made["evaluations"]),
+                         (0, len(manifest["queue"]), 4, 4))
+        self.assertEqual(self.call("run", self.root / "e", "--reader", name, "--max-steps", 5)[0], 2)
+        self.assertEqual(self.call("status", self.root / "e")[0], 2)
+        code, run = self.call("run", self.root / "e", "--reader", name, "--drop-evidence")
+        self.assertEqual((code, run["status"]), (0, "COMPLETED"))
+        self.assertEqual(self.call("export", self.root / "e", "--out", self.root / "r")[0], 0)
+        self.assertEqual(self.call("compare", self.root / "e", *sorted(manifest["conditions"]))[0], 0)
+        again = self.call("export", self.root / "e", "--out", self.root / "r")[1]
+        self.assertEqual(again["error"]["code"], "OUTPUT_EXISTS")
+        # The published example is what the commands write, apart from what the machine measured.
+        shown = wc.read_json(EXAMPLE / "result.json")
+        made = wc.read_json(self.root / "r" / shown["condition"] / f"{shown['key']}.json")
+        for row in (shown, made):
+            row.pop("cost")
+        self.assertEqual(shown, made)
+
+    def test_refusals_are_json_with_exit_4(self):
+        code, error = self.call("run", self.root / "missing")
+        self.assertEqual((code, error["error"]["code"]), (4, "EVALUATION_MISSING"))
+        code, row = self.call("software")
+        self.assertEqual((code, set(row["software"])), (0, set(contract.SOFTWARE)))
+
+
+def example_reader(producer, **_options):
+    return rehearsal.SyntheticReader({})
+
+
+if __name__ == "__main__":
+    unittest.main()

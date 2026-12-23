@@ -1,0 +1,427 @@
+"""The evaluation queue on disk: equal work once, one record per step, and a resume that never counts twice.
+
+    EVALUATION/
+      evaluation.json                       the manifest, the queue rows and the unique evaluations (jobs)
+      inputs/<sha256>.json                  the native Projects, byte for byte
+      jobs/<job>/lock                       held by the process that works on the job
+      jobs/<job>/steps/<step>.<n>.json      attempt n of ``nominal`` or ``u0000``...: STARTED, then FINISHED
+      jobs/<job>/evidence/<step>.<n>.json   what the reader kept, for replay
+
+A job is one physical prescription under one condition, software and producer. Its id is the digest of exactly these, so
+repeated submissions share it and another catalog, batch or compensation never does. The order of work follows the ids
+and says nothing about the order of submission. Only the last attempt of a step counts. Earlier finished attempts still
+cost.
+
+Several processes may run one evaluation: each takes jobs no other process holds. The files stay with the evaluator.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+import contextlib
+import os
+from pathlib import Path
+import re
+import time
+from typing import Any
+
+from .. import design_scope, workflow_common as wc
+from .._filelock import open_lock, try_lock, unlock
+from ..live.provider import FED_ENV
+from ..study.requests import valid_sample_id
+from .contract import CODE, HEX64, Reader, ReadingRefused, blank, check_json, check_manifest, check_reading, refuse
+
+EVALUATION = "os-optics-kit.independent-evaluation-queue.v1"
+STEP = "os-optics-kit.independent-evaluation-step.v1"
+FILE = "evaluation.json"
+#: Attempts of one step before a crash or an error is left as it is.
+MAX_ATTEMPTS = 3
+#: What a design host sets for the sessions it runs: a search or a review, never an evaluator.
+SESSION_ENVS = ("DSH_SESSION_ID", "DSH_OSO_ROOT_SESSION_ID", design_scope.DESIGN_ENV, design_scope.WORKSPACE_ENV,
+                design_scope.REVIEW_DIR_ENV)
+NOTICE = re.compile(r"notice-[0-9a-f]{64}")
+_STEP_FILE = re.compile(r"(nominal|u\d{4,})\.(\d+)\.json")
+
+
+# ------------------------------------------------------------------------------------------------- isolation
+
+def guard(*folders: str | Path) -> None:
+    """Refuse a process of a design session, and a folder inside a design workspace."""
+    held = [name for name in SESSION_ENVS if os.environ.get(name)]
+    if held:
+        raise refuse("EVALUATION_DENIED", "run the evaluator outside design and review sessions", environment=held)
+    for folder in folders:
+        path = Path(folder).resolve()
+        for parent in (path, *path.parents):
+            mark = parent / ".os-optics"
+            if any((mark / name).exists() for name in ("VERSION", "designs", "team", "live", "current.json")):
+                raise refuse("SEARCH_WORKSPACE", "an evaluation cannot be kept in a design workspace")
+
+
+def separate(out: Path, *inputs: Path) -> None:
+    """Results never land beside what was submitted, nor the other way round."""
+    a = out.resolve()
+    for item in inputs:
+        b = item.resolve()
+        if a == b or a in b.parents or b in a.parents:
+            raise refuse("OUTPUT_IS_INPUT", "keep the output outside the submitted folder and the reverse")
+
+
+@contextlib.contextmanager
+def _unwatched() -> Iterator[None]:
+    """No Live channel hears of an evaluation (``live.provider``)."""
+    before = os.environ.get(FED_ENV)
+    os.environ[FED_ENV] = "1"
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(FED_ENV, None)
+        else:
+            os.environ[FED_ENV] = before
+
+
+# ------------------------------------------------------------------------------------------------- identity
+
+def software() -> dict:
+    """What is installed, in the manifest's form. The source digest tells two builds of one version apart."""
+    root = Path(__file__).resolve().parents[1]
+    files = {p.relative_to(root).as_posix(): wc.sha256_file(p) for p in sorted(root.rglob("*.py"))}
+    from .._version import __version__
+
+    try:
+        engine = wc.engine_identity()
+    except ImportError:
+        engine = {"engine_version": None, "engine_build_id": None}
+    return {**engine, "kit_version": __version__, "kit_source_sha256": wc.canonical_digest(files)}
+
+
+def _check_software(manifest: dict, reader: Reader) -> None:
+    if dict(reader.producer) != manifest["producer"]:
+        raise refuse("PRODUCER_MISMATCH", "the reader is not the producer the manifest names")
+    declared = {k: v for k, v in manifest["software"].items() if v is not None}
+    if declared:
+        actual = software()
+        differs = sorted(k for k, v in declared.items() if actual[k] != v)
+        if differs:
+            raise refuse("SOFTWARE_MISMATCH", "the installed software is not the declared one", fields=differs)
+
+
+class _Meter:
+    """CPU of this process and its ended children, and elapsed time, in microseconds."""
+
+    def __init__(self) -> None:
+        self.cpu, self.wall = self._cpu(), time.perf_counter_ns()
+
+    @staticmethod
+    def _cpu() -> int:
+        t = os.times()
+        return time.process_time_ns() // 1000 + round((t.children_user + t.children_system) * 1e6)
+
+    def read(self) -> dict:
+        return {"cpu_us": max(0, self._cpu() - self.cpu), "wall_us": (time.perf_counter_ns() - self.wall) // 1000}
+
+
+# ------------------------------------------------------------------------------------------------- creation
+
+def _cleared(root: Path, key: str) -> tuple[bytes, list[str]]:
+    folder = root / key
+    if not (folder / "project.json").is_file():
+        raise refuse("INPUT_MISSING", "a queued prescription has no project.json", key=key)
+    notices = []
+    for path in sorted(folder.iterdir()):
+        if path.is_symlink() or not path.is_file() or path.name != "project.json" and not NOTICE.fullmatch(path.name):
+            raise refuse("INPUT_NOT_CLEARED", "a prescription folder holds project.json and notices only", key=key)
+        if path.name != "project.json":
+            digest = wc.sha256_file(path)
+            if path.name != f"notice-{digest}":
+                raise refuse("INPUT_NOT_CLEARED", "a notice does not match its name", key=key)
+            notices.append(digest)
+    return (folder / "project.json").read_bytes(), notices
+
+
+def _project(data: bytes, key: str) -> dict:
+    import json
+
+    try:
+        document = json.loads(data)
+    except ValueError as exc:
+        raise refuse("INPUT_INVALID", "a Project is not JSON", key=key) from exc
+    if not isinstance(document, dict):
+        raise refuse("INPUT_INVALID", "a Project is a JSON object", key=key)
+    check_json(document, "the Project")
+    return document
+
+
+def _identity(value: Any) -> dict:
+    keys = {"prescription", "method", "project_hash", "engine_input_hash", "materials_checked"}
+    good = isinstance(value, dict) and value.keys() == keys and type(value["materials_checked"]) is bool
+    good = good and isinstance(value["prescription"], str) and HEX64.fullmatch(value["prescription"]) is not None
+    good = good and isinstance(value["method"], str) and CODE.fullmatch(value["method"]) is not None
+    good = good and all(value[k] is None or isinstance(value[k], str) and HEX64.fullmatch(value[k])
+                        for k in ("project_hash", "engine_input_hash"))
+    if not good:
+        raise refuse("READER_INVALID", "the reader returned no usable identity")
+    return value
+
+
+def job_id(manifest: dict, condition: dict, prescription: str) -> str:
+    """Everything that decides a reading. ``min_passes`` judges the finished batch and changes no reading."""
+    measured = {k: v for k, v in condition.items() if k != "min_passes"}
+    return wc.canonical_digest([EVALUATION, manifest["software"], manifest["producer"], measured, prescription])
+
+
+def create(manifest: dict | str | Path, inputs: str | Path, out: str | Path, reader: Reader) -> dict:
+    """Check the manifest and every queued Project, and write the queue. Nothing is measured here.
+
+    ``inputs`` holds one folder per key (``<key>/project.json`` and ``notice-<sha256>`` files) and nothing else.
+    """
+    inputs, out = Path(inputs), Path(out)
+    guard(out)
+    separate(out, inputs)
+    m = check_manifest(manifest if isinstance(manifest, dict) else wc.read_json(manifest))
+    _check_software(m, reader)
+    if not inputs.is_dir():
+        raise refuse("INPUT_MISSING", "the folder of cleared prescriptions does not exist")
+    if any(p.is_symlink() or not p.is_dir() or not valid_sample_id(p.name) for p in inputs.iterdir()):
+        raise refuse("INPUT_NOT_CLEARED", "the input folder holds one folder per prescription key and nothing else")
+    rows = sorted({(r["key"], r["condition"]) for r in m["queue"]})
+    data = {key: _cleared(inputs, key) for key in sorted({key for key, _ in rows})}
+    identities: dict[tuple[str, str], dict] = {}
+    entries, jobs = [], {}
+    with _unwatched():
+        for key, name in rows:
+            condition = m["conditions"][name]
+            raw, notices = data[key]
+            sha = wc.sha256_bytes(raw)
+            slot = sha, wc.canonical_digest([condition["profile"], condition["materials"]])
+            if slot not in identities:
+                meter = _Meter()
+                identity = _identity(reader.identify(_project(raw, key), condition))
+                identities[slot] = {**identity, "cost": {**meter.read(), "bytes_read": len(raw)}}
+            identity = identities[slot]
+            known = m["keys"] == "PHYSICAL" and identity["method"] == "PHYSICAL_KEY"
+            if known and key != identity["prescription"]:
+                raise refuse("KEY_MISMATCH", "the Project is not the one its key names", key=key)
+            job = job_id(m, condition, identity["prescription"])
+            entries.append({"key": key, "condition": name, "job": job, "project_sha256": sha, "notices": notices,
+                            "key_check": "VERIFIED" if known else "UNCHECKED"})
+            held = jobs.get(job)
+            if held is None or sha < held["project_sha256"]:  # equal physics: the choice cannot depend on the order
+                jobs[job] = {"condition": name if held is None else held["condition"],
+                             "project_sha256": sha, **identity}
+    folder = wc.prepare_output(out, False)
+    (folder / "inputs").mkdir()
+    for raw, _ in data.values():
+        (folder / "inputs" / f"{wc.sha256_bytes(raw)}.json").write_bytes(raw)
+    imports = {k: sum(i["cost"][k] for i in identities.values()) for k in ("cpu_us", "wall_us", "bytes_read")}
+    body = {"schema": EVALUATION, "manifest": m, "entries": entries, "jobs": dict(sorted(jobs.items())),
+            "import_cost": imports}
+    wc.write_json_atomic(folder / FILE, {**body, "sha256": wc.canonical_digest(body)}, durable=True)
+    return status(folder)
+
+
+# ------------------------------------------------------------------------------------------------- reading back
+
+def load(folder: str | Path) -> dict:
+    path = Path(folder) / FILE
+    if not path.is_file():
+        raise refuse("EVALUATION_MISSING", f"{Path(folder).as_posix()} holds no evaluation")
+    document = wc.read_json(path)
+    body = {k: v for k, v in document.items() if k != "sha256"}
+    if document.get("schema") != EVALUATION or document.get("sha256") != wc.canonical_digest(body):
+        raise refuse("EVALUATION_CHANGED", "the evaluation is of another version or was edited")
+    check_manifest(document["manifest"])
+    return document
+
+
+def steps_of(condition: dict) -> list[str]:
+    count = condition["batch"]["count"] if condition["batch"] else 0
+    return ["nominal", *(f"u{i:04d}" for i in range(count))]
+
+
+def attempts(folder: Path, job: str) -> dict[str, list[dict]]:
+    """Every attempt of a job by step, oldest first, each checked against its own digest."""
+    found: dict[str, dict[int, dict]] = {}
+    directory = folder / "jobs" / job / "steps"
+    for path in sorted(directory.iterdir()) if directory.is_dir() else ():
+        match = _STEP_FILE.fullmatch(path.name)
+        if match is None:
+            continue
+        step, n = match[1], int(match[2])
+        try:
+            record = wc.read_json(path)
+            body = {k: v for k, v in record.items() if k != "sha256"}
+        except (ValueError, AttributeError) as exc:
+            raise refuse("RECORD_CHANGED", "a step record is not readable", job=job, step=step) from exc
+        if (record.get("sha256") != wc.canonical_digest(body) or record.get("schema") != STEP
+                or (record["job"], record["step"], record["attempt"]) != (job, step, n)):
+            raise refuse("RECORD_CHANGED", "a step record was edited or moved", job=job, step=step)
+        found.setdefault(step, {})[n] = record
+    return {step: [rows[n] for n in sorted(rows)] for step, rows in found.items()}
+
+
+def current(history: dict[str, list[dict]]) -> dict[str, dict]:
+    """The finished last attempt of each step."""
+    return {step: rows[-1] for step, rows in history.items() if rows[-1]["state"] == "FINISHED"}
+
+
+def pending(condition: dict, history: dict[str, list[dict]], *, retry_errors: bool = False) -> list[str]:
+    """Steps still to do. A confirmed nominal failure ends the job, and so does an unsupported nominal."""
+    done = current(history)
+
+    def open_step(step: str) -> bool:
+        if step not in done:
+            return True
+        return (retry_errors and done[step]["reading"]["status"] == "EXECUTION_ERROR"
+                and len(history[step]) < MAX_ATTEMPTS)
+
+    units = [step for step in steps_of(condition)[1:] if open_step(step)]
+    if open_step("nominal"):
+        return ["nominal", *units]
+    nominal = done["nominal"]["reading"]
+    return [] if nominal["outcome"] == "FAIL" or nominal["status"] == "UNSUPPORTED" else units
+
+
+# ------------------------------------------------------------------------------------------------- running
+
+def _write(folder: Path, job: str, step: str, attempt: int, state: str, *, durable: bool = False, **facts: Any) -> dict:
+    body = {"schema": STEP, "job": job, "step": step, "attempt": attempt, "state": state, **facts}
+    record = {**body, "sha256": wc.canonical_digest(body)}
+    wc.write_json_atomic(folder / "jobs" / job / "steps" / f"{step}.{attempt}.json", record, durable=durable)
+    return record
+
+
+def _error_code(exc: BaseException) -> str:
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and CODE.fullmatch(code):
+        return code
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", type(exc).__name__).upper()[:64]
+
+
+def _measure(reader: Reader, project: dict, condition: dict, step: str) -> tuple[dict, dict | None, str | None]:
+    """One checked reading. A failure of the reader is evidence about the calculation, never about the lens."""
+    unit = step != "nominal"
+    try:
+        raw = reader.unit(project, condition, int(step[1:])) if unit else reader.nominal(project, condition)
+        return check_reading(raw, condition, unit=unit), raw["evidence"], raw["detail"]
+    except ReadingRefused as exc:
+        reasons, detail = ["READING_INVALID"], str(exc)
+    except Exception as exc:  # noqa: BLE001 - recorded as an unknown reading with its cause
+        reasons, detail = ["EXECUTION_ERROR", _error_code(exc)], f"{type(exc).__name__}: {exc}"
+    raw = blank("EXECUTION_ERROR", reasons, condition, unit=unit)
+    return check_reading(raw, condition, unit=unit), None, detail
+
+
+def _step(folder: Path, job: str, step: str, history: dict[str, list[dict]], reader: Reader, project: dict,
+          condition: dict, keep_evidence: bool, durable: bool) -> dict:
+    rows = history.setdefault(step, [])
+    attempt = rows[-1]["attempt"] + 1 if rows else 1
+    if len(rows) >= MAX_ATTEMPTS:  # every attempt so far ended with its process
+        reading = check_reading(blank("EXECUTION_ERROR", ["INTERRUPTED_REPEATEDLY"], condition, unit=step != "nominal"),
+                                condition, unit=step != "nominal")
+        record = _write(folder, job, step, attempt, "FINISHED", reading=reading, detail=None, evidence=None,
+                        cost={"cpu_us": 0, "wall_us": 0, "bytes_written": 0})
+        rows.append(record)
+        return record
+    rows.append(_write(folder, job, step, attempt, "STARTED"))
+    meter = _Meter()
+    reading, evidence, detail = _measure(reader, project, condition, step)
+    if step != "nominal" and reading["sample"] is not None and any(
+            row["reading"]["sample"] == reading["sample"] for name, row in current(history).items() if name != step):
+        reading = check_reading(blank("EXECUTION_ERROR", ["SAMPLE_REPEATED"], condition, unit=True), condition,
+                                unit=True)
+    cost = meter.read()
+    kept = None
+    if evidence is not None:
+        text = wc.json_text(evidence)
+        kept = {"sha256": wc.sha256_bytes(text.encode("ascii")), "bytes": len(text), "kept": keep_evidence}
+        if keep_evidence:
+            wc.write_text_atomic(folder / "jobs" / job / "evidence" / f"{step}.{attempt}.json", text, durable=durable)
+    written = kept["bytes"] if kept and keep_evidence else 0
+    rows[-1] = _write(folder, job, step, attempt, "FINISHED", durable=durable, reading=reading, detail=detail,
+                       evidence=kept,
+                      cost={**cost, "bytes_written": written + len(wc.json_text(reading))})
+    return rows[-1]
+
+
+def run(folder: str | Path, reader: Reader, *, max_steps: int | None = None, time_limit_s: float | None = None,
+        retry_errors: bool = False, keep_evidence: bool = True, durable: bool = True,
+        clock: Callable[[], float] = time.monotonic) -> dict:
+    """Work on the queue in this process until it is done or a limit is reached. Finished steps are never repeated.
+
+    ``retry_errors`` measures steps again that ended in ``EXECUTION_ERROR``, under the same conditions and at most
+    ``MAX_ATTEMPTS`` times. An unknown or unsupported reading is an answer and is kept. ``durable``: flush every
+    finished step to the disk, so a power failure cannot lose it. A rehearsal with instant readings can do without.
+    """
+    folder = Path(folder)
+    guard(folder)
+    evaluation = load(folder)
+    _check_software(evaluation["manifest"], reader)
+    for name, limit in (("max_steps", max_steps), ("time_limit_s", time_limit_s)):
+        if limit is not None and not limit > 0:
+            raise refuse("BAD_ARGUMENT", f"{name} must be positive")
+    end = None if time_limit_s is None else clock() + time_limit_s
+    done = busy = 0
+
+    def stop() -> bool:
+        return max_steps is not None and done >= max_steps or end is not None and clock() >= end
+
+    with _unwatched():
+        for job, item in evaluation["jobs"].items():
+            if stop():
+                break
+            condition = evaluation["manifest"]["conditions"][item["condition"]]
+            directory = folder / "jobs" / job
+            directory.mkdir(parents=True, exist_ok=True)
+            fd = open_lock(directory / "lock")
+            try:
+                try:
+                    try_lock(fd)
+                except (BlockingIOError, PermissionError):
+                    busy += 1
+                    continue
+                try:
+                    history = attempts(folder, job)
+                    todo = pending(condition, history, retry_errors=retry_errors)
+                    if not todo:
+                        continue
+                    project = _input(folder, item["project_sha256"])
+                    while todo and not stop():
+                        step = todo[0]
+                        _step(folder, job, step, history, reader, project, condition, keep_evidence, durable)
+                        done += 1
+                        # The nominal reading can end the job. A step tried in this run is not tried twice.
+                        todo = pending(condition, history, retry_errors=retry_errors) if step == "nominal" else todo[1:]
+                        todo = [name for name in todo if name != step]
+                finally:
+                    unlock(fd)
+            finally:
+                os.close(fd)
+    return {**status(folder), "steps_done": done, "jobs_held_elsewhere": busy}
+
+
+def _input(folder: Path, sha: str) -> dict:
+    data = (folder / "inputs" / f"{sha}.json").read_bytes()
+    if wc.sha256_bytes(data) != sha:
+        raise refuse("INPUT_CHANGED", "a queued Project was edited", project_sha256=sha)
+    return _project(data, sha)
+
+
+def status(folder: str | Path) -> dict:
+    """Progress without any reading."""
+    folder = Path(folder)
+    evaluation = load(folder)
+    conditions = evaluation["manifest"]["conditions"]
+    planned = finished = open_jobs = 0
+    for job, item in evaluation["jobs"].items():
+        condition = conditions[item["condition"]]
+        history = attempts(folder, job)
+        planned += len(steps_of(condition))
+        finished += len(current(history))
+        open_jobs += bool(pending(condition, history))
+    entries, jobs = len(evaluation["entries"]), len(evaluation["jobs"])
+    return {"status": "INCOMPLETE" if open_jobs else "COMPLETED", "synthetic":
+            evaluation["manifest"]["producer"]["kind"] == "synthetic", "queued": len(evaluation["manifest"]["queue"]),
+            "entries": entries, "evaluations": jobs, "shared": entries - jobs, "open": open_jobs,
+            "steps": {"planned": planned, "finished": finished}}
