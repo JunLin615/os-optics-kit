@@ -560,6 +560,9 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     ``requirement_created`` (``{"id", "name", "created": True}``) when this commit started the requirement (a
     refusal after that point says so too, in its message and details). ``shared_with``: only when the node was first
     committed on another solution (the same state committed to a second one: its label names the first)."""
+    from ..delivery.portfolio import guard_access
+
+    guard_access("commit", workspace=workspace, requirement=requirement)
     if metrics is not None and run is not None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "--metrics and --run are exclusive: give one source of metrics")
     if branch is not None:

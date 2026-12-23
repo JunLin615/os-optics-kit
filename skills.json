@@ -106,6 +106,20 @@
       "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
     },
     {
+      "name": "delivery",
+      "kind": "guide",
+      "description": "Maintain a separate set of complete native designs on one requirement and replay membership, role decisions and measured spend. Use paired assembly measurements to check one physical focus across all fields.",
+      "version": "0.1.0",
+      "command": "os-optics-kit node portfolio",
+      "requires": "os-optics>=0.18,<0.19",
+      "path": "guides/delivery.md",
+      "pages": [
+        "guides/delivery/imaging.md"
+      ],
+      "tokens": 691,
+      "sha256": "60b55bb62df99af9224c333a977f910a61e0113172ceb7dde22f58228942c640"
+    },
+    {
       "name": "delivery-depth",
       "kind": "workflow",
       "description": "Choose how deep a design goes from the user's intent - their requirements, the assumptions the work needs and your own optional improvements kept apart; the lightest credible delivery; deepen only where needed; stop when the requested outcome is supported.",
@@ -649,8 +663,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "6ef617c91dfa6251902b728c2a595f5f1468099d53c046df545d6b863c909fb1",
-      "tokens": 896
+      "sha256": "7c23dbe2babc1c3e19227f6c17d2876e59ad45701ebdf21bef70c5918aa80bda",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -671,6 +685,16 @@
       "path": "guides/context-budget.md",
       "sha256": "5dedeeb2d9e99a1afbf19d992e47418cb6a1560e9d6c3a264f6b3b09114f0f79",
       "tokens": 677
+    },
+    {
+      "path": "guides/delivery.md",
+      "sha256": "60b55bb62df99af9224c333a977f910a61e0113172ceb7dde22f58228942c640",
+      "tokens": 691
+    },
+    {
+      "path": "guides/delivery/imaging.md",
+      "sha256": "f36ae0eb0a1bad9925bbe9baba9a0364da9e9fc243fc965a5f8d2af187c539ba",
+      "tokens": 395
     },
     {
       "path": "guides/knowledge.md",

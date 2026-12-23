@@ -1,0 +1,17 @@
+{
+  "schema": "farema.synthetic-delivery.v0.3",
+  "capacity": 20, "budget_us": 1000000,
+  "spend_us": {"fill": 100000, "replace": 300000, "remove": 400000, "restore": 500000,
+               "fragile": 550000, "trim": 600000, "close": 700000},
+  "task": {
+    "base_min_mtf": 0.22, "base_max_ttl_mm": 115,
+    "target_min_mtf": 0.38, "target_max_ttl_mm": 98,
+    "effective_min_ttl_mm": 70, "min_passes_128": 52,
+    "half_stroke_um": 120, "focus_steps_per_side": 4
+  },
+  "readings": {
+    "seed": {"feasible": true, "mtf": 0.37, "ttl": 99, "passed": 119, "family": "a"},
+    "robust": {"feasible": true, "mtf": 0.42, "ttl": 92, "passed": 56, "family": "b"},
+    "fragile": {"feasible": true, "mtf": 0.385, "ttl": 98, "passed": 51, "family": "c"}
+  }
+}

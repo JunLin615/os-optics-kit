@@ -1,0 +1,140 @@
+"""Small portable JSON stages. CLI and Python use identical evaluators and failure states."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ... import design_scope, workflow_common as wc
+from . import assemblies, evidence, focus, grids, measurement, prescription, profile
+
+
+def register(commands):
+    group = commands.add_parser("imaging", help="paired assembly and fixed-plane diffraction evidence")
+    actions = group.add_subparsers(dest="action", required=True)
+
+    def action(name, *inputs):
+        parser = actions.add_parser(name)
+        for key in inputs:
+            parser.add_argument(key, type=Path)
+        parser.add_argument("--out", required=True, type=Path, help="new JSON file")
+        return parser
+
+    load = action("import", "project")
+    load.add_argument("--profiles", type=Path, required=True)
+    load.add_argument("--task", required=True)
+    load.add_argument("--catalog-version", required=True)
+    batch = action("batch", "design")
+    batch.add_argument("--namespace", choices=("development", "validation", "search"), required=True)
+    batch.add_argument("--name", required=True)
+    batch.add_argument("--seed", type=int, required=True)
+    batch.add_argument("--count", type=int)
+    seal = action("commit-sealed", "design")
+    seal.add_argument("--name", required=True)
+    seal.add_argument("--exclude-seed", type=int, action="append", required=True)
+    build = action("assemble", "design")
+    source = build.add_mutually_exclusive_group()
+    source.add_argument("--batch", type=Path)
+    source.add_argument("--commitment", type=Path)
+    build.add_argument("--digest", help="previously archived commitment SHA-256")
+    build.add_argument("--unit", type=int, help="zero-based unit, omit with no batch for nominal")
+    build.add_argument("--ordinals", type=Path)
+    sample = action("request", "assembly")
+    sample.add_argument("--producer", type=Path, required=True)
+    sample.add_argument("--shift-mm", type=float, default=0.0)
+    sample.add_argument("--samples", type=int, required=True)
+    sample.add_argument("--quick", type=float, nargs="+", metavar="RADIUS")
+    action("consume", "request", "receipt")
+    check = action("focus", "assembly")
+    check.add_argument("--producer", type=Path, required=True)
+    check.add_argument("--receipts", type=Path, required=True, help="directory of REQUEST_HASH.json records")
+    check.add_argument("--n", type=int, help="steps per side, omit for the nominal sensor")
+    collect = action("collect", "design", "nominal")
+    collect.add_argument("units", nargs="+", type=Path, help="one full focus file per unit of this design")
+    compare = action("compare", "design", "development")
+    compare.add_argument("--validation", action="append", default=[], type=Path)
+    action("qualify", "design", "collected")
+
+
+def _run(args):
+    action = args.action
+    if action == "import":
+        task = profile.task_profile(args.profiles, args.task)
+        return prescription.import_prescription(args.project, task, args.catalog_version)
+    if action == "consume":
+        return measurement.consume(wc.read_json(args.request), wc.read_json(args.receipt))
+    if action in ("request", "focus"):
+        assembly, src = wc.read_json(args.assembly), wc.read_json(args.producer)
+        if action == "request":
+            return measurement.request(assembly, args.shift_mm, args.samples, src, quick=args.quick)
+
+        def measure(request):
+            path = args.receipts / (request["request_hash"] + ".json")
+            profile.require(path.is_file(), "missing requested receipt", code="RECEIPT_MISSING",
+                            request_hash=request["request_hash"])
+            return wc.read_json(path)
+
+        if args.n is None:
+            profile.require(assembly["unit"] is None, "use --n for an assembly")
+            return measurement.evaluate(assembly, 0.0, src, measure)
+        return focus.focus(assembly, args.n, src, measure)
+
+    design = wc.read_json(args.design)
+    p = profile.check_profile(design["profile"])
+    if action == "batch":
+        return assemblies.batch(p, args.namespace, args.name, args.seed, count=args.count)
+    if action == "commit-sealed":
+        return assemblies.commit_sealed(p, args.name, args.out, args.exclude_seed)
+    if action in ("assemble", "qualify"):
+        profile.require(prescription.prepare(design["project"], p, design["catalog"]["version"]) == design,
+                        "import the edited Project again")
+    if action == "assemble":
+        table = wc.read_json(args.batch) if args.batch else None
+        profile.require(not table or table["namespace"] != "sealed", "use --commitment and --digest")
+        if args.commitment:
+            table = assemblies.sealed_batch(p, wc.read_json(args.commitment), args.digest)
+        else:
+            profile.require(args.digest is None, "unexpected commitment digest")
+        return assemblies.assemble(design, table, args.unit,
+                                   ordinals=wc.read_json(args.ordinals) if args.ordinals else None)
+    if action == "collect":
+        return evidence.collect(design, wc.read_json(args.nominal), (wc.read_json(path) for path in args.units))
+    if action == "qualify":
+        data = evidence.read_batch(args.collected)
+        profile.require(data["schema"] == grids.SCHEMA and len(data["designs"]) == 1,
+                        "qualify one collected prescription")
+        item = data["designs"][0]
+        profile.require(item["nominal"]["key"] == design["key"] and item["nominal"]["catalog"] == design["catalog"]
+                        and item["nominal"]["producer"] == data["producer"]
+                        and all(u["n"] == data["n"] for u in item["units"]), "different prescription, producer or grid")
+        return focus.qualify(p, item["nominal"], item["units"], data["batch"])
+    return grids.calibrate(p, evidence.read_batch(args.development),
+                           tuple(evidence.read_batch(v) for v in args.validation))
+
+
+def dispatch(args):
+    design_scope.guard_review()
+    if args.action == "commit-sealed" or getattr(args, "commitment", None) is not None:
+        design_scope.guard_delivery("sealed_batch", evaluator_only=True)
+    profile.require(not args.out.exists(), "use a new output file", code="OUTPUT_EXISTS")
+    try:
+        doc = _run(args)
+    except wc.WorkflowError as exc:
+        if exc.code != "IMAGING_UNSUPPORTED":
+            raise
+        doc = {"status": "UNSUPPORTED", "error": exc.as_dict()}
+    if args.action == "commit-sealed":
+        return {"status": "COMPLETED", "out": str(args.out), "commitment_sha256": doc["commitment_sha256"]}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write(wc.json_text(doc))
+    status = doc.get("outcome", doc.get("joint", "COMPLETED"))
+    if doc.get("status") in ("UNSUPPORTED", "OBSTRUCTED", "UNKNOWN", "EXECUTION_ERROR"):
+        status = {"UNSUPPORTED": "OUT_OF_MODEL", "OBSTRUCTED": "FAIL", "UNKNOWN": "UNKNOWN",
+                  "EXECUTION_ERROR": "ERROR"}[doc["status"]]
+    if doc.get("state") in ("VALIDATE", "REVIEW"):
+        status = "INCOMPLETE"
+    producer = doc.get("producer") or doc.get("raw", {}).get("producer") or doc.get("labels", {}).get(
+        "imaging", {}).get("producer")
+    return {"status": status, "action": args.action, "out": str(args.out), "sha256": wc.sha256_file(args.out),
+            **({"producer": producer} if producer else {}),
+            "measurement_status": doc.get("status"), **{k: doc[k] for k in (
+                "key", "unit", "sample_id", "request_hash", "outcome", "optimum", "joint", "n", "state") if k in doc}}

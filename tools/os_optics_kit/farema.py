@@ -159,3 +159,17 @@ def describe(config: str | None = None) -> dict:
         source = "preview"
     return {"status": "COMPLETED", "source": source, "active": trial.active, "farema": trial.receipt(),
             "guidance": trial.policy.guidance()}
+
+
+def delivery_capabilities(arm: str, assignment: dict) -> dict:
+    """Rights for one opt-in delivery. Never infer the arm from a historical L0–L3 preset."""
+    if arm not in ("B0", "B1", "Full"):
+        raise wc.WorkflowError("DELIVERY_INVALID", "unsupported organization")
+    policy = assignment.get("farema", {}).get("effective", {})
+    arch = policy.get("team_arch", "farema")
+    require(arm == "B0" or arch != "off" and (arm != "Full" or arch == "farema"), "delivery organization")
+    posts = ["designer"] if arm == "B0" else ["lead", "lens-designer", "imaging-optimizer", "assembly-verifier"]
+    return {"posts": posts, "owner": posts[0], "max_calls": 1 if arm == "B0" else 4,
+            "parallel_jobs": True, "shared_history": arm != "B0", "reorganize": arm == "Full",
+            "optical": arm == "Full" and policy.get("optical_review", True),
+            "mission": arm == "Full" and policy.get("mission_review", "staged") == "staged"}

@@ -18,6 +18,7 @@ import os
 import sys
 
 from .. import workflow_common as wc
+from ..design_scope import guard_delivery
 from .receipts import amount as _amount, external_usage
 
 #: Defaults of ``suggest_workers`` when nothing was measured (catalog-free designs of a few elements).
@@ -243,13 +244,36 @@ def _account(booked, reserve, quota):
 
 
 def study_budget(study_dir=None, *, receipts=(), quota_core_min=None, reserve_core_min=0,
-                 quota_exclusive_min=None, reserve_exclusive_min=0, check_resume=None):
+                 quota_exclusive_min=None, reserve_exclusive_min=0, check_resume=None, delivery=None):
     """Read-only accounting of a study and/or external receipts (CSV paths, JSON paths or job dictionaries).
 
     One worker second counts as one core-second equivalent. Add only independent workflow CPU time to that
     account. Exclusive wall time is a separate account. Reservations reduce margins without becoming usage.
     The caller sets any quotas. A resume check takes (code, request_hash) and never adopts or reruns a result.
     """
+    guard_delivery("study_budget")
+    if delivery is not None:
+        # Host charges already include Kit jobs. Never add their worker equivalents or wrappers again.
+        from ..delivery.ledger import fold
+        from ..delivery.resources import ACTIVE, telemetry
+
+        if any((study_dir is not None, receipts, check_resume, quota_core_min is not None, reserve_core_min,
+                quota_exclusive_min is not None, reserve_exclusive_min)):
+            raise wc.WorkflowError("BAD_ARGUMENT", "audit a delivery separately under its original allowance")
+        state = fold(delivery if isinstance(delivery, dict) else wc.read_json(delivery))
+        meter = state.config.get("meter", "manual")
+        outstanding = [job for job, data in state.jobs.items() if data["status"] in ACTIVE]
+        calls = [name for name, call in state.calls.items() if "ended" not in call]
+        complete = meter != "manual" and state.reconciled
+        budget = state.config["budget_us"]
+        return {"status": "OVER_BUDGET" if state.spent > budget else "DESCRIBED" if complete else "INCOMPLETE",
+                "meter": meter, "budget_us": budget, "spent_us": state.spent, "remaining_us": budget - state.spent,
+                "attempts": len(state.executions), "outstanding": outstanding, "stop": state.stop,
+                "calls": len(state.calls), "active_calls": calls, "external_pending": state.external_pending,
+                "scheduler": state.scheduler,
+                "unknown_provider_time": sum(
+                    c.get("provider_us") is None for c in state.calls.values()),
+                "core": _account(state.spent / 60_000_000, 0, budget / 60_000_000), **telemetry(state)}
     if study_dir is None and not receipts:
         raise wc.WorkflowError("BAD_ARGUMENT", "give a study directory, at least one --receipt, or both")
     worker = _worker_usage(study_dir)

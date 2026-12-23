@@ -346,6 +346,12 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     explicitly instead (an id, or None for the workspace-wide tree) and ignores the binding: a read-only reader such
     as a viewer that browses several designs; ``workspace`` is then taken as given (None: the ancestor walk for the
     workspace-wide tree, the current directory for a design)."""
+    design_scope.guard_delivery("tree", workspace=workspace, requirement=design)
+    return _open_store(workspace, create=create, design=design, empty=empty)
+
+
+def _open_store(workspace: str | os.PathLike | None, *, create: bool,
+                design: str | None = _FROM_ENV, empty: bool = False) -> "TreeStore":
     variant = None
     binding = design_scope.current() if design is _FROM_ENV else None
     if binding is not None:
@@ -356,7 +362,7 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     else:
         design = None if design is _FROM_ENV else design
         folder = Path(workspace) if workspace is not None else Path.cwd() if design else _ancestor_walk()
-    store = TreeStore(folder, design=design)
+    store = TreeStore._resolved(folder, design=design)
     store.variant = variant
     if not store.version_path.is_file():
         if not create:
@@ -394,6 +400,13 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
 
     ``store.current``: the tree is the workspace's current requirement (no binding). ``empty``: a registered
     requirement without a tree yet is returned as an empty store instead of ``TREE_NOT_FOUND`` (``open_store``)."""
+    design_scope.guard_delivery("tree", workspace=workspace, requirement=requirement)
+    return _open_tree(workspace, create=create, requirement=requirement, name=name, empty=empty)
+
+
+def _open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str = False,
+               requirement: Any = _FROM_ENV, name: str | None = None, empty: bool = False) -> "TreeStore":
+    """Resolve the store for an authorized tree operation or for the delivery broker to check its ledger."""
     design_scope.guard_review()
     binding = design_scope.current()
     if binding is not None:
@@ -403,7 +416,7 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
                 f"{binding.design} by its host ({design_scope.DESIGN_ENV}); leave --requirement out, or switch with the "
                 "host's `requirement` tool (action continue)", requirement=binding.design,
                 variable=design_scope.DESIGN_ENV)
-        return open_store(workspace, create=bool(create), empty=empty)
+        return _open_store(workspace, create=bool(create), empty=empty)
     folder = design_scope.unbound_workspace(workspace)
     chosen = design_scope.read_current(folder)
     if chosen is None and design_scope.current_path(folder).is_file():
@@ -415,18 +428,18 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
                 chosen = design_scope.read_current(folder)
     if requirement is not _FROM_ENV:
         if requirement is None:
-            return open_store(folder, create=bool(create), design=None, empty=empty)
+            return _open_store(folder, create=bool(create), design=None, empty=empty)
         if not (isinstance(requirement, str) and design_scope.DESIGN_ID.fullmatch(requirement)
                 and design_scope.read_design(folder, requirement) is not None):
             raise design_scope.requirement_not_found(folder, requirement)
-        store = open_store(folder, create=bool(create), design=requirement, empty=empty)
+        store = _open_store(folder, create=bool(create), design=requirement, empty=empty)
         if chosen is not None and chosen["requirement"] == requirement:
             store.solution, store.current = chosen["solution"], True
         return store
     if chosen is None:
-        wide = TreeStore(folder)
+        wide = TreeStore._resolved(folder)
         if wide.version_path.is_file() and wide.node_ids():
-            return open_store(folder, create=bool(create), design=None, empty=empty)
+            return _open_store(folder, create=bool(create), design=None, empty=empty)
         if create != "requirement":
             if not create and not wide.version_path.is_file():
                 known = design_scope.list_designs(folder)
@@ -437,7 +450,7 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
                         "them), or pass --requirement ID", workspace=folder.as_posix(),
                         requirements=[{"id": doc["id"], "name": design_scope.requirement_name(doc)}
                                       for doc in known][:50])
-            return open_store(folder, create=bool(create), design=None, empty=empty)
+            return _open_store(folder, create=bool(create), design=None, empty=empty)
         created = None
         with design_scope.current_lock(folder):
             chosen = design_scope.read_current(folder)  # another writer may have started one meanwhile
@@ -445,10 +458,10 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
                 record = design_scope.create_requirement(folder, name=design_scope.default_name(name or folder.name))
                 chosen = design_scope.write_current(folder, record["id"], None)
                 created = {"id": record["id"], "name": record["name"], "created": True}
-        store = open_store(folder, create=True, design=chosen["requirement"])
+        store = _open_store(folder, create=True, design=chosen["requirement"])
         store.solution, store.current, store.created = chosen["solution"], True, created
         return store
-    store = open_store(folder, create=bool(create), design=chosen["requirement"], empty=empty)
+    store = _open_store(folder, create=bool(create), design=chosen["requirement"], empty=empty)
     store.solution, store.current = chosen["solution"], True
     return store
 
@@ -543,6 +556,17 @@ class TreeStore:
     called inside ``locked()``."""
 
     def __init__(self, workspace: str | os.PathLike, *, design: str | None = None):
+        design_scope.guard_delivery("tree", workspace=workspace, requirement=design)
+        self._paths(workspace, design)
+
+    @classmethod
+    def _resolved(cls, workspace: str | os.PathLike, *, design: str | None = None) -> "TreeStore":
+        """Used by the resolver itself, including while locating the ledger for the access check."""
+        store = cls.__new__(cls)
+        store._paths(workspace, design)
+        return store
+
+    def _paths(self, workspace: str | os.PathLike, design: str | None) -> None:
         self.workspace = Path(workspace)
         #: the design whose tree this is (``<workspace>/.os-optics/designs/<design>``), None: the workspace-wide tree
         self.design = design
@@ -1232,6 +1256,9 @@ class TreeStore:
         marks = sol.read_marks(self)
         named = [(record.get("from") or {}).get("node") for record in sol.read_solutions(self).values()]
         named += marks.marked_nodes()
+        from ..delivery.portfolio import pins
+
+        named += pins(self)  # Historical deliveries must remain recoverable after branches move.
         named += [node_id for node_id, records in self.read_provenance().items()
                   if not sol.is_auto(records) and sol.node_marks(marks, node_id, records)[0]]
 

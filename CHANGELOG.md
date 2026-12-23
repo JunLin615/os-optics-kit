@@ -7,6 +7,11 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+- [Edit and replay a delivery portfolio](docs/en/delivery.md) on a design tree, including replacement,
+  restoration, cut membership, role decisions, optional staged reviews and host CPU receipts.
+- [Plan paired imaging studies](docs/en/imaging-study.md) over native assemblies. Check common-plane
+  measurements, compare locked focus grids and retain unresolved optics and clearance bounds.
+
 - Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
   that keeps team journals and the first review packet tied to one experimental condition.
 

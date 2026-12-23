@@ -1,0 +1,42 @@
+{
+  "schema": "os-optics-kit.example-common-plane.v1",
+  "status": "synthetic",
+  "note": "Arithmetic and consumer fixtures only. Values are independent of probe performance.",
+  "task": "wide-angle",
+  "probe_overrides": {
+    "task": "common-plane-probe",
+    "revision": "public-probe-v1",
+    "status": "non-study",
+    "f0_mm": 22.274863314354427,
+    "height_mm": 2.0,
+    "f_number": [10, 12]
+  },
+  "probe_readings": {"f_eff_mm": 22.27, "f_number": 11.14},
+  "rotation_deg": 90,
+  "chief_tolerance_mm": 1e-8,
+  "efl_tolerance_mm": 1e-8,
+  "f_number_tolerance": 1e-8,
+  "distortion_tolerance": 1e-7,
+  "opposite_noise_floor": 1e-10,
+  "obstruction": {"stop": "STOP", "offset_x_mm": 4, "edge_radius_mm": "12"},
+  "profile_overrides": {
+    "status": "synthetic",
+    "min_illumination": 0.7,
+    "max_distortion": 0.03,
+    "efl_relative_tolerance": 0.03
+  },
+  "f_eff_mm": 16.16,
+  "f_number": 2.72,
+  "axis_uv_mm": [0.12, -0.08],
+  "dc": [1, 0.5, 1],
+  "otf_real": [0.6, -0.2, 0.6],
+  "expected_mtf": 0.3333333333333333,
+  "expected_equal_dc": 0.2,
+  "projected_sr_axis": [0.1, 0.2, 0.1],
+  "azimuthal_modulation": 0.04,
+  "edge_fraction": 0.85,
+  "distortion_amplitude": 0.012,
+  "seed": 7,
+  "batch": "consumer-example",
+  "unit": 0
+}

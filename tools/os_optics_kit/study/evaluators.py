@@ -41,6 +41,7 @@ import shutil
 import time
 
 from .. import workflow_common as wc
+from ..design_scope import guard_delivery
 
 DEFAULT_EVALUATOR = "os_optics_kit.study.evaluators:run_project"
 SESSION_EVALUATOR = "os_optics_kit.study.evaluators:run_session"
@@ -168,6 +169,7 @@ def _clear_run(sample_dir):
 
 def run_project(request, sample_dir, limits=None):
     """Run the request's Project once with the installed Engine and return the sample record."""
+    guard_delivery("run_project")
     limits = normalize_limits(limits)
     outputs = request["outputs"]
     sample_dir = Path(sample_dir)
@@ -225,6 +227,7 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
     """Evaluate the request's Project with this process's ``EvaluationSession`` (module docstring) and return the
     sample record; no run directory is written. Internal probes can omit sample_dir for an in-memory
     evaluation and supply a session and a callback reading additional measurements from its RunResults."""
+    guard_delivery("run_session")
     from os_optics.local import LocalRunError, load_project
     from os_optics.run_control import RunStopped
 
