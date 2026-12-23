@@ -167,6 +167,7 @@ def set_requirement(requirement: str | None = None, *, name: str | None = None, 
         requirement = chosen["requirement"]
     elif not design_scope.DESIGN_ID.fullmatch(requirement):
         raise design_scope.requirement_not_found(folder, requirement)
+    design_scope.guard_delivery("requirement", workspace=folder, requirement=requirement)
     with design_scope.current_lock(folder):
         before = design_scope.read_design(folder, requirement)
         record = design_scope.update_requirement(folder, requirement, name=name, statement=text)
