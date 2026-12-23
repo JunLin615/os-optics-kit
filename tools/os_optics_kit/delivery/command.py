@@ -36,7 +36,7 @@ def register(commands, shared) -> None:
         elif name in EDITS:
             parser.add_argument("--expect", type=int, required=True, help="last observed portfolio revision")
             parser.add_argument("--spent-us", type=int,
-                                help="cumulative optical CPU in microseconds, required under a budget")
+                                help="cumulative optical CPU in microseconds, required under a budget without a host")
             parser.add_argument("--cause", dest="causes", action="append", default=[])
         if name in ("snapshot", "export", "replay"):
             parser.add_argument("--cuts", nargs="+", type=int,

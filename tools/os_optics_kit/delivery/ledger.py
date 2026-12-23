@@ -184,7 +184,9 @@ class State:
                         "DELIVERY_DENIED", "not this instance's active call")
             if action in EDITS:
                 budget, host = self.config["budget_us"], self.config.get("host")
-                require("spent_us" in args or budget is None, "SPEND_INVALID", "give the cumulative optical CPU reading")
+                # With a host its receipts are the reading, and a running job moves it between two commands.
+                require("spent_us" in args or budget is None or host, "SPEND_INVALID",
+                        "give the cumulative optical CPU reading")
                 spent = integer(args.get("spent_us", self.spent))
                 # Without a host the closing reading is the only record of an overrun.
                 final = action == "close" and not host

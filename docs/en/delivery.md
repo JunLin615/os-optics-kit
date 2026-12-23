@@ -23,7 +23,7 @@ Each option of `init` works without the others, except that a host needs a budge
 | Option | Adds |
 | --- | --- |
 | `--capacity N` | A largest number of active designs. Default: no limit |
-| `--budget-us N` | An optical CPU allowance and its percentage cuts. Every edit then needs `--spent-us`. Default: none |
+| `--budget-us N` | An optical CPU allowance and its percentage cuts. Every edit then needs `--spent-us`, unless a host meters it. Default: none |
 | `--host ID --meter host` | [Independent metering](#connect-a-host-or-a-team) of that allowance |
 | `--arm`, `--public` | [Team rights and reviews](#connect-a-host-or-a-team). Default: one designer |
 | `--task NAME` | A short name in the ledger. Default: `delivery` |
@@ -88,7 +88,8 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 | `export --out DIR --projects` | Write the ledger, analyst membership and separate prescription queue to a new directory. Close a budgeted run first |
 
 For each edit after issue, including closure, supply `--expect REVISION`. Under a budget add
-`--spent-us CUMULATIVE_CPU` in integer microseconds. Use the same `--workspace` and optional `--requirement`. With separate actors, only the
+`--spent-us CUMULATIVE_CPU` in integer microseconds. With a host leave it out: the ledger takes the reading of the
+host's receipts, which a running job can raise between two commands. A value that differs from it is refused. Use the same `--workspace` and optional `--requirement`. With separate actors, only the
 designer or lead can edit. The tree lock serializes resolution and publication. Read `list` again after
 `REVISION_CHANGED`. A rejected operation has exit 4, an error code and, when recorded, an event ID.
 It changes neither membership nor revision. At equal CPU the later accepted sequence wins. The zero

@@ -461,3 +461,27 @@ def test_budget_and_capacity_are_independent_options(tmp_path):
     refuse("SPEND_INVALID", metered.add, refs[1], expect=0)
     refuse("DELIVERY_OPEN", metered.export, tmp_path / "early")
     assert len(metered.add(refs[1], expect=0, spent_us=1)["after"]) == 2
+
+
+def test_an_edit_under_a_host_takes_the_reading_of_its_receipts(tmp_path):
+    refs = [commit(tmp_path, x) for x in range(2)]
+    host, lead = Portfolio(workspace=tmp_path, instance="meter"), Portfolio(workspace=tmp_path, instance="one")
+    root = lead.init(refs[0], budget_us=100, host="meter", meter="synthetic")
+    decision = lead.event("decision", {"decision": "try"}, causes=(root["id"],))
+    sha = "a" * 64
+    lead.event("job", {"job": "j", "kind": "optics", "input_sha256": sha}, causes=(decision["id"],))
+    seen = lead.list()["spent_us"]
+
+    def receipt(cpu, status):
+        host.event("receipt", {"run_id": lead.list()["run_id"], "job": "j", "attempt": 1, "execution": "x", "wall_us": cpu,
+                               "input_sha256": sha, "status": status, "verified": True, "started_us": 1, "user_us": cpu,
+                               "system_us": 0})
+
+    receipt(30, "running")
+    refuse("SPEND_INVALID", lead.add, refs[1], expect=0, spent_us=seen)  # the job ran on after this reading
+    added = lead.add(refs[1], expect=0)
+    assert added["spent_us"] == 30 and len(added["after"]) == 2
+    refuse("REVISION_CHANGED", lead.remove, added["after"][0], expect=0)
+    receipt(100, "failed")
+    refuse("DELIVERY_CLOSED", lead.remove, added["after"][0], expect=1)  # the budget still ends every edit
+    assert replay(lead.ledger())["versions"][-1]["spent"] == 30

@@ -22,7 +22,7 @@ os-optics-kit node portfolio export --out run-set/designs --projects --workspace
 | 选项 | 作用 |
 | --- | --- |
 | `--capacity N` | 在用设计的数量上限。默认不限 |
-| `--budget-us N` | 光学 CPU 预算及其百分比截点。此后每次编辑都要给出 `--spent-us`。默认不设 |
+| `--budget-us N` | 光学 CPU 预算及其百分比截点。此后每次编辑都要给出 `--spent-us`，由主机计量时除外。默认不设 |
 | `--host ID --meter host` | 对该预算[独立计量](#接入宿主或团队) |
 | `--arm`、`--public` | [团队权限与评审](#接入宿主或团队)。默认单人设计 |
 | `--task NAME` | 记录中的简短名称。默认 `delivery` |
@@ -86,7 +86,7 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 | `export --out DIR --projects` | 在新目录中分别写入记录、供分析的成员关系和处方队列。设有预算时须先关闭 |
 
 初始化后的每次编辑和关闭都要给出 `--expect REVISION`。设有预算时还要给出
-`--spent-us CUMULATIVE_CPU`，单位为整数微秒。沿用同一个 `--workspace` 和可选的 `--requirement`。区分操作者时，仅设计者或负责人可以编辑。
+`--spent-us CUMULATIVE_CPU`，单位为整数微秒。由主机计量时省略它：账本采用主机凭据的读数，运行中的作业可能在两条命令之间使其增加。与该读数不同的值会被拒绝。沿用同一个 `--workspace` 和可选的 `--requirement`。区分操作者时，仅设计者或负责人可以编辑。
 树锁将解析和发布串行化。收到 `REVISION_CHANGED` 后重新读取 `list`。被拒的操作返回退出码 4
 和错误码，已经入账时还会返回事件 ID。拒绝不改变成员或版本号。同一 CPU 读数按成功提交的顺序
 取最后一项。零点始终使用最初发放的设计。运行中，CPU 读数越过截点之前该截点为未知（`keys: null`），

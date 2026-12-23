@@ -26,7 +26,7 @@ kind: guide
 - `init REF` is enough. Add `--capacity`, `--budget-us` or `--host` only when needed. A host needs a budget.
   The seed occupies one removable slot.
 - Read `list` before an edit. Pass the observed revision as `--expect`. Under a budget also pass cumulative
-  optical CPU in microseconds as `--spent-us`. Use `add REF`, `replace KEY REF`, `remove KEY` or `restore KEY`.
+  optical CPU in microseconds as `--spent-us`; leave it out when a host meters. Use `add REF`, `replace KEY REF`, `remove KEY` or `restore KEY`.
   A full portfolio still accepts an atomic replacement. Re-read after a competing change.
 - Only the sole designer or lead can edit or `close`. Close only when authorized work has ended.
   `event --help` lists role, review and receipt operations. An explicit meter supplies execution counters.
