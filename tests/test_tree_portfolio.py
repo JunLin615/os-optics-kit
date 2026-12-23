@@ -6,6 +6,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -70,6 +71,26 @@ def test_full_delivery_without_team(tmp_path, monkeypatch, interface):
         doc = wc.read_json(file)
         assert not doc["targets"] and checked(doc)[0]["ok"]
     assert not list((tmp_path / "search").rglob("team"))
+
+
+def test_ten_slots_in_python_the_command_line_and_a_new_process(tmp_path):
+    """A lost halfway design stays at its own cut. An emptied set has no members, an open cut has no evidence yet."""
+    example = ROOT / "docs/farema/delivery-v0.4.json"
+    runs = {i: delivery_replay.run(tmp_path / i, interface=i, example=example) for i in ("python", "cli")}
+    one, other = runs.values()
+    assert one["members"] == other["members"] == wc.read_json(example)["expect"]
+    assert one["sizes"] == {"0": 1, "10": 0, "50": 10, "100": 10} and one["revision"] == other["revision"] == 16
+    assert set(one["members"]["50"]) - set(one["members"]["100"]) == {"halfway"}
+    # A new process rebuilds the same view from the files alone, in the workspace and from the export.
+    for name, args in (("list", ["list", "--workspace", str(tmp_path / "python/search")]),
+                       ("replay", ["replay", str(tmp_path / "python/closed/ledger.json"), "--head", one["head"]])):
+        done = subprocess.run([sys.executable, "-m", "os_optics_kit", "node", "portfolio", *args],
+                              capture_output=True, text=True, check=True)
+        here = (Portfolio(workspace=tmp_path / "python/search").list() if name == "list"
+                else replay(wc.read_json(tmp_path / "python/closed/ledger.json")))
+        assert json.loads(done.stdout) == json.loads(wc.canonical_json(here))
+    keys = [wc.read_json(tmp_path / i / "synthetic-labels.json") for i in runs]
+    assert keys[0] == keys[1]
 
 
 def test_equal_spend_empty_history_authority_and_atomicity(tmp_path):

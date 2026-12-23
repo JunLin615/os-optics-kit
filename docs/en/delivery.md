@@ -132,7 +132,8 @@ A host session whose current requirement has a team or host-led delivery needs a
 only their review packet, the host only its own events, and other sessions nothing. Their other Kit commands are refused, also
 after the delivery has ended. To go on with other work, bind the session to another requirement, or run
 `requirement use` or `requirement new` once outside the host session. From another requirement, `requirement list` and the
-viewer still name a closed delivery, without its contents. The designer passes the `run_id` from the issue to the host.
+viewer still name a closed delivery, without its contents. The viewer records no access attempt there and
+keeps the trees it already has open. The designer passes the `run_id` from the issue to the host.
 
 - `assign` takes `post`, `previous` (null on first assignment) and a fresh `instance`. `delegate` and
   `reassign` take `task_id` and `post`. `finish-task` names a live task. The task follows the post across
@@ -219,6 +220,12 @@ different lens. The private raw receipts account for 700000 of the original 1000
 1, 20 and 1 members at 0%, 50% and 100%. Under the example's 52/128 gate the reference detects a
 robust delivery at half budget and only nominal success at closure with 51 passes. Signed change
 from the seed is negative. With `--interface python` the same rehearsal uses the API.
+
+`--example docs/farema/delivery-v0.4.json` runs the [ten-slot example](../farema/delivery-v0.4.json). Its edits are
+data, with the names that each cut must keep. The seed is withdrawn first, so the set is known to be empty at 10%
+(`keys: []`), while a cut that the reading has not passed stays unknown (`keys: null`). At capacity an eleventh design
+is refused and a replacement is accepted. The seed is removed and restored, and the design held at 50% is replaced
+later. It counts at 50% only. The run closes at 70% and its last ten designs stand at 100%.
 Only the synthetic labels drive these reference outcomes. No optical qualification is implied.
 
 ## Check child CPU and cancellation on POSIX

@@ -72,11 +72,12 @@ def closed(tree: store.TreeStore) -> bool:
     if not host_actor() or not (tree.root / NAME).exists():
         return False
     try:
+        if not read(tree.root / NAME).separated:
+            return False
         portfolio = Portfolio._in(tree)
-        state = portfolio._state()
+        return portfolio._outside(portfolio._state())
     except wc.WorkflowError:
         return True
-    return state.separated and portfolio._outside(state)
 
 
 class Portfolio:
@@ -88,7 +89,7 @@ class Portfolio:
         # instance, must be a designer there before it opens a different one.
         if host_actor():
             own = None
-            with contextlib.suppress(wc.WorkflowError):
+            with contextlib.suppress(wc.WorkflowError, FileNotFoundError):  # the last: a deleted current directory
                 own = store.locate()
             if own is not None and own.root.resolve() != tree.root.resolve():
                 _check(own, "portfolio")

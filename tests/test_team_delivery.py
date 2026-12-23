@@ -486,17 +486,33 @@ def test_readers_check_the_delivery_they_open(tmp_path, monkeypatch):
     refuse("DELIVERY_DENIED", opened, team_id)
     listed = {row["id"]: row["nodes"] for row in requirement_tool.list_requirements(workspace=tmp_path)["requirements"]}
     assert listed == {open_id: 1, team_id: 1}
+    before = ledger.read_bytes()
+    record = design_scope.read_design(tmp_path, team_id)
+    refuse("DELIVERY_DENIED", requirement_tool.set_requirement, team_id, statement="Another task", workspace=tmp_path)
+    assert design_scope.read_design(tmp_path, team_id) == record and ledger.read_bytes() != before
+    assert requirement_tool.set_requirement(open_id, statement="Mine", workspace=tmp_path)["changed"]
 
+    before = ledger.read_bytes()
     scoped = tree_source.ScopedTrees(tree_source.open_workspace_tree(tmp_path))
     try:
         assert scoped.source(team_id) is None
-        before = ledger.read_bytes()
         whole = tree_source.Scope("workspace", None, ())
         for _ in range(3):  # a page asks again and again
             groups = {g["store"]: g for g in scoped.document(whole)["groups"]}
         assert groups[open_id]["node_count"] == 1
         assert not groups[team_id]["exists"] and groups[team_id]["nodes"] == []
         assert ledger.read_bytes() == before
+        # The viewer runs on when the workspace moves to the team's requirement, and shows the tree once it may.
+        design_scope.write_current(tmp_path, team_id, None)
+        third = design_scope.create_requirement(tmp_path, name="Third")["id"]
+        commit(tmp_path, requirement=third)
+        assert scoped.source(third) is not None and ledger.read_bytes() == before
+        monkeypatch.delenv("DSH_SESSION_ID")
+        Portfolio(workspace=tmp_path, instance="lead").event("assign", {
+            "post": "lens-designer", "previous": None, "instance": "reader"})
+        monkeypatch.setenv("DSH_SESSION_ID", "reader")
+        assert scoped.source(team_id) is not None
+        design_scope.write_current(tmp_path, open_id, None)
     finally:
         scoped.close()
         scoped.base.close()
@@ -542,6 +558,30 @@ def test_the_viewer_passes_over_a_closed_delivery_to_the_sessions_open_tree(tmp_
     assert tree_source.workspace_tree(tmp_path)[1] == team
 
 
+def test_a_viewer_shows_the_plain_set_of_another_process_profile_and_the_bound_requirement(tmp_path, monkeypatch):
+    from os_optics_kit import design_scope
+    from os_optics_kit.viewer import tree_source
+
+    mine, newer = (design_scope.create_requirement(tmp_path, name=n)["id"] for n in ("Mine", "Newer"))
+    nodes = {name: commit(tmp_path, i, requirement=name) for i, name in enumerate((mine, newer, None))}
+    design_scope.current_path(tmp_path).unlink(missing_ok=True)
+    Portfolio(workspace=tmp_path, requirement=mine).init(nodes[mine])
+    monkeypatch.setenv("DSH_SESSION_ID", "solo")
+    monkeypatch.setenv("OS_OPTICS_FAREMA", '{"team_arch":"off"}')  # the set was made without one
+    monkeypatch.setenv("DSH_OSO_DESIGN_ID", mine)
+    monkeypatch.setenv("DSH_OSO_DESIGN_WORKSPACE", str(tmp_path))
+    base = tree_source.open_workspace_tree(tmp_path)
+    scoped = tree_source.ScopedTrees(base)
+    try:
+        assert base.design == mine
+        shown = {g["store"]: [n["node_id"] for n in g["nodes"]]
+                 for g in scoped.document(tree_source.Scope("workspace", None, ()))["groups"]}
+        assert shown == {name or tree_source.HISTORY: [node] for name, node in nodes.items()}
+    finally:
+        scoped.close()
+        base.close()
+
+
 def test_live_records_no_access_attempt_of_its_own(tmp_path, monkeypatch):
     from os_optics_kit import design_scope
     from os_optics_kit.live import record
@@ -557,12 +597,14 @@ def test_live_records_no_access_attempt_of_its_own(tmp_path, monkeypatch):
     assert lead.path.read_bytes() == before
 
 
-def test_a_deleted_current_directory_stops_no_command(monkeypatch):
+def test_a_deleted_current_directory_stops_no_command(tmp_path, monkeypatch):
     from os_optics_kit.delivery.portfolio import guard_access
 
     monkeypatch.setenv("DSH_SESSION_ID", "one")
+    node = commit(tmp_path)
     monkeypatch.setattr("pathlib.Path.cwd", lambda: (_ for _ in ()).throw(FileNotFoundError()))
     guard_access("cases")
+    assert Portfolio(workspace=tmp_path).init(node)["revision"] == 0
 
 
 def test_a_reviewer_cannot_open_another_workspaces_set(tmp_path, monkeypatch):
