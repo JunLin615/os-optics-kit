@@ -1,0 +1,52 @@
+{
+  "schema": "os-optics-kit.imaging-profiles.v1",
+  "revision": "fig2-v0.4-provisional",
+  "common": {
+    "status": "provisional, calibration pending",
+    "temperature_c": 20,
+    "wavelengths_nm": [486.13, 587.56, 656.27],
+    "incident_weights": [0.25, 0.5, 0.25],
+    "chief_nm": 587.56,
+    "field_radii": [0, 0.4, 0.7, 0.85, 1],
+    "azimuths_deg": [0, 90, 180, 270],
+    "image_sign": 1,
+    "pupil_samples": [64],
+    "mtf_tolerance": 0.005, "illumination_tolerance": 0.01,
+    "losses": {"interfaces": false, "bulk": false},
+    "first_order": "centered",
+    "stop_position": "proportional",
+    "efl_relative_tolerance": 0.015,
+    "sigma_basis": "standard deviations before truncation at 3 sigma",
+    "samples": {"development": 32, "validation": 128, "sealed": 128},
+    "min_passes": 52,
+    "grid": {"designs": 3, "steps": [4], "reference": 8,
+             "max_disagreements": 0, "fraction": 0.95, "mtf_tolerance": 0.005}
+  },
+  "tasks": {
+    "wide-angle": {
+      "f0_mm": 16, "height_mm": 21.63, "f_number": [2.65, 2.80], "frequency_cyc_per_mm": 50,
+      "base_min_mtf": 0.22, "target_min_mtf": 0.38, "base_max_ttl_mm": 115, "target_max_ttl_mm": 98,
+      "min_illumination": 0.40, "max_distortion": 0.04,
+      "min_glass_mm": 0.45, "min_air_mm": 0.08, "min_rear_mm": 12, "half_stroke_um": 120,
+      "sigma": {"radius_fraction": 0.0003, "thickness_fraction": 0.0004, "air_mm": 0.015,
+                "decenter_mm": 0.02, "tilt_rad": 0.0004363323129985824, "sensor_mm": 0.01}
+    },
+    "fast-compact": {
+      "f0_mm": 4, "height_mm": 2.90, "f_number": [1.55, 1.70], "frequency_cyc_per_mm": 200,
+      "base_min_mtf": 0.15, "target_min_mtf": 0.28, "base_max_ttl_mm": 5.80, "target_max_ttl_mm": 5.10,
+      "min_illumination": 0.50, "max_distortion": 0.035,
+      "min_glass_mm": {"default": 0.35, "PMMA_SULTANOVA2009": 0.20, "ZEONEX-E48R_SULTANOVA2009": 0.20},
+      "min_air_mm": 0.03, "min_rear_mm": 0.35, "half_stroke_um": 12,
+      "sigma": {"radius_fraction": 0.0004, "thickness_fraction": 0.0006, "air_mm": 0.003,
+                "decenter_mm": 0.003, "tilt_rad": 0.0005817764173314432, "sensor_mm": 0.002}
+    },
+    "compact-telephoto": {
+      "f0_mm": 300, "height_mm": 21.63, "f_number": [3.00, 3.20], "frequency_cyc_per_mm": 40,
+      "base_min_mtf": 0.25, "target_min_mtf": 0.43, "base_max_ttl_mm": 290, "target_max_ttl_mm": 255,
+      "min_illumination": 0.65, "max_distortion": 0.015,
+      "min_glass_mm": 0.70, "min_air_mm": 0.12, "min_rear_mm": 35, "half_stroke_um": 300,
+      "sigma": {"radius_fraction": 0.0002, "thickness_fraction": 0.0003, "air_mm": 0.025,
+                "decenter_mm": 0.025, "tilt_rad": 0.0002908882086657216, "sensor_mm": 0.015}
+    }
+  }
+}

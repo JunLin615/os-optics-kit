@@ -5,6 +5,7 @@ and mark solutions, compare, verify and check out nodes.
                                    [--metrics M.json | --run RUN_DIR] [--artifact ROLE=FILE]... [--expect-head ID]
                                    [--no-mark] [--mark delivery]
                                    [--prescription FILE [--physical-parent SHA256]... [--architecture LABEL]]
+  os-optics-kit node portfolio {init,add,remove,replace,restore,list,snapshot,close,event,export,replay}
   os-optics-kit node lineage
   os-optics-kit node status [--solution NAME]
   os-optics-kit node solution start NAME [--from REF|requirement] [--title T]
@@ -110,11 +111,14 @@ def build_parser() -> argparse.ArgumentParser:
                                formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(
         dest="command", required=True,
-        metavar="{commit,lineage,status,solution,mark,unmark,verify,reproduce,log,show,diff,checkout,ref,gc,layout,schema}")
+        metavar="{commit,portfolio,lineage,status,solution,mark,unmark,verify,reproduce,log,show,diff,checkout,ref,gc,layout,schema}")
 
     def sub(name: str, help_text: str) -> argparse.ArgumentParser:
         return _shared(commands.add_parser(name, help=help_text, description=help_text))
 
+    from .delivery import command as delivery
+
+    delivery.register(commands, _shared)
     commit = sub("commit", "record a Project as the newest node of a solution")
     commit.add_argument("project", type=Path, metavar="P.json")
     commit.add_argument("--branch", "--solution", dest="branch", metavar="SOLUTION", help="the solution to write "
@@ -240,12 +244,20 @@ def _dispatch(args: argparse.Namespace) -> Any:
     where: dict[str, Any] = {"workspace": args.workspace}
     if args.requirement is not None:  # left out: the bound or current requirement
         where["requirement"] = None if args.requirement.strip().lower() == "none" else args.requirement.strip()
+    if args.command != "portfolio" or args.action == "replay":
+        from .delivery.portfolio import guard_access
+
+        guard_access("tree", **where)
     if args.command == "commit":
         return tree.commit(args.project, branch=args.branch, parents=args.parent, message=args.message,
                            metrics=args.metrics, run=args.run, artifacts=args.artifact,
                            prescription=args.prescription, physical_parents=args.physical_parent,
                            architecture=args.architecture, expect_head=args.expect_head, mark=not args.no_mark,
                            marks=args.mark, **where)
+    if args.command == "portfolio":
+        from .delivery import command as delivery
+
+        return delivery.dispatch(args, where)
     if args.command == "lineage":
         return tree.lineage(**where)
     if args.command == "status":
@@ -290,6 +302,8 @@ WRITES = frozenset({"commit", "mark", "unmark", "checkout", "ref", "gc", "layout
 
 
 def _writes(args: argparse.Namespace) -> bool:
+    if args.command == "portfolio":
+        return args.action not in ("list", "snapshot", "replay")
     return args.command in WRITES or (args.command == "solution" and args.action != "list")
 
 

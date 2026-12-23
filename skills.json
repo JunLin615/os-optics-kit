@@ -102,8 +102,22 @@
       "requires": "none",
       "path": "contrib/contrib-tool.md",
       "pages": [],
-      "tokens": 871,
-      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb"
+      "tokens": 897,
+      "sha256": "4f91ad554f9356830c1c6880276cbb5f3e1c3e510df7537cbf35fdb00b2a9158"
+    },
+    {
+      "name": "delivery",
+      "kind": "guide",
+      "description": "Maintain a separate set of complete native designs on one requirement and replay membership, role decisions and measured spend. Use paired assembly measurements to check one physical focus across all fields.",
+      "version": "0.1.0",
+      "command": "os-optics-kit node portfolio",
+      "requires": "os-optics>=0.18,<0.19",
+      "path": "guides/delivery.md",
+      "pages": [
+        "guides/delivery/imaging.md"
+      ],
+      "tokens": 742,
+      "sha256": "595d89bb2c24baebe24db42fe2757b3604970a6a47c49273a90905068577ad6f"
     },
     {
       "name": "delivery-depth",
@@ -266,6 +280,18 @@
       "pages": [],
       "tokens": 760,
       "sha256": "d8f93b7959a60335af77d87152db71db68acc1e3fc0c55d054d747fd029ae204"
+    },
+    {
+      "name": "jobs",
+      "kind": "tool",
+      "description": "Run Engine tasks and other numerical commands under one cumulative CPU budget, with cancellation, one retry and receipts a host can charge once.",
+      "version": "0.1.0",
+      "command": "os-optics-kit jobs",
+      "requires": "none",
+      "path": "tools/jobs.md",
+      "pages": [],
+      "tokens": 774,
+      "sha256": "32e28d9f971326a9fd0fcbddcac2cc410e43cb95847b51b810fa66c7d69bcc08"
     },
     {
       "name": "knowledge",
@@ -649,8 +675,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "6ef617c91dfa6251902b728c2a595f5f1468099d53c046df545d6b863c909fb1",
-      "tokens": 896
+      "sha256": "8f328f28f8c910781731c457be6e2d5b7b992638421841f838f7020fe9a7c060",
+      "tokens": 898
     },
     {
       "path": "contrib/contrib-case.md",
@@ -659,8 +685,8 @@
     },
     {
       "path": "contrib/contrib-tool.md",
-      "sha256": "8911d30972329eed57c7985cdfb18d71206aa47d97e04a692a2f3f08cf610dbb",
-      "tokens": 871
+      "sha256": "4f91ad554f9356830c1c6880276cbb5f3e1c3e510df7537cbf35fdb00b2a9158",
+      "tokens": 897
     },
     {
       "path": "contributed.md",
@@ -671,6 +697,16 @@
       "path": "guides/context-budget.md",
       "sha256": "5dedeeb2d9e99a1afbf19d992e47418cb6a1560e9d6c3a264f6b3b09114f0f79",
       "tokens": 677
+    },
+    {
+      "path": "guides/delivery.md",
+      "sha256": "595d89bb2c24baebe24db42fe2757b3604970a6a47c49273a90905068577ad6f",
+      "tokens": 742
+    },
+    {
+      "path": "guides/delivery/imaging.md",
+      "sha256": "c4e35e67028a8145b48454fa9f9ac6ffe81de32abfb71d5f5eabdbb282e0d99c",
+      "tokens": 566
     },
     {
       "path": "guides/knowledge.md",
@@ -801,6 +837,11 @@
       "path": "tools/import-prescription.md",
       "sha256": "d8f93b7959a60335af77d87152db71db68acc1e3fc0c55d054d747fd029ae204",
       "tokens": 760
+    },
+    {
+      "path": "tools/jobs.md",
+      "sha256": "32e28d9f971326a9fd0fcbddcac2cc410e43cb95847b51b810fa66c7d69bcc08",
+      "tokens": 774
     },
     {
       "path": "tools/live.md",

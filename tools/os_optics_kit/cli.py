@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import sys
 import time
 
@@ -115,6 +116,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),
     "dfx": ("dfx_tool", "opt-in DFM/DFA/DFT screening of a Project against a capability profile; read-only"),
+    "jobs": ("numerical_jobs.command", "run numerical commands under one measured CPU budget, with receipts"),
     "node": ("node_tool", "design tree: commit Projects as nodes of a solution, mark, status, verify, diff, check out"),
     "requirement": ("requirement_tool", "the workspace's requirements outside a host: list, new, use, set"),
     "team": ("team_tool", "design team record: mission ledger, routes, tasks, role briefs, independent reviews, "
@@ -154,6 +156,18 @@ def main(argv: list[str] | None = None) -> int:
     if name not in COMMANDS:
         print(f"os-optics-kit: unknown command {name!r}\n\n{_usage()}", file=sys.stderr)
         return 4
+    # Check the current delivery before a reviewer can read a path, run an analysis or
+    # switch workspaces. Portfolio events also have their own, narrower review rights.
+    if (os.environ.get("DSH_SESSION_ID") and "OS_OPTICS_REVIEW_DIR" not in os.environ
+            and not (name == "node" and rest[:2] == ["portfolio", "event"])):
+        from .delivery.portfolio import guard_access
+        from .workflow_common import WorkflowError
+
+        try:
+            guard_access(name)
+        except WorkflowError as exc:
+            print(json.dumps({"error": exc.as_dict()}), file=sys.stderr)
+            return 4
     if name in MATPLOTLIB_COMMANDS:
         from . import _mplconfig
 

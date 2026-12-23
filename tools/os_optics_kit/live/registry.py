@@ -966,6 +966,12 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
                          now=now, design=design, variant=variant, solution=solution)
 
 
+def _require_open(channel: str | Path, case_id: str) -> None:
+    from .access import Access
+
+    Access(channel).require(case_id)
+
+
 class _OwnedElsewhere(Exception):
     """``_register``: the per-file case is another solution's; nothing was written."""
 
@@ -993,6 +999,7 @@ def _register(channel: str | Path, case_id: str, project_path: str | Path, proje
             parent_digest = document_digest(Path(parent_project).read_bytes())
         except OSError:
             parent_digest = None
+    _require_open(channel, case_id)
     folder = case_dir(channel, case_id)
     declared = parent is not None or parent_project is not None
 
@@ -1165,13 +1172,15 @@ def set_current(channel: str | Path, case_id: str, version_ref: str, by: str | N
                 now: float | None = None) -> dict[str, Any]:
     """Point the case's current version at ``version_ref`` (an id or ``vN``); ``{"case_id", "current",
     "previous"}``. Refuses CASE_NOT_FOUND, VERSION_NOT_FOUND and, for an id ending in ``.project`` (which no version
-    can have), VERSION_ID_INVALID (LiveRunError); ChannelUnavailable when it cannot write."""
+    can have), VERSION_ID_INVALID, and DELIVERY_DENIED for a case that a team delivery closes to this session
+    (LiveRunError); ChannelUnavailable when it cannot write."""
     if valid_id(version_ref) and (refusal := version_id_error("VERSION", version_ref)) is not None:
         raise refusal
     if read_case(channel, case_id) is None:
         raise LiveRunError("CASE_NOT_FOUND", f"the channel has no case {case_id!r}", case_id=case_id,
                            channel=Path(channel).as_posix())
     folder = case_dir(channel, case_id)
+    _require_open(channel, case_id)
     with _case_lock(folder):
         versions = read_versions(channel, case_id)
         version_id = resolve_version(versions, version_ref) if valid_version_id(version_ref) else None
@@ -1469,11 +1478,13 @@ def _brief(entry: dict[str, Any]) -> str:
 
 def case_tree(channel: str | Path, case_key: str, now: float | None = None) -> dict[str, Any] | None:
     """The document ``live case show`` prints, or None when the channel has no such case (``~<id>``: a legacy
-    stream). Versions in number order, each with its children and attempts; attempts of no known version (all of
+    stream). A case that a team delivery closes to this session is refused (DELIVERY_DENIED). Versions in number
+    order, each with its children and attempts; attempts of no known version (all of
     a legacy stream's) under ``unversioned_attempts``; ``tree`` draws the versions as text lines."""
     meta = _case_meta(channel, case_key)
     if meta is None:
         return None
+    _require_open(channel, case_key)
     entries = case_attempts(channel, case_key, now=now)
     versions = {} if meta["legacy"] else read_versions(channel, case_key)
     current = None if meta["legacy"] else read_current(channel, case_key)
@@ -1546,9 +1557,14 @@ def case_folders(channel: str | Path, case_key: str) -> tuple[Path, ...]:
 
 def case_list(channel: str | Path, now: float | None = None) -> dict[str, Any]:
     """The document ``live case list`` prints: every case and legacy stream, by creation time then key. ``archived``:
-    no file of the case is newer than ``now - RETENTION_S`` (the viewer's rule, with now for its start)."""
+    no file of the case is newer than ``now - RETENTION_S`` (the viewer's rule, with now for its start). Cases that a team delivery
+    closes to this session are left out."""
+    from .access import Access
+
     now = time.time() if now is None else now
-    keys = list_case_ids(channel) + [f"~{stream_id}" for stream_id in legacy_stream_ids(channel)]
+    access = Access(channel)
+    keys = [case_id for case_id in list_case_ids(channel) if not access.case_closed(case_id)]
+    keys += [f"~{stream_id}" for stream_id in legacy_stream_ids(channel)]
     found = []
     for case_key in keys:
         meta = _case_meta(channel, case_key)

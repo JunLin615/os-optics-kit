@@ -1,6 +1,7 @@
 """Run, inspect and aggregate planned studies; plan a study of independent candidate Projects; benchmark workers.
 
 Usage:
+  os-optics-kit study imaging --help
   os-optics-kit study run STUDY_DIR [--workers N|auto] [--resume] [--time-limit-s S] [--max-memory-mib M]
                                     [--scheduler serial|process] [--evaluator module:function]
   os-optics-kit study status STUDY_DIR
@@ -310,7 +311,10 @@ def status(study_dir, events=8):
 def _parser():
     parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, parser_class=wc.ArgumentParser,
-                                     metavar="{run,status,aggregate,candidates,budget,bench}")
+                                     metavar="{run,status,aggregate,candidates,budget,bench,imaging}")
+    from .study.imaging import command as imaging
+
+    imaging.register(commands)
     run = commands.add_parser("run", help="execute the samples of a planned study that still need a result, then "
                                           "aggregate it")
     run.add_argument("study_dir", type=Path, metavar="STUDY_DIR")
@@ -339,6 +343,7 @@ def _parser():
     opts.add_execution_options(cands)
     budget = commands.add_parser("budget", help="audit saved worker and external costs without executing jobs")
     budget.add_argument("study_dir", type=Path, nargs="?", metavar="STUDY_DIR")
+    budget.add_argument("--delivery", type=Path, help="audit a standalone delivery ledger against its original CPU")
     budget.add_argument("--receipt", type=Path, action="append", default=[], metavar="FILE",
                         help="serial CSV or external job JSON (repeat for additional receipts)")
     for account, description in (("core", "worker equivalents plus workflow CPU"), ("exclusive", "exclusive wall")):
@@ -361,7 +366,16 @@ def _parser():
 
 def main(argv=None):
     def workflow():
+        from . import design_scope
+        from .delivery.portfolio import guard_access
+
         args = _parser().parse_args(argv)
+        design_scope.guard_review()
+        guard_access("study")
+        if args.command == "imaging":
+            from .study.imaging import command as imaging
+
+            return imaging.dispatch(args)
         if args.command == "status":
             return status(args.study_dir)
         if args.command == "aggregate":
@@ -372,6 +386,7 @@ def main(argv=None):
             from .study import study_budget
 
             return study_budget(args.study_dir, receipts=args.receipt, check_resume=args.check_resume,
+                                delivery=args.delivery,
                                 quota_core_min=args.quota_core_min, reserve_core_min=args.reserve_core_min,
                                 quota_exclusive_min=args.quota_exclusive_min,
                                 reserve_exclusive_min=args.reserve_exclusive_min)

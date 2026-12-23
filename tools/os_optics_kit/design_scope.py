@@ -69,6 +69,15 @@ def guard_review(directory: Path | None = None) -> None:
         raise WorkflowError("REVIEW_ACCESS_DENIED", "the host restricted this command to one review")
 
 
+def guard_delivery(operation: str, **where: Any) -> None:
+    """Check the host-bound delivery at a public operation, before reading paths or dispatching work."""
+    guard_review()
+    if os.environ.get("DSH_SESSION_ID"):
+        from .delivery.portfolio import guard_access
+
+        guard_access(operation, **where)
+
+
 DESIGN_ENV = "DSH_OSO_DESIGN_ID"
 WORKSPACE_ENV = "DSH_OSO_DESIGN_WORKSPACE"
 VARIANT_ENV = "DSH_OSO_DESIGN_VARIANT"

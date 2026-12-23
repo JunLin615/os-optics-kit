@@ -1,0 +1,366 @@
+{
+ "schema": "os-optics-kit.independent-evaluation-result.v1",
+ "key": "p49c0da4d8d525799",
+ "condition": "wide-development-n4",
+ "condition_sha256": "589bc1b0a198285b3fdbc0ae3c5168fa769ad8c3c4b21dacfa93e6f4cfa5a896",
+ "task": {
+  "id": "wide",
+  "revision": "rehearsal-1"
+ },
+ "evaluation": "16d374ddafa8a3e2234d35b25da8c873a1684157080e2ed8b7cd284f3d9d1cc8",
+ "synthetic": true,
+ "producer": {
+  "kind": "synthetic",
+  "name": "rehearsal",
+  "revision": "1",
+  "wheel_sha256": null
+ },
+ "software": {
+  "engine_version": null,
+  "engine_build_id": null,
+  "kit_version": null,
+  "kit_source_sha256": null
+ },
+ "reader": {
+  "name": "SyntheticReader",
+  "source_sha256": "0239e4fcc742dda22f5eb1ada507626801b229fc2bf365d0068ebf6e1f15e675",
+  "configuration_sha256": "adb355275396c2a243f738998caea3fb7144b239ed348d5784ddbd41537ad4ca",
+  "measure": null
+ },
+ "materials": null,
+ "compensation": {
+  "half_stroke_um": 120,
+  "steps_per_side": 4
+ },
+ "batch": {
+  "namespace": "development",
+  "count": 3,
+  "sha256": "a520bb793ae8c866731b2c23ffcbf82e28f5d65bf568f646f473022fbe0fb37c"
+ },
+ "identity": {
+  "prescription": "a31ec661f01d367d7c618e679bacc2f87d9f7bb44024edb5d5922c7bb5cadd64",
+  "method": "PROJECT_BYTES",
+  "physical_key": null,
+  "project_sha256": "50ec582ea1f49bd9e39a033b2a1640f25c262f08998ed34090aa26e7424af514",
+  "project_hash": null,
+  "engine_input_hash": null,
+  "notices": []
+ },
+ "checks": {
+  "key": "UNCHECKED",
+  "producer": "DECLARED",
+  "materials": "UNCHECKED",
+  "software": "UNCHECKED"
+ },
+ "state": "COMPLETE",
+ "nominal": {
+  "status": "MEASURED",
+  "outcome": "PASS",
+  "reasons": [],
+  "sample": null,
+  "assembly": "a31ec661f01d367d7c618e679bacc2f87d9f7bb44024edb5d5922c7bb5cadd64",
+  "original": {
+   "outcome": "PASS",
+   "values": {
+    "min_mtf": 0.45,
+    "ttl_mm": 95.0,
+    "rear_mm": null,
+    "f_eff_mm": null,
+    "paraxial_efl_mm": null,
+    "f_number": null,
+    "min_relative_illumination": 0.6,
+    "max_distortion": 0.01
+   },
+   "reasons": [],
+   "worst": {
+    "field": "f016",
+    "r": 1,
+    "azimuth_deg": 270,
+    "axis": "radial"
+   }
+  },
+  "numerical": {
+   "converged": null,
+   "pupil_samples": [
+    64
+   ],
+   "positions": {
+    "planned": 1,
+    "measured": 1,
+    "vetoed": 0,
+    "unknown": 0,
+    "unreached": 0
+   }
+  },
+  "target": "PASS",
+  "evidence_sha256": null
+ },
+ "robust": {
+  "counts": {
+   "planned": 3,
+   "passed": 3,
+   "failed": 0,
+   "unknown": 0
+  },
+  "unknown_by": {},
+  "pass_bounds": [
+   3,
+   3
+  ],
+  "min_passes": 2,
+  "gate": "PASS",
+  "original_counts": {
+   "planned": 3,
+   "passed": 0,
+   "failed": 3,
+   "unknown": 0
+  }
+ },
+ "joint": {
+  "nominal": "PASS",
+  "nominal_target": "PASS",
+  "robust": "PASS",
+  "delivery": "PASS"
+ },
+ "coverage": {
+  "units_measured": 3,
+  "units_planned": 3,
+  "positions": {
+   "planned": 28,
+   "reached": 28,
+   "measured": 28,
+   "vetoed": 0,
+   "unknown": 0
+  }
+ },
+ "cost": {
+  "import": {
+   "cpu_us": 434,
+   "wall_us": 433,
+   "bytes_read": 5594
+  },
+  "cpu_us": 11679,
+  "wall_us": 11673,
+  "reader_cpu_us": 3623,
+  "reader_wall_us": 3619,
+  "bytes_written": 55364,
+  "attempts": 4,
+  "interrupted_attempts": 0,
+  "complete": true
+ },
+ "units": [
+  {
+   "unit": 0,
+   "status": "MEASURED",
+   "outcome": "PASS",
+   "reasons": [],
+   "sample": "cd24e52e6235235d43f29a3d3a93d49d13591acb56ebd32eb3a71c54ddef7ef0",
+   "assembly": "6c4eb763cb3d76287cf8c099e0b2f8a12134a616dbda3451b27ab8c1c43b19ae",
+   "original": {
+    "outcome": "FAIL",
+    "values": {
+     "min_mtf": 0.1,
+     "ttl_mm": 95.0,
+     "rear_mm": null,
+     "f_eff_mm": null,
+     "paraxial_efl_mm": null,
+     "f_number": null,
+     "min_relative_illumination": 0.6,
+     "max_distortion": 0.01
+    },
+    "reasons": [
+     "MTF"
+    ],
+    "worst": {
+     "field": "f016",
+     "r": 1,
+     "azimuth_deg": 270,
+     "axis": "radial"
+    }
+   },
+   "numerical": {
+    "converged": null,
+    "pupil_samples": [
+     64
+    ],
+    "positions": {
+     "planned": 9,
+     "measured": 9,
+     "vetoed": 0,
+     "unknown": 0,
+     "unreached": 0
+    }
+   },
+   "compensated": {
+    "outcome": "PASS",
+    "values": {
+     "min_mtf": 0.3,
+     "ttl_mm": 95.06,
+     "rear_mm": null,
+     "f_eff_mm": null,
+     "paraxial_efl_mm": null,
+     "f_number": null,
+     "min_relative_illumination": 0.6,
+     "max_distortion": 0.01
+    },
+    "reasons": [],
+    "worst": {
+     "field": "f016",
+     "r": 1,
+     "azimuth_deg": 270,
+     "axis": "radial"
+    },
+    "shift_mm": 0.06,
+    "certainty": "KNOWN",
+    "at_limit": false,
+    "best_mtf_bounds": [
+     0.3,
+     0.3
+    ]
+   },
+   "evidence_sha256": null
+  },
+  {
+   "unit": 1,
+   "status": "MEASURED",
+   "outcome": "PASS",
+   "reasons": [],
+   "sample": "3149614001e1a7ea7e449a803742080a7c6b75486dd05f5f68fb09b47bebda73",
+   "assembly": "68187a2defc78929ad71f958cc70e3c9bc99caccce56bbd8e1f938c1a9486352",
+   "original": {
+    "outcome": "FAIL",
+    "values": {
+     "min_mtf": 0.1,
+     "ttl_mm": 95.0,
+     "rear_mm": null,
+     "f_eff_mm": null,
+     "paraxial_efl_mm": null,
+     "f_number": null,
+     "min_relative_illumination": 0.6,
+     "max_distortion": 0.01
+    },
+    "reasons": [
+     "MTF"
+    ],
+    "worst": {
+     "field": "f016",
+     "r": 1,
+     "azimuth_deg": 270,
+     "axis": "radial"
+    }
+   },
+   "numerical": {
+    "converged": null,
+    "pupil_samples": [
+     64
+    ],
+    "positions": {
+     "planned": 9,
+     "measured": 9,
+     "vetoed": 0,
+     "unknown": 0,
+     "unreached": 0
+    }
+   },
+   "compensated": {
+    "outcome": "PASS",
+    "values": {
+     "min_mtf": 0.3,
+     "ttl_mm": 95.06,
+     "rear_mm": null,
+     "f_eff_mm": null,
+     "paraxial_efl_mm": null,
+     "f_number": null,
+     "min_relative_illumination": 0.6,
+     "max_distortion": 0.01
+    },
+    "reasons": [],
+    "worst": {
+     "field": "f016",
+     "r": 1,
+     "azimuth_deg": 270,
+     "axis": "radial"
+    },
+    "shift_mm": 0.06,
+    "certainty": "KNOWN",
+    "at_limit": false,
+    "best_mtf_bounds": [
+     0.3,
+     0.3
+    ]
+   },
+   "evidence_sha256": null
+  },
+  {
+   "unit": 2,
+   "status": "MEASURED",
+   "outcome": "PASS",
+   "reasons": [],
+   "sample": "38dd4a03fc2667770272c49d0a12eb04cbeb2aa5cd8fa83da49f61e892cc2f37",
+   "assembly": "7f2a28e7fd14988f77596e4aef2a10e43483829cf46298fbad9c818acbb8abe4",
+   "original": {
+    "outcome": "FAIL",
+    "values": {
+     "min_mtf": 0.1,
+     "ttl_mm": 95.0,
+     "rear_mm": null,
+     "f_eff_mm": null,
+     "paraxial_efl_mm": null,
+     "f_number": null,
+     "min_relative_illumination": 0.6,
+     "max_distortion": 0.01
+    },
+    "reasons": [
+     "MTF"
+    ],
+    "worst": {
+     "field": "f016",
+     "r": 1,
+     "azimuth_deg": 270,
+     "axis": "radial"
+    }
+   },
+   "numerical": {
+    "converged": null,
+    "pupil_samples": [
+     64
+    ],
+    "positions": {
+     "planned": 9,
+     "measured": 9,
+     "vetoed": 0,
+     "unknown": 0,
+     "unreached": 0
+    }
+   },
+   "compensated": {
+    "outcome": "PASS",
+    "values": {
+     "min_mtf": 0.3,
+     "ttl_mm": 95.06,
+     "rear_mm": null,
+     "f_eff_mm": null,
+     "paraxial_efl_mm": null,
+     "f_number": null,
+     "min_relative_illumination": 0.6,
+     "max_distortion": 0.01
+    },
+    "reasons": [],
+    "worst": {
+     "field": "f016",
+     "r": 1,
+     "azimuth_deg": 270,
+     "axis": "radial"
+    },
+    "shift_mm": 0.06,
+    "certainty": "KNOWN",
+    "at_limit": false,
+    "best_mtf_bounds": [
+     0.3,
+     0.3
+    ]
+   },
+   "evidence_sha256": null
+  }
+ ]
+}

@@ -536,11 +536,12 @@ def _project_label(source: str) -> str:
             "preview": "Project geometry preview (not a computed result)"}[source]
 
 
-def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.TreeStore:
+def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike, *, checked: bool = False) -> st.TreeStore:
     """The store whose store folder (``VERSION``, ``refs``, ``nodes``, ...) is ``root`` itself, read as the #137
     reader reads ``<workspace>/.os-optics``: a design's tree (``design_scope.design_dir``). Never creates anything:
-    ``TREE_NOT_FOUND`` without a VERSION, ``TREE_VERSION_UNSUPPORTED`` for another one."""
-    store = st.TreeStore(workspace)
+    ``TREE_NOT_FOUND`` without a VERSION, ``TREE_VERSION_UNSUPPORTED`` for another one. ``checked``: the caller already
+    knows that no team delivery there is closed to this session."""
+    store = st.TreeStore._resolved(workspace)
     root, old = Path(root), store.root
     for name, value in list(vars(store).items()):
         if isinstance(value, Path) and value != store.workspace:
@@ -549,6 +550,8 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
             except ValueError:
                 continue
     store.root = root
+    if not checked:
+        design_scope.guard_delivery("tree", opened=lambda: store)
     if not store.version_path.is_file():
         raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {root.as_posix()}", workspace=root.as_posix())
     store.check_version()
@@ -557,26 +560,39 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
 
 def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | None]:
     """The tree a viewer of ``workspace`` opens first (``view --tree``; its unscoped panel): ``(store_root, design)``
-    for ``TreeSource``, ``(None, None)`` for the workspace-wide tree. Read-only, as ``tree.store.open_tree`` chooses for
-    a read outside a host, but never refused while the workspace holds any tree:
+    for ``TreeSource``, ``(None, None)`` for the workspace-wide tree. Read-only, as ``tree.store.open_tree`` chooses,
+    but never refused while the workspace holds any tree:
 
-    1. the current requirement's tree (``current.json``), when it has one;
+    1. the tree of the requirement a host bound this process to, else of the current one (``current.json``), when it
+       has one;
     2. else the workspace-wide tree ``.os-optics/`` when it exists (earlier kits, and a host that made it);
     3. else the newest registered requirement that has a tree.
 
-    ``TREE_NOT_FOUND`` when the workspace holds no tree at all, naming what makes the first node."""
+    A tree whose team delivery is closed to this session is passed over. ``TREE_NOT_FOUND`` when no tree is left,
+    naming what makes the first node."""
+    from ..delivery.portfolio import closed
+
     folder = Path(workspace)
     current = design_scope.read_current(folder)
     trees = [doc["id"] for doc in design_scope.list_designs(folder)
              if (design_scope.design_dir(folder, doc["id"]) / "VERSION").is_file()]
-    if current is not None and current["requirement"] in trees:
-        design = current["requirement"]
-        return design_scope.design_dir(folder, design), design
+    binding = design_scope.current()
+    if binding is not None and (binding.workspace or folder).resolve() != folder.resolve():
+        binding = None
+    first = binding.design if binding is not None else current["requirement"] if current is not None else None
+    choices: list[str | None] = [first] if first in trees else []
     if (folder / st.STORE_DIR / "VERSION").is_file():
-        return None, None
-    if trees:
-        return design_scope.design_dir(folder, trees[-1]), trees[-1]
+        choices.append(None)
+    choices.extend(reversed(trees))
+    for design in choices:
+        if not closed(st.TreeStore._resolved(folder, design=design)):
+            return (design_scope.design_dir(folder, design), design) if design is not None else (None, None)
     where = folder.as_posix()
+    if choices:
+        raise wc.WorkflowError(
+            "TREE_NOT_FOUND", f"every design tree in {where} belongs to a team delivery that is closed to this session: "
+            "commit a node for this session's own requirement ('os-optics-kit node commit <project.json>'), then start "
+            "the viewer again", workspace=where)
     if current is not None:
         raise wc.WorkflowError(
             "TREE_NOT_FOUND", f"requirement {current['requirement']} of {where} has no node yet: run its Project "
@@ -591,7 +607,8 @@ def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | Non
 def open_workspace_tree(workspace: str | os.PathLike, **options: Any) -> "TreeSource":
     """The ``TreeSource`` of the tree ``workspace_tree`` chooses (``options``: ``TreeSource``'s)."""
     root, design = workspace_tree(workspace)
-    return TreeSource(workspace, store_root=root, design=design, **options)
+    # (the workspace-wide tree by its folder: a host binding would open the bound requirement's in its place)
+    return TreeSource(workspace, store_root=root or Path(workspace) / st.STORE_DIR, design=design, **options)
 
 
 class _ReadSoFar(st.TreeStore):
@@ -624,9 +641,10 @@ class TreeSource:
 
     def __init__(self, workspace: str | os.PathLike, *, poll_interval: float = POLL_S,
                  attempts: Callable[[str], list[dict]] | None = None, node_views: int = NODE_VIEWS,
-                 store_root: str | os.PathLike | None = None, design: str | None = None) -> None:
+                 store_root: str | os.PathLike | None = None, design: str | None = None, checked: bool = False) -> None:
         # TREE_NOT_FOUND / TREE_VERSION_UNSUPPORTED; never creates a store
-        self.store = st.open_store(workspace) if store_root is None else open_store_at(store_root, workspace)
+        self.store = (st.open_store(workspace) if store_root is None
+                      else open_store_at(store_root, workspace, checked=checked))
         self.workspace = self.store.workspace.resolve()
         self.design = design
         self.node_suffix = f"@{design}" if design else ""
@@ -1745,6 +1763,7 @@ class ScopedTrees:
         self._lock = threading.Lock()
         self._sources: dict[str, TreeSource] = {}  # least recently used first
         self._polled: dict[str, float] = {}
+        self._ledgers: dict[str, tuple[Any, bool]] = {}  # store -> its delivery ledger's stat, and whether it is closed
         self._closed = False
         self._provenance: dict[str, tuple[tuple[int, int] | None, dict[str, list[dict]]]] = {}
         self._running: tuple[float, list[dict]] | None = None
@@ -1809,13 +1828,12 @@ class ScopedTrees:
             source = self._sources.pop(store, None)
             if source is None:
                 root = self._store_root(store)
-                if not (root / "VERSION").is_file():
+                if not (root / "VERSION").is_file() or self._closed_to_session(store):
                     return None
                 try:
                     # the workspace-wide tree beside a requirement's base: opened as a requirement's is
-                    source = TreeSource(self.workspace, store_root=None if store == HISTORY else root,
-                                        design=None if store == HISTORY else store,
-                                        attempts=self._design_attempts(None if store == HISTORY else store))
+                    source = TreeSource(self.workspace, store_root=root, design=None if store == HISTORY else store,
+                                        attempts=self._design_attempts(None if store == HISTORY else store), checked=True)
                 except wc.WorkflowError:
                     return None
                 source.running = self._running_of(None if store == HISTORY else store)
@@ -1837,6 +1855,18 @@ class ScopedTrees:
     def sources(self) -> list[TreeSource]:
         with self._lock:
             return [self.base, *self._sources.values()]
+
+    def _closed_to_session(self, store: str) -> bool:
+        """Whether a team delivery keeps this viewer's session out of a tree. Showing a page is no attempt to enter it,
+        so nothing is recorded there. The answer is kept until the ledger changes: a page asks often."""
+        from ..delivery.portfolio import NAME, closed
+
+        stat = _stat(self._store_root(store) / NAME)
+        known = self._ledgers.get(store)
+        if known is None or known[0] != stat:
+            known = self._ledgers[store] = (stat, closed(
+                st.TreeStore._resolved(self.workspace, design=None if store == HISTORY else store)))
+        return known[1]
 
     def find_cached(self, snapshot_id: str) -> BuiltSnapshot | None:
         for source in self.sources()[1:]:

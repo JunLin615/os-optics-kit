@@ -1,0 +1,126 @@
+{
+ "schema": "os-optics-kit.independent-evaluation.v1",
+ "software": {
+  "engine_version": null,
+  "engine_build_id": null,
+  "kit_version": null,
+  "kit_source_sha256": null
+ },
+ "producer": {
+  "kind": "synthetic",
+  "name": "rehearsal",
+  "revision": "1",
+  "wheel_sha256": null
+ },
+ "keys": "OPAQUE",
+ "conditions": {
+  "wide-development-n4": {
+   "task": {
+    "id": "wide",
+    "revision": "rehearsal-1"
+   },
+   "profile": {
+    "schema": "rehearsal-profile",
+    "task": "wide",
+    "field_radii": [
+     0,
+     0.4,
+     0.7,
+     0.85,
+     1
+    ],
+    "azimuths_deg": [
+     0,
+     90,
+     180,
+     270
+    ],
+    "pupil_samples": [
+     64
+    ],
+    "base_min_mtf": 0.16
+   },
+   "materials": null,
+   "batch": {
+    "namespace": "development",
+    "count": 3,
+    "table": {
+     "name": "wide-development",
+     "namespace": "development",
+     "count": 3,
+     "seed": 200
+    }
+   },
+   "compensation": {
+    "half_stroke_um": 120,
+    "steps_per_side": 4
+   },
+   "min_passes": 2
+  },
+  "wide-development-n8": {
+   "task": {
+    "id": "wide",
+    "revision": "rehearsal-1"
+   },
+   "profile": {
+    "schema": "rehearsal-profile",
+    "task": "wide",
+    "field_radii": [
+     0,
+     0.4,
+     0.7,
+     0.85,
+     1
+    ],
+    "azimuths_deg": [
+     0,
+     90,
+     180,
+     270
+    ],
+    "pupil_samples": [
+     64
+    ],
+    "base_min_mtf": 0.16
+   },
+   "materials": null,
+   "batch": {
+    "namespace": "development",
+    "count": 3,
+    "table": {
+     "name": "wide-development",
+     "namespace": "development",
+     "count": 3,
+     "seed": 200
+    }
+   },
+   "compensation": {
+    "half_stroke_um": 120,
+    "steps_per_side": 8
+   },
+   "min_passes": 2
+  }
+ },
+ "queue": [
+  {
+   "key": "p49c0da4d8d525799",
+   "condition": "wide-development-n4"
+  },
+  {
+   "key": "p0520bcc4bf74bf21",
+   "condition": "wide-development-n4"
+  },
+  {
+   "key": "p49c0da4d8d525799",
+   "condition": "wide-development-n8"
+  },
+  {
+   "key": "p0520bcc4bf74bf21",
+   "condition": "wide-development-n8"
+  },
+  {
+   "key": "p49c0da4d8d525799",
+   "condition": "wide-development-n4"
+  }
+ ]
+}

@@ -23,6 +23,7 @@ import math
 from pathlib import Path
 
 from .. import workflow_common as wc
+from ..design_scope import guard_delivery
 from . import result_binding, store
 
 
@@ -185,6 +186,7 @@ def state_counts(pairs):
 
 def write_table(study_dir, rows, table_columns=None, name="table.csv"):
     """``table.csv`` (LF) of ``rows``; returns the columns."""
+    guard_delivery("write_table")
     table_columns = columns(rows) if table_columns is None else table_columns
     wc.write_csv(Path(study_dir) / name, rows, table_columns)
     return table_columns
@@ -203,6 +205,7 @@ def evaluation_block(study_dir):
     """The summary's ``evaluation`` block of a session study, or of a study with a keep step (``study.json``
     ``kept_runs``): ``evaluator``, ``keep_runs`` (the keep step's record), ``not_computed`` (the union over the
     samples' records) and ``meaning``; None for any other study, whose summary keeps its bytes."""
+    guard_delivery("evaluation_block")
     study = wc.read_json(Path(study_dir) / store.STUDY_FILE)
     mode = store.identity_evaluator(study.get("identity"))
     kept = study.get("kept_runs")
@@ -227,6 +230,7 @@ def finish_study(study_dir, rows):
     """Record the run catalog provenance and the aggregation time in ``study.json`` and the journal event
     ``aggregated``; returns the study. It holds the study's ownership while it does, so it is refused
     (``STUDY_RUNNING``) while an execution runs: an aggregation calls it before it writes any other file."""
+    guard_delivery("finish_study")
     with store.owned(study_dir):
         study = wc.read_json(Path(study_dir) / store.STUDY_FILE)
         study["catalog"] = wc.run_catalog_identity(rows)
@@ -245,6 +249,7 @@ def aggregate_generic(study_dir, *, plots=False, report=False):
     """Summary of a study without a tool-specific analysis (candidate studies, studies planned through Python):
     rows of every planned sample with the study's ``parameters`` (``[{name, unit}]``) and its ``row_labels``
     (label keys copied to each row), outcome counts, ``table.csv`` and ``summary.json``."""
+    guard_delivery("aggregate_generic")
     study_dir = Path(study_dir)
     study = wc.read_json(study_dir / store.STUDY_FILE)
     parameters = list(study.get("parameters") or [])

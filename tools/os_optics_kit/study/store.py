@@ -44,6 +44,7 @@ import time
 import uuid
 
 from .. import workflow_common as wc
+from ..design_scope import guard_delivery
 # the shared byte lock (_filelock); kept under these module names, which live/ imports and tests patch
 from .._filelock import WriteDenied, open_lock
 from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, unlock as _unlock
@@ -110,6 +111,7 @@ def timestamp():
 
 def append_journal(study_dir, event, sample_id=None, **fields):
     """Append one event line to ``journal.jsonl`` (called by the study's owning process only)."""
+    guard_delivery("append_journal")
     entry = {"t": timestamp(), "event": event}
     if sample_id is not None:
         entry["sample_id"] = sample_id
@@ -124,6 +126,7 @@ def append_journal(study_dir, event, sample_id=None, **fields):
 
 def read_journal(study_dir, *, strict=False):
     """Every event in order. Accounting refuses a damaged line that a progress reader can skip."""
+    guard_delivery("read_journal")
     path = Path(study_dir) / JOURNAL_FILE
     if not path.is_file():
         return []
@@ -159,6 +162,7 @@ def write_plan(study_dir, requests):
 
     Refuses duplicate sample ids. Sample directories and request files of ids that are no longer planned are
     removed, so the directory describes exactly this plan."""
+    guard_delivery("write_plan")
     study_dir = Path(study_dir)
     entries, seen = [], set()
     for request in requests:
@@ -214,6 +218,7 @@ def _relabel_record(study_dir, old_path, request):
 
 def read_plan(study_dir):
     """The plan entries in plan order; refuses a directory without a plan."""
+    guard_delivery("read_plan")
     path = Path(study_dir) / PLAN_FILE
     if not path.is_file():
         raise wc.WorkflowError("STUDY_NOT_PLANNED", f"{Path(study_dir).as_posix()} holds no plan.jsonl; plan the "
@@ -249,6 +254,7 @@ def read_plan(study_dir):
 def read_request(study_dir, sample_id):
     """The saved request of ``sample_id``, validated (its hash must match its content, its id must be
     ``sample_id``)."""
+    guard_delivery("read_request")
     path = request_path(study_dir, sample_id)
     if not path.is_file():
         raise wc.WorkflowError("REQUEST_MISSING", f"requests/{sample_id}.json is missing", sample_id=sample_id)
@@ -349,6 +355,7 @@ def require_same_identity(saved, current, *, plan=True, study_dir=None, resuming
 
 def read_study(study_dir):
     """``study.json`` of a planned study (``STUDY_NOT_PLANNED`` when the directory holds none with an identity)."""
+    guard_delivery("read_study")
     path = Path(study_dir) / STUDY_FILE
     study = wc.read_json(path) if path.is_file() else None
     if not isinstance(study, dict) or not isinstance(study.get("identity"), dict):
@@ -363,11 +370,13 @@ def read_study(study_dir):
 
 
 def write_study(study_dir, study):
+    guard_delivery("write_study")
     return write_json_atomic(Path(study_dir) / STUDY_FILE, study)
 
 
 def has_study(study_dir):
     """Whether ``study_dir`` already holds a planned study (``study.json`` with an identity and a plan)."""
+    guard_delivery("has_study")
     study_dir = Path(study_dir)
     if not (study_dir / STUDY_FILE).is_file() or not (study_dir / PLAN_FILE).is_file():
         return False
@@ -417,6 +426,7 @@ def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_proj
     reused by the next execution. Refused (``STUDY_RUNNING``) while an execution runs: it holds the study's
     ownership while it writes. ``evaluator``: the evaluator mode (``run_project`` or ``session``) the identity
     records; a resume refuses the other one. Returns ``(study, entries)``."""
+    guard_delivery("plan_study")
     study_dir = Path(study_dir)
     entries = [plan_entry(validate_request(request)) for request in requests]
     identity = study_identity(entries, header.get("engine") or {}, header.get("installed_catalog") or {},
@@ -448,6 +458,7 @@ def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_proj
 
 def clear_plan(study_dir):
     """Remove the plan files of a study directory (part of an overwrite)."""
+    guard_delivery("clear_plan")
     study_dir = Path(study_dir)
     for name in PLAN_DIRS:
         remove_tree(study_dir / name)
@@ -460,6 +471,7 @@ def clear_plan(study_dir):
 def read_record(study_dir, sample_id):
     """The saved record of a sample, or None when it has none or an unreadable one (not JSON, or without a job
     ``state`` and a requirement ``outcome`` of the known values: a damaged record is run again)."""
+    guard_delivery("read_record")
     path = sample_path(study_dir, sample_id)
     if not path.is_file():
         return None
