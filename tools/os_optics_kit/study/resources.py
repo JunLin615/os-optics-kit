@@ -266,14 +266,16 @@ def study_budget(study_dir=None, *, receipts=(), quota_core_min=None, reserve_co
         calls = [name for name, call in state.calls.items() if "ended" not in call]
         complete = meter != "manual" and state.reconciled
         budget = state.config["budget_us"]
-        return {"status": "OVER_BUDGET" if state.spent > budget else "DESCRIBED" if complete else "INCOMPLETE",
-                "meter": meter, "budget_us": budget, "spent_us": state.spent, "remaining_us": budget - state.spent,
+        over, remaining = (False, None) if budget is None else (state.spent > budget, budget - state.spent)
+        return {"status": "OVER_BUDGET" if over else "DESCRIBED" if complete else "INCOMPLETE",
+                "meter": meter, "budget_us": budget, "spent_us": state.spent, "remaining_us": remaining,
                 "attempts": len(state.executions), "outstanding": outstanding, "stop": state.stop,
                 "calls": len(state.calls), "active_calls": calls, "external_pending": state.external_pending,
                 "scheduler": state.scheduler,
                 "unknown_provider_time": sum(
                     c.get("provider_us") is None for c in state.calls.values()),
-                "core": _account(state.spent / 60_000_000, 0, budget / 60_000_000), **telemetry(state)}
+                "core": _account(state.spent / 60_000_000, 0, None if budget is None else budget / 60_000_000),
+                **telemetry(state)}
     if study_dir is None and not receipts:
         raise wc.WorkflowError("BAD_ARGUMENT", "give a study directory, at least one --receipt, or both")
     worker = _worker_usage(study_dir)

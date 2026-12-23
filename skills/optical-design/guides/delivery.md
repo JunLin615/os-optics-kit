@@ -11,7 +11,7 @@ kind: guide
 
 ## When to use
 
-- Someone needs an editable set of alternatives with a fixed capacity, one issue-time reference and an
+- Someone needs an editable set of alternatives, optionally with a fixed capacity or CPU budget, and an
   ordered history of every selection. A solo designer can use it without team tools.
 - Use `guides/delivery/imaging.md` for common-plane evidence and nested focus comparisons.
 
@@ -23,9 +23,10 @@ kind: guide
 ## Inputs
 
 - Work on one requirement. Commit a complete Project and resources using `tools/node.md`.
-- Choose `--task`, `--capacity` and the original `--budget-us` at issue. The seed occupies one removable slot.
-- Read `list` before an edit. Pass the observed revision as `--expect` and cumulative optical CPU in
-  microseconds as `--spent-us`. Use `add REF`, `replace KEY REF`, `remove KEY` or `restore KEY`.
+- `init REF` is enough. Add `--capacity`, `--budget-us` or `--host` only when needed. A host needs a budget.
+  The seed occupies one removable slot.
+- Read `list` before an edit. Pass the observed revision as `--expect`. Under a budget also pass cumulative
+  optical CPU in microseconds as `--spent-us`. Use `add REF`, `replace KEY REF`, `remove KEY` or `restore KEY`.
   A full portfolio still accepts an atomic replacement. Re-read after a competing change.
 - Only the sole designer or lead can edit or `close`. Close only when authorized work has ended.
   `event --help` lists role, review and receipt operations. An explicit meter supplies execution counters.
@@ -34,7 +35,9 @@ kind: guide
 
 - `list` gives active keys, historical keys, revision, role assignments and balance inputs.
 - `snapshot --cuts 25 50 75 100` includes issue at zero. Unknown cuts have null membership.
-- After closure use `export --out DIR --projects`. Keep the ledger and membership with the analyst.
+  An open cut stays unknown until the reading passes it. Without a budget there are no percentage cuts and
+  `export` works at any time.
+- After closing a budgeted portfolio use `export --out DIR --projects`. Keep the ledger and membership with the analyst.
   Give the evaluator only cleared anonymous Projects and notices. Save the terminal head separately.
   `replay DIR/ledger.json --head HASH` verifies the chain. `study budget --delivery DIR/ledger.json`
   accounts for attempts without charging their workers twice.
@@ -45,7 +48,7 @@ Run in a new workspace from the source checkout.
 
 ```sh
 os-optics-kit node commit cases/achromatic-imaging/project.json --workspace run-choices
-os-optics-kit node portfolio init HEAD --task demo --capacity 2 --budget-us 1000000 --workspace run-choices
+os-optics-kit node portfolio init HEAD --workspace run-choices
 os-optics-kit node portfolio list --workspace run-choices
 ```
 

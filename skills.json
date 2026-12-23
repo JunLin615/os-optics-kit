@@ -116,8 +116,8 @@
       "pages": [
         "guides/delivery/imaging.md"
       ],
-      "tokens": 691,
-      "sha256": "60b55bb62df99af9224c333a977f910a61e0113172ceb7dde22f58228942c640"
+      "tokens": 734,
+      "sha256": "bc833d9b9759ce36b91f99eb6a04841eb670633e23e75c656840971b40d4b7d1"
     },
     {
       "name": "delivery-depth",
@@ -688,8 +688,8 @@
     },
     {
       "path": "guides/delivery.md",
-      "sha256": "60b55bb62df99af9224c333a977f910a61e0113172ceb7dde22f58228942c640",
-      "tokens": 691
+      "sha256": "bc833d9b9759ce36b91f99eb6a04841eb670633e23e75c656840971b40d4b7d1",
+      "tokens": 734
     },
     {
       "path": "guides/delivery/imaging.md",
