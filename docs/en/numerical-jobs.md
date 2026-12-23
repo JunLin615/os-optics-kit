@@ -157,7 +157,8 @@ it, until the host attests its CPU time with `settle`. In Python, `ledger_receip
 names the ones to settle.
 
 In a host session (`DSH_SESSION_ID`), `os-optics-kit jobs` is open to the designers of the delivery only, like the other
-design commands. The host itself uses `python -m os_optics_kit.numerical_jobs` or the Python interface.
+design commands. The host itself uses `python -m os_optics_kit.numerical_jobs` or the Python interface. These make no
+delivery check, so the host has to keep them from its reviewers.
 
 A result is accepted when the CPU time charged so far fits the budget. While the host can still correct an earlier part of
 that time, the result is provisional, also that of a `strict` job. Its receipt has `verified` false, and
@@ -174,6 +175,15 @@ complete, nothing waits and the first final receipt is the verified one.
 
 Give one adapter the task of submitting receipts, and keep the last `seq` as its cursor. With `--actor` each receipt is
 an observation event. `--ndjson` prints one per line and nothing else.
+
+Three situations the adapter has to expect from the delivery ledger:
+
+- It crashed before it saved its cursor and submits a final receipt again. The ledger answers `ATTEMPT_INVALID` and
+  charges nothing. Treat the receipt as delivered when the ledger already shows that job as ended.
+- The ledger has the `job`, but the runner refused it, for example with `RUN_STOPPED`. Submit a verified `cancelled` receipt
+  with zero CPU time and `reconciled` true. Otherwise the job stays pending and the delivery cannot be settled.
+- The boundary is not accepted. The ledger then sees CPU time only after `settle`, and an edit made before that is
+  recorded at the older spend, which decides its cut. Settle promptly, or accept the boundary when cuts matter.
 
 A host can pass its own limits and requests as files. `init --manifest FILE` reads `run_id`, `budget_us`,
 `wall_limit_us` and `physical_cores` from an `os-optics.run.v1` manifest. `run --request FILE` reads an

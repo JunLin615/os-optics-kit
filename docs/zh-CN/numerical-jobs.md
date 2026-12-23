@@ -142,7 +142,7 @@ python -m os_optics_kit.numerical_jobs receipts run-cpu --after 0 --actor host-1
 并列出需要确认的执行。
 
 在宿主会话（`DSH_SESSION_ID`）中，`os-optics-kit jobs` 与其他设计命令一样，只对该交付的设计者开放。宿主自身使用
-`python -m os_optics_kit.numerical_jobs` 或 Python 接口。
+`python -m os_optics_kit.numerical_jobs` 或 Python 接口。这两种方式不做交付检查，因此宿主须自行阻止审阅者使用它们。
 
 当已计入的 CPU 时间符合预算时，结果被接受。只要宿主还可能更正其中较早的部分，这个结果就是暂定的，`strict` 任务的结果也
 一样。它的收据中 `verified` 为 false，`evidence.awaiting` 列出需要先确认的执行。`run` 以 `awaiting` 输出同一列表。
@@ -156,6 +156,15 @@ python -m os_optics_kit.numerical_jobs receipts run-cpu --after 0 --actor host-1
 
 请只让一个适配器提交收据，并把最后一个 `seq` 作为游标保存。使用 `--actor` 时，每张收据是一个观测事件。
 `--ndjson` 每行只输出一条，不输出其他内容。
+
+适配器须预料到交付账本的三种情况：
+
+- 适配器在保存游标之前崩溃，之后再次提交同一张最终收据。账本返回 `ATTEMPT_INVALID`，不计入任何时间。如果账本已显示该任务
+  结束，请把这张收据视为已送达。
+- 账本已有该 `job`，但运行器拒绝了它，例如返回 `RUN_STOPPED`。请提交一张已验证的 `cancelled` 收据，CPU 时间为零，`reconciled` 为
+  true。否则该任务一直处于等待状态，交付无法结算。
+- 边界未被接受。此时账本只有在 `settle` 之后才能看到 CPU 时间，在此之前的编辑按较早的用量记录，并据此确定所属的截点。请及时
+  确认；如果截点很重要，请接受该边界。
 
 宿主可以用文件传入限额和请求。`init --manifest FILE` 从 `os-optics.run.v1` 清单读取 `run_id`、`budget_us`、
 `wall_limit_us` 和 `physical_cores`。`run --request FILE` 读取 `os-optics.numerical-job.v1` 请求。
