@@ -90,3 +90,6 @@ behind each replacement.
 The [per-piece exchange reference](../../skills/optical-design/tools/export/pieces.md) explains the sample and
 surface numbering, local coordinates, commands, measurements and optional external wizard columns. A wizard
 average uses its own criterion and never substitutes for joint acceptance.
+
+To measure many finished designs under fixed conditions after a search has ended, use
+[independent evaluation](independent-evaluation.md).

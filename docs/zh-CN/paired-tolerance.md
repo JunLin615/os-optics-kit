@@ -49,3 +49,5 @@ os-optics-kit export tolerance-report --tolerance A --pieces --commitment seal.j
 单独复核临界件时，从 `compare.csv` 只复制已复核的行，保留原物理向量和两侧记录的摘要。在一侧或两侧的复核列填入 PASS、FAIL 或 UNKNOWN。为比较命令追加 `--recheck review.csv` 并更换输出目录。`diagnostic.mixed_counts` 展示局部替换后全批次的统计，`primary` 保留原值。工具核对原始记录身份，复核者须确认复测依据和补偿令。
 
 [逐件交换说明](../../skills/optical-design/tools/export/pieces.md)列出了件号、面号、局部坐标、补偿令、读数和可选的外部向导字段。向导平均值使用独立判据，不进入联合判定。
+
+搜索结束后，要在固定条件下测量多套定稿设计，请用[独立评估](independent-evaluation.md)。

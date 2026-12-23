@@ -17,7 +17,10 @@ that are not in a release yet come first, under "Unreleased".
   supply receipts.
 - Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
   with a review criterion for contributions.
-
+- Evaluate finished designs offline with [independent evaluation](docs/en/independent-evaluation.md). A resumable
+  queue measures anonymous native Projects once per condition and keeps failed, unsupported and unknown readings
+  apart. Common-sensor diffraction needs an imaging study and a measurement function. Without them it is reported
+  as unsupported.
 - Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
   that keeps team journals and the first review packet tied to one experimental condition.
 
