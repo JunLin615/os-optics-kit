@@ -53,14 +53,24 @@ print("done")
             assert not list(limits["cgroup"].glob("os-optics-job-*"))
 
 
+#: A process that takes a while to give back its memory, after its parent is gone already.
+LARGE = "\ndef large():\n    held = bytearray(300 << 20); held[::4096] = b'x' * len(held[::4096]); burn(60)\n"
+
+
 @linux
-def test_a_killed_job_in_its_own_sandbox_is_charged_in_full(start):
-    """The caller's sandbox has its own process-ID namespace. Killing its first process would discard the CPU time."""
+@pytest.mark.parametrize("code", [
+    pytest.param("burn(60)", id="alone"),
+    pytest.param(LARGE + "if os.fork() == 0: large()\nos.wait()", id="wrapper"),
+    pytest.param(LARGE + "if os.fork() == 0:\n    if os.fork() == 0: large()\n    os._exit(0)\nos.wait()\ntime.sleep(60)",
+                 id="orphan"),
+    pytest.param("while True:\n    if os.fork() == 0: burn(60)\n    os.wait()", id="respawning")])
+def test_a_killed_job_in_its_own_sandbox_is_charged_in_full(start, code):
+    """The caller's sandbox has its own process-ID namespace. It ends with its command, and CPU time in it is lost."""
     box = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"]
     if not shutil.which("bwrap") or subprocess.run([*box, "true"], capture_output=True).returncode:
         pytest.skip("no bubblewrap sandbox here")
     with start(budget=600_000, accept=["local"]) as runner:
-        rows = [runner.submit(replace(work, argv=[*box, *work.argv])) for work in (job("a", "burn(60)"), job("b", "burn(60)"))]
+        rows = [runner.submit(replace(work, argv=[*box, *work.argv])) for work in (job("a", code), job("b", code))]
         ended = [runner.wait(row["execution"], 20) for row in rows]
         assert [(row["status"], row["complete"]) for row in ended] == [("cancelled", True)] * 2
         assert sum(map(spent, ended)) >= 600_000

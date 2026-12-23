@@ -102,8 +102,8 @@ systemd-run --user --scope -p Delegate=yes python -m os_optics_kit.numerical_job
 `cpu_uncountable` 结束任务，因为任何预算都无法生效。只存在百分之几秒的进程可能逃过这项检查。这类命令请使用
 `cgroup` 或 `strict`。
 
-在 `local` 下，宿主可以在命令外再套一层自己的 bubblewrap 沙箱。强制终止这类任务时，先结束其中的进程，沙箱再有半秒时间
-上报它们的 CPU 时间，之后才会被终止。
+在 `local` 下，宿主可以在命令外再套一层自己的 bubblewrap 沙箱。强制终止这类任务时，先结束其中的进程，最后才结束沙箱，
+使它们的 CPU 时间仍能计入收据。
 
 | 平台 | `local` | `cgroup` | `strict` |
 | --- | --- | --- | --- |

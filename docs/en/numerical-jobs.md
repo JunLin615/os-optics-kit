@@ -114,7 +114,7 @@ A process that ignores `SIGCHLD` or sets `SA_NOCLDWAIT` makes the kernel discard
 few hundredths of a second can escape this check. Use `cgroup` or `strict` for such commands.
 
 Under `local`, a host may put its own bubblewrap sandbox around a command. When such a job is killed, its processes end
-first. The sandbox then has half a second to pass on their CPU time before it is killed too.
+first and the sandbox last, so that their CPU time still reaches the receipt.
 
 | Platform | `local` | `cgroup` | `strict` |
 | --- | --- | --- | --- |

@@ -29,6 +29,9 @@ PR_SET_PDEATHSIG, PR_SET_DUMPABLE, PR_SET_CHILD_SUBREAPER = 1, 4, 36
 KILL_TIMEOUT_S = 30.0
 #: How long a sandbox may outlast its killed jobs. It normally ends by itself as soon as it has reaped them.
 SANDBOX_REAP_S = 0.5
+#: How long killed jobs may take to give back their memory before their sandbox is killed over them.
+SANDBOX_WAIT_S = 5.0
+PF_EXITING = 0x4
 HELD_FD = 3
 #: Python changes some of these. A command starts with the defaults of the system.
 _DEFAULTS = [getattr(signal, name) for name in ("SIGCHLD", "SIGTERM", "SIGINT", "SIGHUP", "SIGPIPE", "SIGXFSZ")
@@ -53,6 +56,11 @@ def _stat(pid: int) -> list[str] | None:
             return handle.read().rpartition(")")[2].split()
     except OSError:
         return None
+
+
+def _ended_process(fields: list[str]) -> bool:
+    """Whether only the entry is left. The first thread of a process can end before the others."""
+    return fields[0] in "ZX" and int(fields[17]) < 2
 
 
 def _children(pid: int) -> list[int]:
@@ -87,12 +95,18 @@ def gaps() -> list[str]:
 
 
 def _discards_children(pid: int) -> bool:
-    """Whether a process ignores SIGCHLD. The kernel then drops the CPU time of its children instead of adding it."""
+    """Whether a process ignores SIGCHLD. The kernel then drops the CPU time of its children instead of adding it.
+
+    The kernel itself sets this in the first process of a process-ID namespace while that process ends."""
     try:
         with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 if line.startswith("SigIgn:"):
-                    return bool(int(line.split()[1], 16) >> (signal.SIGCHLD - 1) & 1)
+                    if not int(line.split()[1], 16) >> (signal.SIGCHLD - 1) & 1:
+                        return False
+                    fields = _stat(pid)
+                    return fields is not None and not (_ended_process(fields) or
+                                                       int(fields[6]) & PF_EXITING and int(fields[17]) < 2)
     except OSError:
         pass
     return False
@@ -194,32 +208,70 @@ def _is_sandbox(pid: int) -> bool:
         return False
 
 
-def _signal_tree(number: int, sandboxes: bool = False) -> None:
-    """Signal every descendant through a pidfd, after checking that it still belongs to this tree.
+def _send(pid: int, start: str, number: int) -> None:
+    """Signal a process through a pidfd, after checking that it is still the one that was read."""
+    try:
+        handle = os.pidfd_open(pid)  # type: ignore[attr-defined,unused-ignore]
+    except OSError:
+        return
+    try:
+        fields = _stat(pid)
+        if fields is not None and fields[19] == start:
+            signal.pidfd_send_signal(handle, number)  # type: ignore[attr-defined,unused-ignore]
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
 
-    A sandbox process is left out unless ``sandboxes``. Asked to end, it would take its jobs along before their grace.
-    Killed with them, the first process of a process-ID namespace lets the kernel discard their CPU time."""
+
+def _descendants() -> dict[int, tuple[int, str, bool]]:
+    """Parent, start and sandbox name of every living descendant, a parent before its children."""
+    found: dict[int, tuple[int, str, bool]] = {}
     seen, pending = {os.getpid()}, _children(os.getpid())
     while pending:
         pid = pending.pop()
-        if pid in seen:
+        fields = None if pid in seen else _stat(pid)
+        if fields is None or int(fields[1]) not in seen:
             continue
-        try:
-            handle = os.pidfd_open(pid)  # type: ignore[attr-defined,unused-ignore]
-        except OSError:
-            continue
-        try:
-            fields = _stat(pid)
-            if fields is None or int(fields[1]) not in seen:
-                continue
-            seen.add(pid)
-            pending += _children(pid)
-            if sandboxes or not _is_sandbox(pid):
-                signal.pidfd_send_signal(handle, number)  # type: ignore[attr-defined,unused-ignore]
-        except OSError:
-            pass
-        finally:
-            os.close(handle)
+        seen.add(pid)
+        pending += _children(pid)
+        if not _ended_process(fields):
+            found[pid] = int(fields[1]), fields[19], _is_sandbox(pid)
+    return found
+
+
+def _ask_tree() -> None:
+    """SIGTERM to every descendant except a sandbox, which would take its jobs along before their grace."""
+    for pid, (_, start, sandbox) in _descendants().items():
+        if not sandbox:
+            _send(pid, start, signal.SIGTERM)
+
+
+def _kill_tree(sandboxes: bool) -> bool:
+    """Kill every descendant. Returns whether a process other than a sandbox was still there.
+
+    A sandbox ends as soon as its command ends, and the kernel discards the CPU time of whatever is left in its
+    process-ID namespace. Unless ``sandboxes``, its processes are therefore killed first, its command is only stopped
+    until they are gone, and the sandbox itself is left to end by itself."""
+    tree = _descendants()
+    first: dict[int, int] = {}  # sandbox -> its command: the oldest child
+    for pid, (parent, start, sandbox) in tree.items():
+        if not sandbox and parent in tree and tree[parent][2]:
+            known = first.get(parent)
+            if known is None or (int(start), pid) < (int(tree[known][1]), known):
+                first[parent] = pid
+    busy = set()  # sandboxes that hold a living process besides their command
+    for pid in tree:
+        above = tree[pid][0]
+        while above in tree:
+            if first.get(above, pid) != pid:
+                busy.add(above)
+            above = tree[above][0]
+    held = {command for box, command in first.items() if box in busy}
+    for pid, (_, start, sandbox) in tree.items():
+        if sandboxes or not sandbox:
+            _send(pid, start, signal.SIGSTOP if pid in held and not sandboxes else signal.SIGKILL)
+    return any(not sandbox for _, _, sandbox in tree.values())
 
 
 # --------------------------------------------------------------------------------------------- cgroup leaf
@@ -379,6 +431,7 @@ def main(argv: list[str]) -> int:
     cause, leftover, complete = "exit", 0, 1
     due: float | None = None  # when the tree is killed (again)
     killing: float | None = None  # when killing started
+    emptied: float | None = None  # since when only sandboxes are left
     lifeline = True
     while True:
         while True:
@@ -408,7 +461,7 @@ def main(argv: list[str]) -> int:
             elif killing is None and line == b"term" and cause == "exit" and status is None:
                 cause, due = "term", time.monotonic() + grace_s
                 if adopts:
-                    _signal_tree(signal.SIGTERM)
+                    _ask_tree()
                 else:
                     _signal_group(leader, signal.SIGTERM)
         now = time.monotonic()
@@ -422,7 +475,11 @@ def main(argv: list[str]) -> int:
             if leaf:
                 leaf_write(leaf, "cgroup.kill", "1")
             if adopts:
-                _signal_tree(signal.SIGKILL, sandboxes=now - killing >= SANDBOX_REAP_S)
+                over = now - killing >= SANDBOX_WAIT_S or emptied is not None and now - emptied >= SANDBOX_REAP_S
+                if _kill_tree(over):
+                    emptied = None
+                elif emptied is None:
+                    emptied = now
             else:
                 _signal_group(leader, signal.SIGKILL)
             due = now + 0.05
