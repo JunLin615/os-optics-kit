@@ -29,7 +29,9 @@ EXIT_CODES = {"COMPLETED": 0, "succeeded": 0, "failed": 1, "transient": 2, "canc
 
 
 def _parser() -> wc.ArgumentParser:
-    parser = wc.ArgumentParser(prog="python -m os_optics_kit.numerical_jobs", description=__doc__.split("\n")[0])
+    # As the dispatcher or as a module: the usage shows the command that was typed.
+    started = sys.argv[0] if sys.argv and sys.argv[0].startswith("os-optics-kit ") else "python -m os_optics_kit.numerical_jobs"
+    parser = wc.ArgumentParser(prog=started, description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name: str, summary: str, *, state: bool = True) -> Any:
