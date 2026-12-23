@@ -306,13 +306,18 @@ class State:
         return views
 
 
-def fold(document: dict) -> State:
-    """Recognize a whole, ordered ledger. The recipient should retain the terminal head independently."""
+def fold(document: dict, known: State | None = None) -> State:
+    """Recognize a whole, ordered ledger. The recipient should retain the terminal head independently.
+
+    ``known`` is the state of an earlier reading. It is continued, and must not be used after a failure, when the
+    ledger still begins with the same events."""
     state = State()
     try:
         if document["schema"] != SCHEMA or not isinstance(document["events"], list) or not document["events"]:
             raise ValueError
-        for item in document["events"]:
+        if known is not None and document["events"][:len(known.events)] == known.events:
+            state = known
+        for item in document["events"][len(state.events):]:
             body = state.apply(item["action"], item["args"], item["instance"], item["causes"], item["reason"])
             rebuilt = state.append(body, item["timestamp"])
             if wc.canonical_json(rebuilt) != wc.canonical_json(item):

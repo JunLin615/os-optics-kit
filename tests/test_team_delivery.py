@@ -8,7 +8,8 @@ import os
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.delivery import Portfolio, replay
+from os_optics_kit.delivery import Portfolio, ledger, portfolio as portfolios, replay
+from os_optics_kit.design_scope import guard_delivery
 from tests.test_tree_portfolio import commit, outside_a_host, refuse  # noqa: F401
 from tests.workflow_fixtures import ENGINE_MISSING, HAS_ENGINE
 
@@ -822,3 +823,37 @@ def test_boundary_precedence(tmp_path, flags, expected):
     r = Run(tmp_path)
     assert boundary(r.host, **flags)["boundary"] == expected
     assert r.lead.list()["stop"] == expected
+
+
+def test_the_access_check_of_measured_work_does_not_grow_with_the_ledger(tmp_path, monkeypatch):
+    """Optical work pays for its CPU time. Asking for access again must not charge it for the length of the history."""
+    commit(tmp_path)
+    r = Run(tmp_path, "B1")
+    r.job("long")
+    for spent in range(1, 40):
+        r.receipt("long", spent, status="running")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    applied = []
+    apply = ledger.State.apply
+    monkeypatch.setattr(ledger.State, "apply", lambda self, *args: applied.append(args[0]) or apply(self, *args))
+    portfolios._followed.clear()
+    for _ in range(20):
+        guard_delivery("measure")
+    whole = len(applied)
+    assert whole == len(r.lead.ledger()["events"])
+    monkeypatch.delenv("DSH_SESSION_ID")
+    r.receipt("long", 40, status="running")
+    r.lead.event("assign", {"post": "lead", "previous": "one", "instance": "successor"})
+    monkeypatch.setenv("DSH_SESSION_ID", "successor")
+    applied.clear()
+    for _ in range(20):
+        guard_delivery("measure")
+    assert applied == ["receipt", "assign"]
+    monkeypatch.setenv("DSH_SESSION_ID", "one")  # the replaced instance is refused at once, and the refusal recorded
+    refuse("DELIVERY_DENIED", guard_delivery, "measure")
+    document = wc.read_json(r.lead.path)
+    assert document["events"][-1]["reason"] == "DELIVERY_DENIED"
+    document["events"][3]["args"]["job"] = "other"
+    r.lead.path.write_text(wc.canonical_json(document))
+    refuse("DELIVERY_CORRUPT", guard_delivery, "measure")

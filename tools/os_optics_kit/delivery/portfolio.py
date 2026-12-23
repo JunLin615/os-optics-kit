@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from pathlib import Path
+import threading
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -17,13 +18,31 @@ from .validation import require, token
 NAME = "delivery.json"
 
 
-def read(path: Path) -> State:
+def read(path: Path, known: State | None = None) -> State:
     try:
-        return fold(wc.read_json(path))
+        return fold(wc.read_json(path), known)
     except FileNotFoundError:
         raise wc.WorkflowError("DELIVERY_MISSING", "no portfolio was issued for this requirement") from None
     except ValueError:
         raise wc.WorkflowError("DELIVERY_CORRUPT", "unreadable delivery ledger") from None
+
+
+_followed: dict[Path, tuple[tuple[int, ...], State]] = {}
+_following = threading.Lock()
+
+
+def follow(path: Path) -> State:
+    """The verified state for a decision on access, for reading only. A study asks before every measurement, and the
+    work it measures must not pay for the length of the ledger. So an unchanged ledger is not read again, and of a
+    longer one only the new events are verified."""
+    with _following:
+        info = path.stat()
+        mark = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        seen, state = _followed.pop(path, (None, None))
+        if state is None or seen != mark:
+            state = read(path, state)
+        _followed[path] = mark, state
+        return state
 
 
 def pins(tree: store.TreeStore) -> list[str]:
@@ -62,8 +81,14 @@ def guard_access(operation: str, *, evaluator_only: bool = False, opened: Callab
 
 def _check(tree: store.TreeStore, operation: str, *, evaluator_only: bool = False) -> None:
     """Refuse a session that is no current designer of the separated delivery on this tree."""
-    if (tree.root / NAME).exists() and read(tree.root / NAME).separated:
-        Portfolio._in(tree)._visible(operation, evaluator_only=evaluator_only)
+    path = tree.root / NAME
+    if not path.exists():
+        return
+    state = follow(path)
+    if state.separated:
+        portfolio = Portfolio._in(tree)
+        if evaluator_only or portfolio._outside(portfolio._assigned(state)):
+            portfolio._visible(operation, evaluator_only=evaluator_only)  # reads the ledger anew and records the refusal
 
 
 def closed(tree: store.TreeStore) -> bool:
@@ -72,10 +97,11 @@ def closed(tree: store.TreeStore) -> bool:
     if not host_actor() or not (tree.root / NAME).exists():
         return False
     try:
-        if not read(tree.root / NAME).separated:
+        state = follow(tree.root / NAME)
+        if not state.separated:
             return False
         portfolio = Portfolio._in(tree)
-        return portfolio._outside(portfolio._state())
+        return portfolio._outside(portfolio._assigned(state))
     except wc.WorkflowError:
         return True
 
@@ -111,7 +137,10 @@ class Portfolio:
         self.instance = token(session or instance or "local")
 
     def _state(self) -> State:
-        state = read(self.path)
+        return self._assigned(read(self.path))
+
+    @staticmethod
+    def _assigned(state: State) -> State:
         require(state.config["farema"] == farema.resolve().metadata(), "FAREMA_PROFILE_MISMATCH",
                 "restore this delivery's original process assignment")
         return state
