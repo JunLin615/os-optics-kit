@@ -23,7 +23,7 @@ SIGMA = {"radius_fraction", "radius_mm", "thickness_fraction", "thickness_mm", "
 OPEN_LIMITS = {"min_illumination", "max_distortion", "efl_relative_tolerance"}
 LIMITS = OPEN_LIMITS | {"f_number", "base_min_mtf", "target_min_mtf", "base_max_ttl_mm", "target_max_ttl_mm",
                         "min_rear_mm", "min_glass_mm", "min_air_mm"}
-POSITIVE = {"f0_mm", "height_mm", "frequency_cyc_per_mm", "base_max_ttl_mm", "target_max_ttl_mm", "half_stroke_um"}
+POSITIVE = {"f0_mm", "height_mm", "frequency_cyc_per_mm", "base_max_ttl_mm", "target_max_ttl_mm", "half_stroke_um", "truncate_sigma"}
 NONNEGATIVE = {"base_min_mtf", "target_min_mtf", "min_air_mm", "min_rear_mm", "mtf_tolerance", "illumination_tolerance"}
 #: Each choice's first entry applies when the key is absent.
 CHOICES = {"refinement": ("adaptive", "all"), "stop_position": ("independent", "proportional"),

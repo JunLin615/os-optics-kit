@@ -40,7 +40,7 @@ os-optics-kit study imaging agreement run-bench/reading.json run-bench/denser.js
 | --- | --- |
 | `base_min_mtf`、`min_illumination`、`max_distortion`、`f_number`、`efl_relative_tolerance`、`base_max_ttl_mm`、`min_rear_mm`、`min_glass_mm`、`min_air_mm`、`target_min_mtf`、`target_max_ttl_mm` 中的任意几项 | 判断该限值。未给出的限值不产生判定，列在 `limits_not_declared` 中。一项都没有时，结果为 `NOT_ASSESSED`。照度、畸变和焦距限值可设为 `null`，表示尚未确定。`min_glass_mm` 可写成 `{"default": 0.35, "材料": 0.2}`。 |
 | 两个以上 `pupil_samples`，加上 `mtf_tolerance` 和 `illumination_tolerance` | 比较采样密度。`refinement` 取 `adaptive`（首对一致即停）或 `all`（测完全部密度，以最后一对为准）。 |
-| `sigma` | 生成制造装配。半径用 `radius_fraction` 或 `radius_mm`，厚度用 `thickness_fraction` 或 `thickness_mm`，可任意搭配。不适用的误差可以省略。 |
+| `sigma` | 生成制造装配。半径用 `radius_fraction` 或 `radius_mm`，厚度用 `thickness_fraction` 或 `thickness_mm`，可任意搭配。不适用的误差可以省略。`truncate_sigma` 设定正态抽样的截断位置，默认为 3。 |
 | `stop_position`：`independent` 或 `proportional` | 光阑两侧各有独立的空气间隔误差，或在间隔中保持原来的比例。与顶点共面的光阑随该顶点移动。 |
 | `first_order`：`as_built` 或 `centered` | 焦距和 F 数取自实际装配，或取自去除偏心和倾斜后的同一轴向系统。畸变使用同一焦距。 |
 | `losses`：`{"interfaces": false, "bulk": false}` | 不计界面损耗或玻璃体损耗。截光始终计入。 |

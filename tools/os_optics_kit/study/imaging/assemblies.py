@@ -71,19 +71,19 @@ def sample_id(table: dict, unit: int) -> str:
     return wc.canonical_digest([DRAW, table["task"], table["namespace"], table["name"], table["seed"], unit])
 
 
-def standard(sample: str, error: str, ordinal: int, member: int, axis: str) -> float:
-    """Independent scalar conditional N(0,1) | abs(z) <= 3. Never clip tails or renormalize variance."""
+def standard(sample: str, error: str, ordinal: int, member: int, axis: str, truncate: float = 3) -> float:
+    """Independent scalar conditional N(0,1) | abs(z) <= truncate. Never clip tails or renormalize variance."""
     digest = wc.canonical_digest([sample, error, ordinal, member, axis])
     uniform = (int(digest[:13], 16) + 0.5) / (1 << 52)
-    return 3 * tolerance_groups._standard("shared", {"truncate_sigma": 3}, [uniform])["value"]
+    return truncate * tolerance_groups._standard("shared", {"truncate_sigma": truncate}, [uniform])["value"]
 
 
-def _draws(sample: str, sigma: dict, errors: list[dict]):
+def _draws(sample: str, sigma: dict, truncate: float, errors: list[dict]):
     """The scalar errors of one unit. An error without a standard deviation is neither drawn nor recorded."""
     def delta(kind: str, ordinal: int, member: int = 0, axis: str = "z") -> float:
         if kind not in sigma:
             return 0.0
-        z = standard(sample, ADDRESS.get(kind, kind), ordinal, member, axis)
+        z = standard(sample, ADDRESS.get(kind, kind), ordinal, member, axis, truncate)
         value = sigma[kind] * z
         errors.append({"error": kind, "ordinal": ordinal, "member": member, "axis": axis, "standard": z, "delta": value})
         return value
@@ -148,7 +148,7 @@ def assemble(prescription: dict, table: dict | None = None, unit: int | None = N
 
     if table is not None:
         sigma = profile["sigma"]
-        delta = _draws(sample, sigma, errors)
+        delta = _draws(sample, sigma, profile.get("truncate_sigma", 3), errors)
         carried = profile.get("stop_position") == "proportional"
         advance = 0.0
         stops: list[tuple[list, tuple[float, float] | None]] = []  # with the vertex before each stop

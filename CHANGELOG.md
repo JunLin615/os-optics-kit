@@ -9,8 +9,11 @@ that are not in a release yet come first, under "Unreleased".
 
 - [Edit and replay a delivery portfolio](docs/en/delivery.md) on a design tree, including replacement,
   restoration, cut membership, role decisions, optional staged reviews and host CPU receipts.
-- [Plan paired imaging studies](docs/en/imaging-study.md) over native assemblies. Check common-plane
-  measurements, compare locked focus grids and retain unresolved optics and clearance bounds.
+- [Measure and compare lens assemblies on one sensor plane](docs/en/imaging-study.md). Measurement, focus,
+  assembly errors, comparisons and pass counts each work alone with their own settings. One pupil density gives
+  a reading marked as unchecked for convergence. Two example study profiles are included as data.
+- Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
+  with a review criterion for contributions.
 
 - Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
   that keeps team journals and the first review packet tied to one experimental condition.

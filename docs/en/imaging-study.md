@@ -42,7 +42,7 @@ Add a group to the profile only for the operation that uses it.
 | --- | --- |
 | Any of `base_min_mtf`, `min_illumination`, `max_distortion`, `f_number`, `efl_relative_tolerance`, `base_max_ttl_mm`, `min_rear_mm`, `min_glass_mm`, `min_air_mm`, `target_min_mtf`, `target_max_ttl_mm` | decide that limit. An absent limit gives no gate and is listed in `limits_not_declared`. With none, the outcome is `NOT_ASSESSED`. `null` keeps an illumination, distortion or focal length decision open. `min_glass_mm` can be `{"default": 0.35, "MATERIAL": 0.2}`. |
 | Two or more `pupil_samples` with `mtf_tolerance` and `illumination_tolerance` | compare densities. `refinement` is `adaptive` (stop at the first agreeing pair) or `all` (measure every density and decide on the last pair). |
-| `sigma` | make manufactured assemblies. Give radius as `radius_fraction` or `radius_mm` and thickness as `thickness_fraction` or `thickness_mm`, in any mix. Leave out an error that does not apply. |
+| `sigma` | make manufactured assemblies. Give radius as `radius_fraction` or `radius_mm` and thickness as `thickness_fraction` or `thickness_mm`, in any mix. Leave out an error that does not apply. `truncate_sigma` (3 when absent) sets where the normal draws end. |
 | `stop_position`: `independent` or `proportional` | give the stop its own air error on each side, or keep its fraction of the air gap. A coplanar stop follows its vertex. |
 | `first_order`: `as_built` or `centered` | take focal length and F-number from the assembly, or from the same axial stack without decenters and tilts. Distortion uses the same focal length. |
 | `losses`: `{"interfaces": false, "bulk": false}` | leave out surface or glass losses. Clipping always counts. |
