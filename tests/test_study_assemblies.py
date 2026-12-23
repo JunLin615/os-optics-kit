@@ -166,6 +166,48 @@ def test_draw_keys_pair_across_order_workers_and_missing_components(tmp_path):
         assemble(design, {**table, "profile_sha256": "1" * 64}, 0)
 
 
+def stop_at_first_vertex():
+    d = fixture()
+    stop, lens = d["project"]["components"][1:3]
+    assert stop["instance_id"] == "STOP" and lens["instance_id"] == "L1"
+    stop["nominal_pose"]["position_mm"] = list(lens["nominal_pose"]["position_mm"])
+    d["key"] = physical_key(d["project"], d["catalog"])
+    return d
+
+
+@engine
+def test_a_stop_at_the_first_vertex_never_fails_for_its_order_alone():
+    d = stop_at_first_vertex()
+    table = batch(d["profile"], "development", "front-stop", 1)
+    before = []
+    for unit in range(12):
+        a = assemble(d, table, unit)
+        stop, lens = (c["nominal_pose"]["position_mm"][2] for c in a["project"]["components"][1:3])
+        before.append(stop > lens)
+        assert a["order"] == ["STOP", "L1", "L2"]
+        result = geometry(a["project"], d["profile"], order=a["order"])
+        assert result["gates"]["order"] == "PASS" and result["outcome"] == "PASS"
+    assert any(before) and not all(before)
+    # Refracting groups that pass each other remain a failure.
+    assert geometry(a["project"], d["profile"], order=["STOP", "L2", "L1"])["gates"]["order"] == "FAIL"
+
+
+def test_component_list_order_never_selects_the_side_of_a_coincident_stop():
+    d = stop_at_first_vertex()
+    swapped = deepcopy(d)
+    parts = swapped["project"]["components"]
+    parts[1], parts[2] = parts[2], parts[1]
+    swapped["key"] = physical_key(swapped["project"], swapped["catalog"])
+    assert swapped["key"] == d["key"]
+    table = batch(d["profile"], "development", "front-stop", 1)
+    for unit in range(4):
+        a, b = (assemble(x, table, unit) for x in (d, swapped))
+        assert a["order"] == b["order"] and a["errors"] == b["errors"]
+        assert (a["ttl_mm"], a["rear_mm"]) == (b["ttl_mm"], b["rear_mm"])
+        assert {c["instance_id"]: c["nominal_pose"] for c in a["project"]["components"]} == {
+            c["instance_id"]: c["nominal_pose"] for c in b["project"]["components"]}
+
+
 def test_conditioned_gaussian_is_neither_clamped_nor_rescaled():
     from statistics import NormalDist
 

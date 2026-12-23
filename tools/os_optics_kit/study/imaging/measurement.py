@@ -63,7 +63,8 @@ def request(assembly: dict, shift_mm: float, samples: int, source: dict, *, quic
     guard_delivery("request")
     verify_assembly(assembly)
     p = assembly["profile"]
-    require(finite(shift_mm) and abs(Decimal(str(shift_mm))) * 1000 <= Decimal(str(p["half_stroke_um"])),
+    # The same rounded endpoint as focus.offsets
+    require(finite(shift_mm) and abs(shift_mm) <= float(Decimal(str(p["half_stroke_um"])) / 1000),
             "actuator outside travel")
     shift_mm = float(shift_mm) if shift_mm else 0.0
     require(type(samples) is int and samples in p["pupil_samples"], "unknown pupil density")
@@ -73,6 +74,7 @@ def request(assembly: dict, shift_mm: float, samples: int, source: dict, *, quic
         require(samples == p["pupil_samples"][0] and isinstance(quick, list) and quick
                 and all(finite(v) and 0 <= v <= 1 for v in quick) and sorted(set(quick)) == quick and quick[0] == 0,
                 "quick reads use ordered radii and the first pupil density")
+        quick = [float(v) if v else 0.0 for v in quick]  # equal radii must give one request hash
     sensor, directions = _coordinates(project, {**p, "field_radii": quick} if quick is not None else p)
     spec = {"api": API, "model": MODEL.copy(), "units": UNITS.copy(), "producer": source, "prescription": assembly["key"],
             "project_sha256": wc.canonical_digest(project), "catalog": assembly["catalog"],

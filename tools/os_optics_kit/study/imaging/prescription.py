@@ -72,7 +72,8 @@ def layout(project: dict, *, temperature_c: float | None = None) -> tuple[list[t
     stop = aperture.get("stop_surface_id")
     _scope(bool(surfaces) and (len(irises) == 1 and stop in (None, irises[0]) or not irises and stop in surfaces),
            "identify one physical aperture stop and at least one refractor")
-    bodies.sort(key=lambda item: item[0]["nominal_pose"]["position_mm"][2])
+    # A stop at a first vertex precedes that lens. The order of the component list has no meaning.
+    bodies.sort(key=lambda item: (item[0]["nominal_pose"]["position_mm"][2], "surfaces" in item[1], item[0]["instance_id"]))
     return bodies, sensor
 
 

@@ -41,6 +41,22 @@ def test_cannot_relabel_a_design_or_assembly_between_import_and_measurement():
         assemble(d, t, 0)
 
 
+def test_equal_numbers_give_one_request_and_every_focus_endpoint_is_within_travel():
+    from os_optics_kit.study.imaging.focus import offsets
+
+    d = design()
+    whole = request(assemble(d), 0, 129, SYNTHETIC, quick=[0, 1])
+    assert request(assemble(d), 0.0, 129, SYNTHETIC, quick=[0.0, 1.0])["request_hash"] == whole["request_hash"]
+    # 3 * 1.1. Its endpoint in mm rounds up in binary.
+    d["profile"]["half_stroke_um"] = 3.3000000000000003
+    d = {k: v for k, v in d.items() if k in ("project", "key", "catalog", "profile")}
+    unit = assemble(d, batch(d["profile"], "development", "stroke", 1), 0)
+    for shift in offsets(d["profile"]["half_stroke_um"], 1):
+        assert request(unit, shift, 129, SYNTHETIC)["labels"]["imaging"]["shift_mm"] == shift
+    with pytest.raises(wc.WorkflowError, match="outside travel"):
+        request(unit, 0.0034, 129, SYNTHETIC)
+
+
 def test_weighted_complex_both_axes_and_rotated_mapping():
     req = sample()
     raw = measured(req)

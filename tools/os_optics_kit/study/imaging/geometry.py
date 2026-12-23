@@ -119,8 +119,10 @@ def geometry(doc: dict, profile: dict, *, order: list[str] | None = None) -> dic
     lengths = dimensions(doc, order=order)
     gates = axial_gates(lengths, profile)
     if order is not None:
-        actual = [c["instance_id"] for c, _ in layout(doc)[0]]
-        gates["order"] = "PASS" if actual == order else "FAIL"
+        # Refracting groups cannot pass each other. A thin stop can lie at a lens vertex, where a small error moves it to
+        # either side of the vertex without contact. The solids inspection decides whether it touches the glass.
+        actual = [c["instance_id"] for c, m in layout(doc)[0] if "surfaces" in m]
+        gates["order"] = "PASS" if actual == [key for key in order if key in actual] else "FAIL"
     readings: dict = {}
     result: dict = {**lengths, "gates": gates, "clearances": readings}
     try:
