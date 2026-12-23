@@ -540,7 +540,7 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
     """The store whose store folder (``VERSION``, ``refs``, ``nodes``, ...) is ``root`` itself, read as the #137
     reader reads ``<workspace>/.os-optics``: a design's tree (``design_scope.design_dir``). Never creates anything:
     ``TREE_NOT_FOUND`` without a VERSION, ``TREE_VERSION_UNSUPPORTED`` for another one."""
-    store = st.TreeStore(workspace)
+    store = st.TreeStore._resolved(workspace)
     root, old = Path(root), store.root
     for name, value in list(vars(store).items()):
         if isinstance(value, Path) and value != store.workspace:
@@ -549,6 +549,7 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike) -> st.T
             except ValueError:
                 continue
     store.root = root
+    design_scope.guard_delivery("tree", opened=lambda: store)
     if not store.version_path.is_file():
         raise wc.WorkflowError("TREE_NOT_FOUND", f"no design tree in {root.as_posix()}", workspace=root.as_posix())
     store.check_version()
@@ -1745,6 +1746,7 @@ class ScopedTrees:
         self._lock = threading.Lock()
         self._sources: dict[str, TreeSource] = {}  # least recently used first
         self._polled: dict[str, float] = {}
+        self._refused: set[str] = set()  # team deliveries that are closed to this viewer's session
         self._closed = False
         self._provenance: dict[str, tuple[tuple[int, int] | None, dict[str, list[dict]]]] = {}
         self._running: tuple[float, list[dict]] | None = None
@@ -1809,14 +1811,16 @@ class ScopedTrees:
             source = self._sources.pop(store, None)
             if source is None:
                 root = self._store_root(store)
-                if not (root / "VERSION").is_file():
+                if store in self._refused or not (root / "VERSION").is_file():
                     return None
                 try:
                     # the workspace-wide tree beside a requirement's base: opened as a requirement's is
                     source = TreeSource(self.workspace, store_root=None if store == HISTORY else root,
                                         design=None if store == HISTORY else store,
                                         attempts=self._design_attempts(None if store == HISTORY else store))
-                except wc.WorkflowError:
+                except wc.WorkflowError as exc:
+                    if exc.code == "DELIVERY_DENIED":
+                        self._refused.add(store)  # every attempt is recorded in that delivery: a page asks often
                     return None
                 source.running = self._running_of(None if store == HISTORY else store)
                 self._polled[store] = time.monotonic()

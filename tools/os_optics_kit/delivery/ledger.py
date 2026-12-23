@@ -108,7 +108,8 @@ class State:
 
     def authorize(self, action: str, actor: str) -> None:
         role = self.role(actor)
-        require(action != "access", "DELIVERY_DENIED", "operation unavailable to this delivery session")
+        require(action != "access", "DELIVERY_DENIED", "this session has no design post in the team delivery here. "
+                "Bind it to another requirement to do other work")
         require(action in EVENTS or action in EDITS, "DELIVERY_INVALID", "unknown operation")
         if action in observations.HOST:
             allowed = role == "host"

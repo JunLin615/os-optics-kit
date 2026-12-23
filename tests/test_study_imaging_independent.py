@@ -210,6 +210,7 @@ def test_uneven_signed_moves_focus_without_a_zero_stroke_or_doubling(tmp_path):
     summary, doc = run(tmp_path, "focus", "f.json", unit, "--producer", src, "--receipts", tmp_path / "receipts",
                        "--settings", chosen, "--shifts-mm", *shifts)
     assert doc == focus(a, None, SYNTHETIC, read, shifts_mm=shifts, settings=settings)
+    assert summary["settings"] == settings  # the printed line says that the profile's sampling was replaced
     assert all(row["status"] == "CONVERGED" for row in doc["positions"]) and "convergence" not in summary
 
 

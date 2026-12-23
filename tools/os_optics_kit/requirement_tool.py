@@ -54,11 +54,12 @@ def _summary(record: dict) -> dict:
 
 
 def _tree_counts(workspace: Path, design: str | None) -> dict:
-    """``{"solutions", "nodes"}`` of a tree, from its folders alone (no journal is read)."""
+    """``{"solutions", "nodes"}`` of a tree, from its folders alone (no journal is read). The counts of a team
+    delivery show too: its contents stay closed."""
     from .tree import solutions as sol
     from .tree import store as st
 
-    store = st.TreeStore(workspace, design=design)
+    store = st.TreeStore._resolved(workspace, design=design)
     names = set(sol.read_solutions(store)) | set(sol._branches(store))
     return {"solutions": len(names), "nodes": len(store.node_ids())}
 
@@ -66,6 +67,7 @@ def _tree_counts(workspace: Path, design: str | None) -> dict:
 def list_requirements(*, workspace: PathLike | None = None) -> dict:
     """Every registered requirement of the workspace, oldest first, with the current one marked (the bound one inside
     a host), and what the workspace-wide tree of earlier kits holds (``history``)."""
+    design_scope.guard_delivery("requirement")
     folder = _workspace(workspace)
     binding = design_scope.current()
     chosen = design_scope.read_current(folder) if binding is None else None

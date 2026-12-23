@@ -210,7 +210,8 @@ unknown. A quick request with `--quick 0 .5 .8 1` reads those field radii at any
    one complete batch. Use draws that no design choice used for a yield claim. The pass-count interval is [passes, passes + unknowns].
    With a threshold of 52, counts 52, 51 and 51 with one unknown give pass, fail and unknown.
 4. Put the three development tables in one directory at `n=64`. `compare DESIGN DEV_DIR` takes
-   its task from DESIGN and compares nested `n=4,8,16,32` against 64 on identical units.
+   its task from DESIGN and compares nested `n=4,8,16,32` against 64 on identical units. It counts passes, so
+   it needs a position limit. Without one, use `agreement` on two focus results.
    Per design allow at most one pass disagreement and require at least 95% of comparable best
    MTFs within .005. Inspect the reasons for infeasible pairs. `VALIDATE` requests the smallest
    qualifying grid. Append `--validation DIR` for each fresh 128-unit batch measured at twice

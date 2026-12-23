@@ -463,6 +463,84 @@ def test_a_team_delivery_is_closed_to_a_session_bound_to_another_requirement(tmp
     refuse("DELIVERY_DENIED", store.open_store, tmp_path, design=names[0])  # its own delivery comes first
 
 
+def test_readers_check_the_delivery_they_open(tmp_path, monkeypatch):
+    """The viewer and the requirement list look at several trees of one workspace from one session."""
+    from os_optics_kit import design_scope, requirement_tool
+    from os_optics_kit.viewer import tree_source
+
+    open_id, team_id = (design_scope.create_requirement(tmp_path, name=n)["id"] for n in ("Open", "Team"))
+    for name in (open_id, team_id):
+        design_scope.write_current(tmp_path, name, None)
+        node = commit(tmp_path)
+    Portfolio(workspace=tmp_path, instance="lead").init(node, arm="Full")
+    ledger = design_scope.design_dir(tmp_path, team_id) / "delivery.json"
+    design_scope.write_current(tmp_path, open_id, None)
+    monkeypatch.setenv("DSH_SESSION_ID", "reader")
+
+    def opened(name):
+        source = tree_source.TreeSource(tmp_path, store_root=design_scope.design_dir(tmp_path, name), design=name)
+        source.close()
+        return source.design
+
+    assert opened(open_id) == open_id
+    refuse("DELIVERY_DENIED", opened, team_id)
+    listed = {row["id"]: row["nodes"] for row in requirement_tool.list_requirements(workspace=tmp_path)["requirements"]}
+    assert listed == {open_id: 1, team_id: 1}
+
+    scoped = tree_source.ScopedTrees(tree_source.open_workspace_tree(tmp_path))
+    try:
+        assert scoped.source(team_id) is None
+        before = ledger.read_bytes()
+        whole = tree_source.Scope("workspace", None, ())
+        for _ in range(3):  # a page asks again and again
+            groups = {g["store"]: g for g in scoped.document(whole)["groups"]}
+        assert groups[open_id]["node_count"] == 1
+        assert not groups[team_id]["exists"] and groups[team_id]["nodes"] == []
+        assert ledger.read_bytes() == before
+    finally:
+        scoped.close()
+        scoped.base.close()
+
+    # The team's own designer has the opposite view, and a delivery on the workspace-wide tree closes no requirement.
+    monkeypatch.setenv("DSH_SESSION_ID", "lead")
+    assert opened(team_id) == team_id
+    monkeypatch.delenv("DSH_SESSION_ID")
+    wide = commit(tmp_path, requirement=None)
+    Portfolio(workspace=tmp_path, requirement=None, instance="wide-lead").init(wide, arm="B1")
+    monkeypatch.setenv("DSH_SESSION_ID", "reader")
+    assert opened(open_id) == open_id
+    assert requirement_tool.list_requirements(workspace=tmp_path)["history"] == {"nodes": 1}
+
+
+def test_a_reviewer_cannot_open_another_workspaces_set(tmp_path, monkeypatch):
+    from os_optics_kit import cli
+    from tests.workflow_fixtures import invoke
+
+    team, other = tmp_path / "team", tmp_path / "other"
+    for folder in (team, other):
+        folder.mkdir()
+    team_node = commit(team)
+    lead = Portfolio(workspace=team, instance="lead")
+    lead.init(team_node, arm="Full", public={"brief": "lens", "constraints": "none"})
+    lead.event("invite", {"review": "look", "kind": "optical", "instance": "reviewer"})
+    other_node = commit(other)
+    plain = Portfolio(workspace=other)
+    issued = plain.init(other_node)
+    before = plain.path.read_bytes()
+    monkeypatch.chdir(team)
+    monkeypatch.setenv("DSH_SESSION_ID", "reviewer")
+    refuse("DELIVERY_DENIED", Portfolio, workspace=other)
+    code, _, _ = invoke(cli.main, ["node", "portfolio", "event", "decision", "--data", '{"decision":"x"}',
+                                   "--cause", issued["id"], "--workspace", str(other)])
+    assert code == 4 and plain.path.read_bytes() == before
+    monkeypatch.setenv("DSH_OSO_CONTEXT", "fresh")
+    own = Portfolio(workspace=team)
+    start(own, "reading")
+    assert own.event("packet", {"review": "look", "stage": "initial", "fresh": True})["status"] == "COMPLETED"
+    monkeypatch.setenv("DSH_SESSION_ID", "lead")  # a designer keeps access to a set that separates nobody
+    assert Portfolio(workspace=other).list()["revision"] == 0
+
+
 def test_a_plain_set_locks_no_session_out_of_the_kit_or_the_set(tmp_path, monkeypatch):
     from os_optics_kit import cli
     from tests.workflow_fixtures import invoke

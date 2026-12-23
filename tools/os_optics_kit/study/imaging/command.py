@@ -163,5 +163,5 @@ def dispatch(args):
     return {"status": status, "action": args.action, "out": str(args.out), "sha256": wc.sha256_file(args.out),
             **({"producer": producer} if producer else {}),
             "measurement_status": doc.get("status"), **{k: doc[k] for k in (
-                "key", "unit", "sample_id", "request_hash", "outcome", "optimum", "joint", "n", "state", "convergence", "sampling_qualification")
-                if k in doc}}
+                "key", "unit", "sample_id", "request_hash", "outcome", "optimum", "joint", "n", "state", "convergence", "settings",
+                "sampling_qualification") if k in doc}}
