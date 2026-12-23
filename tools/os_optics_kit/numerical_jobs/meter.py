@@ -150,12 +150,14 @@ class Meter:
 
     # ------------------------------------------------------------------------------------------- admission
 
-    def admit(self, request: JobRequest, *, owner: str, boundary: str, coverage: str, required: str | None = None) -> dict:
+    def admit(self, request: JobRequest, *, owner: str, boundary: str, coverage: str, required: str | None = None,
+              gate: Callable[[], None] | None = None) -> dict:
         """Reserve one execution, or return the one an identical request already has. ``new`` tells which.
 
-        ``required`` is the weakest boundary the caller accepts for an earlier execution."""
+        ``required`` is the weakest boundary the caller accepts for an earlier execution. ``gate`` is called right before
+        a new execution is reserved and refuses it by raising."""
         self._reached()  # kept also when the admission is refused
-        return self._admit(request, owner, boundary, coverage, required)
+        return self._admit(request, owner, boundary, coverage, required, gate)
 
     @_transaction(durable=False)
     def _reached(self, db: sqlite3.Connection) -> None:
@@ -163,7 +165,7 @@ class Meter:
 
     @_transaction()
     def _admit(self, db: sqlite3.Connection, request: JobRequest, owner: str, boundary: str, coverage: str,
-               required: str | None) -> dict:
+               required: str | None, gate: Callable[[], None] | None) -> dict:
         earlier = _existing(db, request)
         if earlier is not None:
             if required is not None and MODES.index(earlier["boundary"]) < MODES.index(required):
@@ -198,6 +200,8 @@ class Meter:
                    " status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'declared', 'running')",
                    (execution, request.job, request.attempt, request.kind, request.input_sha256, request.digest(),
                     request.cores, request.remaining_us, request.deadline_us, request.result,
+        if gate is not None:
+            gate()
                     json.dumps(request.temporary_exits), owner, boundary, int(boundary in json.loads(run["accept"])), coverage))
         return {**_execution(db, execution), "allowance_us": allowance, "new": True}
 

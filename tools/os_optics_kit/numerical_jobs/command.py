@@ -123,25 +123,39 @@ def _request(args: Any, run_id: str) -> JobRequest:
     return request
 
 
+def _submitted(runner: Runner, request: JobRequest, wait_s: float, interrupted: list[int]) -> dict:
+    """Submit at once, and again while the cores are taken, until the wait ends. Nothing starts after that or after a
+    signal."""
+    due = time.monotonic() + wait_s
+    busy: wc.WorkflowError | None = None
+
+    def gate() -> None:
+        if interrupted:
+            raise KeyboardInterrupt
+        if busy is not None and time.monotonic() >= due:  # the first submission needs no wait
+            raise busy
+
+    while True:
+        began = time.monotonic()
+        try:
+            return runner.submit(request, gate=gate)
+        except wc.WorkflowError as exc:
+            if exc.code != "CAPACITY_BUSY":
+                raise
+            busy = exc
+        again = time.monotonic() + max(0.1, 5 * (time.monotonic() - began))  # large inputs are hashed again each time
+        while not interrupted and (left := min(again, due) - time.monotonic()) > 0:
+            time.sleep(min(0.1, left))
+        gate()
+
+
 def _run(args: Any) -> dict:
     request = _request(args, Meter(args.state).identity()[0])
     interrupted: list[int] = []
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda received, _: interrupted.append(received))
     with Runner(args.state, boundary=args.boundary, cgroup=args.cgroup, grace_s=args.grace_s) as runner:
-        due = time.monotonic() + args.wait_s
-        while True:
-            began = time.monotonic()
-            try:
-                row = runner.submit(request)
-                break
-            except wc.WorkflowError as exc:
-                if exc.code != "CAPACITY_BUSY" or interrupted or time.monotonic() >= due:
-                    raise
-            pause = time.monotonic() + 5 * (time.monotonic() - began)  # large inputs are hashed again each time
-            time.sleep(0.1)
-            while time.monotonic() < min(pause, due) and not interrupted:
-                time.sleep(0.1)
+        row = _submitted(runner, request, args.wait_s, interrupted)
         while row["status"] == "running":
             if interrupted:
                 if not runner.owns(row["execution"]):  # another client's job goes on

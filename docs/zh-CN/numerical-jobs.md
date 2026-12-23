@@ -56,6 +56,9 @@ with Runner.create("run-cpu-python", "demo", Limits(budget_us=60_000_000, cores=
 | 单个任务的截止时间 | `--deadline-us`，从运行开始算起 | 取消该任务 |
 | 同时使用的核数 | 运行和各任务的 `--cores` | 新任务以 `CAPACITY_BUSY` 被拒绝，或最多等待 `--wait-s` |
 
+`run` 会立即提交一次。核被占用时，它会反复提交，直到 `--wait-s` 用完，然后以 `CAPACITY_BUSY` 被拒绝。从那一刻起，或在收到
+Ctrl-C 或 SIGTERM 之后，等待中的请求不会再启动任何命令。收到信号时以 `INTERRUPTED` 结束，退出码为 130。
+
 CPU 时间是所有执行的总和，包括失败、取消和重试的执行。两个满载的核每秒消耗两秒 CPU 时间。墙钟时间单独报告，
 从不计入 CPU 时间。`--cores` 限制的是速率：它预留核数，并设置数值库的线程数变量。只有任务的 cgroup 带有 CPU
 控制器时，内核才会强制执行该速率，此时 `quota` 为 `enforced`。速率配额只会让任务变慢，不限制任务的总消耗。

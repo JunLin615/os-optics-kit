@@ -59,6 +59,10 @@ command starts. Name regular files, not pipes. In Python, name them in `inputs`.
 | End of one job | `--deadline-us`, relative to the start of the run | That job is cancelled |
 | Cores in use together | `--cores` of the run and of each job | A new job is refused with `CAPACITY_BUSY`, or waits up to `--wait-s` |
 
+`run` submits at once. While the cores are taken it submits again until `--wait-s` ends, and is then refused with
+`CAPACITY_BUSY`. After that moment, or after Ctrl-C or SIGTERM, a waiting request starts nothing. The signal ends it with
+`INTERRUPTED` and exit code 130.
+
 CPU time is a sum over all executions, including failed, cancelled and retried ones. Two busy cores spend two seconds
 of it per second. Elapsed time is reported separately and is never added to it. `--cores` is a rate. It reserves cores
 and sets the thread variables of numerical libraries. The kernel enforces the rate only where the job's cgroup has a

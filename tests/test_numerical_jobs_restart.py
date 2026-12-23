@@ -9,11 +9,12 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.numerical_jobs import Limits, Runner, ledger_receipts, meter as meters
+from os_optics_kit.numerical_jobs import JobRequest, Limits, Runner, command, ledger_receipts, meter as meters
 from tests.numerical_jobs_fixtures import CLI, SHA, alive, cli, client, folder, job, linux, spent, supervisor_of, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
@@ -422,3 +423,58 @@ def test_a_queued_request_refuses_an_input_that_changed_meanwhile(start, tmp_pat
         _, err = queued.communicate(timeout=30)
         assert (queued.returncode, json.loads(err)["error"]["code"]) == (4, "INPUT_CHANGED")
         assert not marker.exists() and [e["job"] for e in runner.status()["executions"]] == ["holder"]
+
+
+@pytest.fixture
+def own_signals():
+    """The command line installs its handlers in this process."""
+    kept = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+    yield
+    for number, handler in kept.items():
+        signal.signal(number, handler)
+
+
+@linux
+@pytest.mark.parametrize("moment", ["sleeping", "hashing"])
+@pytest.mark.parametrize("end, wait_s, code, error", [
+    ("expiry", 0.5, 4, "CAPACITY_BUSY"), ("SIGTERM", 30, 130, "INTERRUPTED"), ("neither", 30, 0, None)])
+def test_a_queued_request_starts_nothing_after_its_wait_or_a_signal(
+        start, tmp_path, monkeypatch, capsys, own_signals, moment, end, wait_s, code, error):
+    """The core becomes free right after the wait ended, before the next submission or while that hashes its input."""
+    source, marker = tmp_path / "input", tmp_path / "ran"
+    source.write_text("1")
+    with start(cores=1) as runner:
+        holder = runner.submit(job("holder", "time.sleep(60)"))
+        changed, calls = JobRequest.input_changed, []
+
+        def free():
+            if holder["status"] == "running":
+                if end == "SIGTERM":
+                    os.kill(os.getpid(), signal.SIGTERM)
+                elif end == "expiry":
+                    time.sleep(max(0.0, calls[0] + wait_s - time.monotonic()))  # the wait began before that call
+                runner.cancel(execution=holder["execution"])
+                holder.update(runner.wait(holder["execution"], 20))
+                assert holder["status"] == "cancelled"
+
+        def pause(seconds):
+            time.sleep(seconds)
+            if moment == "sleeping":
+                free()
+
+        def hashed(self):
+            if self.job == "queued":
+                calls.append(time.monotonic())
+            if moment == "hashing" and self.job == "queued" and len(calls) == 2:  # the first submission found the core taken
+                free()
+            return changed(self)
+
+        monkeypatch.setattr(command, "time", SimpleNamespace(monotonic=time.monotonic, sleep=pause))
+        monkeypatch.setattr(JobRequest, "input_changed", hashed)
+        found = command.main(["run", str(runner.state), "--job", "queued", "--kind", "external", "--input", str(source),
+                              "--boundary", "local", "--wait-s", str(wait_s), "--", sys.executable, "-I", "-S", "-c",
+                              f"open({str(marker)!r}, 'w').close(); print(1)"])
+        out, err = capsys.readouterr()
+        assert (found, json.loads(err)["error"]["code"] if err else None) == (code, error), out + err
+        jobs = [e["job"] for e in runner.status()["executions"]]
+        assert (jobs, marker.exists()) == ((["holder"], False) if error else (["holder", "queued"], True))
