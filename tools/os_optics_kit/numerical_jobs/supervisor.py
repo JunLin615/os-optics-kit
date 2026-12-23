@@ -1,12 +1,13 @@
 """One job's parent process: adopt its descendants, relay cancellation, reap everything and write the outcome.
 
-``python -I -S supervisor.py OUTCOME GRACE_S CPU_LIMIT_S LEAF COMMAND [ARG ...]`` (the runner starts it; standard library
+``python -I -S supervisor.py OUTCOME GRACE_S CPU_LIMIT_S LEAF HELD COMMAND [ARG ...]`` (the runner starts it; standard library
 only). Standard input is the owner's lifeline: the job starts after the line ``go``, ``term`` and ``kill`` end it, and
 end of file (the owner died) kills it. On Linux the process is a child subreaper, so a descendant that left its session
-or lost its parent still returns here. ``LEAF`` is a cgroup-v2 directory for the job, or ``-``.
+or lost its parent still returns here. ``LEAF`` is a cgroup-v2 directory for the job, or ``-``. ``HELD`` is ``held`` when COMMAND ends in ``--hold``, or ``-``.
 
 ``supervisor.py --hold GRACE_S COMMAND [ARG ...]`` is the first process inside a sandbox. A sandbox ends with its first
-process, so this one waits for the helpers of the command and reports by ``HELD_LEFTOVERS`` when some outlast the grace.
+process, so this one waits for the helpers of the command. It reports the wait status of the command, and whether helpers
+outlasted the grace, through file descriptor 3.
 
 ``OUTCOME`` receives one JSON object after the last descendant ended: the cause, the exit code of the command (negative
 for a signal) and the CPU time of the job tree. This process's own CPU time is not part of it.
@@ -20,13 +21,13 @@ import select
 import signal
 import sys
 import time
+from typing import NamedTuple
 
 LINUX = sys.platform.startswith("linux")
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
 #: How long repeated SIGKILLs may take before the outcome is written as incomplete (a process stuck in the kernel).
 KILL_TIMEOUT_S = 30.0
-#: Exit code of ``--hold`` when descendants outlasted the command.
-HELD_LEFTOVERS = 144
+HELD_FD = 3
 
 
 def _prctl(option: int, value: int) -> bool:
@@ -60,15 +61,35 @@ def _children(pid: int) -> list[int]:
     return found
 
 
-def tree_cpu_us(supervisor: int) -> tuple[int, int] | None:
-    """User and system time of a supervisor's job tree so far, a lower bound with clock-tick resolution.
+def _discards_children(pid: int) -> bool:
+    """Whether a process ignores SIGCHLD. The kernel then drops the CPU time of its children instead of adding it."""
+    try:
+        with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("SigIgn:"):
+                    return bool(int(line.split()[1], 16) >> (signal.SIGCHLD - 1) & 1)
+    except OSError:
+        pass
+    return False
 
-    Each parent is read before its children. A child reaped in between is missed until the next reading and never
-    counted twice."""
+
+class Tree(NamedTuple):
+    """One reading of a job tree: a lower bound with clock-tick resolution."""
+
+    user_us: int
+    system_us: int
+    lossy: bool  # a member discards the CPU time of its children
+    members: dict[int, str]  # process id -> start time
+
+
+def read_tree(supervisor: int) -> Tree | None:
+    """The job tree below a supervisor. Each parent is read before its children, so a child reaped in between is missed
+    until the next reading and never counted twice."""
     top = _stat(supervisor)
     if top is None:
         return None
-    user, system = int(top[13]), int(top[14])
+    user, system, lossy = int(top[13]), int(top[14]), False
+    members: dict[int, str] = {}
     pending, seen = _children(supervisor), {supervisor}
     while pending:
         pid = pending.pop()
@@ -76,11 +97,40 @@ def tree_cpu_us(supervisor: int) -> tuple[int, int] | None:
         if fields is None or int(fields[1]) not in seen:
             continue
         seen.add(pid)
+        members[pid] = fields[19]
+        lossy = lossy or _discards_children(pid)
         user += int(fields[11]) + int(fields[13])
         system += int(fields[12]) + int(fields[14])
         pending += _children(pid)
     tick = 1_000_000 // os.sysconf("SC_CLK_TCK")
-    return user * tick, system * tick
+    return Tree(user * tick, system * tick, lossy, members)
+
+
+def end_known(members: dict[int, str]) -> None:
+    """Kill processes recorded in an earlier reading, with their present children. A reused process ID is left alone."""
+    pending = [(pid, start) for pid, start in members.items()]
+    done: set[int] = set()
+    while pending:
+        pid, start = pending.pop()
+        if pid in done:
+            continue
+        done.add(pid)
+        try:
+            handle = os.pidfd_open(pid)  # type: ignore[attr-defined,unused-ignore]
+        except OSError:
+            continue
+        try:
+            fields = _stat(pid)
+            if fields is not None and fields[19] == start:
+                for child in _children(pid):
+                    below = _stat(child)
+                    if below is not None and int(below[1]) == pid:
+                        pending.append((child, below[19]))
+                signal.pidfd_send_signal(handle, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
+        except OSError:
+            pass
+        finally:
+            os.close(handle)
 
 
 def _is_sandbox(pid: int) -> bool:
@@ -154,14 +204,21 @@ def _write_outcome(path: str, **values: object) -> None:
     os.replace(path + ".tmp", path)
 
 
-def _start(command: list[str], leaf: str | None, cpu_limit_s: int) -> tuple[int, int]:
-    """Fork the job. Returns its process id and a pipe that stays empty when the command was executed."""
+def _ended() -> dict[str, object]:
+    return {"ended_ns": time.monotonic_ns(), "ended_utc_ns": time.time_ns()}
+
+
+def _start(command: list[str], leaf: str | None, cpu_limit_s: int, held: bool) -> tuple[int, int, int]:
+    """Fork the job. Returns its process id, a pipe that stays empty when the command was executed and the pipe on
+    which ``--hold`` reports."""
     parent = os.getpid()
     report, failure = os.pipe()
+    holding, holder = os.pipe()
     pid = os.fork()
     if pid:
         os.close(failure)
-        return pid, report
+        os.close(holder)
+        return pid, report, holding
     stage = "boundary"
     try:
         os.setsid()
@@ -181,6 +238,11 @@ def _start(command: list[str], leaf: str | None, cpu_limit_s: int) -> tuple[int,
             limit = cpu_limit_s if hard == resource.RLIM_INFINITY else min(cpu_limit_s, hard)
             resource.setrlimit(resource.RLIMIT_CPU, (limit, limit))
         os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+        if held:
+            if failure == HELD_FD:
+                failure = os.dup(failure)
+            os.dup2(holder, HELD_FD)
+            os.set_inheritable(HELD_FD, True)  # also when it already had this number
         stage = "spawn"
         os.execvp(command[0], command)
     except OSError as exc:
@@ -200,7 +262,8 @@ def _signal_group(group: int, number: int) -> bool:
 
 
 def hold(grace_s: float, command: list[str]) -> int:
-    """Run the command, wait for its helpers and return a shell-style exit code."""
+    """Run the command, wait for its helpers and report on ``HELD_FD``."""
+    os.set_inheritable(HELD_FD, False)
     _prctl(PR_SET_CHILD_SUBREAPER, 1)
     signal.signal(signal.SIGTERM, lambda *_: None)
     leader = os.fork()
@@ -211,7 +274,7 @@ def hold(grace_s: float, command: list[str]) -> int:
         finally:
             os._exit(127)
     status: int | None = None
-    due = 0.0
+    due, leftover = 0.0, 0
     while True:
         try:
             pid, code = os.waitpid(-1, 0 if status is None else os.WNOHANG)
@@ -221,10 +284,11 @@ def hold(grace_s: float, command: list[str]) -> int:
             status, due = code, time.monotonic() + grace_s
         elif pid == 0:
             if time.monotonic() >= due:
-                return HELD_LEFTOVERS
+                leftover = 1
+                break
             time.sleep(0.01)
-    exit_code = 127 if status is None else os.waitstatus_to_exitcode(status)
-    return 128 - exit_code if exit_code < 0 else exit_code
+    os.write(HELD_FD, f"{status} {leftover}".encode("ascii"))
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -233,7 +297,7 @@ def main(argv: list[str]) -> int:
     import resource
 
     outcome, grace_s, cpu_limit_s = argv[0], float(argv[1]), int(argv[2])
-    leaf, command = None if argv[3] == "-" else argv[3], argv[4:]
+    leaf, held, command = None if argv[3] == "-" else argv[3], argv[4] == "held", argv[5:]
     wake, waker = os.pipe()
     os.set_blocking(wake, False)
     os.set_blocking(waker, False)
@@ -248,10 +312,11 @@ def main(argv: list[str]) -> int:
     while b"\n" not in buffer:
         data = os.read(0, 64)
         if not data or asked["kill"]:
-            _write_outcome(outcome, cause="not_released", exit=None, leftover=0, user_us=0, system_us=0, complete=1)
+            _write_outcome(outcome, cause="not_released", exit=None, leftover=0, user_us=0, system_us=0, complete=1,
+                           **_ended())
             return 0
         buffer += data
-    leader, report = _start(command, leaf, cpu_limit_s)
+    leader, report, holding = _start(command, leaf, cpu_limit_s, held)
     buffer = buffer.partition(b"\n")[2]
 
     status: int | None = None
@@ -325,13 +390,16 @@ def main(argv: list[str]) -> int:
     if failure and cause == "exit":
         stage, _, error = failure.partition(" ")
         cause = f"{stage}_error"
+    if childless and (reported := os.read(holding, 64).split()):
+        status, leftover = int(reported[0]), leftover | int(reported[1])
     if leaf:
         user_us, system_us = read_leaf(leaf)
     else:
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         user_us, system_us = round(usage.ru_utime * 1e6), round(usage.ru_stime * 1e6)
     _write_outcome(outcome, cause=cause, exit=None if status is None else os.waitstatus_to_exitcode(status),
-                   leftover=leftover, user_us=user_us, system_us=system_us, complete=complete, error=error)
+                   leftover=leftover, user_us=user_us, system_us=system_us, complete=complete, error=error,
+                   **_ended())
     return 0
 
 

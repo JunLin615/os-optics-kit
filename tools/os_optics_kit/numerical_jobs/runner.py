@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable
+import contextlib
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import shutil
+import stat
 import subprocess
 import threading
 import time
 from typing import Any
 import uuid
 
-from .. import _filelock
+from .. import _filelock, workflow_common as wc
 from .._tempdir import private_mkdir
 from . import boundary as bounds
 from . import supervisor
@@ -23,28 +25,36 @@ from .model import END, JobRequest, Limits, refuse, seconds
 
 THREAD_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
                     "VECLIB_MAXIMUM_THREADS", "RAYON_NUM_THREADS")
+#: Lifelines of this process: supervisor pipes and owner locks. A forked child of the host must not keep them open.
+_lifelines: set[Any] = set()
+
+
+def _close_in_child() -> None:
+    while _lifelines:
+        with contextlib.suppress(OSError):
+            _lifelines.pop().close()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_close_in_child)
 
 
 class Runner:
     """Admits, measures, cancels and reconciles the jobs of one run directory.
 
     Several runners, in one process or many, may share the directory: they share its balance and its first stop. Each
-    ends only the jobs it started. ``accept`` names the boundaries whose measurements this host attests as verified.
-    Use it as a context manager. Leaving it cancels and settles the jobs that are still running."""
+    ends only the jobs it started. Use it as a context manager. Leaving it cancels and settles the jobs that are still
+    running."""
 
     def __init__(self, state: str | Path, *, boundary: str = "auto", cgroup: str | Path | None = None,
-                 accept: Sequence[str] = ("strict",), grace_s: float = 2.0, sample_s: float = 0.05,
-                 receipt_s: float = 1.0):
+                 grace_s: float = 2.0, sample_s: float = 0.05, receipt_s: float = 1.0):
         if os.name != "posix":
             raise refuse("PLATFORM_UNSUPPORTED", "numerical jobs need a POSIX system")
-        if isinstance(accept, str) or not set(accept) <= set(bounds.MODES):
-            raise refuse("BAD_ARGUMENT", f"accept takes any of {', '.join(bounds.MODES)}")
         self.meter = Meter(state)
         self.state = self.meter.state
         self.grace_s, self.sample_s = seconds(grace_s, "grace_s"), seconds(sample_s, "sample_s")
         self.receipt_us = round(seconds(receipt_s, "receipt_s") * 1e6)
         self.boundary = bounds.select(boundary, cgroup)
-        self.accepted = self.boundary.mode in accept
         for name in ("executions", "control", "results", "owners"):
             private_mkdir(self.state / name, exist_ok=True)
         self.owner = uuid.uuid4().hex
@@ -52,14 +62,16 @@ class Runner:
         self._errors: dict[str, BaseException] = {}
         self._closed = False
         self._lock = threading.Lock()
-        self._lifeline = _filelock.open_lock(self._owner_file(self.owner), mode=0o600)
-        _filelock.try_lock(self._lifeline)
+        self._lifeline = open(_filelock.open_lock(self._owner_file(self.owner), mode=0o600), "r+b", buffering=0)
+        _filelock.try_lock(self._lifeline.fileno())
+        _lifelines.add(self._lifeline)
         self.recover()
 
     @classmethod
-    def create(cls, state: str | Path, run_id: str, limits: Limits, *, origin_ns: int | None = None,
-               **options: Any) -> Runner:
-        Meter.create(state, run_id, limits, origin_ns=origin_ns)
+    def create(cls, state: str | Path, run_id: str, limits: Limits, *, accept: Iterable[str] = (),
+               origin_ns: int | None = None, **options: Any) -> Runner:
+        """Create the run with ``Meter.create`` and open a runner on it."""
+        Meter.create(state, run_id, limits, accept=accept, origin_ns=origin_ns)
         return cls(state, **options)
 
     def __enter__(self) -> Runner:
@@ -78,8 +90,14 @@ class Runner:
         with self._lock:
             if self._closed:
                 raise refuse("RUNNER_CLOSED", "this runner is closed")
-            row = self.meter.admit(request, owner=self.owner, boundary=self.boundary.mode, accepted=self.accepted,
-                                   coverage=self.boundary.coverage)
+            self.boundary.check(None if request.cwd is None else str(request.cwd), [str(p) for p in request.writable])
+            try:
+                row = self._admit(request)
+            except wc.WorkflowError as exc:
+                # The cores may belong to a client that died.
+                if exc.code != "CAPACITY_BUSY" or not self.recover():
+                    raise
+                row = self._admit(request)
             if not row["new"]:
                 return public(row)
             execution = row["execution"]
@@ -87,6 +105,9 @@ class Runner:
             self._watchers[execution] = watcher
             watcher.start()
             return public(row)
+
+    def _admit(self, request: JobRequest) -> dict:
+        return self.meter.admit(request, owner=self.owner, boundary=self.boundary.mode, coverage=self.boundary.coverage)
 
     def owns(self, execution: str) -> bool:
         """Whether this runner started the execution."""
@@ -147,7 +168,8 @@ class Runner:
                 self.meter.request_cancel(self.meter.execution(execution)["job"])
         for watcher in self._watchers.values():
             watcher.join()
-        os.close(self._lifeline)
+        _lifelines.discard(self._lifeline)
+        self._lifeline.close()
         if not self._errors:
             self._owner_file(self.owner).unlink(missing_ok=True)
         else:
@@ -165,9 +187,9 @@ class Runner:
         execution = row["execution"]
         folder = self.state / "executions" / execution
         outcome = self.state / "control" / f"{execution}.json"
-        private_mkdir(folder)
         launch = None
         try:
+            private_mkdir(folder)
             cwd = folder if request.cwd is None else Path(str(request.cwd))
             launch = self.boundary.prepare(request.argv, outcome=outcome, folder=folder, cwd=cwd,
                                            writable=[str(p) for p in request.writable], grace_s=self.grace_s,
@@ -177,7 +199,7 @@ class Runner:
             with open(folder / "stdout", "xb") as out, open(folder / "stderr", "xb") as err:
                 process = subprocess.Popen(launch.argv, stdin=subprocess.PIPE, stdout=out, stderr=err, cwd=cwd,
                                            env=environment, start_new_session=True, bufsize=0)
-        except OSError as exc:
+        except Exception as exc:  # noqa: BLE001 - nothing ran, and the reservation has to end
             if launch is not None:
                 bounds.remove_leaf(launch.leaf)
             failure = {"cause": "spawn_error", "error": _name(exc), "exit": None, "leftover": 0, "user_us": 0,
@@ -185,6 +207,8 @@ class Runner:
             self._finish(row, failure)
             return
         assert process.stdin is not None
+        members: dict[int, str] = {}
+        _lifelines.add(process.stdin)
         with process.stdin as control:
             row = self.meter.started(execution, leaf=launch.leaf, quota=launch.quota)
             _tell(control, b"go\n")
@@ -195,15 +219,22 @@ class Runner:
                     break
                 except subprocess.TimeoutExpired:
                     pass
-                reason = self.meter.sample(execution, self.boundary.live(process.pid, launch.leaf),
-                                           receipt_every_us=self.receipt_us)
+                live = self.boundary.live(process.pid, launch.leaf)
+                if live is not None:
+                    members = live.members or members
+                reason = self.meter.sample(execution, None if live is None else live[:2],
+                                           receipt_every_us=self.receipt_us, lossy=live is not None and live.lossy)
                 if reason not in (None, asked):
                     _tell(control, b"term\n" if reason == "cancel_requested" else b"kill\n")
                     asked = reason
-        self._finish(row, _read_outcome(outcome, row) or self._abandoned(row))
+        _lifelines.discard(control)
+        self._finish(row, _read_outcome(outcome) or self._abandoned(row, members))
 
-    def _abandoned(self, row: dict) -> dict:
-        """The supervisor ended without an outcome. A cgroup still counts exactly. Otherwise the spend is unknown."""
+    def _abandoned(self, row: dict, members: dict[int, str] | None = None) -> dict:
+        """The supervisor ended without an outcome. A cgroup still counts exactly. Otherwise the spend is unknown, and
+        only the processes seen in the last reading can be ended."""
+        if members:
+            supervisor.end_known(members)
         user, system, complete = row["user_us"], row["system_us"], 0
         if row["leaf"]:
             try:
@@ -222,8 +253,13 @@ class Runner:
         execution = row["execution"]
         folder = self.state / "executions" / execution
         produced = folder / row["result"]
-        has_output = produced.is_symlink() or produced.exists() and produced.stat().st_size > 0
-        staged, value = self.state / "results" / f".{execution}.tmp", None
+        try:
+            has_output = os.lstat(produced).st_size > 0
+        except FileNotFoundError:
+            has_output = False
+        except OSError:
+            has_output = True  # unreadable is not the same as absent
+        staged, value = self.state / "results" / f".{execution}.{uuid.uuid4().hex}.tmp", None
         if outcome["cause"] == "exit" and outcome["exit"] == 0 and has_output:
             value = _stage(produced, staged)
         try:
@@ -242,9 +278,10 @@ class Runner:
         for row in self.meter.running():
             if row["owner"] == self.owner or not self._owner_gone(row["owner"]):
                 continue
+            row = self.meter.execution(row["execution"])  # the owner can no longer change it
             outcome = self.state / "control" / f"{row['execution']}.json"
             due = time.monotonic() + self.grace_s + 3.0
-            while (found := _read_outcome(outcome, row)) is None and row["started_us"] is not None and time.monotonic() < due:
+            while (found := _read_outcome(outcome)) is None and row["started_us"] is not None and time.monotonic() < due:
                 time.sleep(0.05)
             if found is None and row["started_us"] is None:  # the command was never released
                 found = {"cause": "not_released", "exit": None, "leftover": 0, "user_us": 0, "system_us": 0, "complete": 1}
@@ -273,39 +310,33 @@ def _tell(control: Any, message: bytes) -> None:
         pass  # the supervisor already wrote its outcome
 
 
-def _name(exc: OSError) -> str:
+def _name(exc: Exception) -> str:
     import errno
 
-    return errno.errorcode.get(exc.errno or 0, "UNKNOWN")
+    return errno.errorcode.get(getattr(exc, "errno", None) or 0, "UNKNOWN")
 
 
-def _read_outcome(path: Path, row: dict) -> dict | None:
+def _read_outcome(path: Path) -> dict | None:
     try:
-        outcome = json.loads(path.read_text(encoding="ascii"))
+        return json.loads(path.read_text(encoding="ascii"))
     except (OSError, ValueError):
         return None
-    if row["boundary"] == "strict" and (outcome["exit"] or 0) >= 128:  # the sandbox reports signals like a shell
-        if outcome["exit"] == supervisor.HELD_LEFTOVERS:
-            outcome["leftover"] = 1
-        else:
-            outcome["exit"] = 128 - outcome["exit"]
-    return outcome
 
 
 def _stage(source: Path, target: Path) -> str | None:
-    """Copy a regular result file and return the digest of the copy."""
-    import hashlib
-
+    """Copy a regular result file and return the digest of the copied bytes. None when the job left no such file."""
     try:
         handle = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
-    with open(handle, "rb") as reader:
-        if not os.path.isfile(source):
-            return None
-        with open(target, "wb") as writer:
-            shutil.copyfileobj(reader, writer, 1 << 20)
-            writer.flush()
-            os.fsync(writer.fileno())
-    with open(target, "rb") as reader:
-        return hashlib.file_digest(reader, "sha256").hexdigest()
+    if not stat.S_ISREG(os.fstat(handle).st_mode):
+        os.close(handle)
+        return None
+    value = hashlib.sha256()
+    with open(handle, "rb") as reader, open(target, "xb") as writer:
+        while block := reader.read(1 << 20):
+            value.update(block)
+            writer.write(block)
+        writer.flush()
+        os.fsync(writer.fileno())
+    return value.hexdigest()

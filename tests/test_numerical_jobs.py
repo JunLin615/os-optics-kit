@@ -31,8 +31,8 @@ def new(tmp_path):
     return create
 
 
-def admit(meter, req=None, accepted=True):
-    row = meter.admit(req or request(), owner="owner", boundary="strict", accepted=accepted, coverage="cgroup")
+def admit(meter, req=None, mode="strict"):
+    row = meter.admit(req or request(), owner="owner", boundary=mode, coverage="cgroup")
     return meter.started(row["execution"], leaf=None, quota="declared") if row["new"] else row
 
 
@@ -154,7 +154,7 @@ def test_the_wall_limit_is_noticed_without_a_running_job(new):
 def test_repeats_conflicts_and_the_single_retry(new):
     meter = new()
     row = admit(meter)
-    again = meter.admit(request(remaining_us=5), owner="x", boundary="local", accepted=False, coverage="cgroup")
+    again = meter.admit(request(remaining_us=5), owner="x", boundary="local", coverage="cgroup")
     assert (again["execution"], again["new"], again["boundary"]) == (row["execution"], False, "strict")
     assert code_of(lambda: admit(meter, request(argv=["false"]))) == "JOB_CONFLICT"
     assert code_of(lambda: admit(meter, request(run_id="other"))) == "RUN_MISMATCH"
@@ -210,12 +210,50 @@ def test_a_final_counter_below_the_live_readings_is_incomplete(new):
     assert meter.status()["spent_us"] == 300_000
 
 
-def test_unaccepted_measurements_stay_unverified_and_out_of_the_ledger(new):
+def test_only_the_host_makes_a_weaker_boundary_verified(new):
     meter = new()
-    for name, accepted in (("a", False), ("b", True)):
-        published(meter, admit(meter, request(name), accepted=accepted), outcome(5, 0))
+    rows = [published(meter, admit(meter, request(name), mode=mode), outcome(5, 0))[0]
+            for name, mode in (("a", "local"), ("b", "strict"))]
     assert [r["args"]["verified"] for r in meter.receipts()] == [False, True]
-    assert [r["job"] for r in ledger_receipts(meter.receipts())] == ["b"]
+    assert code_of(lambda: ledger_receipts(meter.receipts())) == "UNVERIFIED_SPEND"
+    assert code_of(lambda: meter.settle(rows[1]["execution"], 5, 0)) == "SETTLED"
+    meter.settle(rows[0]["execution"], 5, 0)
+    assert [r["job"] for r in ledger_receipts(meter.receipts())] == ["b", "a"]
+
+
+def test_the_host_accepts_boundaries_for_the_whole_run(new):
+    meter = new(accept=["cgroup"])
+    for mode in ("local", "cgroup", "strict"):
+        published(meter, admit(meter, request(mode), mode=mode), outcome(5, 0))
+    assert [r["args"]["verified"] for r in meter.receipts()] == [False, True, True]
+    assert code_of(new) == "RUN_EXISTS" and code_of(lambda: new(accept=["mine"])) == "BAD_ARGUMENT"
+
+
+def test_a_fault_at_the_limit_comes_first_but_not_a_later_one(new):
+    meter = new(budget=100)
+    meter_row = admit(meter)
+    with sqlite3.connect(meter.path) as db:
+        db.execute("UPDATE execution SET user_us = 100")
+    stop = meter.stop("fatal_fault")
+    assert (stop["reason"], stop["limits"]) == ("fatal_fault", ["cpu"])
+    assert finish(meter, meter_row, outcome(100, 0))["reason"] == "run_stopped"
+
+
+def test_a_fault_after_the_elapsed_limit_does_not_replace_it(new):
+    meter = new(wall=1)
+    stop = meter.stop("fatal_fault")
+    assert (stop["reason"], stop["limits"], stop["at_us"]) == ("hard_boundary", ["wall"], 1)
+
+
+def test_clients_that_create_the_same_run_together_all_succeed(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def create(_):
+        return meters.Meter.create(tmp_path / "run", RUN, Limits(5)).status()["started_utc"]
+
+    with ThreadPoolExecutor(8) as pool:
+        assert len(set(pool.map(create, range(16)))) == 1
+    assert not list((tmp_path / "run").glob(".*"))
 
 
 def test_receipts_carry_no_command_path_or_environment(new, tmp_path):
@@ -256,7 +294,7 @@ def test_manifests_and_requests_are_checked():
     assert JobRequest.from_document(shared, ["x"]).remaining_us == 5
     assert code_of(lambda: JobRequest.from_document({**shared, "argv": ["x"]}, ["x"])) == "REQUEST_UNSUPPORTED"
     for bad in ({"kind": "chat"}, {"input_sha256": "A" * 64}, {"job": "../x"}, {"argv": "true"}, {"argv": []},
-                {"attempt": 0}, {"cores": True}, {"result": "../x"}, {"remaining_us": 1.5}):
+                {"attempt": 0}, {"env": {"N": 4}}, {"cores": True}, {"result": "../x"}, {"remaining_us": 1.5}):
         assert code_of(lambda: request(**bad)) == "BAD_ARGUMENT"
 
 
@@ -292,7 +330,7 @@ def test_a_required_boundary_without_proof_is_refused(fake_cgroup, monkeypatch):
     assert report["local"]["available"] and not report["local"]["contained"] and not report["strict"]["contained"]
     monkeypatch.setattr(boundary.supervisor, "LINUX", False)
     assert gaps("strict")[0] == "PLATFORM"
-    assert boundary.capabilities()["local"]["coverage"] == "reaped_children"
+    assert boundary.capabilities()["local"]["coverage"] == "waited_children"
 
 
 def test_a_rate_quota_is_reported_apart_from_the_cumulative_budget(tmp_path, monkeypatch):
@@ -310,6 +348,17 @@ def test_a_rate_quota_is_reported_apart_from_the_cumulative_budget(tmp_path, mon
     assert limited.quota == "enforced"
     with open(os.path.join(limited.leaf, "cpu.max"), encoding="ascii") as handle:
         assert handle.read().startswith("200000 100000")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX runner")
+def test_receipts_can_be_read_line_by_line(new, capsys):
+    meter = new()
+    published(meter, admit(meter), outcome(5, 0))
+    assert main(["receipts", str(meter.state), "--actor", "host-1", "--ndjson"]) == 0
+    (line,) = capsys.readouterr().out.splitlines()
+    assert json.loads(line)["source_id"] == "numeric-1"
+    assert main(["probe"]) == 0
+    assert json.loads(capsys.readouterr().out)["local"]["available"]
 
 
 def test_help_works_without_the_engine(capsys):

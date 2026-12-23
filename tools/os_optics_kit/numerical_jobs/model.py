@@ -14,6 +14,8 @@ from .. import workflow_common as wc
 REQUEST_SCHEMA = "os-optics.numerical-job.v1"
 RECEIPT_SCHEMA = "os-optics.numerical-receipt.v1"
 MANIFEST_SCHEMA = "os-optics.run.v1"
+#: Every boundary, weakest first. A host always accepts the last one.
+MODES = ("local", "cgroup", "strict")
 KINDS = ("optics", "external", "optimizer", "proxy", "tolerance", "cache")
 #: Terminal states of an execution. ``transient`` allows the one retry.
 END = ("succeeded", "failed", "cancelled", "transient")
@@ -126,6 +128,9 @@ class JobRequest:
         for code in self.temporary_exits:
             if integer(code, "temporary_exits", 1) > 255:
                 raise refuse("BAD_ARGUMENT", "an exit code is at most 255")
+        if not all(isinstance(word, str) and "\0" not in word for item in self.env.items() for word in item) or any(
+                not name or "=" in name for name in self.env):
+            raise refuse("BAD_ARGUMENT", "env maps variable names to strings")
         object.__setattr__(self, "argv", tuple(self.argv))
         object.__setattr__(self, "env", dict(self.env))
         object.__setattr__(self, "temporary_exits", tuple(sorted(set(self.temporary_exits))))

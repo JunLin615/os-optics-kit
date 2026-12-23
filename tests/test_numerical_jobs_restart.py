@@ -1,0 +1,206 @@
+"""Clients of the numerical job runner that die, meet or are interrupted, and the command line they use."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from os_optics_kit import workflow_common as wc
+from os_optics_kit.numerical_jobs import Limits, Runner, ledger_receipts, meter as meters
+from tests.numerical_jobs_fixtures import SHA, alive, cli, client, folder, job, linux, spent, supervisor_of, until
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
+
+
+@pytest.fixture
+def start(tmp_path):
+    def create(budget=60_000_000, wall=None, cores=4, **options):
+        options = {"boundary": "local", "grace_s": 0.3, "sample_s": 0.02, "receipt_s": 0.05, **options}
+        return Runner.create(tmp_path / "run", "demo", Limits(budget, wall, cores), **options)
+    return create
+
+
+@linux
+def test_a_restart_reconciles_the_work_of_a_killed_client(start):
+    with start(cores=1) as runner:
+        code = "open(os.path.join(os.environ['OS_OPTICS_JOB_DIR'], 'pid'), 'w').write(str(os.getpid())); burn(60)"
+        killed = client(runner.state, "a", code)
+        until(lambda: runner.status()["spent_us"] > 50_000)
+        pid = int(next((runner.state / "executions").glob("*/pid")).read_text())
+        killed.kill()
+        killed.communicate()
+        # A new job finds the only core taken by the dead client, and frees it.
+        assert runner.run(job("b", "print(1)"))["status"] == "succeeded"
+        row, after = runner.status()["executions"]
+        assert (row["status"], row["reason"], row["complete"]) == ("transient", "owner_lost", True)
+        assert spent(row) >= 50_000 and not alive(pid)
+        assert runner.recover() == [] and runner.status()["spent_us"] == spent(row) + spent(after)
+
+
+@linux
+def test_a_cancelled_job_stays_cancelled_when_its_client_dies(start):
+    with start() as runner:
+        stubborn = "signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); burn(60)"
+        killed = client(runner.state, "a", stubborn, "--grace-s", "30")
+        until(lambda: any(p.stat().st_size for p in (runner.state / "executions").glob("*/stdout")))
+        cli("cancel", runner.state, "--job", "a")
+        killed.kill()
+        killed.communicate()
+        assert cli("recover", runner.state)["spend"] == "settled"
+        (row,) = runner.status()["executions"]
+        assert (row["status"], row["reason"]) == ("cancelled", "cancel_requested")
+
+
+@linux
+def test_late_recovery_keeps_the_time_the_job_really_took(start, monkeypatch):
+    with start() as runner:
+        killed = client(runner.state, "a", "print('up', flush=True); time.sleep(60)")
+        until(lambda: any(p.stat().st_size for p in (runner.state / "executions").glob("*/stdout")))
+        killed.kill()
+        killed.communicate()
+        until(lambda: any((runner.state / "control").glob("*.json")))
+        now = runner.status()["wall_us"]
+        real = meters._now_us
+        monkeypatch.setattr(meters, "_now_us", lambda db, run: real(db, run) + 3_600_000_000)
+        runner.recover()
+        assert runner.status()["executions"][0]["wall_us"] <= now
+
+
+def test_two_clients_recover_an_interrupted_publication_once(start, monkeypatch):
+    first = start()
+    finish = meters.Meter.finish
+
+    def interrupted(self, execution, outcome, *, publish, **options):
+        def crash():
+            publish()
+            raise KeyboardInterrupt("before the commit")
+        return finish(self, execution, outcome, publish=crash, **options)
+
+    monkeypatch.setattr(meters.Meter, "finish", interrupted)
+    row = first.submit(job("a", "print('x' * 300000)"))
+    with pytest.raises(KeyboardInterrupt):
+        first.wait(row["execution"], 20)
+    with pytest.raises(KeyboardInterrupt):
+        first.close()
+    monkeypatch.setattr(meters.Meter, "finish", finish)
+    assert meters.Meter(first.state).status()["running"] == [row["execution"]]
+    runners, errors = [], []
+
+    def open_runner():
+        try:
+            runners.append(Runner(first.state, boundary="local"))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=open_runner) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not errors
+    done = runners[0].wait(row["execution"], 20)
+    assert done["status"] == "succeeded"
+    assert wc.sha256_file(runners[0].result(row["execution"])) == done["result_sha256"]
+    assert len([r for r in runners[0].receipts() if r["args"]["status"] == "succeeded"]) == 1
+    assert [p.name for p in (first.state / "results").iterdir()] == [done["result_sha256"]]
+    for runner in runners:
+        runner.close()
+
+
+@linux
+def test_a_lost_supervisor_leaves_the_spend_open(start):
+    code = """
+if os.fork() == 0:
+    open(os.path.join(os.environ["OS_OPTICS_JOB_DIR"], "worker"), "w").write(str(os.getpid()))
+burn(60)
+"""
+    with start(accept=["local"]) as runner:
+        row = runner.submit(job("a", code))
+        until(lambda: runner.status()["spent_us"] > 100_000)
+        os.kill(supervisor_of(row), signal.SIGKILL)
+        done = runner.wait(row["execution"], 20)
+        assert (done["status"], done["reason"], done["complete"]) == ("failed", "cpu_incomplete", False)
+        worker = int((folder(runner, row) / "worker").read_text())
+        until(lambda: not alive(worker))
+        with pytest.raises(wc.WorkflowError) as error:
+            runner.submit(job("b", "print(1)"))
+        assert error.value.code == "SPEND_UNKNOWN"
+        with pytest.raises(wc.WorkflowError) as error:
+            ledger_receipts(runner.receipts())
+        assert error.value.details["executions"] == [row["execution"]]
+        cli("settle", runner.state, "--execution", row["execution"], "--user-us", 9_000_000, "--system-us", 1_000_000)
+        assert [r["user_us"] for r in ledger_receipts(runner.receipts())][-1] == 9_000_000
+        assert runner.run(job("b", "print(1)"))["status"] == "succeeded"
+
+
+@linux
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+def test_a_forked_child_of_the_host_does_not_keep_a_dead_run_alive(start):
+    host = """
+import os, sys, time
+from os_optics_kit.numerical_jobs import JobRequest, Runner
+runner = Runner(sys.argv[1], boundary="local")
+runner.submit(JobRequest("demo", "a", "external", "a" * 64, [sys.executable, "-c", "while True: pass"]))
+while not runner.status()["spent_us"]:
+    time.sleep(0.02)
+child = os.fork()
+if child == 0:
+    time.sleep(60)
+print(child, flush=True)
+time.sleep(60)
+"""
+    with start() as runner:
+        process = subprocess.Popen([sys.executable, "-c", host, str(runner.state)], stdout=subprocess.PIPE, text=True)
+        child = int(process.stdout.readline())
+        try:
+            process.kill()
+            process.wait()
+            until(lambda: runner.recover() or not runner.status()["running"])
+            assert alive(child) and runner.status()["executions"][0]["reason"] == "owner_lost"
+        finally:
+            os.kill(child, signal.SIGKILL)
+            process.stdout.close()
+
+
+def test_the_command_line_shares_a_run_between_clients(tmp_path):
+    state, manifest, ask = tmp_path / "run", tmp_path / "run.json", tmp_path / "request.json"
+    manifest.write_text(json.dumps({"schema": "os-optics.run.v1", "run_id": "demo", "budget_us": 30_000_000,
+                                    "wall_limit_us": 60_000_000, "physical_cores": 2}))
+    ask.write_text(json.dumps({"schema": "os-optics.numerical-job.v1", "run_id": "demo", "job": "a", "attempt": 1,
+                               "kind": "optics", "input_sha256": SHA, "remaining_us": 20_000_000,
+                               "deadline_us": 50_000_000}))
+    created = cli("init", state, "--manifest", manifest, "--accept", "local")
+    assert (created["budget_us"], created["accepted_boundaries"]) == (30_000_000, ["local", "strict"])
+    python = [sys.executable, "-I", "-S", "-c"]
+    write = "import os; open(os.environ['OS_OPTICS_JOB_DIR'] + '/out.json', 'w').write('[1]')"
+    first = cli("run", state, "--request", ask, "--result", "out.json", "--boundary", "local", "--", *python, write)
+    assert first["status"] == "succeeded" and Path(first["result"]).read_text() == "[1]"
+    assert cli("run", state, "--job", "b", "--kind", "proxy", "--input", manifest, "--boundary", "local", "--", *python,
+               "raise SystemExit(2)", code=1)["exit_code"] == 2
+    assert cli("run", state, "--job", "c", "--kind", "proxy", "--input", manifest, "--input-sha256", SHA, "--", "true",
+               code=4)["code"] == "INPUT_CHANGED"
+    status = cli("status", state)
+    assert [e["job"] for e in status["executions"]] == ["a", "b"] and status["spend"] == "settled"
+    rows = cli("receipts", state, "--actor", "host-1")
+    assert all(r["actor"] == "host-1" and r["args"]["verified"] for r in rows["receipts"])
+    assert cli("receipts", state, "--after", rows["last_seq"])["receipts"] == []
+    assert cli("stop", state, "--reason", "authority_ended")["first_stop"]["reason"] == "authority_ended"
+    assert cli("run", state, "--job", "d", "--kind", "proxy", "--input", manifest, "--", "true",
+               code=4)["code"] == "RUN_STOPPED"
+
+
+@linux
+def test_an_interrupted_client_reconciles_its_job(start):
+    with start() as runner:
+        process = client(runner.state, "a", "burn(60)")
+        until(lambda: runner.status()["spent_us"] > 0, 30)
+        process.send_signal(signal.SIGTERM)
+        out, _ = process.communicate(timeout=30)
+        assert process.returncode == 3 and json.loads(out)["reason"] == "cancel_requested"
+        assert runner.status()["spend"] == "settled"

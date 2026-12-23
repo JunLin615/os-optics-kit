@@ -1,35 +1,18 @@
-"""Real child processes under the numerical job runner: CPU time, descendants, cancellation, limits and restart."""
+"""Real child processes under the numerical job runner: CPU time, descendants, cancellation and limits."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
-import time
 
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.numerical_jobs import JobRequest, Limits, Runner, boundary
+from os_optics_kit.numerical_jobs import Limits, Runner
+from tests.numerical_jobs_fixtures import alive, bound, folder, job, linux, spent, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
-linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a Linux child subreaper")
-CLI = [sys.executable, "-m", "os_optics_kit.numerical_jobs"]
-SHA = "a" * 64
-BURN = """
-import os, signal, sys, time
-def burn(seconds):
-    end = time.process_time() + seconds
-    while time.process_time() < end:
-        pass
-"""
-
-
-def job(name, code, **options):
-    return JobRequest(**{"run_id": "demo", "job": name, "kind": "external", "input_sha256": SHA,
-                         "argv": [sys.executable, "-I", "-S", "-c", BURN + code], **options})
 
 
 @pytest.fixture
@@ -38,38 +21,6 @@ def start(tmp_path):
         options = {"boundary": "local", "grace_s": 0.3, "sample_s": 0.02, "receipt_s": 0.05, **options}
         return Runner.create(tmp_path / "run", "demo", Limits(budget, wall, cores), **options)
     return create
-
-
-def until(condition, timeout_s=10.0):
-    due = time.monotonic() + timeout_s
-    while not condition():
-        assert time.monotonic() < due, "timed out"
-        time.sleep(0.01)
-
-
-def alive(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
-        return state != "Z"
-    except OSError:
-        return False
-
-
-def folder(runner, row):
-    return runner.state / "executions" / row["execution"]
-
-
-def spent(row):
-    return row["user_us"] + row["system_us"]
-
-
-def bound(mode):
-    """The mode and cgroup for a runner, in the test process's own scope when it may write there. Skips without proof."""
-    root = None if mode == "local" else boundary.own_cgroup()
-    found, gaps = boundary.examine(mode, root)
-    if found is None:
-        pytest.skip(f"no {mode} boundary here: {', '.join(gaps)}")
-    return {"boundary": mode, "cgroup": root}
 
 
 @linux
@@ -227,91 +178,50 @@ print(pid)
 
 
 @linux
-def test_a_restart_reconciles_the_work_of_a_killed_client(start, tmp_path):
-    runner = start()
-    runner.close()
-    code = BURN + "open(os.path.join(os.environ['OS_OPTICS_JOB_DIR'], 'pid'), 'w').write(str(os.getpid())); burn(60)"
-    client = subprocess.Popen([*CLI, "run", str(runner.state), "--job", "a", "--kind", "external", "--input-sha256", SHA,
-                               "--boundary", "local", "--", sys.executable, "-I", "-S", "-c", code],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    until(lambda: runner.status()["spent_us"] > 50_000)
-    pid = int(next((runner.state / "executions").glob("*/pid")).read_text())
-    client.send_signal(signal.SIGKILL)
-    client.wait()
-    with Runner(runner.state, boundary="local") as later:
-        (row,) = later.status()["executions"]
-        assert (row["status"], row["reason"], row["complete"]) == ("transient", "owner_lost", True)
-        assert spent(row) >= 50_000 and not alive(pid)
-        before = later.status()["spent_us"]
-        assert later.recover() == [] and later.status()["spent_us"] == before
-        assert later.run(job("b", "print(1)"))["status"] == "succeeded"
-        assert later.status()["spent_us"] > before
-
-
-@linux
-def test_a_lost_supervisor_leaves_the_spend_open(start):
+def test_work_whose_cpu_is_discarded_ends_and_is_never_called_complete(start):
+    code = """
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+while True:
+    if os.fork() == 0:
+        burn(0.015)
+        os._exit(0)
+    time.sleep(0.02)
+"""
     with start() as runner:
-        row = runner.submit(job("a", "open(os.path.join(os.environ['OS_OPTICS_JOB_DIR'], 'up'), 'w').close(); burn(60)"))
-        until((folder(runner, row) / "up").exists)
-        until(lambda: runner.status()["spent_us"] > 0)
-        supervisor = next(int(p.name) for p in Path("/proc").iterdir() if p.name.isdigit()
-                          and f"{row['execution']}.json".encode() in _words(p))
-        os.kill(supervisor, signal.SIGKILL)
-        done = runner.wait(row["execution"], 20)
-        assert (done["status"], done["reason"], done["complete"]) == ("failed", "cpu_incomplete", False)
-        with pytest.raises(wc.WorkflowError) as error:
-            runner.submit(job("b", "print(1)"))
-        assert error.value.code == "SPEND_UNKNOWN"
+        row = runner.run(job("a", code), 20)
+        assert (row["status"], row["reason"], row["complete"]) == ("cancelled", "cpu_uncountable", False)
+        assert runner.status()["spend"] == "lower_bound" and not runner.receipts()[-1]["args"]["verified"]
 
 
-def _words(process):
-    try:
-        return (process / "cmdline").read_bytes()
-    except OSError:
-        return b""
-
-
-def cli(*argv, code=0, **options):
-    done = subprocess.run([*CLI, *map(str, argv)], capture_output=True, text=True, timeout=60, **options)
-    assert done.returncode == code, done.stderr
-    return json.loads(done.stdout) if code != 4 else json.loads(done.stderr)["error"]
-
-
-def test_the_command_line_shares_a_run_between_clients(tmp_path):
-    state, manifest, ask = tmp_path / "run", tmp_path / "run.json", tmp_path / "request.json"
-    manifest.write_text(json.dumps({"schema": "os-optics.run.v1", "run_id": "demo", "budget_us": 30_000_000,
-                                    "wall_limit_us": 60_000_000, "physical_cores": 2}))
-    ask.write_text(json.dumps({"schema": "os-optics.numerical-job.v1", "run_id": "demo", "job": "a", "attempt": 1,
-                               "kind": "optics", "input_sha256": SHA, "remaining_us": 20_000_000,
-                               "deadline_us": 50_000_000}))
-    assert cli("init", state, "--manifest", manifest)["budget_us"] == 30_000_000
-    python = [sys.executable, "-I", "-S", "-c"]
-    write = "import os; open(os.environ['OS_OPTICS_JOB_DIR'] + '/out.json', 'w').write('[1]')"
-    first = cli("run", state, "--request", ask, "--result", "out.json", "--boundary", "local", "--", *python, write)
-    assert first["status"] == "succeeded" and Path(first["result"]).read_text() == "[1]"
-    assert cli("run", state, "--job", "b", "--kind", "proxy", "--input", manifest, "--boundary", "local", "--accept",
-               "local", "--", *python, "raise SystemExit(2)", code=1)["exit_code"] == 2
-    assert cli("run", state, "--job", "c", "--kind", "proxy", "--input", manifest, "--input-sha256", SHA, "--", "true",
-               code=4)["code"] == "INPUT_CHANGED"
-    status = cli("status", state)
-    assert [e["job"] for e in status["executions"]] == ["a", "b"] and status["spend"] == "settled"
-    rows = cli("receipts", state, "--actor", "host-1")
-    assert all(r["actor"] == "host-1" and r["action"] == "receipt" for r in rows["receipts"])
-    assert cli("receipts", state, "--after", rows["last_seq"])["receipts"] == []
-    assert cli("stop", state, "--reason", "authority_ended")["first_stop"]["reason"] == "authority_ended"
-    assert cli("run", state, "--job", "d", "--kind", "proxy", "--input", manifest, "--", "true",
-               code=4)["code"] == "RUN_STOPPED"
+def test_a_result_that_is_no_file_fails_the_job_only(start):
+    with start() as runner:
+        made = "folder = os.environ['OS_OPTICS_JOB_DIR'] + '/out'; {}; burn(0.02)"
+        for name, make in (("folder", "os.mkdir(folder); open(folder + '/x', 'w').close()"),
+                           ("link", "os.symlink('/etc/hostname', folder)")):
+            row = runner.run(job(name, made.format(make), result="out"))
+            assert (row["status"], row["reason"], row["complete"]) == ("failed", "no_result", True)
+        assert runner.run(job("next", "print(1)"))["status"] == "succeeded"
 
 
 @linux
-def test_an_interrupted_client_reconciles_its_job(tmp_path):
-    state = tmp_path / "run"
-    cli("init", state, "--run-id", "demo", "--budget-us", 30_000_000)
-    client = subprocess.Popen([*CLI, "run", str(state), "--job", "a", "--kind", "external", "--input-sha256", SHA,
-                               "--boundary", "local", "--", sys.executable, "-I", "-S", "-c", BURN + "burn(60)"],
-                              stdout=subprocess.PIPE, text=True)
-    until(lambda: cli("status", state)["spent_us"] > 0, 30)
-    client.send_signal(signal.SIGTERM)
-    out, _ = client.communicate(timeout=30)
-    assert client.returncode == 3 and json.loads(out)["reason"] == "cancel_requested"
-    assert cli("status", state)["spend"] == "settled"
+def test_a_strict_job_sees_no_host_services_from_any_folder(start, tmp_path):
+    look = """
+import json, socket
+print(json.dumps([os.getcwd(), os.listdir("/run"), os.path.exists("/sys/fs/cgroup/cgroup.procs"),
+                  sorted(n for n in os.listdir("/proc") if n.isdigit())[:9]]))
+sys.exit(int(sys.argv[1]))
+"""
+    limits = bound("strict")
+    with start(**limits) as runner:
+        for number, (cwd, code) in enumerate((("/", 0), (tmp_path, 0), (tmp_path, 200))):
+            request = job(f"j{number}", look, cwd=cwd, temporary_exits=(200,))
+            row = runner.run(job(f"j{number}", look, cwd=cwd, argv=[*request.argv, str(code)]))
+            assert row["exit_code"] == code
+            if code == 0:
+                where, run, cgroup, processes = wc.read_json(runner.result(row["execution"]))
+                assert (where, run, cgroup) == (str(Path(cwd).resolve()), [], False) and len(processes) < 9
+        for bad in ({"cwd": "/run"}, {"cwd": "/tmp"}, {"writable": ["/"]}, {"writable": ["/sys/fs/cgroup"]},
+                    {"writable": ["/run/user"]}):
+            with pytest.raises(wc.WorkflowError) as error:
+                runner.submit(job("bad", look, **bad))
+            assert error.value.code == "STRICT_PATH"

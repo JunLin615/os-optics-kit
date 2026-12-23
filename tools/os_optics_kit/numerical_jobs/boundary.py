@@ -26,12 +26,13 @@ from typing import Any
 import uuid
 
 from . import supervisor
-from .model import refuse
+from .model import MODES, refuse
 
-MODES = ("local", "cgroup", "strict")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 SUPERVISOR = Path(supervisor.__file__).resolve()
 _PERIOD_US = 100_000
+#: Parts of the host a strict job must not see. Its own view of them is empty or private.
+_MASKED = tuple(map(Path, ("/run", "/tmp", "/sys", "/proc", "/dev")))
 
 #: Runs inside a candidate boundary: burn CPU in a detached grandchild, then try to leave.
 _SELF_TEST = """
@@ -90,7 +91,17 @@ class Boundary:
         """What the counters include."""
         if self.mode != "local":
             return "cgroup"
-        return "descendants" if supervisor.LINUX else "reaped_children"
+        return "waited_descendants" if supervisor.LINUX else "waited_children"
+
+    def check(self, cwd: str | None, writable: Sequence[str]) -> None:
+        """Refuse a named folder that would bring a masked part of the host back into a strict job."""
+        if self.mode != "strict":
+            return
+        for name, paths in (("cwd", [] if cwd in (None, "/") else [str(cwd)]), ("writable", writable)):
+            for path in map(Path, paths):
+                if path == Path("/") or any(path == m or path in m.parents or (m in path.parents and m != Path("/tmp"))
+                                            for m in _MASKED):
+                    raise refuse("STRICT_PATH", f"{name} would expose a part of the host that strict hides", path=str(path))
 
     def prepare(self, command: Sequence[str], *, outcome: Path, folder: Path, cwd: Path, writable: Sequence[str] = (),
                 grace_s: float, cpu_limit_s: int, cores: int) -> Launch:
@@ -100,7 +111,11 @@ class Boundary:
             path.mkdir()
             leaf = str(path)
             if (path / "cpu.max").exists():
-                supervisor.leaf_write(leaf, "cpu.max", f"{cores * _PERIOD_US} {_PERIOD_US}")
+                try:
+                    supervisor.leaf_write(leaf, "cpu.max", f"{cores * _PERIOD_US} {_PERIOD_US}")
+                except OSError:
+                    remove_leaf(leaf)
+                    raise
                 quota = "enforced"
         words = list(command)
         if self.mode == "strict":
@@ -108,14 +123,14 @@ class Boundary:
             words = [*_sandbox(self.bwrap, folder, cwd, writable), sys.executable, "-I", "-S", str(SUPERVISOR), "--hold",
                      repr(grace_s), *words]
         return Launch([sys.executable, "-I", "-S", str(SUPERVISOR), str(outcome), repr(grace_s), str(cpu_limit_s),
-                       leaf or "-", *words], leaf, quota)
+                       leaf or "-", "held" if self.mode == "strict" else "-", *words], leaf, quota)
 
-    def live(self, pid: int, leaf: str | None) -> tuple[int, int] | None:
-        """Cumulative user and system time so far, or None where no live reading exists."""
+    def live(self, pid: int, leaf: str | None) -> supervisor.Tree | None:
+        """The CPU time so far, or None where no live reading exists."""
         try:
             if leaf:
-                return supervisor.read_leaf(leaf)
-            return supervisor.tree_cpu_us(pid) if supervisor.LINUX else None
+                return supervisor.Tree(*supervisor.read_leaf(leaf), False, {})
+            return supervisor.read_tree(pid) if supervisor.LINUX else None
         except OSError:
             return None
 
@@ -124,7 +139,7 @@ def _sandbox(bwrap: str, folder: Path, cwd: Path, writable: Sequence[str]) -> li
     words = [bwrap, "--die-with-parent", "--new-session", "--unshare-user", "--disable-userns", "--unshare-pid",
              "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup", "--ro-bind", "/", "/",
              "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/fs/cgroup"]
-    if cwd != folder:
+    if Path("/tmp") in cwd.parents:  # the rest of the host's folders is already readable
         words += ["--ro-bind", str(cwd), str(cwd)]
     for path in (str(folder), *writable):
         words += ["--bind", path, path]
