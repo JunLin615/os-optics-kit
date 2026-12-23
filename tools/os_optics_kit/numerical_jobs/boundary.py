@@ -21,10 +21,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 from typing import Any
 import uuid
 
+from .._tempdir import TemporaryDirectory
 from . import supervisor
 from .model import MODES, refuse
 
@@ -93,8 +93,8 @@ class Boundary:
             return "cgroup"
         return "waited_descendants" if supervisor.LINUX else "waited_children"
 
-    def check(self, cwd: str | None, writable: Sequence[str]) -> None:
-        """Refuse a named folder that would bring a masked part of the host back into a strict job."""
+    def check(self, cwd: str | None, writable: Sequence[str], state: Path) -> None:
+        """Refuse a named folder that would open a masked part of the host, or the run directory, to a strict job."""
         if self.mode != "strict":
             return
         for name, paths in (("cwd", [] if cwd in (None, "/") else [str(cwd)]), ("writable", writable)):
@@ -102,9 +102,12 @@ class Boundary:
                 if path == Path("/") or any(path == m or path in m.parents or (m in path.parents and m != Path("/tmp"))
                                             for m in _MASKED):
                     raise refuse("STRICT_PATH", f"{name} would expose a part of the host that strict hides", path=str(path))
+                if path == state or state in path.parents or name == "writable" and path in state.parents:
+                    raise refuse("STRICT_PATH", f"{name} would open the run directory to the job it measures",
+                                 path=str(path))
 
     def prepare(self, command: Sequence[str], *, outcome: Path, folder: Path, cwd: Path, writable: Sequence[str] = (),
-                grace_s: float, cpu_limit_s: int, cores: int) -> Launch:
+                state: Path | None = None, grace_s: float, cpu_limit_s: int, cores: int) -> Launch:
         leaf, quota = None, "declared"
         if self.root is not None:
             path = self.root / f"os-optics-job-{uuid.uuid4().hex[:20]}"
@@ -120,30 +123,33 @@ class Boundary:
         words = list(command)
         if self.mode == "strict":
             assert self.bwrap is not None
-            words = [*_sandbox(self.bwrap, folder, cwd, writable), sys.executable, "-I", "-S", str(SUPERVISOR), "--hold",
-                     repr(grace_s), *words]
+            words = [*_sandbox(self.bwrap, folder, cwd, writable, state), sys.executable, "-I", "-S",
+                     str(SUPERVISOR), "--hold", repr(grace_s), *words]
         return Launch([sys.executable, "-I", "-S", str(SUPERVISOR), str(outcome), repr(grace_s), str(cpu_limit_s),
                        leaf or "-", "held" if self.mode == "strict" else "-", *words], leaf, quota)
 
-    def live(self, pid: int, leaf: str | None) -> supervisor.Tree | None:
-        """The CPU time so far, or None where no live reading exists."""
+    def live(self, pid: int, leaf: str | None,
+             before: dict[int, supervisor.Member] | None = None) -> supervisor.Tree | None:
+        """The CPU time so far, or None where no live reading exists. ``before`` holds the members of the last one."""
         try:
             if leaf:
                 return supervisor.Tree(*supervisor.read_leaf(leaf), False, {})
-            return supervisor.read_tree(pid) if supervisor.LINUX else None
+            return supervisor.read_tree(pid, before) if supervisor.LINUX else None
         except OSError:
             return None
 
 
-def _sandbox(bwrap: str, folder: Path, cwd: Path, writable: Sequence[str]) -> list[str]:
+def _sandbox(bwrap: str, folder: Path, cwd: Path, writable: Sequence[str], state: Path | None) -> list[str]:
     words = [bwrap, "--die-with-parent", "--new-session", "--unshare-user", "--disable-userns", "--unshare-pid",
              "--unshare-ipc", "--unshare-uts", "--unshare-net", "--unshare-cgroup", "--ro-bind", "/", "/",
              "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/fs/cgroup"]
     if Path("/tmp") in cwd.parents:  # the rest of the host's folders is already readable
         words += ["--ro-bind", str(cwd), str(cwd)]
-    for path in (str(folder), *writable):
+    for path in writable:
         words += ["--bind", path, path]
-    return [*words, "--chdir", str(cwd), "--"]
+    if state is not None:  # a job never reaches its own meter, but may read results
+        words += ["--tmpfs", str(state), "--ro-bind", str(state / "results"), str(state / "results")]
+    return [*words, "--bind", str(folder), str(folder), "--chdir", str(cwd), "--"]
 
 
 def remove_leaf(leaf: str | None) -> None:
@@ -189,7 +195,7 @@ def _cgroup(path: str | Path | None) -> tuple[Path | None, list[str]]:
 
 def _self_test(boundary: Boundary) -> list[str]:
     """Run one tiny job inside the boundary. An empty list is the proof that it counts, contains and settles."""
-    with tempfile.TemporaryDirectory(prefix="os-optics-probe-") as name:
+    with TemporaryDirectory(prefix="os-optics-probe-") as name:
         folder = Path(name).resolve()
         outcome = folder.parent / f"{folder.name}.json"
         launch = None

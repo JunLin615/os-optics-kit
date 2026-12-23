@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import threading
@@ -44,7 +45,7 @@ class Runner:
 
     Several runners, in one process or many, may share the directory: they share its balance and its first stop. Each
     ends only the jobs it started. Use it as a context manager. Leaving it cancels and settles the jobs that are still
-    running."""
+    running. It belongs to the process that opened it: a forked child cannot start, wait for or end its jobs."""
 
     def __init__(self, state: str | Path, *, boundary: str = "auto", cgroup: str | Path | None = None,
                  grace_s: float = 2.0, sample_s: float = 0.05, receipt_s: float = 1.0):
@@ -57,7 +58,7 @@ class Runner:
         self.boundary = bounds.select(boundary, cgroup)
         for name in ("executions", "control", "results", "owners"):
             private_mkdir(self.state / name, exist_ok=True)
-        self.owner = uuid.uuid4().hex
+        self.owner, self._process = uuid.uuid4().hex, os.getpid()
         self._watchers: dict[str, threading.Thread] = {}
         self._errors: dict[str, BaseException] = {}
         self._closed = False
@@ -80,6 +81,10 @@ class Runner:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def _not_forked(self) -> None:
+        if os.getpid() != self._process:
+            raise refuse("RUNNER_FORKED", "this runner belongs to the parent process, open another one")
+
     def _owner_file(self, owner: str) -> Path:
         return self.state / "owners" / f"{owner}.lock"
 
@@ -87,10 +92,12 @@ class Runner:
 
     def submit(self, request: JobRequest) -> dict:
         """Start one job and return its execution at once. An identical repeated request returns the first execution."""
+        self._not_forked()
         with self._lock:
             if self._closed:
                 raise refuse("RUNNER_CLOSED", "this runner is closed")
-            self.boundary.check(None if request.cwd is None else str(request.cwd), [str(p) for p in request.writable])
+            self.boundary.check(None if request.cwd is None else str(request.cwd), [str(p) for p in request.writable],
+                                self.state)
             try:
                 row = self._admit(request)
             except wc.WorkflowError as exc:
@@ -115,6 +122,7 @@ class Runner:
 
     def wait(self, execution: str, timeout_s: float | None = None) -> dict:
         """The execution once it is reconciled, or its current state when ``timeout_s`` ends first."""
+        self._not_forked()
         due = None if timeout_s is None else time.monotonic() + timeout_s
         while True:
             row = self.meter.execution(execution)
@@ -136,9 +144,10 @@ class Runner:
     def run(self, request: JobRequest, timeout_s: float | None = None) -> dict:
         return self.wait(self.submit(request)["execution"], timeout_s)
 
-    def cancel(self, job: str) -> dict:
-        """Ask the job's owner to end it. Its spend is reconciled before it becomes ``cancelled``."""
-        return public(self.meter.request_cancel(job))
+    def cancel(self, job: str | None = None, *, execution: str | None = None) -> dict:
+        """Ask the owner of a job, or of one execution, to end it. Its spend is reconciled before it becomes
+        ``cancelled``."""
+        return public(self.meter.request_cancel(job, execution=execution))
 
     def stop(self, reason: str) -> dict:
         """End the run by host decision: no admission or publication from now on. Owners cancel their jobs."""
@@ -158,14 +167,16 @@ class Runner:
         return self.meter.status()
 
     def close(self) -> None:
-        """Cancel and settle this runner's own jobs."""
+        """Cancel and settle this runner's own jobs. In a forked child this does nothing."""
+        if os.getpid() != self._process:
+            return
         with self._lock:
             if self._closed:
                 return
             self._closed = True
         for execution, watcher in self._watchers.items():
             if watcher.is_alive():
-                self.meter.request_cancel(self.meter.execution(execution)["job"])
+                self.meter.request_cancel(execution=execution)
         for watcher in self._watchers.values():
             watcher.join()
         _lifelines.discard(self._lifeline)
@@ -192,7 +203,8 @@ class Runner:
             private_mkdir(folder)
             cwd = folder if request.cwd is None else Path(str(request.cwd))
             launch = self.boundary.prepare(request.argv, outcome=outcome, folder=folder, cwd=cwd,
-                                           writable=[str(p) for p in request.writable], grace_s=self.grace_s,
+                                           writable=[str(p) for p in request.writable], state=self.state,
+                                           grace_s=self.grace_s,
                                            cpu_limit_s=math.ceil(row["allowance_us"] / 1e6) + 1, cores=request.cores)
             environment = {**os.environ, **dict.fromkeys(THREAD_VARIABLES, str(request.cores)), **request.env,
                            "OS_OPTICS_JOB_DIR": str(folder)}
@@ -207,7 +219,7 @@ class Runner:
             self._finish(row, failure)
             return
         assert process.stdin is not None
-        members: dict[int, str] = {}
+        members: dict[int, supervisor.Member] = {}
         _lifelines.add(process.stdin)
         with process.stdin as control:
             row = self.meter.started(execution, leaf=launch.leaf, quota=launch.quota)
@@ -219,7 +231,7 @@ class Runner:
                     break
                 except subprocess.TimeoutExpired:
                     pass
-                live = self.boundary.live(process.pid, launch.leaf)
+                live = self.boundary.live(process.pid, launch.leaf, members)
                 if live is not None:
                     members = live.members or members
                 reason = self.meter.sample(execution, None if live is None else live[:2],
@@ -227,10 +239,12 @@ class Runner:
                 if reason not in (None, asked):
                     _tell(control, b"term\n" if reason == "cancel_requested" else b"kill\n")
                     asked = reason
+                if asked:  # a local job can stop its supervisor
+                    process.send_signal(signal.SIGCONT)
         _lifelines.discard(control)
         self._finish(row, _read_outcome(outcome) or self._abandoned(row, members))
 
-    def _abandoned(self, row: dict, members: dict[int, str] | None = None) -> dict:
+    def _abandoned(self, row: dict, members: dict[int, supervisor.Member] | None = None) -> dict:
         """The supervisor ended without an outcome. A cgroup still counts exactly. Otherwise the spend is unknown, and
         only the processes seen in the last reading can be ended."""
         if members:
@@ -260,9 +274,9 @@ class Runner:
         except OSError:
             has_output = True  # unreadable is not the same as absent
         staged, value = self.state / "results" / f".{execution}.{uuid.uuid4().hex}.tmp", None
-        if outcome["cause"] == "exit" and outcome["exit"] == 0 and has_output:
-            value = _stage(produced, staged)
         try:
+            if outcome["cause"] == "exit" and outcome["exit"] == 0 and has_output:
+                value = _stage(produced, staged)
             done = self.meter.finish(execution, outcome, has_output=has_output, result_sha256=value,
                                      publish=lambda: os.replace(staged, self.state / "results" / str(value)))
         finally:
@@ -274,12 +288,15 @@ class Runner:
 
     def recover(self) -> list[str]:
         """Reconcile executions whose owner died. Their supervisors end the work as soon as the owner is gone."""
+        self._not_forked()
         settled = []
         for row in self.meter.running():
-            if row["owner"] == self.owner or not self._owner_gone(row["owner"]):
+            outcome = self.state / "control" / f"{row['execution']}.json"
+            if row["owner"] == self.owner or not self._owner_gone(row["owner"], outcome):
                 continue
             row = self.meter.execution(row["execution"])  # the owner can no longer change it
-            outcome = self.state / "control" / f"{row['execution']}.json"
+            if row["status"] in END:
+                continue
             due = time.monotonic() + self.grace_s + 3.0
             while (found := _read_outcome(outcome)) is None and row["started_us"] is not None and time.monotonic() < due:
                 time.sleep(0.05)
@@ -289,11 +306,12 @@ class Runner:
             settled.append(row["execution"])
         return settled
 
-    def _owner_gone(self, owner: str) -> bool:
-        path = self._owner_file(owner)
-        if not path.exists():
-            return True
-        handle = _filelock.open_lock(path, mode=0o600)
+    def _owner_gone(self, owner: str, outcome: Path) -> bool:
+        """Whether the owner's lock is free. A missing lock file proves nothing, so then only ended work counts."""
+        try:
+            handle = os.open(self._owner_file(owner), os.O_RDWR)
+        except FileNotFoundError:
+            return outcome.exists()
         try:
             _filelock.try_lock(handle)
             return True

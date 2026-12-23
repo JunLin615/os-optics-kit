@@ -273,10 +273,12 @@ class Meter:
 
     # ------------------------------------------------------------------------------------------- control
 
-    def request_cancel(self, job: str) -> dict:
-        """Ask the owner of the job's latest execution to end it. A finished job is returned unchanged."""
+    def request_cancel(self, job: str | None = None, *, execution: str | None = None) -> dict:
+        """Ask the owner of the job's latest execution, or of a named execution, to end it. A finished one is returned
+        unchanged."""
         with self._transaction() as db:
-            row = db.execute("SELECT execution FROM execution WHERE job = ? ORDER BY attempt DESC", (job,)).fetchone()
+            row = db.execute("SELECT execution FROM execution WHERE execution = ? OR ? IS NULL AND job = ?"
+                             " ORDER BY attempt DESC", (execution, execution, job)).fetchone()
             if row is None:
                 raise refuse("JOB_MISSING", "unknown job")
             db.execute("UPDATE execution SET end_reason = 'cancel_requested' WHERE execution = ? AND status = 'running'"

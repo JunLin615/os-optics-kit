@@ -146,7 +146,7 @@ def _run(args: Any) -> dict:
             if interrupted:
                 if not runner.owns(row["execution"]):  # another client's job goes on
                     raise KeyboardInterrupt
-                runner.cancel(request.job)
+                runner.cancel(execution=row["execution"])
             row = runner.wait(row["execution"], 0.2)
         result = str(runner.result(row["execution"])) if row["result_sha256"] else None
         status = runner.status()

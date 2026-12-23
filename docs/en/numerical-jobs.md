@@ -63,13 +63,15 @@ CPU controller, and `quota` then reads `enforced`. A rate quota slows a job down
 The first limit reached becomes `first_stop` and never changes. From then on nothing is admitted and no result is
 published, including that of a job which ended by itself in the meantime. Running jobs are killed and reconciled.
 Their late CPU time still counts: `spent_us` keeps the full amount and `overrun_us` the part above the budget. Counters
-are read about 20 times a second, so expect an overrun of that order for each core in use.
+are read about 20 times a second, so expect an overrun of that order for each core in use. The client that started a job
+reads its counters and applies the limits. While that client is suspended, for example with Ctrl-Z, its jobs continue
+without them, and the overrun is recorded when it resumes.
 
 ## What the measurement proves
 
 | `--boundary` | Measures | Proves |
 | --- | --- | --- |
-| `local` | The command and its descendants. On Linux this includes detached ones. A child whose parent ignores `SIGCHLD` is not counted | Nothing about containment. The job has your rights and can ask another service to work for it |
+| `local` | The command and its descendants. On Linux this includes detached ones. A child whose parent discards its CPU time is not counted | Nothing about containment. The job has your rights and can ask another service to work for it |
 | `cgroup` | Every process in the job's own cgroup-v2 leaf | The kernel counts and kills the leaf. A process with your rights could still move itself out |
 | `strict` | The same leaf | The job also runs in a bubblewrap sandbox without cgroup access, host processes, network or service sockets, so it cannot leave the leaf |
 
@@ -90,13 +92,15 @@ systemd-run --user --scope -p Delegate=yes python -m os_optics_kit.numerical_job
 
 A strict job reads the file system, writes only its own directory and each `--writable DIR`, and sees empty `/tmp` and
 `/run` folders. A folder you name below `/tmp` is visible with everything in it. Folders that would bring a hidden part
-of the host back are refused with `STRICT_PATH`. A tool or licence server that needs the network needs another
+of the host back are refused with `STRICT_PATH`. So is each `--writable` folder that contains the run directory or lies
+in it, because the job could then change its own budget. The job sees only its own folder and the published results
+there. A tool or licence server that needs the network needs another
 boundary. Strict covers the processes of the job. It does not cover work a job requests through a socket stored
 elsewhere in the file system.
 
-When `local` sees a process that ignores `SIGCHLD`, it ends the job with `cpu_uncountable`, because the kernel discards
-the CPU time of that process's children and no budget could hold. A very short-lived process can escape this check. Use
-`cgroup` or `strict` for such commands.
+A process that ignores `SIGCHLD` or sets `SA_NOCLDWAIT` makes the kernel discard the CPU time of its children. When
+`local` sees this, it ends the job with `cpu_uncountable`, because no budget could hold. Processes that live only for a
+few hundredths of a second can escape this check. Use `cgroup` or `strict` for such commands.
 
 | Platform | `local` | `cgroup` | `strict` |
 | --- | --- | --- | --- |

@@ -28,6 +28,8 @@ PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
 #: How long repeated SIGKILLs may take before the outcome is written as incomplete (a process stuck in the kernel).
 KILL_TIMEOUT_S = 30.0
 HELD_FD = 3
+#: Python changes some of these. A command starts with the defaults of the system.
+_DEFAULTS = (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGPIPE, signal.SIGXFSZ)
 
 
 def _prctl(option: int, value: int) -> bool:
@@ -73,23 +75,49 @@ def _discards_children(pid: int) -> bool:
     return False
 
 
+class Member(NamedTuple):
+    """One process of a reading. Times are clock ticks."""
+
+    start: str
+    parent: int
+    reaped: int  # what it inherited from children it waited for
+    total: int
+
+
 class Tree(NamedTuple):
     """One reading of a job tree: a lower bound with clock-tick resolution."""
 
     user_us: int
     system_us: int
     lossy: bool  # a member discards the CPU time of its children
-    members: dict[int, str]  # process id -> start time
+    members: dict[int, Member]
 
 
-def read_tree(supervisor: int) -> Tree | None:
+def _discarded(before: dict[int, Member], members: dict[int, Member]) -> bool:
+    """Whether the time of a child that ended since the last reading did not reach its parent, as with SA_NOCLDWAIT."""
+    gone: dict[int, int] = {}
+    for pid, old in before.items():
+        if pid not in members or members[pid].start != old.start:
+            fields = _stat(pid)
+            if fields is None or fields[19] != old.start:
+                gone[old.parent] = gone.get(old.parent, 0) + old.total
+    for parent, ticks in gone.items():
+        known, fields = before.get(parent), _stat(parent)
+        # The children of a parent that ended belong to the supervisor. Two ticks are lost to rounding.
+        if known and fields and fields[19] == known.start and fields[0] not in "ZX" and (
+                int(fields[13]) + int(fields[14]) - known.reaped < ticks - 2):
+            return True
+    return False
+
+
+def read_tree(supervisor: int, before: dict[int, Member] | None = None) -> Tree | None:
     """The job tree below a supervisor. Each parent is read before its children, so a child reaped in between is missed
-    until the next reading and never counted twice."""
+    until the next reading and never counted twice. ``before`` holds the members of the previous reading."""
     top = _stat(supervisor)
     if top is None:
         return None
     user, system, lossy = int(top[13]), int(top[14]), False
-    members: dict[int, str] = {}
+    members: dict[int, Member] = {}
     pending, seen = _children(supervisor), {supervisor}
     while pending:
         pid = pending.pop()
@@ -97,18 +125,20 @@ def read_tree(supervisor: int) -> Tree | None:
         if fields is None or int(fields[1]) not in seen:
             continue
         seen.add(pid)
-        members[pid] = fields[19]
         lossy = lossy or _discards_children(pid)
-        user += int(fields[11]) + int(fields[13])
-        system += int(fields[12]) + int(fields[14])
+        own_user, own_system, child_user, child_system = map(int, fields[11:15])
+        members[pid] = Member(fields[19], int(fields[1]), child_user + child_system,
+                              own_user + own_system + child_user + child_system)
+        user += own_user + child_user
+        system += own_system + child_system
         pending += _children(pid)
     tick = 1_000_000 // os.sysconf("SC_CLK_TCK")
-    return Tree(user * tick, system * tick, lossy, members)
+    return Tree(user * tick, system * tick, lossy or _discarded(before or {}, members), members)
 
 
-def end_known(members: dict[int, str]) -> None:
+def end_known(members: dict[int, Member]) -> None:
     """Kill processes recorded in an earlier reading, with their present children. A reused process ID is left alone."""
-    pending = [(pid, start) for pid, start in members.items()]
+    pending = [(pid, member.start) for pid, member in members.items()]
     done: set[int] = set()
     while pending:
         pid, start = pending.pop()
@@ -223,7 +253,7 @@ def _start(command: list[str], leaf: str | None, cpu_limit_s: int, held: bool) -
     try:
         os.setsid()
         signal.set_wakeup_fd(-1)
-        for number in (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGPIPE):
+        for number in _DEFAULTS:
             signal.signal(number, signal.SIG_DFL)
         if LINUX:
             _prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
@@ -269,7 +299,8 @@ def hold(grace_s: float, command: list[str]) -> int:
     leader = os.fork()
     if leader == 0:
         try:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            for number in _DEFAULTS:
+                signal.signal(number, signal.SIG_DFL)
             os.execvp(command[0], command)
         finally:
             os._exit(127)

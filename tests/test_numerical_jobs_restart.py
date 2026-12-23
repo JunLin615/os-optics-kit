@@ -168,6 +168,31 @@ time.sleep(60)
             process.stdout.close()
 
 
+@linux
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+def test_a_forked_child_that_leaves_the_runner_does_not_disown_its_jobs(start):
+    with start() as runner:
+        row = runner.submit(job("a", "time.sleep(1.5); print(1)"))
+        child = os.fork()
+        if child == 0:
+            code = 1
+            try:
+                runner.close()
+                for call in (runner.recover, lambda: runner.wait(row["execution"]), lambda: runner.submit(job("b", ""))):
+                    with pytest.raises(wc.WorkflowError) as error:
+                        call()
+                    assert error.value.code == "RUNNER_FORKED"
+                code = 0
+            finally:
+                os._exit(code)
+        assert os.waitpid(child, 0)[1] == 0
+        with Runner(runner.state, boundary="local") as other:
+            assert other.recover() == []
+            (runner.state / "owners" / f"{runner.owner}.lock").unlink()  # a missing lock is no proof of death either
+            assert other.recover() == []
+        assert runner.wait(row["execution"], 20)["status"] == "succeeded"
+
+
 def test_the_command_line_shares_a_run_between_clients(tmp_path):
     state, manifest, ask = tmp_path / "run", tmp_path / "run.json", tmp_path / "request.json"
     manifest.write_text(json.dumps({"schema": "os-optics.run.v1", "run_id": "demo", "budget_us": 30_000_000,

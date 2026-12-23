@@ -1,6 +1,8 @@
 """Real child processes under the numerical job runner: CPU time, descendants, cancellation and limits."""
 from __future__ import annotations
 
+import errno
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +11,7 @@ import sys
 import pytest
 
 from os_optics_kit import workflow_common as wc
-from os_optics_kit.numerical_jobs import Limits, Runner
+from os_optics_kit.numerical_jobs import Limits, Runner, runner as runners
 from tests.numerical_jobs_fixtures import alive, bound, folder, job, linux, spent, until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="numerical jobs need a POSIX system")
@@ -177,9 +179,7 @@ print(pid)
         assert not alive(int((folder(runner, row) / "stdout").read_text()))
 
 
-@linux
-def test_work_whose_cpu_is_discarded_ends_and_is_never_called_complete(start):
-    code = """
+IGNORED = """
 signal.signal(signal.SIGCHLD, signal.SIG_IGN)
 while True:
     if os.fork() == 0:
@@ -187,10 +187,72 @@ while True:
         os._exit(0)
     time.sleep(0.02)
 """
+NO_WAIT = """
+import ctypes
+class Action(ctypes.Structure):  # SA_NOCLDWAIT with the default handler, which no process status shows
+    _fields_ = [("handler", ctypes.c_void_p), ("mask", ctypes.c_ulong * 16), ("flags", ctypes.c_int),
+                ("restorer", ctypes.c_void_p)]
+assert ctypes.CDLL(None).sigaction(signal.SIGCHLD, ctypes.byref(Action(None, (ctypes.c_ulong * 16)(), 2, None)), None) == 0
+while True:
+    if os.fork() == 0:
+        burn(0.15)
+        os._exit(0)
+    time.sleep(0.2)
+"""
+
+
+@linux
+@pytest.mark.parametrize("code", [IGNORED, NO_WAIT], ids=["ignored", "no_wait"])
+def test_work_whose_cpu_is_discarded_ends_and_is_never_called_complete(start, code):
     with start() as runner:
         row = runner.run(job("a", code), 20)
         assert (row["status"], row["reason"], row["complete"]) == ("cancelled", "cpu_uncountable", False)
         assert runner.status()["spend"] == "lower_bound" and not runner.receipts()[-1]["args"]["verified"]
+
+
+@linux
+def test_many_short_children_that_are_waited_for_count_in_full(start):
+    code = """
+for _ in range(8):
+    for _ in range(3):
+        if os.fork() == 0:
+            if os.fork() == 0:
+                burn(0.02)
+                os._exit(0)
+            burn(0.02)
+            os._exit(0)
+    for _ in range(3):
+        os.wait()
+print(1)
+"""
+    with start() as runner:
+        row = runner.run(job("a", code), 30)
+        assert (row["status"], row["complete"]) == ("succeeded", True) and spent(row) >= 900_000
+
+
+@linux
+def test_a_job_that_stops_its_supervisor_still_meets_its_limit(start):
+    with start() as runner:
+        row = runner.run(job("a", "os.kill(os.getppid(), signal.SIGSTOP); burn(60)", remaining_us=100_000), 20)
+        assert (row["status"], row["reason"]) == ("cancelled", "job_cpu_limit") and spent(row) < 5_000_000
+
+
+def test_a_full_disk_leaves_no_partial_result(start, monkeypatch):
+    def full(source, target):
+        target.write_bytes(b"part")
+        raise OSError(errno.ENOSPC, "no space")
+
+    runner, stage = start(), runners._stage
+    monkeypatch.setattr(runners, "_stage", full)
+    row = runner.submit(job("a", "print(1)"))
+    with pytest.raises(OSError):
+        runner.wait(row["execution"], 20)
+    with pytest.raises(OSError):
+        runner.close()
+    assert not list((runner.state / "results").iterdir())
+    monkeypatch.setattr(runners, "_stage", stage)
+    with Runner(runner.state, boundary="local") as later:
+        assert later.wait(row["execution"], 20)["status"] == "succeeded"
 
 
 def test_a_result_that_is_no_file_fails_the_job_only(start):
@@ -221,7 +283,24 @@ sys.exit(int(sys.argv[1]))
                 where, run, cgroup, processes = wc.read_json(runner.result(row["execution"]))
                 assert (where, run, cgroup) == (str(Path(cwd).resolve()), [], False) and len(processes) < 9
         for bad in ({"cwd": "/run"}, {"cwd": "/tmp"}, {"writable": ["/"]}, {"writable": ["/sys/fs/cgroup"]},
-                    {"writable": ["/run/user"]}):
+                    {"writable": ["/run/user"]}, {"writable": [tmp_path]}, {"writable": [runner.state]},
+                    {"writable": [runner.state / "results"]}, {"cwd": runner.state}):
             with pytest.raises(wc.WorkflowError) as error:
                 runner.submit(job("bad", look, **bad))
             assert error.value.code == "STRICT_PATH"
+
+
+@linux
+def test_a_strict_job_reads_results_but_never_its_meter(start, tmp_path):
+    look = """
+import json
+state = sys.argv[1]
+print(json.dumps([sorted(os.listdir(state)), os.listdir(state + "/executions"), open(sys.argv[2]).read()]))
+"""
+    with start(**bound("strict")) as runner:
+        first = runner.run(job("first", "print('data')"))
+        paths = [str(runner.state), str(runner.result(first["execution"]))]
+        request = job("second", look)
+        row = runner.run(job("second", look, argv=[*request.argv, *paths], cwd=tmp_path))
+        seen, executions, text = json.loads(runner.result(row["execution"]).read_text())
+        assert (seen, executions, text) == (["executions", "results"], [row["execution"]], "data\n")
