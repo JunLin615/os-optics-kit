@@ -266,17 +266,19 @@ def _axial_evidence(found: th.Minimum, base: Fraction, point: Fraction, *faces: 
     return result
 
 
-def axial_gap(first: Section, second: Section) -> dict[str, Any]:
-    """Smallest signed second-front minus first-back Z. Off axis return only a lower bound."""
+def axial_gap(first: Section, second: Section, *, required_mm: float = 0.0) -> dict[str, Any]:
+    """Smallest signed second-front minus first-back Z. Off axis return only a lower bound.
+
+    Separating planes are the cheap bound. When it does not reach ``required_mm``, compare the faces ring by ring too."""
 
     a, b = first.placed, second.placed
     if not (first.axial and second.axial and a.position_mm[:2] == b.position_mm[:2]):
         back, front = first.extreme(-1), second.extreme(1)
         bound = (iv.Interval(back.bound) + front.bound).lo
         method = "SEPARATING_PLANES"
-        if bound <= 0:
-            # Overlapping Z ranges can still have a gap at every transverse position. Any shared design
-            # point must belong to at least one pair of these closed radial intervals.
+        if bound <= 0 or bound < required_mm:
+            # Overlapping or close Z ranges can still have a wider gap at every transverse position. Any shared
+            # design point must belong to at least one pair of these closed radial intervals.
             local = min(((zb - za).lo for ra, za in first.envelopes for rb, zb in second.envelopes
                          if ra.lo <= rb.hi and rb.lo <= ra.hi), default=-math.inf)
             if local > bound:

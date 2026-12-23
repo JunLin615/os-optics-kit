@@ -108,7 +108,7 @@ def _clearances(doc: dict, profile: dict, groups: dict, gates: dict, readings: d
                 gates[name] = _minimum(data, limit)
         if previous is not None:
             name = "air/" + key
-            data = sections.axial_gap(previous, pieces[0][1])
+            data = sections.axial_gap(previous, pieces[0][1], required_mm=profile.get("min_air_mm", 0.0))
             if "min_air_mm" in profile:
                 gates[name] = _minimum(data, profile["min_air_mm"])
             readings[name] = _numbers(data)
