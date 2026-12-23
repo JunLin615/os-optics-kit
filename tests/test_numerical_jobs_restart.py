@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -198,25 +199,49 @@ def test_an_interrupt_while_waiting_cancels_and_settles_the_job(start, interrupt
     assert not alive(int(output.read_text())) and not list((runner.state / "owners").iterdir())
 
 
-@pytest.mark.parametrize("moment", ["admitted", "thread started"])
-def test_an_interrupt_while_submitting_leaves_no_job_behind(start, monkeypatch, moment):
-    runner = start(cores=1)
-    with pytest.raises(Interrupted), runner:
-        with monkeypatch.context() as patch:
-            thread = threading.Thread.start
+@linux
+@pytest.mark.parametrize("moment", ["admit", "request_cancel"])
+def test_an_interrupted_submission_or_close_still_settles_every_job(start, interrupt, monkeypatch, moment):
+    method, reached = getattr(meters.Meter, moment), threading.Event()
 
-            def interrupted(self):
-                if moment == "thread started":
-                    thread(self)
+    def slow(self, *args, **options):
+        reached.set()
+        time.sleep(0.3)
+        return method(self, *args, **options)
+
+    def interrupt_then():
+        monkeypatch.setattr(meters.Meter, moment, slow)
+        interrupt(0.1)
+
+    runner = start()
+    with pytest.raises(Interrupted), runner:
+        runner.submit(job("a", "time.sleep(60)"))
+        if moment == "admit":
+            interrupt_then()
+        runner.submit(job("b", "time.sleep(60)"))
+        interrupt_then()
+    assert reached.is_set()
+    runner.close()  # waits for what the interrupted call left to the runner
+    status = runner.status()
+    assert [(e["job"], e["status"], e["complete"]) for e in status["executions"]] == [
+        ("a", "cancelled", True), ("b", "cancelled", True)]
+    assert status["spend"] == "settled" and not list((runner.state / "owners").iterdir())
+
+
+def test_an_interrupted_transaction_releases_the_meter(start):
+    with start() as runner:
+        meter = runner.meter
+
+        class Broken(meters.Meter):
+            @meters._transaction()
+            def broken(self, db):
                 raise Interrupted
 
-            patch.setattr(threading.Thread, "start", interrupted)
-            runner.submit(job("a", "print(1)"))
-    status = runner.status()
-    assert (status["running"], status["spend"]) == ([], "settled")
-    assert status["executions"][0]["status"] in ("transient", "cancelled", "succeeded")
-    with Runner(runner.state, boundary="local") as later:
-        assert later.run(job("b", "print(1)"), 20)["status"] == "succeeded"
+        try:
+            Broken(runner.state).broken()
+        except Interrupted as kept:  # its traceback keeps the frames alive
+            assert meter.status()["spend"] == "settled" and kept.__traceback__
+            assert runner.run(job("a", "print(1)"), 20)["status"] == "succeeded"
 
 
 @linux

@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import contextlib
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import queue
 import signal
 import stat
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar
 import uuid
 
 from .. import _filelock, workflow_common as wc
@@ -26,6 +27,7 @@ from .model import END, JobRequest, Limits, refuse, seconds
 
 THREAD_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
                     "VECLIB_MAXIMUM_THREADS", "RAYON_NUM_THREADS")
+T = TypeVar("T")
 _NOT_RELEASED = {"cause": "not_released", "exit": None, "leftover": 0, "user_us": 0, "system_us": 0, "complete": 1}
 #: Lifelines of this process: supervisor pipes and owner locks. A forked child of the host must not keep them open.
 _lifelines: set[Any] = set()
@@ -46,7 +48,11 @@ class Runner:
 
     Several runners, in one process or many, may share the directory: they share its balance and its first stop. Each
     ends only the jobs it started. Use it as a context manager. Leaving it cancels and settles the jobs that are still
-    running. It belongs to the process that opened it: a forked child cannot start, wait for or end its jobs."""
+    running. It belongs to the process that opened it: a forked child cannot start, wait for or end its jobs.
+
+    Jobs are started, recovered and closed by a thread of the runner, because Python raises the exceptions of signal
+    handlers, such as Ctrl-C, only in the main thread. They interrupt a caller that waits, never the work. After an
+    interrupted ``close`` the runner goes on with cancelling, and calling it again waits for the end."""
 
     def __init__(self, state: str | Path, *, boundary: str = "auto", cgroup: str | Path | None = None,
                  grace_s: float = 2.0, sample_s: float = 0.05, receipt_s: float = 1.0):
@@ -60,15 +66,19 @@ class Runner:
         for name in ("executions", "control", "results", "owners"):
             private_mkdir(self.state / name, exist_ok=True)
         self.owner, self._process = uuid.uuid4().hex, os.getpid()
-        self._started: set[str] = set()  # executions with a thread
-        self._done: dict[str, threading.Event] = {}  # set when nothing works on the execution any more
+        self._jobs: dict[str, threading.Thread] = {}
+        self._finished: set[str] = set()  # executions of this runner that nothing works on any more
         self._errors: dict[str, BaseException] = {}
         self._closed = False
-        self._lock = threading.Lock()
+        self._calls: queue.SimpleQueue[tuple[Callable[[], Any], queue.SimpleQueue]] = queue.SimpleQueue()
         self._lifeline = open(_filelock.open_lock(self._owner_file(self.owner), mode=0o600), "r+b", buffering=0)
         _filelock.try_lock(self._lifeline.fileno())
         _lifelines.add(self._lifeline)
-        self.recover()
+        threading.Thread(target=self._serve, name=f"runner-{self.owner}", daemon=True).start()
+        with contextlib.ExitStack() as interrupted:
+            interrupted.push(self)
+            self.recover()
+            interrupted.pop_all()
 
     @classmethod
     def create(cls, state: str | Path, run_id: str, limits: Limits, *, accept: Iterable[str] = (),
@@ -81,11 +91,46 @@ class Runner:
         return self
 
     def __exit__(self, *_: object) -> None:
-        self.close()
+        try:
+            self.close()
+        except BaseException:
+            self._calls.put((self._close, queue.SimpleQueue()))  # also when the interrupt came before the request
+            raise
 
     def _not_forked(self) -> None:
         if os.getpid() != self._process:
             raise refuse("RUNNER_FORKED", "this runner belongs to the parent process, open another one")
+
+    def _serve(self) -> None:
+        while not self._closed:
+            work, reply = self._calls.get()
+            answer: tuple[Any, BaseException | None]
+            try:
+                answer = (work(), None)
+            except BaseException as exc:  # noqa: BLE001 - raised again in _call()
+                answer = (None, exc)
+            reply.put(answer)
+
+    def _call(self, work: Callable[[], T]) -> T:
+        """Let the runner's thread do some work and wait for it. An interrupt ends the waiting only.
+
+        ``SimpleQueue`` needs no lock that an interrupted caller could leave taken."""
+        self._not_forked()
+        if self._closed:
+            raise refuse("RUNNER_CLOSED", "this runner is closed")
+        reply: queue.SimpleQueue[tuple[T, BaseException | None]] = queue.SimpleQueue()
+        self._calls.put((work, reply))
+        while True:
+            closed = self._closed
+            try:
+                value, error = reply.get(timeout=0.2)
+            except queue.Empty:
+                if closed:
+                    raise refuse("RUNNER_CLOSED", "this runner is closed") from None
+                continue
+            if error is not None:
+                raise error
+            return value
 
     def _owner_file(self, owner: str) -> Path:
         return self.state / "owners" / f"{owner}.lock"
@@ -94,68 +139,49 @@ class Runner:
 
     def submit(self, request: JobRequest) -> dict:
         """Start one job and return its execution at once. An identical repeated request returns the first execution."""
-        self._not_forked()
-        with self._lock:
-            if self._closed:
-                raise refuse("RUNNER_CLOSED", "this runner is closed")
-            self.boundary.check(None if request.cwd is None else str(request.cwd), self.state)
-            try:
-                try:
-                    row = self._admit(request)
-                except wc.WorkflowError as exc:
-                    # The cores may belong to a client that died.
-                    if exc.code != "CAPACITY_BUSY" or not self.recover():
-                        raise
-                    row = self._admit(request)
-                if row["new"]:
-                    threading.Thread(target=self._guarded, args=(request, row), name=row["execution"], daemon=True).start()
-                    self._started.add(row["execution"])
-                return public(row)
-            except BaseException:  # also an interrupt at any point: no admitted job may stay without a thread
-                self._drop_unstarted()
+        return self._call(lambda: self._submit(request))
+
+    def _submit(self, request: JobRequest) -> dict:
+        self.boundary.check(None if request.cwd is None else str(request.cwd), self.state)
+        try:
+            row = self._admit(request)
+        except wc.WorkflowError as exc:
+            # The cores may belong to a client that died.
+            if exc.code != "CAPACITY_BUSY" or not self._recover():
                 raise
-
-    def _drop_unstarted(self) -> None:
-        for row in self._running():
-            if row["execution"] not in self._started and self._claim(row["execution"]):
-                try:
-                    self._finish(row, _NOT_RELEASED)
-                finally:
-                    self._done[row["execution"]].set()
-
-    def _claim(self, execution: str) -> bool:
-        """Whether the caller is the one who runs or settles this execution."""
-        event = threading.Event()
-        return self._done.setdefault(execution, event) is event
-
-    def _running(self) -> list[dict]:
-        """This runner's own unfinished executions, by the meter."""
-        return [row for row in self.meter.running() if row["owner"] == self.owner]
+            row = self._admit(request)
+        if row["new"]:
+            job = threading.Thread(target=self._guarded, args=(request, row), name=row["execution"], daemon=True)
+            try:
+                job.start()
+            except BaseException:  # the system may have no thread left
+                self._finish(row, _NOT_RELEASED)
+                raise
+            self._jobs[row["execution"]] = job
+        return public(row)
 
     def _admit(self, request: JobRequest) -> dict:
         return self.meter.admit(request, owner=self.owner, boundary=self.boundary.mode, coverage=self.boundary.coverage)
 
     def owns(self, execution: str) -> bool:
         """Whether this runner started the execution."""
-        return self.meter.execution(execution)["owner"] == self.owner
+        return execution in self._jobs
 
     def wait(self, execution: str, timeout_s: float | None = None) -> dict:
         """The execution once it is reconciled, or its current state when ``timeout_s`` ends first."""
-        self._not_forked()
         due = None if timeout_s is None else time.monotonic() + timeout_s
         while True:
-            row = self.meter.execution(execution)
-            if row["status"] in END:
-                return public(row)
-            if execution in self._errors:
-                raise self._errors[execution]
-            left = None if due is None else due - time.monotonic()
-            if left is not None and left <= 0:
-                return public(row)
-            pause = 0.2 if left is None else min(0.2, left)
-            self._ended(execution, pause)
-            if row["owner"] != self.owner:
-                self.recover()
+            self._not_forked()
+            mine, late = self.owns(execution), due is not None and time.monotonic() >= due
+            if late or not mine or execution in self._finished:
+                row = self.meter.execution(execution)
+                if late or row["status"] in END:
+                    return public(row)
+                if execution in self._errors:
+                    raise self._errors[execution]
+                if not mine:
+                    self.recover()
+            time.sleep(0.02 if mine else 0.2)
 
     def run(self, request: JobRequest, timeout_s: float | None = None) -> dict:
         return self.wait(self.submit(request)["execution"], timeout_s)
@@ -184,51 +210,37 @@ class Runner:
 
     def close(self) -> None:
         """Cancel and settle this runner's own jobs. In a forked child this does nothing."""
-        if os.getpid() != self._process:
-            return
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-        try:
-            for row in self._running():
-                if row["execution"] not in self._errors:  # its work ended, and the next client reconciles it
-                    self.meter.request_cancel(execution=row["execution"])
-            self._drop_unstarted()
-            for execution in {*self._started, *self._done}:
-                while not self._ended(execution, 0.2):
-                    pass
-            left = self._running()
-        except BaseException:
-            self._closed = False  # the jobs may still run: closing can be tried again
-            raise
+        if not self._closed and os.getpid() == self._process:
+            try:
+                self._call(self._close)
+            except wc.WorkflowError as exc:
+                if exc.code != "RUNNER_CLOSED":  # another caller closed it meanwhile
+                    raise
+
+    def _close(self) -> None:
+        for row in self.meter.running():
+            if row["owner"] == self.owner and row["execution"] not in self._finished:
+                self.meter.request_cancel(execution=row["execution"])
+        for job in self._jobs.values():
+            job.join()
+        left = [row for row in self.meter.running() if row["owner"] == self.owner]
         _lifelines.discard(self._lifeline)
         self._lifeline.close()
         if not left:
             self._owner_file(self.owner).unlink(missing_ok=True)
+        self._closed = True
         if self._errors:
             raise next(iter(self._errors.values()))
-
-    def _ended(self, execution: str, pause_s: float) -> bool:
-        """Wait a moment for the job's thread. Not ``Thread.join``: when a signal handler raises in it, Python 3.11 and
-        3.12 take the thread for finished."""
-        event = self._done.get(execution)
-        if event is None:  # another runner owns the job, or its thread has just started
-            time.sleep(pause_s)
-            return False
-        return event.wait(pause_s)
 
     # ------------------------------------------------------------------------------------------- one execution
 
     def _guarded(self, request: JobRequest, row: dict) -> None:
-        if not self._claim(row["execution"]):
-            return  # an interrupted submit() settled it
         try:
             self._execute(request, row)
         except BaseException as exc:  # noqa: BLE001 - raised again in wait() and close()
             self._errors[row["execution"]] = exc
         finally:
-            self._done[row["execution"]].set()
+            self._finished.add(row["execution"])
 
     def _execute(self, request: JobRequest, row: dict) -> None:
         execution = row["execution"]
@@ -323,7 +335,9 @@ class Runner:
 
     def recover(self) -> list[str]:
         """Reconcile executions whose owner died. Their supervisors end the work as soon as the owner is gone."""
-        self._not_forked()
+        return self._call(self._recover)
+
+    def _recover(self) -> list[str]:
         settled = []
         for row in self.meter.running():
             outcome = self.state / "control" / f"{row['execution']}.json"

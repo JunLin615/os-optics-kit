@@ -6,20 +6,22 @@ executions. Membership and delivered designs stay in the delivery ledger, which 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable
+import functools
 import json
 import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
 import uuid
 
 from .. import workflow_common as wc
 from .._tempdir import private_mkdir
 from .model import END, MODES, RECEIPT_SCHEMA, STOP_REASONS, JobRequest, Limits, integer, refuse, token
 
+P = ParamSpec("P")
+T = TypeVar("T")
 FILE = "meter.sqlite"
 _VERSION = 1
 #: Without a boot identity, clocks that disagree by more than this are taken for a restart of the machine.
@@ -47,6 +49,29 @@ def boot_id() -> str | None:
         return None
 
 
+def _transaction(*, durable: bool = True) -> Callable[
+        [Callable[Concatenate[Meter, sqlite3.Connection, P], T]], Callable[Concatenate[Meter, P], T]]:
+    """Run a method of ``Meter`` as one transaction.
+
+    It begins and ends in one frame. A context manager could be left open by an interrupt, which would keep every client
+    of the run waiting for its lock."""
+    def decorate(method: Callable[Concatenate[Meter, sqlite3.Connection, P], T]) -> Callable[Concatenate[Meter, P], T]:
+        @functools.wraps(method)
+        def run(self: Meter, *args: P.args, **kwargs: P.kwargs) -> T:
+            db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute(f"PRAGMA synchronous={'FULL' if durable else 'NORMAL'}")
+                db.execute("BEGIN IMMEDIATE")
+                found = method(self, db, *args, **kwargs)
+                db.execute("COMMIT")
+                return found
+            finally:
+                db.close()  # without a commit nothing remains
+        return run
+    return decorate
+
+
 class Meter:
     """The persistent state of one run directory."""
 
@@ -55,8 +80,7 @@ class Meter:
         self.path = self.state / FILE
         if not self.path.is_file():
             raise refuse("RUN_MISSING", "no numerical run in this directory; create it with init")
-        with self._transaction() as db:
-            version = db.execute("PRAGMA user_version").fetchone()[0]
+        version = self._version()
         if version != _VERSION:
             raise refuse("RUN_UNSUPPORTED", f"meter version {version} is not supported")
 
@@ -105,215 +129,209 @@ class Meter:
             raise refuse("RUN_EXISTS", "this directory holds a run with another ID, limits or accepted boundaries")
         return meter
 
-    def identity(self) -> tuple[str, Limits, list[str]]:
+    @_transaction(durable=False)
+    def identity(self, db: sqlite3.Connection) -> tuple[str, Limits, list[str]]:
         """The run ID, limits and accepted boundaries."""
-        with self._transaction(durable=False) as db:
-            run = _run(db)
+        run = _run(db)
         return run["run_id"], Limits(run["budget_us"], run["wall_limit_us"], run["cores"]), json.loads(run["accept"])
 
-    @contextmanager
-    def _transaction(self, *, durable: bool = True) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        try:
-            db.execute(f"PRAGMA synchronous={'FULL' if durable else 'NORMAL'}")
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                yield db
-            except BaseException:
-                db.execute("ROLLBACK")
-                raise
-            db.execute("COMMIT")
-        finally:
-            db.close()
+    @_transaction(durable=False)
+    def _version(self, db: sqlite3.Connection) -> int:
+        return db.execute("PRAGMA user_version").fetchone()[0]
 
     # ------------------------------------------------------------------------------------------- admission
 
     def admit(self, request: JobRequest, *, owner: str, boundary: str, coverage: str) -> dict:
         """Reserve one execution, or return the one an identical request already has. ``new`` tells which."""
-        with self._transaction(durable=False) as db:  # kept also when the admission below is refused
-            _observe(db, _run(db))
-        with self._transaction() as db:
-            earlier = _existing(db, request)
-            if earlier is not None:
-                return {**earlier, "new": False}
-            run = _run(db)
-            now = _now_us(db, run)
-            if run["stop"]:
-                raise refuse("RUN_STOPPED", "the run has reached its first stop", first_stop=json.loads(run["stop"]))
-            unknown = [r["execution"] for r in db.execute("SELECT execution FROM execution WHERE complete = 0")]
-            if unknown:
-                raise refuse("SPEND_UNKNOWN", "settle the CPU time of these executions first", executions=unknown)
-            if request.attempt > 1:
-                previous = db.execute("SELECT * FROM execution WHERE job = ? AND attempt = 1", (request.job,)).fetchone()
-                if (request.attempt != 2 or previous is None or previous["status"] != "transient"
-                        or previous["request_sha256"] != request.digest()):
-                    raise refuse("RETRY_DENIED", "one retry of the same request after a reconciled transient failure")
-            if request.deadline_us is not None and now >= request.deadline_us:
-                raise refuse("DEADLINE_PASSED", "the deadline of this job has passed")
-            remaining = run["budget_us"] - _spent(db)
-            allowance = remaining if request.remaining_us is None else min(remaining, request.remaining_us)
-            if allowance <= 0:
-                raise refuse("NO_ALLOWANCE", "no CPU time remains for this job")
-            reserved = db.execute("SELECT COALESCE(SUM(cores), 0) FROM execution WHERE status = 'running'").fetchone()[0]
-            if reserved + request.cores > run["cores"]:
-                raise refuse("CAPACITY_BUSY", "the running jobs reserve the cores of this run", reserved=reserved,
-                             cores=run["cores"])
-            execution = f"x-{uuid.uuid4().hex[:20]}"
-            db.execute("INSERT INTO execution (execution, job, attempt, kind, input_sha256, request_sha256, cores,"
-                       " cpu_limit_us, deadline_us, result, temporary_exits, owner, boundary, accepted, coverage, quota,"
-                       " status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'declared', 'running')",
-                       (execution, request.job, request.attempt, request.kind, request.input_sha256, request.digest(),
-                        request.cores, request.remaining_us, request.deadline_us, request.result,
-                        json.dumps(request.temporary_exits), owner, boundary, int(boundary in json.loads(run["accept"])), coverage))
-            return {**_execution(db, execution), "allowance_us": allowance, "new": True}
+        self._reached()  # kept also when the admission is refused
+        return self._admit(request, owner, boundary, coverage)
 
-    def started(self, execution: str, *, leaf: str | None, quota: str) -> dict:
+    @_transaction(durable=False)
+    def _reached(self, db: sqlite3.Connection) -> None:
+        _observe(db, _run(db))
+
+    @_transaction()
+    def _admit(self, db: sqlite3.Connection, request: JobRequest, owner: str, boundary: str, coverage: str) -> dict:
+        earlier = _existing(db, request)
+        if earlier is not None:
+            return {**earlier, "new": False}
+        run = _run(db)
+        now = _now_us(db, run)
+        if run["stop"]:
+            raise refuse("RUN_STOPPED", "the run has reached its first stop", first_stop=json.loads(run["stop"]))
+        unknown = [r["execution"] for r in db.execute("SELECT execution FROM execution WHERE complete = 0")]
+        if unknown:
+            raise refuse("SPEND_UNKNOWN", "settle the CPU time of these executions first", executions=unknown)
+        if request.attempt > 1:
+            previous = db.execute("SELECT * FROM execution WHERE job = ? AND attempt = 1", (request.job,)).fetchone()
+            if (request.attempt != 2 or previous is None or previous["status"] != "transient"
+                    or previous["request_sha256"] != request.digest()):
+                raise refuse("RETRY_DENIED", "one retry of the same request after a reconciled transient failure")
+        if request.deadline_us is not None and now >= request.deadline_us:
+            raise refuse("DEADLINE_PASSED", "the deadline of this job has passed")
+        remaining = run["budget_us"] - _spent(db)
+        allowance = remaining if request.remaining_us is None else min(remaining, request.remaining_us)
+        if allowance <= 0:
+            raise refuse("NO_ALLOWANCE", "no CPU time remains for this job")
+        reserved = db.execute("SELECT COALESCE(SUM(cores), 0) FROM execution WHERE status = 'running'").fetchone()[0]
+        if reserved + request.cores > run["cores"]:
+            raise refuse("CAPACITY_BUSY", "the running jobs reserve the cores of this run", reserved=reserved,
+                         cores=run["cores"])
+        execution = f"x-{uuid.uuid4().hex[:20]}"
+        db.execute("INSERT INTO execution (execution, job, attempt, kind, input_sha256, request_sha256, cores,"
+                   " cpu_limit_us, deadline_us, result, temporary_exits, owner, boundary, accepted, coverage, quota,"
+                   " status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'declared', 'running')",
+                   (execution, request.job, request.attempt, request.kind, request.input_sha256, request.digest(),
+                    request.cores, request.remaining_us, request.deadline_us, request.result,
+                    json.dumps(request.temporary_exits), owner, boundary, int(boundary in json.loads(run["accept"])), coverage))
+        return {**_execution(db, execution), "allowance_us": allowance, "new": True}
+
+    @_transaction()
+    def started(self, db: sqlite3.Connection, execution: str, *, leaf: str | None, quota: str) -> dict:
         """Record the boundary and start time. The command runs only after this record exists."""
-        with self._transaction() as db:
-            db.execute("UPDATE execution SET leaf = ?, quota = ?, started_us = ? WHERE execution = ?",
-                       (leaf, quota, _now_us(db, _run(db)), execution))
-            return _execution(db, execution)
+        db.execute("UPDATE execution SET leaf = ?, quota = ?, started_us = ? WHERE execution = ?",
+                   (leaf, quota, _now_us(db, _run(db)), execution))
+        return _execution(db, execution)
 
     # ------------------------------------------------------------------------------------------- measurement
 
-    def sample(self, execution: str, live: tuple[int, int] | None, *, receipt_every_us: int,
+    @_transaction(durable=False)
+    def sample(self, db: sqlite3.Connection, execution: str, live: tuple[int, int] | None, *, receipt_every_us: int,
                lossy: bool = False) -> str | None:
         """Add a live reading, apply every limit and return why this execution has to end, if it does.
 
         ``lossy`` means that CPU time is being discarded unseen. No budget can hold then, so the job ends."""
-        with self._transaction(durable=False) as db:
-            run, row = _run(db), _execution(db, execution)
-            now = _now_us(db, run)
-            _charge(db, row, live, now)
-            if lossy:
-                db.execute("UPDATE execution SET lossy = 1 WHERE execution = ?", (execution,))
-            stop = _observe(db, run)
-            row = _execution(db, execution)
-            if row["end_reason"] in (None, "cancel_requested"):
-                spent = row["user_us"] + row["system_us"]
-                reason = _limited(row, stop, spent, now) or ("cpu_uncountable" if row["lossy"] else row["end_reason"])
-                if reason != row["end_reason"]:
-                    db.execute("UPDATE execution SET end_reason = ? WHERE execution = ?", (reason, execution))
-                    row = _execution(db, execution)
-            last = row["receipt_us"]
-            if live is not None and (last is None or now - last >= receipt_every_us) and _changed(db, row):
-                _emit(db, row, now)
-            return row["end_reason"]
+        run, row = _run(db), _execution(db, execution)
+        now = _now_us(db, run)
+        _charge(db, row, live, now)
+        if lossy:
+            db.execute("UPDATE execution SET lossy = 1 WHERE execution = ?", (execution,))
+        stop = _observe(db, run)
+        row = _execution(db, execution)
+        if row["end_reason"] in (None, "cancel_requested"):
+            spent = row["user_us"] + row["system_us"]
+            reason = _limited(row, stop, spent, now) or ("cpu_uncountable" if row["lossy"] else row["end_reason"])
+            if reason != row["end_reason"]:
+                db.execute("UPDATE execution SET end_reason = ? WHERE execution = ?", (reason, execution))
+                row = _execution(db, execution)
+        last = row["receipt_us"]
+        if live is not None and (last is None or now - last >= receipt_every_us) and _changed(db, row):
+            _emit(db, row, now)
+        return row["end_reason"]
 
-    def finish(self, execution: str, outcome: dict, *, has_output: bool, result_sha256: str | None,
+    @_transaction()
+    def finish(self, db: sqlite3.Connection, execution: str, outcome: dict, *, has_output: bool, result_sha256: str | None,
                publish: Callable[[], None]) -> dict:
         """Reconcile one execution once, and publish its result only inside every limit."""
-        with self._transaction() as db:
-            run, row = _run(db), _execution(db, execution)
-            if row["status"] in END:
-                return row
-            now = _now_us(db, run)
-            high = row["user_us"] + row["system_us"]
-            final = (outcome["user_us"], outcome["system_us"])
-            # A parent that discards its children's times leaves less than the live readings already saw.
-            lost = high - sum(final) > 20_000
-            complete = bool(outcome["complete"]) and not lost and not row["lossy"]
-            end = _ended_us(run, row, outcome, now)
-            _charge(db, row, final, end)
-            stop = _observe(db, run)
-            row = _execution(db, execution)
-            spent, code, cause = row["user_us"] + row["system_us"], outcome["exit"], outcome["cause"]
-            limited = _limited(row, stop, spent, end)
-            requested = row["end_reason"]
-            own_fault = cause == "exit" and code not in (0, None) and not (limited and code in (-9, -24))
-            status, reason = "failed", cause
-            if cause in ("term", "kill"):
-                status, reason = "cancelled", requested or limited or "terminated"
-            elif (cause in ("owner_lost", "not_released") or cause == "exit" and not own_fault) and (requested or limited):
-                status, reason = "cancelled", requested or limited
-            elif not complete:
-                reason = "cpu_incomplete"
-            elif outcome["leftover"] and cause == "exit":
-                reason = "descendants_left"
-            elif cause == "exit" and code == 0:
-                status, reason = ("succeeded", None) if result_sha256 else ("failed", "no_result")
-            else:
-                temporary = (cause == "exit" and code in json.loads(row["temporary_exits"])
-                             or cause in ("not_released", "owner_lost")
-                             or cause == "spawn_error" and outcome.get("error") in ("EAGAIN", "ENOMEM"))
-                reason = "exit" if cause == "exit" else cause
-                if temporary and not has_output:
-                    status = "transient"
-            if status == "succeeded":
-                publish()
-            db.execute("UPDATE execution SET status = ?, reason = ?, exit_code = ?, complete = ?, source = 'measured',"
-                       " result_sha256 = ? WHERE execution = ?",
-                       (status, reason, code, int(complete), result_sha256 if status == "succeeded" else None, execution))
-            row = _execution(db, execution)
-            _emit(db, row, now)
+        run, row = _run(db), _execution(db, execution)
+        if row["status"] in END:
             return row
+        now = _now_us(db, run)
+        high = row["user_us"] + row["system_us"]
+        final = (outcome["user_us"], outcome["system_us"])
+        # A parent that discards its children's times leaves less than the live readings already saw.
+        lost = high - sum(final) > 20_000
+        complete = bool(outcome["complete"]) and not lost and not row["lossy"]
+        end = _ended_us(run, row, outcome, now)
+        _charge(db, row, final, end)
+        stop = _observe(db, run)
+        row = _execution(db, execution)
+        spent, code, cause = row["user_us"] + row["system_us"], outcome["exit"], outcome["cause"]
+        limited = _limited(row, stop, spent, end)
+        requested = row["end_reason"]
+        own_fault = cause == "exit" and code not in (0, None) and not (limited and code in (-9, -24))
+        status, reason = "failed", cause
+        if cause in ("term", "kill"):
+            status, reason = "cancelled", requested or limited or "terminated"
+        elif (cause in ("owner_lost", "not_released") or cause == "exit" and not own_fault) and (requested or limited):
+            status, reason = "cancelled", requested or limited
+        elif not complete:
+            reason = "cpu_incomplete"
+        elif outcome["leftover"] and cause == "exit":
+            reason = "descendants_left"
+        elif cause == "exit" and code == 0:
+            status, reason = ("succeeded", None) if result_sha256 else ("failed", "no_result")
+        else:
+            temporary = (cause == "exit" and code in json.loads(row["temporary_exits"])
+                         or cause in ("not_released", "owner_lost")
+                         or cause == "spawn_error" and outcome.get("error") in ("EAGAIN", "ENOMEM"))
+            reason = "exit" if cause == "exit" else cause
+            if temporary and not has_output:
+                status = "transient"
+        if status == "succeeded":
+            publish()
+        db.execute("UPDATE execution SET status = ?, reason = ?, exit_code = ?, complete = ?, source = 'measured',"
+                   " result_sha256 = ? WHERE execution = ?",
+                   (status, reason, code, int(complete), result_sha256 if status == "succeeded" else None, execution))
+        row = _execution(db, execution)
+        _emit(db, row, now)
+        return row
 
-    def settle(self, execution: str, user_us: int, system_us: int) -> dict:
+    @_transaction()
+    def settle(self, db: sqlite3.Connection, execution: str, user_us: int, system_us: int) -> dict:
         """The host attests the CPU time of a finished execution, from its own evidence.
 
         For a measurement that is incomplete, or that comes from a boundary this run does not accept."""
         integer(user_us, "user_us")
         integer(system_us, "system_us")
-        with self._transaction() as db:
-            run, row = _run(db), _execution(db, execution)
-            if row["complete"] is None:
-                raise refuse("JOB_RUNNING", "this execution is not finished")
-            if row["complete"] and (row["accepted"] or row["source"] == "host"):
-                raise refuse("SETTLED", "the CPU time of this execution is already attested")
-            if user_us < row["user_us"] or system_us < row["system_us"]:
-                raise refuse("SPEND_INVALID", "a counter cannot fall below what was already measured",
-                             user_us=row["user_us"], system_us=row["system_us"])
-            db.execute("UPDATE execution SET user_us = ?, system_us = ?, complete = 1, source = 'host'"
-                       " WHERE execution = ?", (user_us, system_us, execution))
-            _observe(db, run)
-            row = _execution(db, execution)
-            _emit(db, row, _now_us(db, run))
-            return row
+        run, row = _run(db), _execution(db, execution)
+        if row["complete"] is None:
+            raise refuse("JOB_RUNNING", "this execution is not finished")
+        if row["complete"] and (row["accepted"] or row["source"] == "host"):
+            raise refuse("SETTLED", "the CPU time of this execution is already attested")
+        if user_us < row["user_us"] or system_us < row["system_us"]:
+            raise refuse("SPEND_INVALID", "a counter cannot fall below what was already measured",
+                         user_us=row["user_us"], system_us=row["system_us"])
+        db.execute("UPDATE execution SET user_us = ?, system_us = ?, complete = 1, source = 'host'"
+                   " WHERE execution = ?", (user_us, system_us, execution))
+        _observe(db, run)
+        row = _execution(db, execution)
+        _emit(db, row, _now_us(db, run))
+        return row
 
     # ------------------------------------------------------------------------------------------- control
 
-    def request_cancel(self, job: str | None = None, *, execution: str | None = None) -> dict:
+    @_transaction()
+    def request_cancel(self, db: sqlite3.Connection, job: str | None = None, *, execution: str | None = None) -> dict:
         """Ask the owner of the job's latest execution, or of a named execution, to end it. A finished one is returned
         unchanged."""
-        with self._transaction() as db:
-            row = db.execute("SELECT execution FROM execution WHERE execution = ? OR ? IS NULL AND job = ?"
-                             " ORDER BY attempt DESC", (execution, execution, job)).fetchone()
-            if row is None:
-                raise refuse("JOB_MISSING", "unknown job")
-            db.execute("UPDATE execution SET end_reason = 'cancel_requested' WHERE execution = ? AND status = 'running'"
-                       " AND end_reason IS NULL", (row[0],))
-            return _execution(db, row[0])
+        row = db.execute("SELECT execution FROM execution WHERE execution = ? OR ? IS NULL AND job = ?"
+                         " ORDER BY attempt DESC", (execution, execution, job)).fetchone()
+        if row is None:
+            raise refuse("JOB_MISSING", "unknown job")
+        db.execute("UPDATE execution SET end_reason = 'cancel_requested' WHERE execution = ? AND status = 'running'"
+                   " AND end_reason IS NULL", (row[0],))
+        return _execution(db, row[0])
 
-    def stop(self, reason: str) -> dict:
+    @_transaction()
+    def stop(self, db: sqlite3.Connection, reason: str) -> dict:
         """Record a host decision to end the run. An earlier stop stays first."""
         if reason not in STOP_REASONS or reason == "hard_boundary":
             raise refuse("BAD_ARGUMENT", "the host may stop a run as fatal_fault, authority_ended or closed")
-        with self._transaction() as db:
-            return _observe(db, _run(db), reason) or {}
+        return _observe(db, _run(db), reason) or {}
 
-    def running(self) -> list[dict]:
-        with self._transaction(durable=False) as db:
-            return [dict(r) for r in db.execute("SELECT * FROM execution WHERE status = 'running'")]
+    @_transaction(durable=False)
+    def running(self, db: sqlite3.Connection) -> list[dict]:
+        return [dict(r) for r in db.execute("SELECT * FROM execution WHERE status = 'running'")]
 
-    def execution(self, execution: str) -> dict:
-        with self._transaction(durable=False) as db:
-            return _execution(db, execution)
+    @_transaction(durable=False)
+    def execution(self, db: sqlite3.Connection, execution: str) -> dict:
+        return _execution(db, execution)
 
-    def receipts(self, after: int = 0) -> list[dict]:
+    @_transaction(durable=False)
+    def receipts(self, db: sqlite3.Connection, after: int = 0) -> list[dict]:
         """Receipts in commit order. Pass the last ``seq`` already taken to continue."""
-        with self._transaction(durable=False) as db:
-            rows = db.execute("SELECT * FROM receipt WHERE seq > ? ORDER BY seq", (integer(after, "after"),)).fetchall()
+        rows = db.execute("SELECT * FROM receipt WHERE seq > ? ORDER BY seq", (integer(after, "after"),)).fetchall()
         return [{"schema": RECEIPT_SCHEMA, "seq": r["seq"], "at_us": r["at_us"], **json.loads(r["document"])}
                 for r in rows]
 
-    def status(self) -> dict:
+    @_transaction(durable=False)
+    def status(self, db: sqlite3.Connection) -> dict:
         """Spend, limits and executions. Elapsed time and CPU time are separate accounts."""
-        with self._transaction(durable=False) as db:
-            run = _run(db)
-            stop = _observe(db, run)
-            now = _now_us(db, run)
-            rows = [dict(r) for r in db.execute("SELECT * FROM execution ORDER BY rowid")]
+        run = _run(db)
+        stop = _observe(db, run)
+        now = _now_us(db, run)
+        rows = [dict(r) for r in db.execute("SELECT * FROM execution ORDER BY rowid")]
         user, system = sum(r["user_us"] for r in rows), sum(r["system_us"] for r in rows)
         spent, live = user + system, [r["execution"] for r in rows if r["status"] == "running"]
         unknown = [r["execution"] for r in rows if r["complete"] == 0]
