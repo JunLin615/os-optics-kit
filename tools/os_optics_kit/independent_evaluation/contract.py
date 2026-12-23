@@ -391,9 +391,14 @@ def _travel(row: dict) -> None:
         _sound(best["outcome"] != "PASS" or first["outcome"] == "PASS", "a pass unmoved, where the original does not")
         _sound(all(None in (first["values"][k], best["values"][k]) or first["values"][k] == best["values"][k]
                    for k in VALUES), "two readings of the original position")
-    elif best["outcome"] == "PASS" and first["outcome"] != "UNKNOWN":
-        _sound(held["measured"] >= 1 + (first["values"]["min_mtf"] is not None)
-               and held["measured"] + held["vetoed"] >= 2, "two decided positions, but fewer were reached")
+    elif best["shift_mm"] is not None and best["values"]["min_mtf"] is not None and best["outcome"] != "UNKNOWN":
+        # The moved position is a measured one. The counts must hold the original position beside it.
+        room = held["measured"] - 1
+        if first["outcome"] == "UNKNOWN":
+            room += held["unknown"] + held["unreached"]
+        elif first["values"]["min_mtf"] is None:
+            room += held["vetoed"]
+        _sound(held["measured"] and room > 0, "the position counts do not hold both positions of the reading")
     if best["certainty"] == "INFEASIBLE":
         _sound(outcomes == {"FAIL"}, "no usable position, although one passes or is undecided")
     elif best["certainty"] == "KNOWN":

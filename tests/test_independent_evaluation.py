@@ -679,6 +679,12 @@ class ReadingTests(Case):
             counts = {"planned": 9, "measured": 1, "vetoed": 0, "unknown": 8, "unreached": 0}
             return {**passing(row, certainty="UNKNOWN"), "numerical": {**row["numerical"], "positions": counts}}
 
+        def pass_of_the_one_undecided_position(condition, other, row):
+            """The eight others are vetoed, so the original is the measured one and no position is left to pass."""
+            counts = {"planned": 9, "measured": 1, "vetoed": 8, "unknown": 0, "unreached": 0}
+            return {**passing(row, certainty="UNKNOWN"), "original": {**row["original"], **undecided},
+                    "numerical": {**row["numerical"], "positions": counts}}
+
         def undecided_original(condition, other, row):
             return {**row, "grid": None, "original": {**row["original"], **undecided}}
 
@@ -695,7 +701,7 @@ class ReadingTests(Case):
             return row
 
         for last in (unnamed_pass, undecided_failure, unmoved_pass, unmoved_pass_undecided,
-                     pass_of_the_one_failed_position, undecided_original):
+                     pass_of_the_one_failed_position, pass_of_the_one_undecided_position, undecided_original):
             with self.subTest(last.__name__):
                 self.root = self.root / last.__name__
                 self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", ["READING_INVALID"]))
@@ -738,6 +744,13 @@ class ReadingTests(Case):
             row["compensated"] = {**row["compensated"], "certainty": "UNKNOWN"}
             if passed:  # another position passes, whatever the original one is
                 self.assertEqual(check_reading(row, condition, unit=True)["outcome"], "PASS")
+                failed = {"outcome": "FAIL", "reasons": ["TTL"], "values": {}}
+                for original, decided in (({}, (2, 7, 0)), ({}, (1, 7, 1)), (failed, (1, 8, 0)), (failed, (1, 1, 7))):
+                    with self.subTest(original=original, decided=decided):
+                        counts = dict(zip(("measured", "vetoed", "unknown"), decided), planned=9, unreached=0)
+                        partly = {**row, "original": {**row["original"], **original},
+                                  "numerical": {**row["numerical"], "positions": counts}}
+                        self.assertEqual(check_reading(partly, condition, unit=True)["outcome"], "PASS")
 
     def test_unsettled_units_decide_no_delivery(self):
         """Whatever a reader calls them, grids that disagree or were not compared pass and fail nothing."""
