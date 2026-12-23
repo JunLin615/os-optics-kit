@@ -231,12 +231,19 @@ def directions_of(profile: dict) -> list[tuple] | None:
 
 
 def step_of(shift_mm: float, travel: dict | None) -> int | None:
-    """The signed step of an allowed sensor position, or None."""
+    """The signed step of an allowed sensor position, or None. Decimal residuals far below one step are accepted.
+
+    Compare positions by this number and never by their length in mm."""
     if travel is None:
-        return 0 if shift_mm == 0 else None
+        return 0 if abs(shift_mm) <= 1e-9 else None
     step = shift_mm * 1000 * travel["steps_per_side"] / travel["half_stroke_um"]
     near = round(step)
     return near if abs(step - near) <= 1e-6 and abs(near) <= travel["steps_per_side"] else None
+
+
+def shift_of(step: int, travel: dict | None) -> float:
+    """The one length in mm that is kept for a step, whatever residual the reader returned."""
+    return float(Decimal(str(travel["half_stroke_um"])) / 1000 * step / travel["steps_per_side"]) if travel else 0.0
 
 
 def _codes(value: Any) -> list[str]:
@@ -276,7 +283,9 @@ def _state(value: Any, *, compensated: dict | None = None) -> dict:
         if shift is not None:
             step = step_of(shift, compensated)
             _sound(step is not None, "the shift is not one of the allowed positions")
-            _sound(value["at_limit"] == (abs(step or 0) == compensated["steps_per_side"]), "wrong travel limit flag")
+            assert step is not None
+            _sound(value["at_limit"] == (abs(step) == compensated["steps_per_side"]), "wrong travel limit flag")
+            shift = shift_of(step, compensated)
         _sound((shift is not None and mtf is not None) if certainty == "KNOWN" else
                (shift is None and row["outcome"] != "PASS") if certainty == "INFEASIBLE" else True,
                "the selected position and its certainty disagree")
@@ -359,9 +368,10 @@ def _grid(value: Any, row: dict, condition: dict, travel: dict | None) -> dict |
     for position in value["positions"]:
         _position(position, count, row["numerical"]["pupil_samples"])
     side = travel["steps_per_side"] if travel else 0
-    at = {step_of(p["shift_mm"], travel): p for p in value["positions"]}
-    _sound(len(value["positions"]) == len(at) and at.keys() == set(range(-side, side + 1)),
+    steps = [step_of(p["shift_mm"], travel) for p in value["positions"]]
+    _sound(len(steps) == 2 * side + 1 and set(steps) == set(range(-side, side + 1)),
            "the grid needs every allowed position once")
+    at = {step: {**p, "shift_mm": shift_of(step or 0, travel)} for step, p in zip(steps, value["positions"])}
     states = [p["state"] for p in value["positions"]]
     held = row["numerical"]["positions"]
     _sound([states.count(s) for s in ("MEASURED", "VETOED", "UNKNOWN")]
@@ -377,21 +387,22 @@ def _grid(value: Any, row: dict, condition: dict, travel: dict | None) -> dict |
                    f"the grid and the reading differ in {name}")
     judged, position = named[-1]
     _sound(judged["outcome"] != "PASS" or position["outcome"] == "PASS", "a pass at a position the grid does not pass")
-    return value
+    return {**value, "positions": list(at.values())}
 
 
-def _travel(row: dict) -> None:
+def _travel(row: dict, travel: dict) -> None:
     """The decision and the optimum against every position the reading states: its grid, or else the original one."""
     first, best, held = row["original"], row["compensated"], row["numerical"]["positions"]
     stated = [(first["outcome"], first["values"]["min_mtf"])] if row["grid"] is None else [
         (p["outcome"], extremes(p)["min_mtf"]) for p in row["grid"]["positions"]]
     outcomes = {outcome for outcome, _ in stated}
     _sound(row["outcome"] != "FAIL" or outcomes == {"FAIL"}, "a failure although a position passes or is undecided")
-    if best["shift_mm"] == 0:
+    step = None if best["shift_mm"] is None else step_of(best["shift_mm"], travel)
+    if step == 0:
         _sound(best["outcome"] != "PASS" or first["outcome"] == "PASS", "a pass unmoved, where the original does not")
         _sound(all(None in (first["values"][k], best["values"][k]) or first["values"][k] == best["values"][k]
                    for k in VALUES), "two readings of the original position")
-    elif best["shift_mm"] is not None and best["values"]["min_mtf"] is not None and best["outcome"] != "UNKNOWN":
+    elif step is not None and best["values"]["min_mtf"] is not None and best["outcome"] != "UNKNOWN":
         # The moved position is a measured one. The counts must hold the original position beside it.
         room = held["measured"] - 1
         if first["outcome"] == "UNKNOWN":
@@ -471,7 +482,7 @@ def check_reading(value: Any, condition: dict, *, unit: bool) -> dict:
     _sound(judged["outcome"] == outcome, "the outcome differs from the judged position")
     row["grid"] = _grid(value["grid"], row, condition, travel)
     if travel:
-        _travel(row)
+        _travel(row, travel)
     return row
 
 

@@ -73,9 +73,9 @@ differ, 4 that the command was refused.
   except `min_passes`, and the design. Two submissions of one design share it. Another material release, batch or
   focus grid is measured apart, and so is the same lens declared for another wavelength band. Documents with the same
   `evaluation` share one measurement.
-- **Same design.** Names inside a Project do not matter when the Kit has a digest of physical data
-  (`os_optics_kit.delivery`). Without one, only Projects with the same Engine project hash share, and a renamed copy
-  is measured again. `identity.method` says which was used.
+- **Same design.** Names inside a Project do not matter to the default reader, which compares digests of physical
+  data. With a catalog product among the parts, only Projects with the same Engine project hash share, and a renamed
+  copy is measured again. `identity.method` says which was used.
 - **Restart.** Run the same command again. Finished steps are kept. A step that was cut off is measured again. After
   three cut-off attempts it is recorded as unknown. `--retry-errors` repeats steps that ended in an error, up to the
   same limit. The error stands until a repetition finishes.
@@ -92,6 +92,29 @@ differ, 4 that the command was refused.
 Except for `software`, the commands refuse to run inside a design or review session or on a folder inside a design
 workspace.
 
+### Measure with the installed Engine
+
+The default reader and the Engine function of the [imaging study](imaging-study.md#measure-with-the-installed-engine)
+measure real lenses. Install the Engine from a local wheel, set `ENGINE_SHA` to its full Git revision and give both
+`create` and `run` the function:
+
+```bash
+os-optics-kit study imaging producer --revision "$ENGINE_SHA" --out producer.json
+python -m os_optics_kit.independent_evaluation create manifest.json --inputs prescriptions --out evaluation \
+  --measure os_optics_kit.study.imaging.acquire:measure
+python -m os_optics_kit.independent_evaluation run evaluation --measure os_optics_kit.study.imaging.acquire:measure
+```
+
+- `prescriptions` can be a copy of the folder that `os-optics-kit node portfolio export --projects` writes under that
+  name. Leave its `ledger.json` and `membership.json` with the analyst. Its keys are `PHYSICAL`.
+- `producer` in the manifest is the content of `producer.json`. A request that names another Engine build is not
+  measured and ends as `EXECUTION_ERROR`.
+- `profile` is a task of the imaging study, complete with `sigma` for a batch. `materials` names a catalog release and
+  its digest.
+- `batch.table` is what `study imaging batch` writes for that profile. Conditions with another sampling need a table
+  for their own profile. Give it the same namespace, name, seed and count, so that the units stay paired.
+- `half_stroke_um` may be left out of the profile. If it is there, it must equal the one in `compensation`.
+
 ## Read a result
 
 `export` writes `<condition>/<key>.json` ([example](../examples/independent-evaluation/result.json), synthetic) and
@@ -104,6 +127,10 @@ Project, no message of the reader and no other key.
 | `PHYSICAL_VETO` | `FAIL`: the design cannot exist or work, for example two bodies overlap |
 | `UNSUPPORTED`, `UNKNOWN`, `EXECUTION_ERROR` | `UNKNOWN` only |
 
+A profile without any limit on a position gives `MEASURED` with the outcome `UNKNOWN` and the reason
+`NO_LIMIT_DECLARED`. The values, the best MTF and its position are reported, but the optimum is not called settled. Only a
+physical veto can still fail a design or a unit, and a declared target can still be missed.
+
 `numerical` says how far a reading can be trusted. A focus position counts as `measured` when its pupil grids agree,
 or when the profile has one grid only. Then `converged` is null. A position whose grids disagree counts as
 `unknown`, and one that was never tried as `unreached`.
@@ -111,7 +138,8 @@ or when the profile has one grid only. Then `converged` is null. A position whos
 `target` is the stricter requirement on the nominal design. The track length is a property of the prescription, so
 one above `target_max_ttl_mm` of the profile is a `FAIL` even when the image could not be measured. The reading
 itself then stays `UNSUPPORTED` or `UNKNOWN`. Missing diffraction alone never fails a target. The default reader
-takes the track length from the imaging study named below. Without that study the length is unknown.
+takes the track length from the imaging study. A condition without a material release does not use that study, and the
+length stays unknown.
 
 A unit passes or fails only under its own draw (`sample`) and its own perturbed assembly (`assembly`). A veto without
 them, or with those of another unit, is recorded as an execution error and stays unknown.
@@ -122,8 +150,10 @@ smallest and largest yield the unknown units allow. With `min_passes` at 52 of 1
 yield of this one design. A design with the image quality and another with the yield never add up to a delivery.
 
 For every unit, `original` is the sensor position as built and `compensated` is the best position within the travel,
-with its shift, the worst field and direction, and whether the shift lies at the limit. `coverage` counts the sensor
-positions that were planned, reached and measured.
+with its shift, the worst field and direction, and whether the shift lies at the limit. A position is identified by its
+step on the travel. A reader may return the shift with a rounding residual far below one step: the exact length of the
+step is kept, and a residual at zero still means the original position. `coverage` counts the sensor positions that
+were planned, reached and measured.
 
 `cost` includes repeated attempts. `cpu_us` and `wall_us` cover the work on a design from step to step, with its
 checks and files. `reader_cpu_us` and `reader_wall_us` are the part spent in the reader. CPU time is that of the
@@ -150,10 +180,10 @@ checks no reading may exceed a limit, and no requirement may change its answer a
 Two field samplings need directions in common. The report gives the largest difference in distortion and how often
 the worst field moved. When several samplings differ at once, all their rules apply except the 95% allowance.
 
-An unknown or missing value leaves the comparison `UNRESOLVED`, unless the readings at hand already rule out
-agreement. So does any other difference between the conditions, which `not_comparable` names. Designs queued under
-one of the two conditions only are counted as `unpaired` and are not judged. `--policy` takes a JSON file with other
-limits.
+An unknown or missing value, or a profile without limits, leaves the comparison `UNRESOLVED`, unless the readings at
+hand already rule out agreement. So does any other difference between the conditions, which `not_comparable` names.
+Designs queued under one of the two conditions only are counted as `unpaired` and are not judged. `--policy` takes a
+JSON file with other limits.
 
 ## Readers
 
@@ -167,12 +197,12 @@ position. A physical veto without a grid means that every position fails for the
 on the position, give the grid. Projects for which `identify` returns the same `prescription` share a measurement, so
 it must differ wherever a reading could.
 
-The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid
-optical bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging
-study (`os_optics_kit.study.imaging`), a material release in the condition, and a measurement function, given as
-`--measure MODULE:NAME`. Without the study or the release, a valid design is `UNSUPPORTED` with
-`DIFFRACTION_UNAVAILABLE`. Without the function the reason is `MEASUREMENT_UNAVAILABLE`. The [MTF of a run](mtf.md)
-normalizes each wavelength separately. It hides lateral colour, so it is not used instead.
+The default reader uses the installed Engine and Kit. It loads each Project with the Engine and reports invalid optical
+bodies as a physical veto. Polychromatic diffraction on one common sensor needs the Kit's common-plane imaging study
+(`os_optics_kit.study.imaging`), a material release in the condition, and a measurement function, given as
+`--measure MODULE:NAME`. `os_optics_kit.study.imaging.acquire:measure` asks the installed Engine. Without a release, a
+valid design is `UNSUPPORTED` with `DIFFRACTION_UNAVAILABLE`. Without the function the reason is `MEASUREMENT_UNAVAILABLE`.
+The [MTF of a run](mtf.md) normalizes each wavelength separately. It hides lateral colour, so it is not used instead.
 
 Supply your own reader with `--reader MODULE:NAME`, a function called with the manifest's `producer`. The evaluation
 records the name, the source file digest and the settings of the reader and of the measurement function. The function

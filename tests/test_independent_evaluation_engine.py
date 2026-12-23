@@ -8,13 +8,15 @@ import unittest
 from unittest.mock import patch
 
 from tests.test_independent_evaluation import Case, rehearsal
+from tests.test_study_assemblies import PROBE, need_snapshot
 from tests.workflow_fixtures import ROOT, requires_engine
 
 from os_optics_kit import independent_evaluation as ie, workflow_common as wc
-from os_optics_kit.independent_evaluation import clearance, kit_reader
+from os_optics_kit.independent_evaluation import __main__ as cli, clearance, kit_reader
 from os_optics_kit.independent_evaluation.contract import check_reading
 from os_optics_kit.independent_evaluation.kit_reader import KitReader
 
+MEASURE = "os_optics_kit.study.imaging.acquire:measure"
 PRODUCER = {"kind": "engine", "name": "os-optics", "revision": "0" * 40, "wheel_sha256": "0" * 64}
 
 
@@ -75,11 +77,12 @@ class AdapterTests(Case):
                 raise wc.WorkflowError(refused, "refused")
             return {}
 
-        def focus(assembly, steps, source, answer):
+        def focus(assembly, steps, source, answer, shifts_mm=None):
+            self.assertEqual(shifts_mm, [-0.012, 0.0, 0.012])  # the profile declares no travel, the condition does
             usable = [r for r in rows if r["min_mtf"] is not None and r["gates"]["ttl"] == "PASS"]
             best = max(usable, key=lambda r: r["min_mtf"], default=None)
             states = {r["outcome"] for r in rows}
-            outcome = next(s for s in ("PASS", "UNKNOWN", "FAIL") if s in states)
+            outcome = next(s for s in ("PASS", "NOT_ASSESSED", "UNKNOWN", "FAIL") if s in states)
             low = best and best["min_mtf"]
             return {"positions": rows, "selected": best, "outcome": outcome, "optimum": optimum, "reasons": [],
                     "best_mtf_bounds": [low, low if optimum == "KNOWN" else None if optimum == "INFEASIBLE" else 1.0]}
@@ -147,6 +150,24 @@ class AdapterTests(Case):
         self.assertEqual((row["status"], row["outcome"], row["target"]), ("MEASURED", "PASS", "PASS"))
         self.assertEqual((row["numerical"]["converged"], row["numerical"]["pupil_samples"]), (None, [64]))
 
+    def test_a_profile_without_limits_is_measured_and_undecided(self):
+        def free(shift, mtf):
+            row = position(shift, mtf)
+            return {**row, "gates": {"ttl": "PASS"}, "outcome": "NOT_ASSESSED"}
+
+        nominal = self.nominal(free(0.0, 0.45))
+        self.assertEqual((nominal["status"], nominal["outcome"], nominal["reasons"], nominal["target"]),
+                         ("MEASURED", "UNKNOWN", ["NO_LIMIT_DECLARED"], "UNKNOWN"))
+        self.assertEqual(nominal["original"]["values"]["min_mtf"], 0.45)
+        self.assertEqual(self.nominal(free(0.0, 0.3))["target"], "FAIL")  # below the declared target
+        rows = [free(-0.012, 0.1), free(0.0, 0.15), free(0.012, 0.3)]
+        unit = self.unit(rows)
+        moved = unit["compensated"]
+        self.assertEqual((unit["status"], unit["outcome"], unit["reasons"]), ("MEASURED", "UNKNOWN", ["NO_LIMIT_DECLARED"]))
+        self.assertEqual((moved["shift_mm"], moved["certainty"], moved["best_mtf_bounds"]), (0.012, "UNKNOWN", [0.3, 0.3]))
+        veto = position(0.012, None, status="PHYSICAL_VETO", gate={"solids": "FAIL"})
+        self.assertEqual(self.unit([*rows[:2], veto])["outcome"], "UNKNOWN")
+
     def test_units_without_a_full_reading(self):
         open_ = position(0.012, None, status="UNKNOWN", gate={"convergence": "UNKNOWN"})
         known = self.unit([position(-0.012, 0.1), position(0.0, 0.3), open_], optimum="UNKNOWN")
@@ -184,6 +205,87 @@ class AdapterTests(Case):
         for code, status in (("IMAGING_UNSUPPORTED", "UNSUPPORTED"), ("IMAGING_INVALID", "UNKNOWN")):
             with self.subTest(code):
                 self.assertEqual(self.unit([], refused=code)["status"], status)
+
+
+#: The public bench measurement of docs/en/imaging-study.md, with a batch and at a density cheap enough for a test.
+BENCH = {"schema": "os-optics-kit.imaging-task.v1", "task": "bench", "wavelengths_nm": [486.13, 587.56, 656.27],
+         "incident_weights": [0.25, 0.5, 0.25], "chief_nm": 587.56, "field_radii": [0, 1], "azimuths_deg": [0],
+         "image_sign": 1, "pupil_samples": [16], "f0_mm": 22.27, "height_mm": 2, "frequency_cyc_per_mm": 50,
+         "sigma": {"air_mm": 0.003, "decenter_mm": 0.003, "tilt_rad": 0.0005}}
+CATALOG = "2026-12-03.1"
+
+
+@requires_engine
+class ImagingStudyTests(Case):
+    """The reader on the Kit's own common-plane study, with invented receipts and with the installed Engine."""
+
+    def setUp(self):
+        super().setUp()
+        need_snapshot(CATALOG)
+        from os_optics import catalog
+        from os_optics_kit.study.imaging import import_prescription
+
+        self.materials = {"version": CATALOG, "sha256": catalog.release_bytes(CATALOG)[0].sha256}
+        lens = import_prescription(PROBE.with_suffix(".zmx"), BENCH, CATALOG)["project"]
+        wc.write_json(self.root / "in" / "p1" / "project.json", ie.clear(lens))
+
+    def condition(self, steps=1, count=2, **changes):
+        from os_optics_kit.study.imaging.assemblies import batch
+
+        profile = {**BENCH, **changes}
+        table = batch(profile, "development", "bench", 3, count=count)
+        return {"task": {"id": "bench", "revision": "1"}, "profile": profile, "materials": self.materials,
+                "batch": {"namespace": "development", "count": count, "table": table},
+                "compensation": {"half_stroke_um": 60, "steps_per_side": steps}, "min_passes": 1}
+
+    def evaluated(self, conditions, producer, measure):
+        manifest = {**rehearsal.manifest(conditions, [("p1", name) for name in conditions]), "producer": producer,
+                    "software": ie.software()}
+        reader = KitReader(producer, measure=measure)
+        ie.create(manifest, self.root / "in", self.root / "e", reader)
+        self.assertEqual(ie.run(self.root / "e", reader, max_steps=2)["status"], "INCOMPLETE")
+        self.assertEqual(ie.run(self.root / "e", reader)["status"], "COMPLETED")
+        return {name: ie.result(self.root / "e", "p1", name) for name in conditions}
+
+    def test_a_profile_without_limits_is_no_error(self):
+        from scripts.common_plane_fixture import SYNTHETIC, measured
+
+        found = self.evaluated({"free": self.condition(), "limited": self.condition(base_min_mtf=0.1),
+                                "travel": self.condition(half_stroke_um=60)}, SYNTHETIC, measured)
+        for name in ("free", "travel"):
+            row = found[name]
+            readings = [row["nominal"], *row["units"]]
+            self.assertEqual({(r["status"], r["outcome"], *r["reasons"]) for r in readings},
+                             {("MEASURED", "UNKNOWN", "NO_LIMIT_DECLARED")})
+            self.assertEqual((row["robust"]["gate"], row["robust"]["pass_bounds"]), ("UNKNOWN", [0, 2]))
+            self.assertAlmostEqual(row["units"][0]["compensated"]["values"]["min_mtf"], 1 / 3)
+        self.assertEqual((found["limited"]["robust"]["gate"], found["limited"]["units"][0]["outcome"]), ("PASS", "PASS"))
+        self.assertEqual([u["sample"] for u in found["free"]["units"]], [u["sample"] for u in found["limited"]["units"]])
+        report = ie.compare(self.root / "e", "free", "travel")
+        self.assertEqual((report["state"], report["not_comparable"]), ("UNRESOLVED", ["profile.half_stroke_um"]))
+
+    def test_the_installed_engine_measures_through_the_public_function(self):
+        """One real lens, one assembly and three sensor positions. Too coarse to qualify anything."""
+        from os_optics_kit.study.imaging import acquire
+
+        if not acquire.supported():
+            self.skipTest("needs an Engine with the public sensor-imaging report")
+        producer = {**PRODUCER, "name": wc.engine_identity()["engine_build_id"]}
+        found = self.evaluated({"few": self.condition(count=1, base_min_mtf=0.01),
+                                "more": self.condition(count=1, base_min_mtf=0.01, field_radii=[0, 0.5, 1])},
+                               producer, cli.named(MEASURE))
+        for row in found.values():
+            self.assertFalse(row["synthetic"])
+            self.assertEqual({r["status"] for r in (row["nominal"], *row["units"])}, {"MEASURED"})
+            self.assertEqual(row["checks"]["materials"], "VERIFIED")
+            self.assertEqual(row["coverage"]["positions"], {
+                "planned": 4, "reached": 4, "measured": 4, "vetoed": 0, "unknown": 0})
+        report = ie.compare(self.root / "e", "few", "more")
+        self.assertEqual((report["varied"], report["not_comparable"]), (["FIELDS"], []))
+        design = report["prescriptions"]["p1"]
+        self.assertEqual((design["units"]["paired"], design["grid"]["positions"]), (1, 4))
+        # Common directions are measured alike. Only a new worst direction can move a minimum.
+        self.assertEqual(design["open"], [])
 
 
 @requires_engine
