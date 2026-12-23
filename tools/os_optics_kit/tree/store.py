@@ -346,22 +346,30 @@ def open_store(workspace: str | os.PathLike | None = None, *, create: bool = Fal
     explicitly instead (an id, or None for the workspace-wide tree) and ignores the binding: a read-only reader such
     as a viewer that browses several designs; ``workspace`` is then taken as given (None: the ancestor walk for the
     workspace-wide tree, the current directory for a design)."""
-    design_scope.guard_delivery("tree", workspace=workspace, requirement=design)
+    design_scope.guard_delivery("tree", opened=lambda: _named(workspace, design))
     return _open_store(workspace, create=create, design=design, empty=empty)
+
+
+def _place(workspace: str | os.PathLike | None, design: str | None) -> tuple[Path, str | None, str | None]:
+    """The folder, design and variant that ``open_store`` names, before anything is read there."""
+    binding = design_scope.current() if design is _FROM_ENV else None
+    if binding is not None:
+        return design_scope.bound_workspace(binding, workspace), binding.design, binding.variant
+    design = None if design is _FROM_ENV else design
+    return Path(workspace) if workspace is not None else Path.cwd() if design else _ancestor_walk(), design, None
+
+
+def _named(workspace: str | os.PathLike | None, design: str | None) -> "TreeStore":
+    folder, design, _ = _place(workspace, design)
+    return TreeStore._resolved(folder, design=design)
 
 
 def _open_store(workspace: str | os.PathLike | None, *, create: bool,
                 design: str | None = _FROM_ENV, empty: bool = False) -> "TreeStore":
-    variant = None
-    binding = design_scope.current() if design is _FROM_ENV else None
-    if binding is not None:
-        folder, design, variant = design_scope.bound_workspace(binding, workspace), binding.design, binding.variant
-        if variant is not None and branch_problem(variant) is not None:
-            raise wc.WorkflowError("DESIGN_ID_INVALID", f"{design_scope.VARIANT_ENV}={variant!r} is not a solution "
-                                   f"name: {branch_problem(variant)}", variable=design_scope.VARIANT_ENV)
-    else:
-        design = None if design is _FROM_ENV else design
-        folder = Path(workspace) if workspace is not None else Path.cwd() if design else _ancestor_walk()
+    folder, design, variant = _place(workspace, design)
+    if variant is not None and branch_problem(variant) is not None:
+        raise wc.WorkflowError("DESIGN_ID_INVALID", f"{design_scope.VARIANT_ENV}={variant!r} is not a solution "
+                               f"name: {branch_problem(variant)}", variable=design_scope.VARIANT_ENV)
     store = TreeStore._resolved(folder, design=design)
     store.variant = variant
     if not store.version_path.is_file():
@@ -404,6 +412,31 @@ def open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str 
     return _open_tree(workspace, create=create, requirement=requirement, name=name, empty=empty)
 
 
+def _chosen(folder: Path) -> dict | None:
+    chosen = design_scope.read_current(folder)
+    if chosen is None and design_scope.current_path(folder).is_file():
+        # the pointer is there and chose nothing: read it once more under the lock its writers hold, so a
+        # replacement going on at this moment is never taken for "no current requirement" (a stale pointer still
+        # chooses nothing)
+        with contextlib.suppress(wc.WorkflowError, OSError):
+            with design_scope.current_lock(folder, wait_s=5.0):
+                chosen = design_scope.read_current(folder)
+    return chosen
+
+
+def locate(workspace: str | os.PathLike | None = None, requirement: Any = _FROM_ENV) -> "TreeStore":
+    """The paths of the tree that ``open_tree`` would use. Nothing has to exist there, nothing is created, and a
+    requirement other than the bound one is no error: this only says where to look for a delivery."""
+    binding = design_scope.current()
+    if binding is not None:
+        folder = Path(workspace) if workspace is not None else binding.workspace or Path.cwd()
+        return TreeStore._resolved(folder, design=binding.design if requirement is _FROM_ENV else requirement)
+    folder = design_scope.unbound_workspace(workspace)
+    if requirement is _FROM_ENV:
+        requirement = (_chosen(folder) or {}).get("requirement")
+    return TreeStore._resolved(folder, design=requirement)
+
+
 def _open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str = False,
                requirement: Any = _FROM_ENV, name: str | None = None, empty: bool = False) -> "TreeStore":
     """Resolve the store for an authorized tree operation or for the delivery broker to check its ledger."""
@@ -418,14 +451,7 @@ def _open_tree(workspace: str | os.PathLike | None = None, *, create: bool | str
                 variable=design_scope.DESIGN_ENV)
         return _open_store(workspace, create=bool(create), empty=empty)
     folder = design_scope.unbound_workspace(workspace)
-    chosen = design_scope.read_current(folder)
-    if chosen is None and design_scope.current_path(folder).is_file():
-        # the pointer is there and chose nothing: read it once more under the lock its writers hold, so a
-        # replacement going on at this moment is never taken for "no current requirement" (a stale pointer still
-        # chooses nothing)
-        with contextlib.suppress(wc.WorkflowError, OSError):
-            with design_scope.current_lock(folder, wait_s=5.0):
-                chosen = design_scope.read_current(folder)
+    chosen = _chosen(folder)
     if requirement is not _FROM_ENV:
         if requirement is None:
             return _open_store(folder, create=bool(create), design=None, empty=empty)
@@ -556,8 +582,8 @@ class TreeStore:
     called inside ``locked()``."""
 
     def __init__(self, workspace: str | os.PathLike, *, design: str | None = None):
-        design_scope.guard_delivery("tree", workspace=workspace, requirement=design)
         self._paths(workspace, design)
+        design_scope.guard_delivery("tree", opened=lambda: self)
 
     @classmethod
     def _resolved(cls, workspace: str | os.PathLike, *, design: str | None = None) -> "TreeStore":

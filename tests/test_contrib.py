@@ -69,6 +69,15 @@ def call(argv: list[str]) -> tuple[int, dict | str]:
         return code, text
 
 
+def outside_a_host_session(test: unittest.TestCase) -> None:
+    """Run ``test`` without a host session. The checkout of ``make_kit_repo`` holds only the package's top-level
+    modules, and a command in a host session also reads the delivery package."""
+    patcher = mock.patch.dict(os.environ)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    os.environ.pop("DSH_SESSION_ID", None)
+
+
 def git(*args: str, cwd: Path) -> str:
     result = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args], cwd=cwd,
                             capture_output=True, text=True)
@@ -915,6 +924,9 @@ class PullRequestTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_GIT, "git is not installed")
 class PatchTests(unittest.TestCase):
+    def setUp(self):
+        outside_a_host_session(self)
+
     def test_case_patch_applies_with_git_am(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

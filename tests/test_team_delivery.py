@@ -9,7 +9,7 @@ import pytest
 
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.delivery import Portfolio, replay
-from tests.test_tree_portfolio import commit, refuse
+from tests.test_tree_portfolio import commit, outside_a_host, refuse  # noqa: F401
 from tests.workflow_fixtures import ENGINE_MISSING, HAS_ENGINE
 
 pytestmark = pytest.mark.skipif(not HAS_ENGINE, reason=ENGINE_MISSING)
@@ -438,6 +438,29 @@ def test_a_delivery_without_a_budget_is_audited_without_a_margin(tmp_path):
     audit = study_budget(delivery=portfolio.ledger())
     assert (audit["status"], audit["budget_us"], audit["remaining_us"]) == ("INCOMPLETE", None, None)
     assert audit["core"]["quota_min"] is None and audit["core"]["remaining_min"] is None
+
+
+def test_a_team_delivery_is_closed_to_a_session_bound_to_another_requirement(tmp_path, monkeypatch):
+    from os_optics_kit import design_scope, tree
+    from os_optics_kit.tree import store
+
+    names = [design_scope.create_requirement(tmp_path, name=n)["id"] for n in ("Lens one", "Lens two")]
+    for name in names:
+        design_scope.write_current(tmp_path, name, None)
+        node = commit(tmp_path)
+        if name == names[1]:
+            Portfolio(workspace=tmp_path, instance="lead").init(node, arm="Full")
+    monkeypatch.setenv("DSH_SESSION_ID", "other")
+    monkeypatch.setenv("DSH_OSO_DESIGN_ID", names[0])
+    monkeypatch.setenv("DSH_OSO_DESIGN_WORKSPACE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert tree.status()["status"] == "COMPLETED"
+    assert store.open_store(tmp_path, design=names[0]).node_ids()
+    refuse("DELIVERY_DENIED", store.open_store, tmp_path, design=names[1])
+    refuse("DELIVERY_DENIED", store.TreeStore, tmp_path, design=names[1])
+    monkeypatch.setenv("DSH_OSO_DESIGN_ID", names[1])
+    refuse("DELIVERY_DENIED", tree.status)
+    refuse("DELIVERY_DENIED", store.open_store, tmp_path, design=names[0])  # its own delivery comes first
 
 
 def test_a_plain_set_locks_no_session_out_of_the_kit_or_the_set(tmp_path, monkeypatch):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from .. import farema, workflow_common as wc
@@ -34,24 +34,27 @@ def pins(tree: store.TreeStore) -> list[str]:
             if e["accepted"] and "candidate" in e["args"]]
 
 
-def guard_access(operation: str, *, evaluator_only: bool = False, **where: Any) -> None:
+def guard_access(operation: str, *, evaluator_only: bool = False, opened: Callable[[], store.TreeStore] | None = None,
+                 **where: Any) -> None:
     """Check a host-bound session in the current requirement before opening user-supplied inputs.
 
-    A portfolio without a host or a team separates nobody, so it restricts no other command."""
+    A portfolio without a host or a team separates nobody, so it restricts no other command. Without any portfolio the
+    check changes nothing: a missing tree, another requirement or a bad binding is left to the operation to report."""
     if not host_actor():
         return
     # A caller can give a different workspace to the Python tree API. Check the session's current
     # delivery first, before resolving that argument, as the CLI does before parsing paths.
+    places: list[Callable[[], store.TreeStore]] = [store.locate]
+    if opened is not None or where:
+        places.append(opened or (lambda: store.locate(**where)))
     current = None
-    for scope in ({}, where) if where else ({},):
+    for place in places:
         try:
-            tree = store._open_tree(**scope)
-        except wc.WorkflowError as exc:
-            if exc.code == "TREE_NOT_FOUND":
-                continue
-            raise
+            tree = place()
+        except (wc.WorkflowError, TypeError):
+            continue
         if tree.root != current and (tree.root / NAME).exists() and read(tree.root / NAME).separated:
-            Portfolio(**scope)._visible(operation, evaluator_only=evaluator_only)
+            Portfolio._in(tree)._visible(operation, evaluator_only=evaluator_only)
         current = tree.root
 
 
@@ -59,8 +62,17 @@ class Portfolio:
     """Issue, edit and inspect a portfolio. Inputs to add and replace are ordinary node references."""
 
     def __init__(self, *, instance: str | None = None, **where: Any):
-        self._tree = store._open_tree(**where)
-        self.path = self._tree.root / NAME
+        self._bind(store._open_tree(**where), instance)
+
+    @classmethod
+    def _in(cls, tree: store.TreeStore) -> Portfolio:
+        portfolio = cls.__new__(cls)
+        portfolio._bind(tree, None)
+        return portfolio
+
+    def _bind(self, tree: store.TreeStore, instance: str | None) -> None:
+        self._tree = tree
+        self.path = tree.root / NAME
         session = (host_actor() or {}).get("session")
         self._bound = session is not None
         require(not session or instance is None or session == instance, "DELIVERY_DENIED",
