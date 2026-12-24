@@ -727,11 +727,12 @@ def former_workspace(channel: str | Path, case_key: str, n: int, doc: dict[str, 
     (or that cannot be told). The records name absolute paths, and a workspace that is moved, or copied into a new
     one, takes its records and runs along: ``placed`` reads those paths where they lie now.
 
-    A former place is a folder above the recorded run whose own channel holds this attempt too (the workspace was
-    copied and the source is still there), or one for which this workspace holds the attempt's very manifest at the
-    same relative path (``file_identity``). Where neither the recorded Project nor its run is left, a folder above
-    both for which either exists here is enough: what this workspace holds there now, also another run, is then
-    what ``run_binding`` judges. Nothing is written."""
+    A former place is a folder above the recorded run whose own channel holds this very record too (the workspace was
+    copied and the source is still there; another workspace may have a case and an attempt of the same name), or one
+    for which this workspace holds the attempt's very manifest at the same relative path (``file_identity``). Where
+    neither the recorded Project nor its run is left, a folder above both for which either exists here is enough: what
+    this workspace holds there now, also another run, is then what ``run_binding`` judges. A former place this user may
+    not read counts as gone (``os.path``: ``Path`` raises there before Python 3.14). Nothing is written."""
     workspace = channel_workspace(channel)
     doc, end = doc or {}, end or {}
     recorded = doc.get("run_dir") or end.get("run_dir")
@@ -744,20 +745,21 @@ def former_workspace(channel: str | Path, case_key: str, n: int, doc: dict[str, 
               else f"{DESIGNS}/{case_key}/attempts/{n}.json")
     manifest = end.get("run_manifest")
     folders = list(run.parents)[::-1]  # the topmost first: the longest path in common with this workspace
+    own = _read_json_file(Path(channel) / record)
     for folder in folders:
-        if folder.is_absolute() and (workspace_channel(folder) / record).is_file():
+        if own is not None and folder.is_absolute() and _read_json_file(workspace_channel(folder) / record) == own:
             return folder
         here = workspace / run.relative_to(folder) / "manifest.json"
-        if isinstance(manifest, dict) and here.is_file() and file_identity(here) == manifest:
+        if isinstance(manifest, dict) and file_identity(here) == manifest:
             return folder
     project = Path(doc["project"]) if isinstance(doc.get("project"), str) and doc["project"] else None
-    if (run / "manifest.json").exists() or (project is not None and project.exists()):
+    if os.path.exists(run / "manifest.json") or (project is not None and os.path.exists(project)):
         return None
     for folder in folders:
         if project is not None and not project.is_relative_to(folder):
             break
-        if ((workspace / run.relative_to(folder) / "manifest.json").is_file()
-                or (project is not None and (workspace / project.relative_to(folder)).is_file())):
+        if (os.path.isfile(workspace / run.relative_to(folder) / "manifest.json")
+                or (project is not None and os.path.isfile(workspace / project.relative_to(folder)))):
             return folder
     return None
 

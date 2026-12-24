@@ -119,6 +119,32 @@ def test_a_run_missing_after_the_move_is_missing(tmp_path, old):
     assert (attempt["result_state"], attempt["result_reasons"]) == ("replaced", ["RUN_MISSING"])
 
 
+def test_an_older_place_that_may_not_be_read_is_no_error(tmp_path, old):
+    """The workspace of another account: its folder is there, and closed."""
+    new = tmp_path / "new"
+    old.rename(new)
+    old.parent.chmod(0)
+    try:
+        attempt, entry, _live = _seen(new)
+    finally:
+        old.parent.chmod(0o700)
+    assert (attempt["result_state"], entry["result"]) == ("pending", "recorded")
+    assert attempt["run_dir"] == (new / "runs" / "r1").as_posix()
+
+
+def test_a_run_in_another_workspace_with_a_case_of_the_same_name_stays_there(tmp_path, old):
+    """Case ids and attempt numbers repeat from workspace to workspace: only the same record is the same attempt."""
+    other = tmp_path / "other"
+    shutil.copytree(old, other)
+    shutil.rmtree(workspace_channel(old))
+    _run(other / "runs" / "r2", (old / "lens" / "p.json").read_bytes(), "far")
+    assert adopt.adopt_run(other / "runs" / "r2", old / "lens" / "p.json")["status"] == "PUBLISHED"
+    assert registry.list_case_ids(workspace_channel(other)) == registry.list_case_ids(workspace_channel(old))
+    attempt, entry, _live = _seen(old)
+    assert (attempt["result_state"], entry["result"]) == ("pending", "recorded")
+    assert attempt["run_dir"] == (other / "runs" / "r2").as_posix()
+
+
 def test_a_run_outside_its_workspace_stays_where_it_was_recorded(tmp_path, old):
     """Not every path outside the workspace is one of a former place, also where the workspace has one like it."""
     project = (old / "lens" / "p.json").read_bytes()
