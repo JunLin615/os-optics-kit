@@ -26,17 +26,18 @@ at least ten upstream: a point object at the waist).
 real image heights for every distance. Positive shift moves the objective toward the object.
 
 Per point: the chief ray's hit point and height on the plane, its angle to the plane normal, the stop offset and aim
-state, the first-order comparison (FIRST_ORDER_COMPARISON: f tan(theta) at infinity, m h at a finite object, from
-the Engine's paraxial analysis; not a distortion figure), pupil rays launched/arrived and, with --mtf-frequencies,
-the tangential and sagittal optical MTF of every spectral line from the Engine's imaging analysis (one curve per line,
-no polychromatic weighting) with sampled minima per line and over all lines (CONFIRMED only when every sample is an
-exact value). A point that cannot be evaluated keeps a reason (NO_ARRIVAL, OUTSIDE_PLANE, STOP_NOT_REACHED,
+state, the first-order comparison (FIRST_ORDER_COMPARISON: f tan(theta) at infinity, the paraxial chief ray's height
+on the plane at a finite object, from the Engine's paraxial analysis; not a distortion figure), pupil rays
+launched/arrived and, with --mtf-frequencies, the tangential and sagittal optical MTF of every spectral line from the
+Engine's imaging analysis (one curve per line, no polychromatic weighting) with sampled minima per line and over all
+lines (CONFIRMED only when every sample is an exact value). A point that cannot be evaluated keeps a reason (NO_ARRIVAL, OUTSIDE_PLANE, STOP_NOT_REACHED,
 CHIEF_RAY_PATH_DIFFERS, AIM_NOT_CONVERGED, HEIGHT_NOT_REACHED, TRACE_BUDGET_EXHAUSTED) and leaves the minima
 UNCONFIRMED. The evaluated Project raises the trace budget when the field points need more (derivation).
 
 Writes DIR/field-points.json (schema os-optics-kit.field-points 1), DIR/evaluated-project.json, DIR/imaging.json
 (imaging-<n>.json for more than 32 points; 'os-optics-kit mtf --imaging' draws them) and, with --write-run, the
-evaluated run DIR/run for 'os-optics-kit field', 'fans' and 'mtf'. Exit 0 COMPLETED (every point evaluated and every
+evaluated run DIR/run for 'os-optics-kit field', 'fans' and 'mtf'. --overwrite also removes the run and the imaging
+documents an earlier field-points run left in DIR; other files stay. Exit 0 COMPLETED (every point evaluated and every
 MTF sample exact), 2 INCOMPLETE, 4 refused (JSON error on stderr).
 """
 
@@ -60,6 +61,7 @@ from . import geometry3d as g
 from . import imaging_results as ir
 from . import ray_fans
 from . import workflow_common as wc
+from .workflow_common import configured
 
 PROG = "os-optics-kit field-points"
 SCHEMA = "os-optics-kit.field-points"
@@ -73,6 +75,11 @@ DEFAULT_AIM_TOLERANCE_MM = 1e-3
 DEFAULT_HEIGHT_TOLERANCE_MM = 1e-4
 #: Engine evaluations of the aiming / height solve, all points together
 MAX_EVALUATIONS = 30
+#: an IMAGE_HEIGHT solve ends at the edge of the field once the largest parameter whose chief ray arrived and the
+#: smallest whose chief ray did not are this close (a fraction of the latter)
+EDGE_FRACTION = 0.01
+#: a plane is the object's paraxial image when |B| is below this fraction of |A| times the object distance
+CONJUGATE_TOLERANCE = 1e-6
 #: a point whose chief ray misses the stop this many times is STOP_NOT_REACHED
 MAX_MISSES = 3
 #: the Engine's imaging analysis takes at most this many fields (source ids) per call
@@ -84,6 +91,8 @@ PROBE_TILT_DEG = 1.0
 PROBE_SHIFT_FRACTION = 0.1
 #: the plane's aperture radius while aiming (mm): every chief ray's hit point is read, the pose is unchanged
 WORKING_APERTURE_MM = 1.0e4
+#: the members of a source model that state its spectrum
+EMISSION_KEYS = ("wavelength_nm", "power_w", "spectral_lines", "spectral_density")
 #: spectral lines of one source match within this many nm
 LINE_MATCH_NM = 1e-6
 AXIS_SOURCE_ID = "FP_AXIS"
@@ -106,11 +115,6 @@ SCOPE = {
 
 class FieldPointsError(wc.WorkflowError):
     """A refused field-points request (exit 4)."""
-
-
-class _Parser(wc.ArgumentParser):
-    def error(self, message):  # usage errors are BAD_ARGUMENT
-        raise FieldPointsError("BAD_ARGUMENT", message)
 
 
 # ------------------------------------------------------------------------------------------- request
@@ -230,25 +234,6 @@ def read_input(path: Path) -> tuple[dict, dict]:
     return document, identity
 
 
-def configured(document: dict, configuration_id: str | None) -> dict:
-    """The Project of one configuration (the Engine's configured Project), or the Project itself without
-    configurations. CONFIGURATION_REQUIRED / CONFIGURATION_UNKNOWN otherwise."""
-    ids = [c.get("configuration_id") for c in document.get("configurations") or []]
-    if not ids:
-        if configuration_id is not None:
-            raise FieldPointsError("CONFIGURATION_UNKNOWN", f"the Project declares no configurations, so there is no "
-                                   f"{configuration_id!r}", configurations=[])
-        return copy.deepcopy(document)
-    if configuration_id is None:
-        raise FieldPointsError("CONFIGURATION_REQUIRED", "the Project declares configurations: choose one with "
-                               "--configuration", configurations=ids)
-    if configuration_id not in ids:
-        raise FieldPointsError("CONFIGURATION_UNKNOWN", f"no configuration {configuration_id!r}", configurations=ids)
-    from os_optics.local.configurations import configured_project
-
-    return configured_project(document, configuration_id).payload()
-
-
 def _sources(document: dict) -> list[dict]:
     return [c for c in document.get("components") or [] if c.get("optical_role") == "source"]
 
@@ -275,16 +260,21 @@ def _line_match(lines: list[dict], wavelength: float) -> int | None:
     return matches[0] if matches else None
 
 
+def _stated_lines(model: dict) -> list[dict] | None:
+    """A source model's own spectral lines ``[{wavelength_nm, power_w}]``; None for a spectral density."""
+    if model.get("spectral_lines"):
+        return [{"wavelength_nm": float(line["wavelength_nm"]), "power_w": float(line["power_w"])}
+                for line in model["spectral_lines"]]
+    if model.get("wavelength_nm") is not None:
+        return [{"wavelength_nm": float(model["wavelength_nm"]), "power_w": float(model.get("power_w") or 0.0)}]
+    return None
+
+
 def spectral_lines(model: dict, wavelengths: list[float] | None) -> list[dict]:
     """The field points' lines ``[{wavelength_nm, power_w}]``: the reference source's own (its stated powers), or
     ``wavelengths`` at the reference's line powers where they match all of them, else the reference's total power in
     equal shares."""
-    stated: list[dict] | None = None
-    if model.get("spectral_lines"):
-        stated = [{"wavelength_nm": float(line["wavelength_nm"]), "power_w": float(line["power_w"])}
-                  for line in model["spectral_lines"]]
-    elif model.get("wavelength_nm") is not None:
-        stated = [{"wavelength_nm": float(model["wavelength_nm"]), "power_w": float(model.get("power_w") or 0.0)}]
+    stated = _stated_lines(model)
     if wavelengths is None:
         if stated is None:
             raise FieldPointsError("WAVELENGTHS_REQUIRED", "the reference source states a spectral density, not "
@@ -306,8 +296,7 @@ def spectral_lines(model: dict, wavelengths: list[float] | None) -> list[dict]:
 
 
 def _with_lines(model: dict, lines: list[dict]) -> dict:
-    out = {k: v for k, v in model.items() if k not in ("wavelength_nm", "power_w", "spectral_lines",
-                                                       "spectral_density")}
+    out = {k: v for k, v in model.items() if k not in EMISSION_KEYS}
     if len(lines) == 1:
         out.update(wavelength_nm=lines[0]["wavelength_nm"], power_w=lines[0]["power_w"])
     else:
@@ -316,6 +305,17 @@ def _with_lines(model: dict, lines: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------------------------------- the points
+
+@dataclass
+class Lost:
+    """The smallest field parameter of an IMAGE_HEIGHT solve whose chief ray gives no image, and why."""
+
+    parameter: float
+    offset: list[float] | None
+    aimed: bool
+    reason: str
+    message: str | None
+
 
 @dataclass
 class Point:
@@ -335,6 +335,8 @@ class Point:
     misses: int = 0
     iterations: int = 0
     history: list[tuple[float, float]] = field(default_factory=list)
+    highest: tuple[float, float] | None = None  # the largest height an aimed chief ray reached, and its parameter
+    lost: Lost | None = None
     measured: dict | None = None
     pose: dict | None = None
     angle_deg: float | None = None
@@ -493,18 +495,22 @@ def measure(results: Any, plane_id: str, source_ids: Sequence[str], line_count: 
 
 
 def paraxial_reference(document: dict, reference_id: str, plane_id: str, wavelength_nm: float,
-                       frame: fg.Frame, plane_origin: Sequence[float]) -> dict:
+                       frame: fg.Frame, plane_origin: Sequence[float], chief_slope: float | None = None) -> dict:
     """The first-order reference of the request at one wavelength, from the Engine's paraxial analysis of the
-    elements on the reference axis: EFL (object at infinity) with the paraxial focus's distance from the plane, or
-    the magnification A of the ABCD from the object plane to the plane (finite object). ``reason`` / ``message`` when
-    the analysis is refused."""
+    elements on the reference axis. Object at infinity: the EFL with the paraxial focus's distance from the plane.
+    Finite object: ``chief_ray_magnification``, the paraxial chief ray's height on the plane per object height,
+    ``A + B u`` with the ABCD from the object plane to the plane and ``chief_slope`` u (1/mm,
+    ``field_geometry.chief_slope``), and the paraxial image's distance from the plane. Where the slope is unknown it
+    is A on the paraxial image and refused (``PLANE_NOT_CONJUGATE``) elsewhere: A alone is a height only there.
+    ``reason`` / ``message`` when there is no reference."""
     from os_optics.local import LocalRunError, paraxial_analysis
     from os_optics.local.paraxial import ParaxialError
 
     hint = "the first-order comparison is left out"
     record: dict[str, Any] = {"kind": "EFL_TAN_THETA" if frame.conjugate == fg.INFINITE else
                               "MAGNIFICATION_TIMES_HEIGHT", "wavelength_nm": wavelength_nm, "components": None,
-                              "efl_mm": None, "magnification": None, "reason": None, "message": None}
+                              "efl_mm": None, "magnification": None, "chief_ray_magnification": None, "reason": None,
+                              "message": None}
     try:
         components = fa.axis_components(document, reference_id, plane_id, hint=hint)
         record["components"] = components
@@ -520,9 +526,22 @@ def paraxial_reference(document: dict, reference_id: str, plane_id: str, wavelen
             elements = reply.get("elements") or []
             entrance = elements[0]["entrance_vertex_mm"]
             exit_ = elements[-1]["exit_vertex_mm"]
-            matrix = fg.object_to_plane(reply["system"]["abcd"], g.dot(g.sub(entrance, frame.object_point), frame.axis),
+            object_distance = g.dot(g.sub(entrance, frame.object_point), frame.axis)
+            matrix = fg.object_to_plane(reply["system"]["abcd"], object_distance,
                                         g.dot(g.sub(plane_origin, exit_), frame.axis))
-            record.update(magnification=matrix[0][0], abcd_object_to_plane=matrix,
+            a, b = matrix[0]
+            image = fg.paraxial_image_distance(matrix)
+            if chief_slope is not None:
+                record["chief_ray_magnification"] = a + b * chief_slope
+            elif abs(b) <= CONJUGATE_TOLERANCE * abs(a * object_distance):
+                record["chief_ray_magnification"] = a
+            else:
+                where = "at infinity" if image is None else f"{image:.6g} mm from the plane"
+                record.update(reason="PLANE_NOT_CONJUGATE", message=(
+                    f"the object's paraxial image lies {where} and the entrance pupil is unknown, so the paraxial "
+                    f"chief ray's height on the plane is unknown; {hint}"))
+            record.update(magnification=a, chief_ray_slope_per_mm=chief_slope, paraxial_image_from_plane_mm=image,
+                          abcd_object_to_plane=matrix,
                           basis=f"engine paraxial ABCD of {' '.join(components)} at {wavelength_nm:g} nm, from the "
                                 "object plane to the plane (os-optics project paraxial)")
     except fa.FieldError as exc:
@@ -571,11 +590,72 @@ def _restart(point: Point, points: Sequence[Point]) -> None:
     point.aim.offset = [c * ratio for c in near.aim.offset]
 
 
+def _move(point: Point, parameter: float, frame: fg.Frame) -> None:
+    """Change the field parameter and keep what the aim has learned: its offset moves with the entrance-pupil
+    estimate's."""
+    if point.aim is not None:
+        before = fg.initial_offset(frame, point.mode, point.parameter)
+        after = fg.initial_offset(frame, point.mode, parameter)
+        point.aim.shift([after[0] - before[0], after[1] - before[1]])
+    point.parameter = parameter
+
+
+def _reach(point: Point) -> str:
+    """How far an IMAGE_HEIGHT solve came, for the message of a height it did not reach."""
+    unit = "deg" if point.mode == fg.LINE else "mm object height"
+    beyond = "" if point.lost is None else f"; at {point.lost.parameter:.6g} {unit} {point.lost.message}"
+    largest = "no aimed chief ray arrived" if point.highest is None else (
+        f"the largest height reached is {point.highest[0]:.6g} mm at {point.highest[1]:.6g} {unit}")
+    return f"{largest}{beyond}; requested {point.target_height_mm:g} mm"
+
+
+def _end_at_edge(point: Point) -> None:
+    """End an IMAGE_HEIGHT solve beyond the edge of the field: the point stays where its chief ray was lost, with
+    that reason."""
+    assert point.lost is not None
+    point.done, point.parameter, point.reason = True, point.lost.parameter, point.lost.reason
+    point.aimed = point.lost.aimed
+    if point.aim is not None and point.lost.offset is not None:
+        point.aim.offset = list(point.lost.offset)
+    point.message = _reach(point)
+
+
+def _step_height(point: Point, height: float | None, lost: tuple[str, str | None] | None, frame: fg.Frame,
+                 upper: float) -> None:
+    """One step of an IMAGE_HEIGHT solve from the ``height`` just measured, or from the reason the chief ray gave no
+    image (``lost``): the secant step while it stays below the smallest parameter that lost the chief ray,
+    else half way back to the largest that arrived, until the two meet at the edge of the field."""
+    assert point.target_height_mm is not None
+    if lost is not None:
+        if point.lost is None or point.parameter < point.lost.parameter:
+            point.lost = Lost(point.parameter, None if point.aim is None else list(point.aim.offset), point.aimed, *lost)
+        new = math.inf
+    else:
+        assert height is not None
+        point.history.append((point.parameter, height))
+        if point.aimed and (point.highest is None or height > point.highest[0]):
+            point.highest = (height, point.parameter)
+        new = fg.secant(point.history, point.target_height_mm, upper)
+    if point.lost is not None and new >= point.lost.parameter:
+        edge = point.lost.parameter
+        arrived = max((p for p, _height_mm in point.history if p < edge), default=0.0)
+        if edge - arrived <= EDGE_FRACTION * edge:
+            _end_at_edge(point)
+            return
+        new = 0.5 * (arrived + edge)
+    _move(point, new, frame)
+    point.misses = 0
+    if lost is not None and point.aim is not None and not point.aimed:  # nothing learned: back to the pupil estimate
+        point.aim = fg.Aim(offset=fg.initial_offset(frame, point.mode, new), gain=point.aim.gain,
+                           max_step_mm=point.aim.max_step_mm)
+
+
 def solve(session: Any, context: dict, points: list[Point]) -> dict:
     """Aim every point's chief ray at the stop centre and, for IMAGE_HEIGHT, solve its angle or object height. Each
     Engine evaluation traces, on the working plane, the points still being solved and the on-axis point, as
-    aiming copies (the chief-ray line alone, linearly polarized: the chief ray's path is the same). Returns the
-    loop's facts."""
+    aiming copies (the chief-ray line alone, linearly polarized: the chief ray's path is the same). A height beyond
+    the field ends with the reason its chief ray was lost and the largest height reached. Returns the loop's
+    facts."""
     frame: fg.Frame = context["frame"]
     aiming = context["aiming"]
     tolerance, height_tolerance = context["aim_tolerance_mm"], context["height_tolerance_mm"]
@@ -602,47 +682,53 @@ def solve(session: Any, context: dict, points: list[Point]) -> dict:
             crossing = row.get("crossing_mm")
             if aiming and crossing is None:
                 point.misses += 1
-                if point.misses >= MAX_MISSES:
-                    point.done, point.reason = True, "STOP_NOT_REACHED"
-                    point.message = row.get("stop_problem") or (f"the field point's chief ray does not cross the "
-                                                                f"stop ({point.misses} attempts)")
-                else:
+                point.aimed = False
+                if point.misses < MAX_MISSES:
                     _restart(point, points)
-                    pending = True
+                else:
+                    missed = "STOP_NOT_REACHED", row.get("stop_problem") or (
+                        f"the field point's chief ray does not cross the stop ({point.misses} attempts)")
+                    if point.target_height_mm is not None:
+                        _step_height(point, None, missed, frame, upper)
+                    else:
+                        point.done, (point.reason, point.message) = True, missed
+                pending = pending or not point.done
                 continue
             point.aimed = not aiming or (row["stop_offset_mm"] is not None and row["stop_offset_mm"] <= tolerance)
             height = _height(row, axis_row)
+            reason, message = _final_state(row, axis_row.get("surfaces"))
             if point.target_height_mm is not None:
-                point.height_reached = height is not None and abs(height - point.target_height_mm) <= height_tolerance
+                point.height_reached = (reason is None and height is not None
+                                        and abs(height - point.target_height_mm) <= height_tolerance)
             if point.aimed and point.height_reached:
-                point.done = True
-                point.reason, point.message = _final_state(row, axis_row.get("surfaces"))
+                point.done, point.reason, point.message = True, reason, message
                 continue
-            pending = True
+            if point.target_height_mm is not None and reason is not None:
+                point.misses += 1  # an unaimed chief ray may still find its way: it is lost after some attempts
+                if point.aimed or point.misses >= MAX_MISSES:
+                    _step_height(point, None, (reason, message), frame, upper)
+                    pending = pending or not point.done
+                    continue
             if not point.aimed:
                 assert point.aim is not None and crossing is not None
                 point.aim.step(fg.aim_error(frame, point.mode, point.parameter, crossing))
-            if point.target_height_mm is not None and not point.height_reached and height is not None:
-                point.history.append((point.parameter, height))
-                new = fg.secant(point.history, point.target_height_mm, upper)
-                if point.aim is not None:
-                    before = fg.initial_offset(frame, point.mode, point.parameter)
-                    after = fg.initial_offset(frame, point.mode, new)
-                    point.aim.shift([after[0] - before[0], after[1] - before[1]])
-                point.parameter = new
+            if point.target_height_mm is not None and not point.height_reached and reason is None \
+                    and height is not None and (point.aimed or point.lost is None):  # near the edge, aim first
+                _step_height(point, height, None, frame, upper)
+            pending = pending or not point.done
         if not pending:
             break
     for point in points:
-        if point.reason is None and not point.aimed:
+        if point.reason is None and point.lost is not None and not (point.aimed and point.height_reached):
+            _end_at_edge(point)  # still between the last chief ray that arrived and the first that was lost
+        elif point.reason is None and not point.aimed:
             point.reason = "AIM_NOT_CONVERGED"
             point.message = (f"the chief ray crosses the stop {point.measured and point.measured.get('stop_offset_mm')!r} "
                              f"mm from its centre after {MAX_EVALUATIONS} evaluations (tolerance {tolerance:g} mm)")
         elif point.reason is None and not point.height_reached:
             point.reason = "HEIGHT_NOT_REACHED"
-            height = _height(point.measured or {}, axis_point.measured)
-            point.message = (f"the chief ray lands {height!r} mm from the on-axis image point after {MAX_EVALUATIONS} "
-                             f"evaluations, requested {point.target_height_mm:g} mm (tolerance {height_tolerance:g} "
-                             "mm): the height may lie beyond the system's field")
+            point.message = (f"not solved to {height_tolerance:g} mm in {MAX_EVALUATIONS} evaluations: "
+                             f"{_reach(point)}")
     return {"evaluations": evaluations}
 
 
@@ -816,7 +902,9 @@ def _round(value: Any, digits: int = 12) -> Any:
 def _first_order(reference: dict, point: Point, height: float | None, frame: fg.Frame) -> dict:
     record: dict[str, Any] = {"kind": reference["kind"], "label": FIRST_ORDER_LABEL,
                               "wavelength_nm": reference["wavelength_nm"], "efl_mm": reference["efl_mm"],
-                              "magnification": reference["magnification"], "reference_height_mm": None,
+                              "magnification": reference["magnification"],
+                              "chief_ray_magnification": reference["chief_ray_magnification"],
+                              "reference_height_mm": None,
                               "difference_mm": None, "relative_difference": None, "reason": reference["reason"],
                               "message": reference["message"]}
     if reference["reason"] is not None or point.pose is None:
@@ -826,7 +914,7 @@ def _first_order(reference: dict, point: Point, height: float | None, frame: fg.
     else:
         assert frame.object_point is not None and point.pose["object_point_mm"] is not None
         object_height = g.norm(g.sub(point.pose["object_point_mm"], frame.object_point))
-        expected = abs(reference["magnification"] * object_height)
+        expected = abs(reference["chief_ray_magnification"] * object_height)
     record["reference_height_mm"] = expected
     if height is not None:
         record["difference_mm"] = height - expected
@@ -941,10 +1029,53 @@ def _field_domain(points: list[dict], context: dict, measured: dict[str, list[di
 
 def produced(request: Request) -> tuple:
     """The entries of ``FILES`` this request writes: ``run`` only with ``write_run``, the imaging documents only with
-    ``mtf_frequencies``; ``--overwrite`` removes these and nothing else."""
+    ``mtf_frequencies``. ``--overwrite`` removes these and what :func:`earlier_output` finds."""
     return tuple(entry for entry in FILES
                  if (entry != "run" or request.write_run)
                  and (request.mtf_frequencies is not None or not str(getattr(entry, "pattern", entry)).startswith("imaging")))
+
+
+def _json_object(path: Path) -> dict:
+    try:
+        document = wc.read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def earlier_output(out_dir: Path, request: Request) -> tuple[list[str], list[str]]:
+    """What an earlier field-points run left in ``out_dir`` and ``request`` does not write: its imaging documents,
+    and the files of its ``run`` (names within it). They belong to the earlier evaluated Project, so beside the new
+    report they would pass for current. Anything not shown to be that run's is the user's and is not listed: an
+    imaging document is the one its report recorded (sha256), and ``run`` the run of its evaluated Project. An
+    interrupted run left no report: there both are recognized by the Engine input hash of the evaluated Project."""
+    names = produced(request)
+    report = _json_object(out_dir / "field-points.json")
+    recorded: dict | None = None
+    if report.get("schema") == SCHEMA:
+        input_hash = (report.get("evaluated") or {}).get("engine_input_hash")
+        recorded = {entry.get("file"): entry.get("sha256") for entry in report.get("imaging") or []}
+    else:
+        evaluated = _json_object(out_dir / "evaluated-project.json")
+        input_hash = wc.check(evaluated).get("engine_input_hash") if evaluated else None
+    if input_hash is None:
+        return [], []
+
+    def of_the_earlier_run(path: Path) -> bool:
+        if recorded is not None:
+            return recorded.get(path.name) == wc.sha256_file(path)
+        try:
+            return ir.identity(ir.load(path)).get("engine_input_hash") == input_hash
+        except ir.ImagingDocumentError:
+            return False
+
+    imaging = [] if request.mtf_frequencies is not None else [
+        path.name for path in sorted(out_dir.glob("imaging*.json"))
+        if re.fullmatch(r"imaging(-\d+)?\.json", path.name) and path.is_file() and of_the_earlier_run(path)]
+    manifest = {} if "run" in names else _json_object(out_dir / "run" / "manifest.json")
+    if ((manifest.get("engine_run") or {}).get("input_hash") or {}).get("digest") != input_hash:
+        return imaging, []
+    return imaging, ["manifest.json", *(entry["name"] for entry in manifest.get("files") or [])]
 
 
 def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, session: Any = None,
@@ -987,7 +1118,15 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
             raise FieldPointsError("IMAGING_INVALID", str(exc)) from None
     produced_files = produced(request)
     inputs = request.project, request.imaging_request_file, request.efno.path if request.efno else None
-    wc.check_output(out_dir, overwrite, produced_files, keep=inputs)  # refuse now; remove stale files before writing
+    out = Path(out_dir)
+    earlier_imaging, earlier_run = earlier_output(out, request) if overwrite else ([], [])
+
+    def output(rule) -> None:
+        rule(out, overwrite, (*produced_files, *earlier_imaging), keep=inputs, writes=produced_files)
+        if earlier_run:
+            rule(out / "run", True, earlier_run, keep=inputs)
+
+    output(wc.check_output)  # refuse now; remove stale files before writing
 
     from os_optics.local import EvaluationSession
 
@@ -1047,9 +1186,6 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         paths = beams(sources, line_count, None if aiming_copy else polarization)
         return trace_budget(declared_budget, limits, paths, steps_per_path)
 
-    first_order = paraxial_reference(base, reference["instance_id"], request.plane, chief_wavelength, frame,
-                                     plane_frame["origin_mm"])
-
     # the points: LINE (an angle) at infinity and for ANGULAR, POINT (an object height) otherwise
     mode = fg.LINE if (request.kind == "ANGULAR" or (request.kind == "IMAGE_HEIGHT" and conj["kind"] == fg.INFINITE)) \
         else fg.POINT
@@ -1058,7 +1194,6 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         point = Point(index=index, requested=value, source_id=f"FP{index}", mode=mode, parameter=value)
         if request.kind == "IMAGE_HEIGHT":
             point.target_height_mm = value
-            point.parameter = _first_guess(value, first_order, conj["kind"], frame, plane_frame["origin_mm"])
         points.append(point)
     taken = {c.get("instance_id") for c in base.get("components") or [] if c.get("optical_role") != "source"}
     for point in points:
@@ -1079,6 +1214,9 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
     shift = PROBE_SHIFT_FRACTION * (float(clear) if _finite(clear) and clear > 0 else 1.0)
     pupil: dict[str, Any] = {"pupil_magnification": None, "entrance_pupil_from_stop_mm": None,
                              "basis": "NOT_AIMED: --pivot-mm"}
+    slope: float | None = None  # of the paraxial chief ray per object height: through the pivot, else the stop centre
+    if not aiming:
+        slope = fg.chief_slope_through(frame, centre)
     evaluations = 1
     if aiming:
         probes = [Point(None, 0.0, "PROBE_AXIS", fg.LINE, 0.0), Point(None, 0.0, "PROBE_SHIFT", fg.LINE, 0.0),
@@ -1095,11 +1233,16 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         crossings = [probe_rows[p.source_id][0]["crossing_mm"] for p in probes]
         pupil = fg.pupil_estimate(frame, crossings[0], crossings[1], crossings[2], shift, PROBE_TILT_DEG)
         frame.pupil = g.add(frame.centre, g.scale(frame.axis, pupil["entrance_pupil_from_stop_mm"]))
+        slope = fg.chief_slope(frame, crossings, shift, PROBE_TILT_DEG)
+    first_order = paraxial_reference(base, reference["instance_id"], request.plane, chief_wavelength, frame,
+                                     plane_frame["origin_mm"], slope)
+    for point in points:
+        if point.target_height_mm is not None:
+            point.parameter = _first_guess(point.target_height_mm, first_order, conj["kind"], frame,
+                                           plane_frame["origin_mm"])
+    if aiming:
         max_step = 10.0 * shift / PROBE_SHIFT_FRACTION
         for point in points:
-            if point.mode == fg.POINT and point.target_height_mm is not None:
-                point.parameter = _first_guess(point.target_height_mm, first_order, fg.FINITE, frame,
-                                               plane_frame["origin_mm"])
             point.aim = fg.Aim(offset=fg.initial_offset(frame, point.mode, point.parameter),
                                gain=fg.offset_gain(frame, point.mode, point.parameter, pupil["pupil_magnification"]),
                                max_step_mm=max_step)
@@ -1124,7 +1267,9 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
     evaluated_budget = budget(len(points), len(lines), False)
     evaluated = _project(base, reference, points, frame, lines, request.plane, widened, "field point",
                          budget=evaluated_budget)
-    out = wc.prepare_output(out_dir, overwrite, produced_files, keep=inputs)
+    output(wc.prepare_output)
+    if earlier_run and not any((out / "run").iterdir()):
+        (out / "run").rmdir()
     evaluated_file = out / "evaluated-project.json"
     wc.write_json(evaluated_file, evaluated)
     evaluated_check = wc.check(evaluated)
@@ -1168,8 +1313,8 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
                       "engine_input_hash": evaluated_check.get("engine_input_hash"),
                       "catalog_version": evaluated_check.get("catalog_version"),
                       "run": None if run_dir is None else "run", "execution": final_execution,
-                      "derivation": {**_derivation(base, reference, points, frame, request, declared_aperture, widened,
-                                                   identity),
+                      "derivation": {**_derivation(base, reference, points, lines, evaluated, request, declared_aperture,
+                                                   widened, identity),
                                      "compute_budget": {"declared": declared_budget,
                                                         "evaluated": evaluated_budget or declared_budget,
                                                         "raised": evaluated_budget is not None,
@@ -1235,22 +1380,19 @@ def _max_object_height(frame: fg.Frame) -> float:
 
 def _first_guess(height: float, reference: dict, conjugate_kind: str, frame: fg.Frame,
                  plane_origin: Sequence[float]) -> float:
-    """The first-order start of an IMAGE_HEIGHT solve: atan(h / f) or h / |m|; without a first-order reference,
-    the height over the stop-to-plane distance (an angle) or the height itself."""
+    """The first-order start of an IMAGE_HEIGHT solve: atan(h / f), or h over the paraxial chief ray's height per
+    object height (through the stop where the entrance pupil is unknown); without a first-order reference, the height
+    over the stop-to-plane distance (an angle) or the height itself."""
     if height == 0.0:
         return 0.0
     if conjugate_kind == fg.INFINITE:
         efl: Any = reference.get("efl_mm")
         length = efl if _finite(efl) and efl > 0 else abs(g.dot(g.sub(plane_origin, frame.centre), frame.axis)) or 1.0
         return math.degrees(math.atan2(height, length))
-    m: Any = reference.get("magnification")
-    if frame.object_point is not None and reference.get("abcd_object_to_plane"):
-        # At a fixed, possibly defocused plane the chief ray from height h has u = -h/d.
-        # A alone can vanish at infinity focus even for a finite object.
-        distance = g.dot(g.sub(frame.pupil, frame.object_point), frame.axis)
-        if abs(distance) > 1e-9:
-            a, b = reference["abcd_object_to_plane"][0]
-            m = a - b / distance
+    m: Any = reference.get("chief_ray_magnification")
+    if m is None and reference.get("abcd_object_to_plane"):
+        a, b = reference["abcd_object_to_plane"][0]
+        m = a + b * (fg.chief_slope_through(frame, frame.pupil) or 0.0)
     return height / abs(m) if _finite(m) and abs(m) > 1e-9 else height
 
 
@@ -1265,8 +1407,21 @@ def _reference_facts(reference: dict, frame: fg.Frame, plane_frame: dict, row: d
                      "on the plane's on-axis point and cross the stop centre")}
 
 
-def _derivation(base: dict, reference: dict, points: Sequence[Point], frame: fg.Frame, request: Request,
-                declared: dict, widened: dict | None, identity: dict) -> dict:
+def _spectrum(model: dict, lines: list[dict]) -> dict:
+    """What the field points' copies change in the reference's emission: its spectral members as declared and as
+    evaluated, and the rule that gave the lines (REFERENCE_LINES: the reference's own, each at its power;
+    EQUAL_SHARES: the requested wavelengths at equal shares of its total power)."""
+    declared, evaluated = ({key: source[key] for key in EMISSION_KEYS if source.get(key) is not None}
+                           for source in (model, _with_lines(model, lines)))
+    own = _stated_lines(model) or []
+    kept = len(own) == len(lines) and all(line in own for line in lines)
+    return {"rule": "REFERENCE_LINES" if kept else "EQUAL_SHARES", "changed": declared != evaluated,
+            "declared": declared, "evaluated": evaluated}
+
+
+def _derivation(base: dict, reference: dict, points: Sequence[Point], lines: list[dict], evaluated: dict,
+                request: Request, declared: dict, widened: dict | None, identity: dict) -> dict:
+    parts = {c.get("instance_id"): c.get("custom_part") for c in evaluated["components"]}
     return {"from": {"sha256": identity["sha256"], "configuration_id": request.configuration},
             "flattened_configuration": request.configuration,
             "removed_sources": [s.get("instance_id") for s in _sources(base)],
@@ -1274,8 +1429,11 @@ def _derivation(base: dict, reference: dict, points: Sequence[Point], frame: fg.
             "added_sources": [{"source_id": p.source_id, "role": "FIELD_POINT" if p.index is not None else "ON_AXIS",
                                "point_index": p.index, "copy_of": reference["instance_id"],
                                "pose": None if p.pose is None else {"position_mm": p.pose["position_mm"],
-                                                                    "quaternion_wxyz": p.pose["quaternion_wxyz"]}}
+                                                                    "quaternion_wxyz": p.pose["quaternion_wxyz"]},
+                               **({"custom_part_description": parts[p.source_id]["description"]}
+                                  if isinstance(parts[p.source_id], dict) else {})}
                               for p in points],
+            "spectrum": _spectrum(reference.get("source_model") or {}, lines),
             "plane": {"observation_id": request.plane, "pose": "unchanged", "aperture_declared": declared,
                       "aperture_evaluated": widened or declared, "widened": widened is not None}}
 
@@ -1360,17 +1518,23 @@ def _aperture_summary(measurement: dict) -> dict:
 
 
 def summary(report: dict, out_dir: str | Path) -> dict:
-    """The compact stdout document: status, files, counts, one row per point and the minima over all lines."""
+    """The compact stdout document: status, files (paths that open from the working directory), counts, one row per
+    point and the minima over all lines."""
+
+    def path(name: str | None) -> str | None:
+        return None if name is None else (Path(out_dir) / name).as_posix()
+
     if "rows" in report:
-        return {"status": report["status"], "out": Path(out_dir).as_posix(), "files": {"report": "focus-table.json"},
+        return {"status": report["status"], "out": Path(out_dir).as_posix(),
+                "files": {"report": path("focus-table.json")},
                 "travel_span_mm": report["travel_span_mm"],
                 "rows": [{"distance_mm": row["distance_mm"], "status": row["status"],
                           "focus_mm": (row["nominal"] or {}).get("focus_mm"),
                           "rms_radius_mm": (row["nominal"] or {}).get("rms_radius_mm"),
-                          "fields": row.get("fields"), "error": row.get("error")} for row in report["rows"]]}
-    files = {"report": "field-points.json", "evaluated_project": report["evaluated"]["file"],
-             "imaging": [entry["file"] for entry in report["imaging"] if entry.get("identity")],
-             "run": report["evaluated"]["run"]}
+                          "fields": path(row.get("fields")), "error": row.get("error")} for row in report["rows"]]}
+    files = {"report": path("field-points.json"), "evaluated_project": path(report["evaluated"]["file"]),
+             "imaging": [path(entry["file"]) for entry in report["imaging"] if entry.get("identity")],
+             "run": path(report["evaluated"]["run"])}
     points = report["points"]
     return {"status": report["status"], "out": Path(out_dir).as_posix(), "files": files,
             "counts": {"points": len(points), "evaluated": sum(p["status"] == EVALUATED for p in points),
@@ -1390,7 +1554,7 @@ def summary(report: dict, out_dir: str | Path) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", help="the input Project (never modified)")
     parser.add_argument("--plane", required=True, help="observation plane (fixed image plane) to read")
     parser.add_argument("--out", required=True, help="output directory (new or empty)")
@@ -1449,5 +1613,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 __all__ = ["EXIT_CODES", "FieldPointsError", "Point", "Request", "SCHEMA", "build_parser", "check_request",
-           "configured", "main", "measure", "minima", "paraxial_reference", "read_input", "reference_source", "run",
+           "configured", "earlier_output", "main", "measure", "minima", "paraxial_reference", "read_input", "reference_source", "run",
            "solve", "spectral_lines", "summary"]
