@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import contextlib
 import json
 import os
 import shutil
@@ -1033,6 +1034,60 @@ class RunDirLockTests(unittest.TestCase):
             finally:
                 capture._release(first)
             capture._release(capture._run_dir_lock(tmp / "a"))  # released: free again
+
+    @unittest.skipIf(os.name == "nt", "a child inherits the lock only on POSIX")
+    def test_the_engine_a_killed_live_run_leaves_behind_keeps_the_directory_busy(self):
+        """kit#148: SIGKILL ends the wrapper, not the Engine that is still writing the run directory."""
+        with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "hold")):
+            project, channel, run = _project(tmp), tmp / "channel", (tmp / "run").resolve()
+            release = tmp / "release"
+            wrapper = subprocess.Popen(
+                [sys.executable, "-c", RUN_LIVE_TOOL, "run", str(project), "--out-dir", str(run), "--channel",
+                 str(channel), "--case", "s"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env={**os.environ, "FAKE_ENGINE_RELEASE": str(release)})
+            events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
+            try:
+                deadline = time.monotonic() + 30
+                while not (events.is_file() and events.read_text(encoding="utf-8").count("\n") >= 2):
+                    self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
+                    time.sleep(0.05)
+                wrapper.kill()
+                wrapper.wait(timeout=30)
+                with self.assertRaises(capture.LiveRunError) as caught:
+                    capture._run_dir_lock(run)
+                self.assertEqual(caught.exception.code, "RUN_DIR_BUSY")
+            finally:
+                release.write_text("go", encoding="utf-8")
+                wrapper.kill()
+                wrapper.wait(timeout=30)
+            deadline = time.monotonic() + 30
+            while True:  # free once that Engine has ended
+                try:
+                    capture._release(capture._run_dir_lock(run))
+                    break
+                except capture.LiveRunError:
+                    self.assertLess(time.monotonic(), deadline, "the directory stayed busy after the Engine ended")
+                    time.sleep(0.05)
+
+    def test_one_folder_has_one_lock_whatever_the_case_of_its_path(self):
+        """kit#148: also where the file system ignores case but is not Windows (macOS by default), and also before the
+        run directory exists."""
+        with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "ok")):
+            if capture._ignores_case(tmp / "bench" / "R1"):
+                patched = contextlib.nullcontext()
+            else:  # a stand-in: every existing folder is found by its name in the other case
+                patched = mock.patch.object(capture.os.path, "samefile", return_value=True)
+                other = capture._run_dir_lock(tmp / "bench" / "R1")
+                capture._release(capture._run_dir_lock(tmp / "bench" / "r1"))  # two folders here, two locks
+                capture._release(other)
+            with patched:
+                first = capture._run_dir_lock(tmp / "bench" / "R1")
+                try:
+                    with self.assertRaises(capture.LiveRunError) as caught:
+                        capture._run_dir_lock(tmp / "bench" / "r1")
+                    self.assertEqual(caught.exception.code, "RUN_DIR_BUSY")
+                finally:
+                    capture._release(first)
 
     def test_the_lock_holds_across_a_workspace_created_between_two_runs(self):
         """A run that began before the first ``node commit`` created a workspace around its folder still makes a later

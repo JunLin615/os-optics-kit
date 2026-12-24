@@ -50,8 +50,9 @@ CURVE_KINDS = ("mtf", "diffraction_limited_mtf", "geometric_mtf")
 #: Engine states whose stored value is the model's value.
 USABLE_STATES = ("KNOWN", "KNOWN_ZERO")
 FREQUENCY_SUFFIX = ".frequencies_cyc_per_mm"
-#: Frequency match of :func:`value_at`: relative to max(1, frequency) cycles/mm.
-FREQUENCY_MATCH = 1e-9
+#: Frequency match of :func:`value_at`: relative to max(1, frequency) cycles/mm. The Engine stores a frequency with 9
+#: significant digits, up to 5e-9 of its value away from the requested one.
+FREQUENCY_MATCH = 1e-8
 _LINE_OF_PATH = re.compile(r"^(.+?#\d+)(?=$|[:.~])")
 
 # Statuses of a curve and of one of its values (the status column of the kit's MTF tables).

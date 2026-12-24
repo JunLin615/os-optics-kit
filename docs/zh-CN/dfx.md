@@ -140,6 +140,11 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 `AIR` 或 `VACUUM` 间隙两侧的曲面（如 `A/S2+A/S3`），计入该间隙的 `SURFACES_INTERSECT` 错误，并在
 `details.engine_gap` 中保留间隙数据。各片玻璃的厚度仍由 DFM 单独测量。
 
+`min_air_gap_mm` 是相邻玻璃实体（单透镜或胶合组）相对两面之间的最小空气间隙，可在同一序列内、复合单元内或组件之间，
+例如 `L1/S2+L2/S1`。同轴的两面按最小厚度的方法在共同外形上搜索并给出证书。倾斜或偏心的一对为 `BOUNDED`，介于有证书的
+下界与顶点距离之间；得不到正的下界时为 `UNRESOLVED`。`public-screening` 没有对应的规则，可在自己的档案中添加。
+`optimize` 对其最佳候选报告同样的测量（[壁厚与空气间隙](optimize.md#壁厚与空气间隙)）。
+
 来自装配计划修订版中记录的发现项：按类别计数（碰撞、光束间隙、
 接口不匹配、支撑、平台摆放、调整、未装镜架的光学件、缺失机械数据、未验证的斜向间隙、其他），以及
 `plan_error_finding_count`：引擎严重级别为 `ERROR` 的所有发现项，不论代码。在 `public-screening` 中，重叠、光路

@@ -58,6 +58,7 @@ from . import field_geometry as fg
 from . import field_pupil
 from . import geometry3d as g
 from . import imaging_results as ir
+from . import ray_fans
 from . import workflow_common as wc
 
 PROG = "os-optics-kit field-points"
@@ -662,11 +663,12 @@ def _final_state(row: dict, axis_surfaces: list[str] | None,
     if row["where"] != "ARRIVED":
         return "NO_ARRIVAL", "the chief ray does not reach the plane"
     surfaces = row.get("surfaces")
-    if axis_surfaces is not None and surfaces is not None and surfaces != axis_surfaces:
-        missed = [s for s in axis_surfaces if s not in surfaces]
-        extra = [s for s in surfaces if s not in axis_surfaces]
-        return "CHIEF_RAY_PATH_DIFFERS", (f"the chief ray does not meet the on-axis chief ray's surfaces in order "
-                                          f"(missed: {', '.join(missed) or 'none'}; other: {', '.join(extra) or 'none'})")
+    difference = None if axis_surfaces is None or surfaces is None else ray_fans.route_difference(
+        surfaces, [axis_surfaces])
+    if difference is not None:
+        missed, other = (", ".join(difference[key]) or "none" for key in ("missed", "other"))
+        return ray_fans.ROUTE_DIFFERS, (f"the chief ray does not meet the on-axis chief ray's surfaces in order "
+                                        f"(missed: {missed}; other: {other})")
     return None, None
 
 

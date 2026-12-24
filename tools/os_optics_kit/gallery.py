@@ -22,7 +22,6 @@ import dataclasses
 import html
 import json
 import math
-import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
@@ -662,9 +661,8 @@ def write_contact_sheet(out_dir, manifest, theme) -> Path:
                                   color=colors["muted"])
             _truncate(caption, renderer, inner_w)
         path = out_dir / CONTACT_SHEET_FILE
-        tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-        figure.savefig(tmp, format="png", dpi=dpi, facecolor=colors["face"], metadata={"Software": None})
-    os.replace(tmp, path)
+        with wc.atomic_output(path, ".png") as tmp:
+            figure.savefig(tmp, format="png", dpi=dpi, facecolor=colors["face"], metadata={"Software": None})
     return path
 
 
@@ -928,9 +926,7 @@ def write_bundle(out_dir, dest, *, only=None, archive=None, overwrite=False) -> 
     bundled_spec = _filtered_spec(spec, keep, entries) if spec else None
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    staging = dest.parent / f".{stem}.bundle-tmp-{os.getpid()}"
-    if staging.exists():
-        shutil.rmtree(staging)
+    staging = wc.temporary_beside(dest, ".bundle")
     try:
         staging.mkdir()
         for relative in files:
@@ -960,19 +956,22 @@ def write_bundle(out_dir, dest, *, only=None, archive=None, overwrite=False) -> 
                 file=relative, files=[item[0] for item in leaks])
         count = sum(1 for p in staging.rglob("*") if p.is_file())
         if zipped:
-            partial = dest.with_name(f".{dest.name}.tmp-{os.getpid()}")
-            _write_zip(staging, partial, stem)
-            os.replace(partial, dest)
+            with wc.atomic_output(dest, ".zip") as partial:
+                _write_zip(staging, partial, stem)
             size = dest.stat().st_size
         else:
             size = sum(p.stat().st_size for p in staging.rglob("*") if p.is_file())
             if dest.exists():
-                previous = dest.with_name(f".{dest.name}.old-{os.getpid()}")
-                os.replace(dest, previous)
-                os.replace(staging, dest)
+                previous = wc.temporary_beside(dest, ".old")
+                wc.move_into_place(dest, previous)
+                try:
+                    wc.move_into_place(staging, dest)
+                except BaseException:
+                    wc.move_into_place(previous, dest)
+                    raise
                 shutil.rmtree(previous, ignore_errors=True)
             else:
-                os.replace(staging, dest)
+                wc.move_into_place(staging, dest)
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)

@@ -18,6 +18,10 @@ unreflected ones is listed in unreached_fields (PUPIL_FRAME_UNRESOLVED). For eac
   or when the crossing or the stop geometry is not resolved (CHIEF_RAY_STOP_UNRESOLVED, with the detail), distortion
   and focus are null with that reason. A run without an aperture stop reports the beam-centre ray's values
   (NO_APERTURE_STOP);
+* chief-ray path: its surfaces and events up to the plane against those of the on-axis field (chief_ray_path). A chief
+  ray that misses an element of the on-axis path, or meets another one, is no field of the same system
+  (CHIEF_RAY_PATH_DIFFERS, with what it missed): distortion and focus are null with that reason. --allow-other-paths
+  reports them all the same, for a system whose fields take different paths by design;
 * field angle: the angle between the source's emission axis and that of the on-axis field (the source whose chief ray
   lands on the plane's origin, within 1e-3 mm), in degrees;
 * image height: the chief ray's distance from the plane's origin in (u, v), in mm;
@@ -54,7 +58,7 @@ from . import workflow_common as wc
 
 # How far the chief ray nearest the plane origin may be from it and still count as the on-axis field; a caller may only
 # tighten it.
-AXIS_TOLERANCE_MM = 1e-3
+AXIS_TOLERANCE_MM = ray_fans.AXIS_TOLERANCE_MM
 # How far a chief ray may cross the aperture stop from its centre and still count as the field's chief ray.
 STOP_TOLERANCE_MM = 1e-2
 # Lateral distance from the on-axis field's emission line within which a component counts as on that line.
@@ -210,14 +214,16 @@ def _reference(value: Any, wavelength: float) -> dict:
 def analyze(paths: list[dict], axes: dict[str, tuple[float, float, float]], efl_mm: float | None = None,
             axis_tolerance_mm: float = AXIS_TOLERANCE_MM, *, efl_for: EflFor | None = None,
             stops: dict[str, dict] | None = None, stop_tolerance_mm: float = STOP_TOLERANCE_MM,
-            chiefs: dict[str, dict] | None = None, plane: dict | None = None) -> dict:
+            chiefs: dict[str, dict] | None = None, plane: dict | None = None,
+            allow_other_paths: bool = False) -> dict:
     """Field rows of ray-fan paths. ``efl_mm`` states the EFL, and h is measured on the plane itself. Otherwise
     ``efl_for(axis_source_id, wavelength_nm)`` gives the reference per wavelength (efl_mm, basis, and the paraxial
     rear_focal_point_mm and outgoing axis_direction, design frame); h is then measured on that focal plane from
     ``chiefs`` (path_id -> point_mm and unit direction of the chief ray at the plane, design frame; ``chief_rays``).
     With neither the analysis refuses (EFL_NOT_STATED). ``stops``: path_id -> the chief ray's stop crossing
     (``chief_ray_stops``); None leaves it unchecked (STOP_NOT_CHECKED). ``plane``: the plane (origin_mm), for the
-    paraxial focus's distance from it."""
+    paraxial focus's distance from it. ``allow_other_paths`` reports distortion and focus of a path whose
+    ``chief_ray_path`` differs from the on-axis field's."""
     check_arguments(efl_mm, axis_tolerance_mm, stop_tolerance_mm)
     missing = sorted({p["source_id"] for p in paths} - set(axes))
     if missing:
@@ -250,12 +256,19 @@ def analyze(paths: list[dict], axes: dict[str, tuple[float, float, float]], efl_
         chief = _chief_state(path["path_id"], stops, stop_tolerance_mm)
         t_focus, t_rho, t_reason = _inner_zone_focus(path["fans"]["tangential"], "tangential")
         s_focus, s_rho, s_reason = _inner_zone_focus(path["fans"]["sagittal"], "sagittal")
+        route = path.get("chief_ray_path") or {"status": ray_fans.ROUTE_NOT_CHECKED, "missed": [], "other": []}
+        reason = None
         if chief["status"] not in _REPORTED:
             reason = _chief_reason(chief, stop_tolerance_mm)
+        elif route["status"] == ray_fans.ROUTE_DIFFERS and not allow_other_paths:
+            reason = (f"{ray_fans.ROUTE_DIFFERS}: the chief ray does not take the on-axis field's path to the plane "
+                      f"(missed: {', '.join(route['missed']) or 'none'}; other: {', '.join(route['other']) or 'none'})")
+        if reason is not None:
             t_focus, t_rho, t_reason = None, None, reason
             s_focus, s_rho, s_reason = None, None, reason
         row = {"path_id": path["path_id"], "source_id": path["source_id"], "wavelength_nm": path["wavelength_nm"],
                "field_angle_deg": angle, "image_height_mm": height, "chief_ray": chief,
+               "chief_ray_path": route,
                "tangential_focus_mm": t_focus, "tangential_focus_reason": t_reason,
                "sagittal_focus_mm": s_focus, "sagittal_focus_reason": s_reason,
                "astigmatism_mm": None if t_focus is None or s_focus is None else t_focus - s_focus,
@@ -272,9 +285,8 @@ def analyze(paths: list[dict], axes: dict[str, tuple[float, float, float]], efl_
                 distortion_height, height_reason = height_on_focal_plane(
                     chief_ray, reference["rear_focal_point_mm"], reference["axis_direction"])
         row["distortion_height_mm"] = distortion_height
-        if chief["status"] not in _REPORTED:
-            row["reference_height_mm"], row["distortion_pct"] = None, None
-            row["distortion_reason"] = _chief_reason(chief, stop_tolerance_mm)
+        if reason is not None:
+            row["reference_height_mm"], row["distortion_pct"], row["distortion_reason"] = None, None, reason
         elif distortion_height is None:
             row["reference_height_mm"], row["distortion_pct"], row["distortion_reason"] = None, None, height_reason
         elif angle <= ZERO_ANGLE_DEG:
@@ -650,7 +662,7 @@ def _read_json(path: Path) -> dict:
 
 def build(run_dir: Path, monitor: str, efl_mm: float | None = None,
           axis_tolerance_mm: float = AXIS_TOLERANCE_MM, stop_tolerance_mm: float = STOP_TOLERANCE_MM,
-          runner=subprocess.run) -> dict:
+          runner=subprocess.run, *, allow_other_paths: bool = False) -> dict:
     check_arguments(efl_mm, axis_tolerance_mm, stop_tolerance_mm)
     project_file = run_dir / "project.json"
     try:
@@ -674,7 +686,7 @@ def build(run_dir: Path, monitor: str, efl_mm: float | None = None,
     axes = source_axes(project)
     document = analyze(fans["paths"], axes, efl_mm, axis_tolerance_mm, efl_for=efl_for,
                        stops=chief_ray_stops(result, scene), stop_tolerance_mm=stop_tolerance_mm,
-                       chiefs=chief_rays(collected), plane=collected["plane"])
+                       chiefs=chief_rays(collected), plane=collected["plane"], allow_other_paths=allow_other_paths)
     stops = scene_stops(scene)
     return {"schema": "os-optics-kit.field-aberrations", "schema_version": 1, "run": str(run_dir), "monitor": monitor,
             "basis": "published engine ray data at the plane, the run's chief-ray segments and aperture-stop surfaces; "
@@ -708,6 +720,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stop-tolerance-mm", type=float, default=STOP_TOLERANCE_MM,
                         help="how far a chief ray may cross the aperture stop from the centre of its opening "
                              "(default %(default)s)")
+    parser.add_argument("--allow-other-paths", action="store_true",
+                        help="report distortion and focus also for a chief ray that misses an element of the on-axis "
+                             "field's path or meets another one (default: null with CHIEF_RAY_PATH_DIFFERS)")
     parser.add_argument("--out", type=Path)
     try:
         args = parser.parse_args(argv)
@@ -717,7 +732,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": {"code": "BAD_ARGUMENT", "message": "invalid arguments"}}), file=sys.stderr)
         return 4
     try:
-        document = build(args.run, args.monitor, args.efl, stop_tolerance_mm=args.stop_tolerance_mm)
+        wc.refuse_directory(args.out)
+        document = build(args.run, args.monitor, args.efl, stop_tolerance_mm=args.stop_tolerance_mm,
+                         allow_other_paths=args.allow_other_paths)
+    except wc.WorkflowError as exc:
+        print(json.dumps({"error": exc.as_dict()}), file=sys.stderr)
+        return 4
     except (FieldError, ray_fans.FanError) as exc:
         error: dict = {"code": exc.code, "message": str(exc)}
         if exc.details is not None:
@@ -734,8 +754,13 @@ def main(argv: list[str] | None = None) -> int:
                 raise
             print(json.dumps({"error": denied.as_dict()}), file=sys.stderr)
             return 4
-        print(json.dumps({"status": "WRITTEN", "path": str(args.out), "fields": len(document["fields"]),
-                          "unreached_fields": len(document["unreached_fields"])}))
+        written = {"status": "WRITTEN", "path": str(args.out), "fields": len(document["fields"]),
+                   "unreached_fields": len(document["unreached_fields"])}
+        differing = [row["path_id"] for row in document["fields"]
+                     if row["chief_ray_path"]["status"] == ray_fans.ROUTE_DIFFERS]
+        if differing:
+            written["path_differs"] = differing
+        print(json.dumps(written))
     else:
         print(text)
     return 0

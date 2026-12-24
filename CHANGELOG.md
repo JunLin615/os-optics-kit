@@ -5,6 +5,46 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+### Added
+
+- `optimize` reports the thinnest glass and the closest air gaps of its best candidate in `best.geometry`, with optional
+  limits of a DFX profile (`geometry`). They never change the search or the ranking. `dfx check` measures
+  `min_air_gap_mm`.
+
+### Fixed
+
+- `field`, `fans` and `mtf` compare each chief ray's surfaces with the on-axis field's (`chief_ray_path`). A ray that
+  passes beside a lens and still reaches the plane is named with the surfaces it missed (`CHIEF_RAY_PATH_DIFFERS`), and
+  `field` gives it no distortion or focus. `field --allow-other-paths` keeps the values for a system whose fields take
+  different paths by design.
+- `mtf`, `field-points` and MTF constraints find a requested frequency that the Engine stores with 9 significant digits,
+  such as the Nyquist frequency of a 3.4 um pixel. They reported it as `FREQUENCY_NOT_SAMPLED`.
+- `mtf` no longer counts a clipped line as missing when the request leaves out its wavelength, gives lines with similar
+  source names separate figures, and counts curves whose convergence was not checked. `sfr --design` names a design
+  curve that did not converge.
+- A command whose output is one file refuses an existing folder with `OUTPUT_IS_DIRECTORY` before it computes anything.
+  `field` printed a traceback and other commands a bare system error.
+- Gallery, animation, modulator pattern and CAD import files are written under a name of their own and moved into place.
+  Two processes can write the same file, a file held open for a moment on Windows is retried, and a failed write leaves
+  nothing behind. A bundle that cannot replace the earlier one puts it back.
+- The open viewer frames the whole design again when a new revision moves or adds parts and the reader has not moved the
+  camera. It kept the earlier frame, so parts could sit off screen. The note shown while a revision loads now follows a
+  language switch, and an edit of a Project with a stale run no longer reads that run's scene again each time.
+- On Linux and macOS a run directory stays `RUN_DIR_BUSY` while an Engine runs on after its `live run` was killed, and on
+  a file system that ignores case (macOS by default) `R1` and `r1` are one directory.
+- Ctrl-C while a finished run is being recorded in the design tree keeps the run's exit code and gives a
+  `NODE_NOT_RECORDED` warning with the command that records it. Publishing a run no longer reads the records of every
+  earlier run of the channel.
+- An ordinary run that a host feeds or publishes to the Live page is no longer dropped when its edit started from content
+  that is gone. Its version has no parent and says that its ancestry is unknown. `live run` still refuses such an edit.
+- A Live case created before its requirement had a solution belongs to the first solution that runs it, so another
+  solution gets its own case.
+- `optimize` refuses a spec that cannot work before it evaluates anything, with `SPEC_INVALID` and the path: an op that
+  cannot be applied, an unknown observation, component, source or member, an imaging request the Engine rejects, or
+  `trf` tolerances that are all below machine epsilon. Derivatives near a bound divide by the displacement applied.
+
 ## 0.10.0
 
 Released 2026-12-24. Kit requires `os-optics>=0.19,<0.20`, verified with os-optics 0.19.0 and catalog release

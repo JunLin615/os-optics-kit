@@ -18,7 +18,8 @@ from unittest import mock
 from tests.test_tree_read_only import refusal, unwritable
 from tests.workflow_fixtures import TempDir, invoke, requires_matplotlib
 
-from os_optics_kit import analyze_measurements, field_aberrations, plot_results, render_views, sfr
+from os_optics_kit import (analyze_measurements, cad_tool, dfx_tool, edit_project, field_aberrations, modulator, node_tool,
+                           plot_results, ray_fans, render_views, sfr, study_tool, team_tool)
 from os_optics_kit import workflow_common as wc
 
 DATA = Path(__file__).resolve().parents[1] / "cases" / "detector-measurements" / "data"
@@ -117,6 +118,28 @@ class DeniedOutputTests(unittest.TestCase):
         error = refusal(err)
         self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "WRITE_DENIED"), err)
         self.assertIn(f"cannot write {out.as_posix()}", error["message"])
+
+    def test_a_folder_named_as_the_output_file(self):
+        """kit#218: the same one-line refusal on every system, before anything is computed or read."""
+        folder = str(self.locked)
+        for main, argv in (
+                (field_aberrations.main, ["run", "--monitor", "IMG", "--out", folder]),
+                (ray_fans.main, ["run", "--monitor", "IMG", "--out", folder]),
+                (edit_project.main, ["base.json", "--edits", "edits.json", "--out", folder]),
+                (edit_project.main, ["base.json", "--edits", "edits.json", "--out", "new.json", "--changes", folder]),
+                (modulator.main, ["profile", "generic", "--out", folder]),
+                (cad_tool.main, ["inspect", "lens.step", "--report", folder]),
+                (node_tool.main, ["checkout", "main", "--out", folder]),
+                (team_tool.main, ["brief", "lead", "--out", folder]),
+                (dfx_tool.main, ["profile", "show", "--format", "json", "--out", folder]),
+                (study_tool.main, ["imaging", "producer", "--revision", "0" * 40, "--out", folder])):
+            with self.subTest(main.__module__, argv=argv[0]):
+                code, stdout, err = invoke(main, argv)
+                self.assertIsNone(stdout)
+                error = refusal(err)
+                self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "OUTPUT_IS_DIRECTORY"), err)
+                self.assertEqual(err.count("\n"), 1, err)
+        self.assertEqual(list(self.locked.iterdir()), [])
 
 
 if __name__ == "__main__":

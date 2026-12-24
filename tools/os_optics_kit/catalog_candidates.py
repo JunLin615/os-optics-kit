@@ -182,6 +182,7 @@ def main(argv=None):
         parser.add_argument("--columns", help="Comma-separated row keys to show")
         parser.add_argument("--out", type=Path, help="CSV file for every matched row")
         args = parser.parse_args(argv)
+        wc.refuse_directory(args.out)
         ranges = dict(parse_range(text) for text in args.range)
         near = None
         if args.near:
