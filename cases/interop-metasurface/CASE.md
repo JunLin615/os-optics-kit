@@ -51,8 +51,8 @@ Steps 1–4 take about 24 minutes; steps 1 and 2 never import the engine.
 ## Baseline
 
 os-optics 0.19.0, no catalog, vacuum: run status WARNING (`expected.json`). Steps 1–4 ran with
-os-optics 0.19.0 on Python 3.14.10 (Linux) with the pinned versions in `requirements-metasurface.txt`; they give the
-model rows and error bounds of `project.json`.
+os-optics 0.19.0 on Python 3.14.10 (Linux) with the pinned versions in `requirements-metasurface.txt` and give the
+rows and bounds of `project.json`.
 
 ## Files
 

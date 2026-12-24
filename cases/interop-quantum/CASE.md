@@ -21,8 +21,7 @@ and `D2`. Its targets check that each output receives 1 mW, the sum of the two i
 (`POWER_INCOHERENT_SUM`). `build_layouts.py` builds 20 layouts (HOM, a 13-point delay scan, a 3 mm N-BK7 window
 compensated by group or phase delay, Mach-Zehnder interferometers with 0, 1 and 1.0003 mm windows) and exports each
 with `os-optics project network`; a layout with an ideal thin lens is refused (`PHASE_UNDEFINED_IDEAL_LENS`). The
-windows are assumed lossless in bulk (`absorption_coefficient_per_mm` 0): the export refuses glass without a stated
-bulk loss. SCHOTT's N-BK7 data give under 0.05 % here, against 8 % Fresnel loss at the two faces.
+window glass is assumed lossless (`absorption_coefficient_per_mm` 0; the export needs a stated value).
 `run_quantum.py` reads only the exports and `quantum_inputs.json` (one photon per source, wavepackets, detector
 efficiency 0.8, dark counts). Verified run: Perceval matches the reference to 4e-8, Piquasso to 2e-9; HOM visibility
 0.9491; phase-delay compensation lowers the indistinguishability from 0.95 to 0.854. Outcome WITHIN_TOLERANCE.
@@ -46,8 +45,8 @@ python run_quantum.py q --inputs quantum_inputs.json
 
 ## Baseline
 
-os-optics 0.19.0, no catalog, vacuum: run status PASS (`expected.json`). The layouts and the quantum side ran with
-os-optics 0.19.0 on Python 3.14.10 (Linux) with the pinned versions in `requirements-quantum.txt`.
+os-optics 0.19.0, no catalog, vacuum: run status PASS (`expected.json`). The quantum side ran on it,
+Python 3.14.10 (Linux) and `requirements-quantum.txt`.
 
 ## Files
 
