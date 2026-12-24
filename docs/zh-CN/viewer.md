@@ -144,7 +144,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 
 - **编辑前的文件仍保存该内容：** 若编辑所依据的文件（编辑记录中的 `base.file`）仍是该内容，`live run` 会先把它登记为一个独立的版本，标为 `"registered_as": "base"`。这样的版本没有尝试、没有备注，也不会成为当前版本。它的父版本按同一规则由它自己的编辑记录确定，最多向前追溯 16 层：该设计的某个版本，或以同样方式登记的另一个基础版本。没有编辑记录的基础版本是根版本。若其编辑记录所依据的内容既不是该设计的版本、也无从获得，该基础版本没有父版本，`parent_basis` 为 `unknown`：它的来历未知。随后本次运行的版本以该基础版本为父版本（`edit-record`）。`BASE_REGISTERED` 警告列出以这种方式登记的版本。
 - **编辑前的文件内容已变，但该需求的另一个设计保存着该内容：** 例如对另一个方案的设计中某个版本的编辑，而该文件在编辑之后被改写了。`live run` 把那个版本的一份副本登记为基础版本：它在本设计中没有父版本，`parent_basis` 为 `other-case`，`copied_from` 注明它复制自哪个设计的哪个版本。本次运行的版本以它为父版本（`edit-record`），`BASE_REGISTERED` 警告会列出这份副本。
-- **编辑前的文件已不存在或内容已变，且没有设计保存该内容：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。
+- **编辑前的文件已不存在或内容已变，且没有设计保存该内容：** `live run` 在写出任何内容之前以退出码 4 拒绝（`BASE_NOT_REGISTERED`，注明设计、基础内容的摘要与文件以及该设计的版本）。请用 `--parent VERSION` 或 `--parent-project FILE` 声明父版本，或用 `--root` 开始一个新的根版本。由宿主自动播送或发布的普通运行不会被拒绝：它的版本没有父版本，`parent_basis` 为 `unknown`。
 
 登记之后，`live run` 在 stderr 写出一行，Agent 可从中读到它得到的版本与尝试：
 
