@@ -22,9 +22,14 @@ a published package never takes their place.
 commit is built. ``--lens`` without a source takes Lens from it. Its ``os-optics-kit`` commit is used unless
 ``--revision`` or ``--working-tree`` says otherwise.
 
+CI builds the pair for its Engine jobs with ``--stated-versions``: no ``+git.COMMIT``, so the tests and the case format
+see release versions, and the commits and SHA-256 alone identify the builds. ``--sdist`` adds the Kit's source archive,
+built from the same copy as its wheel.
+
 Prints one JSON document in the same form, with the environment, and writes it to ``OUT/os-optics-kit.build.json``.
 Exit 0 when all of it holds, 1 when a build, the installation or a check of it fails, 4 when an input is refused (JSON
-error on stderr). Needs git, pip and the package index for third-party packages; standard library only.
+error on stderr). Needs git, pip and the package index for third-party packages, and `build` for --sdist; standard
+library only.
 """
 
 from __future__ import annotations
@@ -292,6 +297,15 @@ def build(name: str, folder: Path, out: Path, commit: str) -> dict:
     return described(name, Path(shutil.copy2(wheels[0], out)), commit)
 
 
+def build_sdist(folder: Path, out: Path) -> dict:
+    """Build the Kit copy's source archive into ``out``."""
+    fresh = folder.parent / f"{KIT}-sdist"
+    run([sys.executable, "-m", "build", "--sdist", "--outdir", fresh, folder], f"the {KIT} source archive", clean_env())
+    archive, = fresh.iterdir()
+    shutil.copy2(archive, out)
+    return {"file": archive.name, "sha256": mains_provenance.sha256(archive)}
+
+
 # ------------------------------------------------------------------------------------------------ environment
 
 VERIFY = """
@@ -363,17 +377,22 @@ def develop(args: argparse.Namespace, scratch: Path) -> dict:
             sources[name] = named(name, text, args.working_tree, scratch) if text else listed(name, document, scratch)
     folders = {name: source.copy(scratch / name) for name, source in sources.items()}
 
+    def suffix(name: str) -> str:
+        return "" if args.stated_versions else sources[name].suffix()
+
     def make(name: str) -> dict:
         commits[name] = sources[name].record
         return build(name, folders[name], args.out, sources[name].record["commit"])
 
     for name in sources:
         if name != KIT:
-            set_version(name, folders[name], sources[name].suffix())
+            set_version(name, folders[name], suffix(name))
             builds[name] = make(name)
-    set_version(KIT, folders[KIT], sources[KIT].suffix(), version)
+    set_version(KIT, folders[KIT], suffix(KIT), version)
     requirement = require_engine(folders[KIT], builds[ENGINE]["version"])
     builds[KIT] = {**make(KIT), "requirement": requirement}
+    if args.sdist:
+        builds[KIT]["sdist"] = build_sdist(folders[KIT], args.out)
 
     result: dict = {"commits": commits, "builds": builds}
     if not args.wheel_only:
@@ -392,12 +411,17 @@ def main(argv: list[str] | None = None) -> int:
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--venv", type=Path, help="the environment to create or update (default: OUT/venv)")
     where.add_argument("--wheel-only", action="store_true", help="build the wheels, install nothing")
+    parser.add_argument("--sdist", action="store_true", help="also build the Kit's source archive")
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--revision", help="the Kit commit to build (default: HEAD of this checkout)")
     what.add_argument("--working-tree", action="store_true",
                       help="take the uncommitted changes of this checkout and of those --engine and --lens name")
-    parser.add_argument("--version", help="the Kit wheel's whole version, instead of X.Y.Z+git.COMMIT")
+    named = parser.add_mutually_exclusive_group()
+    named.add_argument("--version", help="the Kit wheel's whole version, instead of X.Y.Z+git.COMMIT")
+    named.add_argument("--stated-versions", action="store_true", help="build with the versions the sources state")
     args = parser.parse_args(argv)
+    if args.stated_versions and args.working_tree:
+        parser.error("--stated-versions cannot name uncommitted changes; leave out --working-tree")
     if not args.engine and not args.sources:
         parser.error("name the Engine source with --engine or --sources")
     if args.lens == "" and not args.sources:

@@ -277,9 +277,11 @@ jobs:
           retention-days: 7
 
   engine:
-    # The one Engine every Engine job installs. A run tests a wheel built once here from Engine main
-    # (a development check); a branch that moves the verified engine or catalog in baseline.json tests the published
-    # release it names, which each job installs from PyPI and compares with the SHA-256 the gate resolved.
+    # The one Engine every Engine job installs. A run tests a wheel built once here from Engine main, with a wheel of
+    # this Kit that accepts it (a development check): scripts/dev_env.py keeps the Kit's published range when it admits
+    # that Engine and requires exactly that Engine otherwise. A branch that moves the verified engine or catalog in
+    # baseline.json tests the published release it names with the ordinary Kit; each job installs that release from PyPI
+    # and compares it with the SHA-256 the gate resolved.
     name: Engine under test
     needs: [plan, engine-gate]
     if: ${{ fromJSON(needs.plan.outputs.run).engine }}
@@ -289,12 +291,21 @@ jobs:
       version: ${{ steps.select.outputs.version }}
       sha256: ${{ steps.select.outputs.sha256 }}
       wheel: ${{ steps.select.outputs.wheel }}
+      kit_wheel: ${{ steps.select.outputs.kit_wheel }}
+      kit_sha256: ${{ steps.select.outputs.kit_sha256 }}
+      in_range: ${{ steps.select.outputs.in_range }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: JunLin615/os-optics
           ref: ${{ needs.engine-gate.outputs.source == 'main' && 'main' || format('v{0}', needs.engine-gate.outputs.version) }}
           path: paired-engine
+          persist-credentials: false
+      # beside the Engine: a checkout inside the Kit's would be an uncommitted change, which dev_env.py refuses
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.engine-gate.outputs.source == 'main' }}
+        with:
+          path: kit
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -310,28 +321,28 @@ jobs:
           commit=$(git -C paired-engine rev-parse HEAD)
           if [[ "$SOURCE" == main ]]; then
             python -m pip install build
-            python -m build --wheel --outdir "$RUNNER_TEMP/engine-wheel" paired-engine
-            wheels=("$RUNNER_TEMP"/engine-wheel/*.whl)
-            test "${#wheels[@]}" -eq 1
-            wheel=${wheels[0]}
-            filename=${wheel##*/}
-            version=${filename#os_optics-}
-            echo "version=${version%%-*}" >> "$GITHUB_OUTPUT"
-            echo "wheel=$filename" >> "$GITHUB_OUTPUT"
-            echo "sha256=$(sha256sum "$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-            echo "Engine main at $commit, wheel $filename" >> "$GITHUB_STEP_SUMMARY"
+            python kit/scripts/dev_env.py --engine paired-engine --out "$RUNNER_TEMP/engine-wheel" \
+              --stated-versions --wheel-only --sdist
+            record="$RUNNER_TEMP/engine-wheel/os-optics-kit.build.json"
+            jq -r '.builds["os-optics"] as $engine | .builds["os-optics-kit"] as $kit |
+              "version=\($engine.version)", "sha256=\($engine.sha256)", "wheel=\($engine.wheel)",
+              "kit_sha256=\($kit.sha256)", "kit_wheel=\($kit.wheel)",
+              "in_range=\($kit.requirement.built == $kit.requirement.declared)"' "$record" >> "$GITHUB_OUTPUT"
+            jq -r --arg commit "$commit" '.builds["os-optics"] as $engine | .builds["os-optics-kit"] as $kit |
+              "Engine main at \($commit), wheel \($engine.wheel); Kit at \($kit.commit), wheel \($kit.wheel), " +
+              "which requires \($kit.requirement.built)"' "$record" >> "$GITHUB_STEP_SUMMARY"
           else
             test "$CANDIDATE" = present
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
             echo "sha256=$PUBLISHED_SHA256" >> "$GITHUB_OUTPUT"
             echo "Published os-optics $VERSION (tag v$VERSION at $commit) from PyPI" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Share the wheel with the Engine jobs
+      - name: Share the wheels, the Kit's source archive and their record with the Engine jobs
         if: ${{ steps.select.outputs.wheel != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-wheel
-          path: ${{ runner.temp }}/engine-wheel/${{ steps.select.outputs.wheel }}
+          path: ${{ runner.temp }}/engine-wheel/
           if-no-files-found: error
           retention-days: 7
       - name: Share the prescription fixtures of the same Engine checkout
@@ -375,6 +386,7 @@ jobs:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
           WHEEL: ${{ needs.engine.outputs.wheel }}
+          KIT_WHEEL: ${{ needs.engine.outputs.kit_wheel }}
           GROUP: ${{ matrix.group }}
           TEST_FILES: ${{ needs.plan.outputs.test_files }}
           # the fonts are installed above: a test that draws Chinese fails instead of skipping without one
@@ -382,7 +394,8 @@ jobs:
         run: |
           options=()
           if [[ -n "$WHEEL" ]]; then
-            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256"
+              --kit-wheel "$RUNNER_TEMP/engine-wheel/$KIT_WHEEL")
           fi
           # PYTEST_ADDOPTS reaches the runner's offline-tests check: --ignore every test file outside this group
           selected="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES" --part parallel)"
@@ -396,8 +409,10 @@ jobs:
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          KIT_SHA256: ${{ needs.engine.outputs.kit_sha256 }}
         run: |
-          python scripts/engine_gate.py installed run-tests/report.json --expect "$ENGINE" --expect-sha256 "$ENGINE_SHA256"
+          python scripts/engine_gate.py installed run-tests/report.json --expect "$ENGINE" \
+            --expect-sha256 "$ENGINE_SHA256" ${KIT_SHA256:+--expect-kit-sha256 "$KIT_SHA256"}
       - name: Tests that run alone
         if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
         env:
@@ -456,12 +471,14 @@ jobs:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
           WHEEL: ${{ needs.engine.outputs.wheel }}
+          KIT_WHEEL: ${{ needs.engine.outputs.kit_wheel }}
           WINDOWS_FILES: ${{ needs.plan.outputs.windows_files }}
         # OS_OPTICS_KIT_TREE_STRESS_COMMITS stays unset: the stress runs its full 300 commits per process.
         run: |
           options=()
           if [[ -n "$WHEEL" ]]; then
-            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256"
+              --kit-wheel "$RUNNER_TEMP/engine-wheel/$KIT_WHEEL")
           fi
           # PYTEST_ADDOPTS reaches the runner's offline-tests check: --ignore every test file but the selected ones.
           # Paths stay relative to the checkout (the runner's working directory), never Git Bash /d/... paths; the
@@ -474,9 +491,10 @@ jobs:
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          KIT_SHA256: ${{ needs.engine.outputs.kit_sha256 }}
         run: |
           python scripts/engine_gate.py installed run-windows/report.json --expect "$ENGINE" \
-            --expect-sha256 "$ENGINE_SHA256"
+            --expect-sha256 "$ENGINE_SHA256" ${KIT_SHA256:+--expect-kit-sha256 "$KIT_SHA256"}
       - name: Preserve the report, logs and test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -515,11 +533,13 @@ jobs:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
           WHEEL: ${{ needs.engine.outputs.wheel }}
+          KIT_WHEEL: ${{ needs.engine.outputs.kit_wheel }}
           OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
         run: |
           options=()
           if [[ -n "$WHEEL" ]]; then
-            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256"
+              --kit-wheel "$RUNNER_TEMP/engine-wheel/$KIT_WHEEL")
           fi
           python scripts/check_alignment.py --engine "$ENGINE" --out run-alignment --skip offline-tests,cases-verify \
             "${options[@]}"
@@ -528,9 +548,10 @@ jobs:
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          KIT_SHA256: ${{ needs.engine.outputs.kit_sha256 }}
         run: |
           python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
-            --expect-sha256 "$ENGINE_SHA256"
+            --expect-sha256 "$ENGINE_SHA256" ${KIT_SHA256:+--expect-kit-sha256 "$KIT_SHA256"}
       - name: Preserve reports, logs and runs
         id: artifact
         if: ${{ !cancelled() }}
@@ -577,10 +598,12 @@ jobs:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
           WHEEL: ${{ needs.engine.outputs.wheel }}
+          KIT_WHEEL: ${{ needs.engine.outputs.kit_wheel }}
         run: |
           options=()
           if [[ -n "$WHEEL" ]]; then
-            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256"
+              --kit-wheel "$RUNNER_TEMP/engine-wheel/$KIT_WHEEL")
           fi
           python scripts/check_alignment.py --engine "$ENGINE" --out run-cases --setup-only "${options[@]}"
       - name: Installed engine (version and wheel SHA-256)
@@ -589,10 +612,11 @@ jobs:
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          KIT_SHA256: ${{ needs.engine.outputs.kit_sha256 }}
         # Fails (ENGINE_INSTALLED_MISMATCH) unless the environment holds the version and artifact selected above.
         run: |
           python scripts/engine_gate.py installed run-cases/report.json --expect "$ENGINE" \
-            --expect-sha256 "$ENGINE_SHA256"
+            --expect-sha256 "$ENGINE_SHA256" ${KIT_SHA256:+--expect-kit-sha256 "$KIT_SHA256"}
       - name: Verify cases
         id: verify
         # never on an environment that does not hold the engine the gate selected
@@ -656,10 +680,12 @@ jobs:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
           WHEEL: ${{ needs.engine.outputs.wheel }}
+          KIT_WHEEL: ${{ needs.engine.outputs.kit_wheel }}
         run: |
           options=()
           if [[ -n "$WHEEL" ]]; then
-            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256")
+            options=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL" --engine-sha256 "$ENGINE_SHA256"
+              --kit-wheel "$RUNNER_TEMP/engine-wheel/$KIT_WHEEL")
           fi
           # The Live profile tests need neither a catalog nor a presentation render. The alignment runner's
           # kit-cli smoke prepares the same environment, keeping the wheel and version checks below.
@@ -670,9 +696,10 @@ jobs:
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+          KIT_SHA256: ${{ needs.engine.outputs.kit_sha256 }}
         run: |
           python scripts/engine_gate.py installed run-alignment/report.json --expect "$ENGINE" \
-            --expect-sha256 "$ENGINE_SHA256"
+            --expect-sha256 "$ENGINE_SHA256" ${KIT_SHA256:+--expect-kit-sha256 "$KIT_SHA256"}
       - name: Browser test dependencies
         id: testdeps
         run: |
@@ -763,15 +790,17 @@ jobs:
       - name: Install both Kit distributions and trace all three prescription formats
         # pip installs the selected Engine through each distribution's dependency metadata: the shared wheel (Engine
         # main), else exactly the published release os-optics==VERSION; either must have the version and SHA-256 of
-        # "Engine under test".
+        # "Engine under test". The distributions are the ones "Build and install the package" made, whose metadata a
+        # user gets; an Engine main outside their range needs the pair of distributions built to require it.
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
           WHEEL: ${{ needs.engine.outputs.wheel }}
+          DIST: ${{ needs.engine.outputs.in_range == 'false' && format('{0}/engine-wheel', runner.temp) || 'dist' }}
         run: |
           options=(--engine-version "$ENGINE" --engine-sha256 "$ENGINE_SHA256")
           if [[ -n "$WHEEL" ]]; then options+=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL"); fi
-          python scripts/check_prescription_dist.py --dist dist --fixtures engine-fixtures "${options[@]}"
+          python scripts/check_prescription_dist.py --dist "$DIST" --fixtures engine-fixtures "${options[@]}"
 
   development-mains:
     # Build this Kit revision alongside Engine main and Lens main in a clean environment.
@@ -807,25 +836,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.plan.outputs.newest }}
-      - name: Build the Kit, Engine and Lens wheels from their checkouts
+      - name: Build the Kit, Engine and Lens wheels from their checkouts and install them into a new environment
+        # The Kit wheel accepts this Engine, whatever version it states. The wheel files are named requirements, so pip
+        # takes os-optics-kit, os-optics and os-optics-lens from them (a version conflict fails here); only third-party
+        # dependencies come from the index.
         run: |
-          python -m pip install build
-          for source in kit engine lens; do
-            python -m build --wheel --outdir "$RUNNER_TEMP/mains-wheels/$source" "$source"
-            wheels=("$RUNNER_TEMP/mains-wheels/$source"/*.whl)
-            test "${#wheels[@]}" -eq 1
-          done
-      - name: Install the three wheels into a new environment
-        # The wheel files are named requirements, so pip takes os-optics-kit, os-optics and os-optics-lens from them
-        # (a version conflict fails here); only third-party dependencies come from the index.
-        run: |
-          python -m venv "$MAINS_ENV"
-          "$MAINS_ENV/bin/python" -m pip install "$RUNNER_TEMP"/mains-wheels/{kit,engine,lens}/*.whl
+          python kit/scripts/dev_env.py --engine engine --lens lens --stated-versions --venv "$MAINS_ENV" \
+            --out "$RUNNER_TEMP/mains-wheels"
       - name: Record the three commits and check the environment holds exactly those wheels
         run: |
           "$MAINS_ENV/bin/python" kit/scripts/mains_provenance.py --kit kit --engine engine --lens lens \
-            --wheel "$RUNNER_TEMP"/mains-wheels/kit/*.whl --wheel "$RUNNER_TEMP"/mains-wheels/engine/*.whl \
-            --wheel "$RUNNER_TEMP"/mains-wheels/lens/*.whl --out "$MAINS_RUN/sources.json" \
+            --wheel "$RUNNER_TEMP"/mains-wheels/os_optics_kit-*.whl \
+            --wheel "$RUNNER_TEMP"/mains-wheels/os_optics-*.whl \
+            --wheel "$RUNNER_TEMP"/mains-wheels/os_optics_lens-*.whl --out "$MAINS_RUN/sources.json" \
             --summary "$GITHUB_STEP_SUMMARY"
       - name: Lens starting-point workflow example, with no catalog service
         id: example

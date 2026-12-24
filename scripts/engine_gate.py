@@ -2,9 +2,10 @@
 
 python scripts/engine_gate.py                       # pick the engine under test from baseline.json, resolve it exactly
 python scripts/engine_gate.py moved BASE_REF        # exit 1 when BASE_REF..HEAD moves the verified engine or catalog
-python scripts/engine_gate.py installed REPORT --expect VERSION [--expect-sha256 DIGEST]
+python scripts/engine_gate.py installed REPORT --expect VERSION [--expect-sha256 DIGEST] [--expect-kit-sha256 DIGEST]
                                                     # the engine check_alignment.py installed, in the job summary;
-                                                    # --expect-sha256 "" (a pin with no digest) fails
+                                                    # --expect-sha256 "" (a pin with no digest) fails;
+                                                    # --expect-kit-sha256: the Kit wheel built for that engine
 
 The engine under test is ``engine.candidate_version`` of baseline.json while one is set (a required engine that is
 being verified before ``engine.verified_version`` moves to it), otherwise ``engine.verified_version``. It must lie in
@@ -194,7 +195,8 @@ def moved(args) -> int:
 
 # ----------------------------------------------------------------------------------------------- installed
 
-def installed_problems(report: dict, expect: str, expect_sha256: str | None) -> list[str]:
+def installed_problems(report: dict, expect: str, expect_sha256: str | None,
+                       expect_kit_sha256: str | None = None) -> list[str]:
     source = report.get("engine_source") or {}
     problems = []
     if report.get("installed_version") != expect:
@@ -208,6 +210,10 @@ def installed_problems(report: dict, expect: str, expect_sha256: str | None) -> 
                         f"{expect_sha256}")
     if source.get("mode", "pypi") == "pypi" and not source.get("publication_verified"):
         problems.append("the installed artifact is not established as the PyPI release")
+    kit_sha256 = (report.get("kit_source") or {}).get("sha256")
+    if expect_kit_sha256 is not None and kit_sha256 != expect_kit_sha256:
+        problems.append(f"installed Kit wheel SHA-256 {kit_sha256 or 'unknown'}, the one built for this Engine has "
+                        f"{expect_kit_sha256 or 'none'}")
     return problems
 
 
@@ -220,10 +226,12 @@ def installed(args) -> int:
     else:
         reason = None
     source = report.get("engine_source") or {}
-    problems = [reason] if reason else installed_problems(report, args.expect, args.expect_sha256)
+    problems = [reason] if reason else installed_problems(report, args.expect, args.expect_sha256,
+                                                              args.expect_kit_sha256)
     rows = [("Selected by the gate", args.expect), ("Installed", report.get("installed_version")),
             ("Wheel", source.get("filename")), ("SHA-256", source.get("sha256")), ("URL", source.get("url")),
-            ("From PyPI", "yes" if source.get("publication_verified") else "no")]
+            ("From PyPI", "yes" if source.get("publication_verified") else "no"),
+            ("Kit wheel SHA-256", (report.get("kit_source") or {}).get("sha256"))]
     lines = [f"### Engine installed: os-optics {report.get('installed_version') or 'none'}", "",
              "| | |", "| --- | --- |"] + [f"| {label} | {value if value else '-'} |" for label, value in rows]
     if problems:
@@ -250,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     installed_parser.add_argument("--expect", required=True, help="the version the gate selected")
     installed_parser.add_argument("--expect-sha256", help="the artifact SHA-256 the gate resolved; an empty value "
                                   "(a pin without a digest) fails; omit it to compare the version only")
+    installed_parser.add_argument("--expect-kit-sha256", help="the SHA-256 of the Kit wheel built for that engine")
     args = parser.parse_args(argv)
     if args.command == "installed":
         if not VERSION.fullmatch(args.expect):
