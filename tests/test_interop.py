@@ -52,7 +52,9 @@ class CommonTests(unittest.TestCase):
         for installed, code in (("0.6.1", "ENGINE_UNSUPPORTED"), ("0.10.0", "ENGINE_UNSUPPORTED"),
                                 ("0.18.0", "ENGINE_UNSUPPORTED"), ("0.20.0", "ENGINE_UNSUPPORTED"),
                                 (None, "ENGINE_NOT_INSTALLED")):
-            with self.subTest(installed=installed), patch.object(_engine, "engine_version", return_value=installed):
+            # A released Kit's metadata: a development build also accepts the one Engine that it was built for.
+            with self.subTest(installed=installed), patch.object(_engine, "engine_version", return_value=installed), \
+                    patch("importlib.metadata.requires", return_value=[f"os-optics{common.ENGINE_REQUIREMENT}"]):
                 with self.assertRaisesRegex(RuntimeError, "os-optics>=0.19,<0.20") as caught:
                     common.require_engine()
                 self.assertEqual(caught.exception.code, code)
