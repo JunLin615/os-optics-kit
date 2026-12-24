@@ -109,6 +109,17 @@ def test_subpixel_field_files_are_pattern_files():
     assert pattern_files.references(document) == [("SLM", "field.npy", "0" * 64)]
 
 
+@pytest.mark.parametrize("document", [
+    [1], "text", {"components": 5}, {"components": [5]},
+    *({"components": [{"instance_id": "SLM", "modulator_pattern": pattern}]} for pattern in (
+        5, {"kind": "UNIFORM", "subpixel_fields": 5}, {"kind": "FILE", "file_name": "a.npy", "sha256": {}},
+        {"kind": "FILE", "file_name": "x" * 300 + ".npy", "sha256": "0" * 64},
+        {"kind": "FILE", "file_name": "project.json", "sha256": "0" * 64}))])
+def test_a_malformed_document_is_the_engines_to_refuse(document, tmp_path):
+    assert pattern_files.references(document) == []
+    assert wc.check(document, tmp_path) == wc.check(document)
+
+
 # ------------------------------------------------------------------------------------------------- studies
 
 @pytest.mark.parametrize("options", [[], ["--workers", "2"], ["--evaluator", "session", "--keep-runs", "all"]])

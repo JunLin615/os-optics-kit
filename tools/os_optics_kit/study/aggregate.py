@@ -262,7 +262,7 @@ def no_result(pairs):
     entry, record = pairs[0]
     error = record.get("error") or {}
     return {"message": f"none of the {len(pairs)} samples was evaluated; every samples/<sample_id>/sample.json states "
-                       "its error. Correct the input and plan the study again (--resume keeps this directory)",
+                       "its error. Correct the cause, then repeat the planning command with --resume",
             "errors": errors, "first": {"sample_id": entry["sample_id"], "error": {
                 **error, "problems": list(error.get("problems") or [])[:ERROR_PROBLEMS_SHOWN]}}}
 

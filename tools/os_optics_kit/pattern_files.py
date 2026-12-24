@@ -9,6 +9,7 @@ from __future__ import annotations
 import filecmp
 import os
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 import uuid
@@ -16,22 +17,28 @@ import uuid
 from . import workflow_common as wc
 
 MISSING, MISMATCH = "MODULATOR_PATTERN_MISSING", "MODULATOR_PATTERN_HASH_MISMATCH"
+#: The names the Project contract allows: a bare ``.npy`` name.
+_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.npy")
 
 
-def references(document) -> list[tuple[Any, str, Any]]:
+def references(document) -> list[tuple[Any, str, str]]:
     """``[(component id, file name, sha256)]`` of every pattern file ``document`` binds. A malformed reference is left
     out: the Engine refuses the Project that states it."""
     found = []
-    for component in (document or {}).get("components") or ():
-        pattern = component.get("modulator_pattern") if isinstance(component, dict) else None
-        if not isinstance(pattern, dict):
-            continue
-        stated = [pattern] if pattern.get("kind") == "FILE" else []
-        for item in (*stated, *(pattern.get("subpixel_fields") or ())):
-            name = item.get("file_name") if isinstance(item, dict) else None
-            if isinstance(name, str) and name not in ("", ".", "..") and not set(name) & set("/\\:"):
-                found.append((component.get("instance_id"), name, item.get("sha256")))
+    for component in _objects(document, "components"):
+        pattern = component.get("modulator_pattern")
+        stated = [pattern] if isinstance(pattern, dict) and pattern.get("kind") == "FILE" else []
+        for item in (*stated, *_objects(pattern, "subpixel_fields")):
+            name, sha256 = item.get("file_name"), item.get("sha256")
+            if isinstance(name, str) and _FILE_NAME.fullmatch(name) and isinstance(sha256, str):
+                found.append((component.get("instance_id"), name, sha256))
     return found
+
+
+def _objects(document, key) -> list[dict]:
+    """The objects in the list ``document[key]``; none where the document has another form."""
+    items = document.get(key) if isinstance(document, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
 
 
 def find(document, directory) -> tuple[dict[str, Path], list[dict]]:

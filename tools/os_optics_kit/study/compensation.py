@@ -238,6 +238,16 @@ def engine_runs(labels):
 
 # --------------------------------------------------------------------------------------------- plan-time checks
 
+def _content_hash(document):
+    """The Engine's content identity of a Project, read without its pattern files; None when it refuses the document."""
+    from os_optics.local import LocalRunError, load_project
+
+    try:
+        return load_project(document).content_hash()
+    except LocalRunError:
+        return None
+
+
 def _changed_fields(before, after):
     """``{field: (before, after)}`` of the numbers ``after`` changes beyond round-off (``SAME_FIELD_TOLERANCE``);
     ``{"document": ...}`` when the documents differ otherwise; ``{}`` for the same document."""
@@ -250,8 +260,8 @@ def _changed_fields(before, after):
         # A zero transform may normalize numeric spelling (0 to 0.0, or an optical decimal "5.0" to "5").
         # Compare the Engine's content identity before reporting a non-numeric change.
         if before.get("schema") == after.get("schema") == "opensci.project":
-            digest = wc.check(before).get("project_hash")
-            if digest and digest == wc.check(after).get("project_hash"):
+            digest = _content_hash(before)
+            if digest and digest == _content_hash(after):
                 return {}
         return {"document": ("differs", "differs")}
     out = {}
