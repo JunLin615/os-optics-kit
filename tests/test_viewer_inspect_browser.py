@@ -820,7 +820,7 @@ def test_inspect_fits_the_workbench_pane_and_its_downloads_go_to_the_host(tmp_pa
       - Inspect's audit page fits the overlay: nothing is wider than the overlay (its header and values wrap); the 3D
         view's frame fills what the overlay leaves beside the scene's header and footer, and the engine's canvas in it
         keeps at least a 16:9 picture of its width (never a strip); a geometry preview's notices read as words in the
-        page's language (English and Chinese), their codes not shown as text;
+        page's language (English and Chinese), each with its exact code beside them;
       - the Live page's ready announces "download" and names the example os-optics.example.show opens (the Viewer's
         default of /api/examples); the 3D view's Save PNG inside the overlay is not a download of the frame (the
         workbench's frame has none) but os-optics.download to the workbench: a safe file name, image/png, the PNG's
@@ -870,7 +870,7 @@ def test_inspect_fits_the_workbench_pane_and_its_downloads_go_to_the_host(tmp_pa
                         codes = {n["code"] for n in fit["notices"]}
                         assert {"GEOMETRY_PREVIEW_ONLY", "TREE_GEOMETRY_PREVIEW"} <= codes, (where, fit["notices"])
                         for n in fit["notices"]:
-                            assert n["code"] not in n["text"], (where, n)
+                            assert n["code"] in n["text"] and len(n["text"].replace(n["code"], "").split()) > 1, (where, n)
                             if locale == "zh-CN":
                                 assert re.search(r"[一-鿿]", n["text"]), (where, n)
                         _shot(page, shots / f"inspect-pane-{w}x{h}-node-{locale}-{theme}.png")
@@ -939,3 +939,86 @@ def test_inspect_fits_the_workbench_pane_and_its_downloads_go_to_the_host(tmp_pa
                 ctx.close()
         finally:
             browser.close()
+
+
+#: the audit page's Engine codes as read: the power ledger's channels, where each traced branch ended, the targets' issues,
+#: and the notices; the page's widest content
+_CODES_JS = """() => { const all = q => Array.from(document.querySelectorAll(q)), text = e => (e ? e.innerText : '').trim();
+  const pair = e => [text(e.querySelector('span')), text(e.querySelector('.channel-sub'))];
+  return {ledger: all('#power-body .channel-cell').map(c => pair(c.querySelector('.channel-cell > div'))),
+    ends: all('#branches-body tbody tr').map(r => pair(r.lastElementChild)),
+    issues: all('#targets-body .subline').filter(e => e.querySelector('.channel-sub')).map(pair),
+    notices: all('[data-code]').map(b => [b.getAttribute('data-code'), text(b)]),
+    over: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }"""
+
+
+def test_the_audit_page_words_the_engines_codes_and_keeps_them_exact(tmp_path):
+    """The audit page of a lens whose surface reflections are not traced: every notice, every way the Engine books
+    power or ends a path, and every target issue reads as words in English and in Chinese, with the exact code beside
+    them, in a wide window and in the workbench's narrow pane. (The run's own codes, then every sink and path ending
+    the Engine can record.)"""
+    from os_optics.optics.rays import records
+
+    from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_target
+
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = vb._screenshot_dir(tmp_path)
+    run = vb._engine_run(vb.ROOT / "cases" / "midwave-infrared-imager" / "project.json", tmp_path / "run")
+    every: dict = {}
+
+    def widen(route):
+        """The page's snapshot, its ledger and branches naming every code of the Engine's when ``every`` asks for it."""
+        answer = route.fetch()
+        doc = answer.json()
+        snap = doc.get("snapshot") or doc.get("last_valid_snapshot")
+        if every and snap:
+            snap["power_ledger"]["channels"] = [{"channel": k, "power_W": 1e-6, "fraction_of_input": 0.01} for k in every["sinks"]]
+            branch = snap["branches"][0]
+            snap["branches"] = [{**branch, "path_id": f"p{i}", "termination": k} for i, k in enumerate(every["ends"])]
+            snap["targets"] = [{"target_id": "t", "metric": "TRANSMISSION", "assessment": "INDETERMINATE",
+                                "issue_codes": ["BULK_LOSS_NOT_ESTABLISHED", "SOME_LATER_CODE"]}]
+            snap["notices"] = [{"level": "warning", "code": c, "message": "Server words."} for c in
+                               ("TREE_ARCHIVED_EVIDENCE", "INVALID_PROJECT", "SOME_LATER_CODE")]
+            snap["project_check"] = {"checked": True, "ok": False, "error_code": "INVALID_PROJECT", "problems": []}
+        route.fulfill(response=answer, json=doc)
+
+    def worded(pairs, locale):
+        for words, code in pairs:
+            assert re.fullmatch(r"[A-Z][A-Z0-9_]+", code) and words and words != code, (locale, words, code)
+            assert bool(re.search(r"[\u4e00-\u9fff]", words)) == (locale == "zh-CN"), (locale, words, code)
+
+    with ViewerSession(resolve_target(run), poll_interval=0.5) as session:
+        session.load_initial()
+        with LocalViewerServer(session, host="127.0.0.1", port=0) as server, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                for codes in ({}, {"sinks": list(records.SINK_KINDS), "ends": list(records.TERMINATION_SINKS)}):
+                    every = codes
+                    for locale, theme, width in (("en", "light", 1280), ("zh-CN", "dark", 298)):
+                        page = browser.new_page(viewport={"width": width, "height": 900}, locale=locale, color_scheme=theme)
+                        page.route("**/api/snapshot*", widen)
+                        page.goto(server.url, wait_until="domcontentloaded")
+                        page.wait_for_function("() => document.querySelectorAll('#branches-body tbody tr').length", timeout=30000)
+                        got = page.evaluate(_CODES_JS)
+                        worded(got["ledger"] + got["ends"], locale)
+                        booked = {code for _words, code in got["ledger"]}
+                        if every:
+                            assert booked == set(every["sinks"]) and {c for _w, c in got["ends"]} == set(every["ends"])
+                            assert got["issues"][0][1] == "BULK_LOSS_NOT_ESTABLISHED", got["issues"]
+                            worded(got["issues"], locale)
+                            words = dict(got["notices"])
+                            assert "SOME_LATER_CODE" in words["SOME_LATER_CODE"] and "Server words." in words["SOME_LATER_CODE"]
+                            assert all(k in v and "Server words." not in v for k, v in words.items()
+                                       if k != "SOME_LATER_CODE"), words
+                        else:
+                            assert "UNTRACED_REFLECTION" in booked, booked
+                            for code, text in got["notices"]:
+                                assert code in text and len(text) > len(code) + 8, (locale, code, text)
+                        assert got["over"] <= 0, (locale, width, got["over"])
+                        page.screenshot(path=str(shots / f"audit-codes-{'every' if every else 'run'}-{locale}-{theme}.png"),
+                                        full_page=True)
+                        page.close()
+            finally:
+                browser.close()
