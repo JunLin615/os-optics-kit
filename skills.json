@@ -172,8 +172,8 @@
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
-      "tokens": 888,
-      "sha256": "873fe7f42bb749f97e6a05cad4d6d0c69016b7f19d5957f862e81f60d4ecaec8"
+      "tokens": 900,
+      "sha256": "33bd1ce8f1bbca57e4ac268a653fb30cab4e68cadbe2281163fe76d281d39774"
     },
     {
       "name": "edit",
@@ -326,13 +326,13 @@
       "name": "live",
       "kind": "tool",
       "description": "Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "command": "os-optics-kit live",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/live.md",
       "pages": [],
-      "tokens": 899,
-      "sha256": "34ab7a122e059f71da18f1c47f427802e1233c18d4b8b0c7c44d39c1903c3b08"
+      "tokens": 897,
+      "sha256": "e21c0c489f3ed736f58ee2bdb64dd4d4a6446fc647f2eb404af2ab06760f8884"
     },
     {
       "name": "measurements",
@@ -675,8 +675,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "8f328f28f8c910781731c457be6e2d5b7b992638421841f838f7020fe9a7c060",
-      "tokens": 898
+      "sha256": "1cd6853cf1320e4647441643f9811e2369e1b5c3e5043ef5afea8e56718d74f2",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -750,8 +750,8 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "873fe7f42bb749f97e6a05cad4d6d0c69016b7f19d5957f862e81f60d4ecaec8",
-      "tokens": 888
+      "sha256": "33bd1ce8f1bbca57e4ac268a653fb30cab4e68cadbe2281163fe76d281d39774",
+      "tokens": 900
     },
     {
       "path": "tools/dfx/pose.md",
@@ -760,7 +760,7 @@
     },
     {
       "path": "tools/dfx/profile.md",
-      "sha256": "db7ffca6c42007880f58d6e7533fa57ab0b9b7bb4232bb6e941ee03f7b9bd794",
+      "sha256": "762ead0ba177b6fdb1d21ae74862826ba15da1c121ed5b814d5c0a2a3c7a058a",
       "tokens": 899
     },
     {
@@ -775,8 +775,8 @@
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "7b98ac39ed634e315f0c76e8177d9e0612f82ae247c46059fa91ac3c1cc0c908",
-      "tokens": 872
+      "sha256": "7cc823951f85c1d768e55de734088cf36f562fee42152aa22acd8bf70131533e",
+      "tokens": 875
     },
     {
       "path": "tools/export/pieces.md",
@@ -845,8 +845,8 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "34ab7a122e059f71da18f1c47f427802e1233c18d4b8b0c7c44d39c1903c3b08",
-      "tokens": 899
+      "sha256": "e21c0c489f3ed736f58ee2bdb64dd4d4a6446fc647f2eb404af2ab06760f8884",
+      "tokens": 897
     },
     {
       "path": "tools/measurements.md",

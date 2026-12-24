@@ -18,7 +18,7 @@ kind: tool
 
 ## When not to use
 
-- Prices, quotes, lead times, yield, supplier commitments: out of scope.
+- Prices, quotes, lead times: out of scope.
 - Optical tolerance effects: `tools/tolerance.md`. Assembly planning: `os-optics assembly plan` (dfx reads its findings).
 
 ## Inputs
@@ -26,9 +26,12 @@ kind: tool
 - `check SOURCE`: Project JSON, saved run dir (`--project P.json` checks P, records freshness) or assembly plan dir.
 - `--family dfm,dfa,dft|all` (default all); `--rule ID`, `--skip ID`, `--lens ID`; `--plan DIR` (DFA plan findings).
 - `--requirements REQ.json` (`os-optics-kit.dfx-requirements`: CT, outline, form PV/RMS, slope error, radius
-  tolerance per part and surface); `--spec SPEC.json` (`cad export`). Fringe and ISO texts are carried, never read.
+  tolerance, `chamfer`, `polishing_overrun_mm` per part and surface); `--spec SPEC.json` (`cad export`). Fringe
+  and ISO texts are not read.
   A limit compares only a request of its definition; the bundled ones: slope error over `window_mm` 1, form with
   `form.definition` `IRREGULARITY` (not `TOTAL`) within the clear aperture, round parts. Else NOT_EVALUATED.
+- `chamfer` (`{"width_mm","angle_deg"}`: face width, angle to the surface; also in `--spec`) lowers edge and minimum
+  thickness (round parts). `polishing_overrun_mm` adds domain `OVERRUN` (no bundled limits).
 - `--profile NAME|FILE|DIR` (default `public-screening` for `check`), `--overlay FILE|DIR` (repeatable), `--process ID` (forced
   on every measurement; default by shape: spheres and planes CONVENTIONAL_POLISHING, aspheres CNC_ASPHERE).
 - `--out DIR` (default `./dfx`), `--overwrite`, `--fail-on none|warning|unknown|fail`.
@@ -36,12 +39,12 @@ kind: tool
 
 ## Outputs
 
-- Files dfx.json, dfx.md, dfx.csv in `--out`; stdout: `worst_status`, `counts`, `families`, `profile`.
-- `summary.status` (worst selected family), `summary.by_family`; `rows[]`: `rule_id`, `subject.id` (`L1`,
-  `L1/S1@CLEAR`), `metric.value`/`state`, `limit` (id, value, policy, sources), `outcome`, `status`, `reason`,
+- Files dfx.json, dfx.md, dfx.csv in `--out`; stdout: `worst_status`, `counts`.
+- `summary.status`, `summary.by_family`; `rows[]`: `rule_id`, `subject.id` (`L1`, `L1/S1@CLEAR`),
+  `metric.value`/`state`, `limit` (id, value, policy, sources), `outcome`, `status`, `reason`,
   `message`; `coverage.rules[]`: `state`, `disabled_subjects` (no row).
 - Outcome (status): PASS; ADVISORY (WARNING); MANUAL_REVIEW (UNKNOWN); FAIL; NOT_EVALUATED (UNKNOWN, or
-  OUT_OF_MODEL_SCOPE) with a `reason` (`NO_LIMIT_IN_SCOPE`, ...); NOT_APPLICABLE. Nothing missing is PASS; unselected families are in coverage only.
+  OUT_OF_MODEL_SCOPE) with a `reason` (`NO_LIMIT_IN_SCOPE`, ...); NOT_APPLICABLE. Nothing missing is PASS.
 - Exit 0 whenever a report is written, 1 only through `--fail-on`, 4 refused (`{"error"}` on stderr).
 
 ## Minimal example
@@ -53,11 +56,10 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 ## Limits
 
-- `public-screening`: published typical capabilities, not supplier approved, no expanded uncertainty. Report its
-  id, version and status.
-- DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; cylinders, toroids, Zernike and thin lenses are
-  OUT_OF_MODEL_SCOPE. Surface and thickness facts are certified: EXACT, or BOUNDED (a limit
-  inside is not decided).
+- `public-screening`: published typical capabilities, not supplier approved, no expanded uncertainty.
+  Report its id and status.
+- DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; others are OUT_OF_MODEL_SCOPE. Facts are certified: EXACT, or
+  BOUNDED (a limit inside is not decided).
 - DFA: body overlap, light-path contact and a plan's Engine ERROR findings (`DFA.PLAN_ERRORS`) are HARD.
 - DFT counts: geometric feasibility of one real setup; T/(2U) needs an overlay U bound by `applies_to`/`subjects`.
 - Guide: `docs/en/dfx.md` in the kit repository.

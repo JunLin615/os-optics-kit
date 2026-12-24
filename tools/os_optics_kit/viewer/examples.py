@@ -25,6 +25,7 @@ import threading
 from typing import Any
 
 from .. import _tempdir
+from ..live.scene_style import read_project, resolve
 from .snapshot import SnapshotError, build_snapshot, resolve_target, run_explicit_local_evaluation
 
 EXAMPLES_ROUTE = "/api/examples"
@@ -149,5 +150,6 @@ class ExampleLibrary:
         snapshot = built.snapshot
         summary = {"v": 1, **info.public(), "snapshot_id": snapshot.get("snapshot_id"),
                    "requirement_outcome": (snapshot.get("target_summary") or {}).get("requirement_outcome"),
-                   "targets": _targets(snapshot)}
+                   "targets": _targets(snapshot),
+                   "scene_style": resolve("auto", read_project(info.project), info.title)}
         return BuiltExample(info, summary, built.scene_document)

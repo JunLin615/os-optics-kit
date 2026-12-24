@@ -9,8 +9,8 @@ REQ.json] [--overwrite]` writes one row per glass element of a coaxial Project, 
 - The Project, coaxial as for `export zmx`; `--configuration ID` when it has several.
 - `--spec`: the lens spec of `cad export` (`tools/cad/export.md`): part numbers, tolerances, ISO 10110 `0/`-`6/`,
   coatings, chamfers.
-- `--requirements`: the requirements file of `dfx check` (`tools/dfx.md`): tolerances, form PV/RMS, slope error. A
-  field it states replaces the spec's.
+- `--requirements`: the requirements file of `dfx check` (`tools/dfx.md`): tolerances, form PV/RMS, slope error,
+  chamfer. A field it states replaces the spec's.
 
 ## Outputs
 

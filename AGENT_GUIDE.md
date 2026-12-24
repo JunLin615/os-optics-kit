@@ -7,7 +7,7 @@ See the [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main
 
 `os-optics-kit skills install --dest SKILLS_DIR [--only a,b] [--dry-run]` installs one skill,
 `SKILLS_DIR/optical-design/`: `SKILL.md` routes to references (`tools/NAME.md`, ...);
-read one before its command. `skills show [NAME [PAGE]]` prints the entry, a reference or a subpage;
+read one before its command. `skills show [NAME [PAGE]]` prints any of them;
 `skills list` the index.
 
 ## Route by task
@@ -67,8 +67,8 @@ cancelled (`study run DIR --resume` continues). Stdout is compact JSON; details 
 
 ## Inputs and recovery
 
-Establish wavelength (nm), power (W), Gaussian 1/e² intensity radius and positions (mm), object IDs,
-poses and the user's target bounds. Coordinates are right-handed; quaternions are
+Establish wavelength (nm), power (W), Gaussian 1/e² intensity radius and positions (mm), poses, object IDs
+and target bounds. Coordinates are right-handed; quaternions are
 `[w, x, y, z]`. Read `local_axes` before moving along a local axis.
 
 Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) unless `--overwrite`. Invalid edits fail
@@ -79,8 +79,8 @@ runs; Project budget caps each run. Size `--workers N` from a pilot (`skills sho
 ## Contribute a case
 
 `skills show contrib-case`, then `contrib case P.json --name NAME --class lens --domain imaging --tags mtf
---dry-run` runs the engine, renders the views browser-free, writes the case, `cases.json` and README tables.
-By hand: `cases images NAME` records the views both READMEs show; `cases index --write`,
+--dry-run` runs it, renders the views, writes the case, `cases.json` and README tables.
+By hand: `cases images NAME`, `cases index --write`,
 `python scripts/case_tables.py --write`, `cases index --check`. Values: `cases vocabulary`.
 `--open-pr` opens the PR from the user's account, else a bundle holds the patch.
 A helper script: `contrib-tool`. See [contributing with an agent](docs/contributing-with-an-agent.md).
