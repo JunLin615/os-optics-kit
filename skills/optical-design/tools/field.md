@@ -15,13 +15,12 @@ kind: tool
 
 ## When not to use
 
-- Ray-fan curves of one field: `fans`. MTF: `mtf`; PSF: `os-optics results imaging`.
-- To create field points: `field-points`.
+- Ray fans: `fans`. MTF: `mtf`. To create field points: `field-points`.
 
 ## Inputs
 
 - `RUN`: a saved run (`--ray-data full`); nothing is traced. It needs an on-axis
-  field (chief ray on the plane origin, within 1e-3 mm), sources aimed at the stop opening's centre, no reflection
+  field (chief ray on the plane origin), sources aimed at the stop opening's centre, no reflection
   before the plane.
 - `--monitor PLANE`: the image plane.
 - `--efl MM`: the EFL for the distortion reference (> 0); the plane is then taken as its focal plane. Default: the
@@ -29,7 +28,7 @@ kind: tool
   line, per wavelength.
 - `--stop-tolerance-mm MM`: chief-ray distance allowed from the stop opening's centre (default 0.01).
 - `--allow-other-paths`: keep values of paths that differ by design.
-- `--out FILE`: JSON file.
+- `--out FILE`.
 
 ## Outputs
 
@@ -40,6 +39,9 @@ kind: tool
   `tangential_focus_mm`, `sagittal_focus_mm`, `astigmatism_mm`; a `*_reason` beside each null.
 - `unreached_fields`: each declared source or path without a row (`source_id`, `path_id`, `termination`, `reason`,
   `message`): `NO_COUNTED_RAYS_AT_MONITOR`, `NO_RAYS_AT_MONITOR`, a `fans` refusal code, or `NO_PATH_IN_RUN`.
+
+To plot: no Kit command draws them. With matplotlib, draw `distortion_pct`, `tangential_focus_mm` and
+`sagittal_focus_mm` against `field_angle_deg`, one colour per line.
 
 Exit 0, or 4 with a JSON error (`BAD_ARGUMENT`, `EFL_NOT_STATED`, `AXIS_FIELD_MISSING`, `SOURCE_POSE_MISSING`,
 `PROJECT_UNREADABLE`, `RUN_FILE_UNREADABLE`, `REFLECTED_PATH_UNSUPPORTED`, `NO_FANS`, `ENGINE_RESULTS_FAILED`).
@@ -65,9 +67,9 @@ os-optics-kit field run --monitor image_plane
 
 ## Limits
 
-- Geometric optics; one plane crossing. Focus: the innermost sampled zone, not a paraxial trace.
-- Assumes no image rotation and a rotationally symmetric reference (EFL tan(theta)).
-- Reflected paths are refused: `REFLECTED_PATH_UNSUPPORTED` (`tools/field/stop.md`).
+- Geometric optics; one plane crossing.
+- Assumes no image rotation and a rotationally symmetric reference.
+- Reflected paths: `REFLECTED_PATH_UNSUPPORTED` (`tools/field/stop.md`).
 - The default EFL needs the elements on one straight axis, else `--efl`.
 
 ## Version

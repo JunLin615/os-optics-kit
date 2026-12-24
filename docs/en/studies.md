@@ -238,12 +238,12 @@ the sample keeping its as-built result; or `NOT_EVALUATED`. Before any run the c
 offset 0 and at both bounds; a spec that fails is refused (`SPEC_INVALID`, `NOMINAL_MISMATCH`,
 `COMPENSATOR_OVERLAP`) and no study is written. `--no-compensation` runs the same samples as built only.
 
-The solves run in the evaluator `os_optics_kit.study.compensation:run_compensated`, which `study.json` records. The
-`next` command that `--plan-only` prints names it; pass it as `--evaluator` when you run or resume the study with
-`study run`. `tolerance SPEC --resume` uses it. With `--evaluator session` the solves run in
+The solves run in the evaluator `os_optics_kit.study.compensation:run_compensated`, which `study.json` records.
+`study run` and `tolerance SPEC --resume` use the recorded one, the `next` command that `--plan-only` prints names it,
+and another one is refused before anything is written (`EVALUATOR_MISMATCH`). With `--evaluator session` the solves run in
 `os_optics_kit.study.compensation:run_compensated_session`, which evaluates every as-built, solver and
-compensated Project with the [session evaluator](#session-evaluator-and-kept-runs). A sample executed without
-either is reported `NOT_EVALUATED`
+compensated Project with the [session evaluator](#session-evaluator-and-kept-runs). A sample record that another
+evaluator wrote, for example one from before studies recorded theirs, is reported `NOT_EVALUATED`
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
 `os-optics-kit skills show tolerance compensation.md`.
 

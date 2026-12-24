@@ -152,6 +152,14 @@ def test_each_operation_names_only_the_settings_it_lacks():
             check_profile({**ALONE, **changes})
     with pytest.raises(wc.WorkflowError):
         check_profile({k: v for k, v in ALONE.items() if k != "frequency_cyc_per_mm"})
+    # JSON has integers that no float can hold.
+    for changes in ({"height_mm": 10 ** 400}, {"wavelengths_nm": [10 ** 400]}, {"min_illumination": 10 ** 400},
+                    {"incident_weights": [1e308, 1e308, 0]}):
+        with pytest.raises(wc.WorkflowError) as refused:
+            check_profile({**ALONE, **changes})
+        assert refused.value.code == "IMAGING_INVALID"
+    with pytest.raises(wc.WorkflowError, match="--count"):
+        batch(p["profile"], "search", "x", 1)
 
 
 @engine

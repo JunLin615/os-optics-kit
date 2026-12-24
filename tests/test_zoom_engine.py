@@ -234,6 +234,27 @@ class ZoomEngineTests(unittest.TestCase):
         self.assertIn("| wide | PASS |", (self.root / "out" / "report.md").read_text(encoding="utf-8").replace(
             "| z001 ", ""))
 
+    def test_summary_reads_one_configuration_of_a_run(self):
+        from os_optics.local import run_configured_project
+        from os_optics_kit.cli import main
+
+        def summary(*argv):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(["summary", *map(str, argv)])
+            return code, json.loads(out.getvalue() or err.getvalue())
+
+        run = self.root / "configured-run"
+        run_configured_project(zoom_project(), output_dir=run)
+        self.assertEqual(summary(run, "--configuration", "mid"), summary(run / "configurations" / "mid"))
+        spots = [next(t["value"] for t in summary(run, "--configuration", cid)[1]["targets"] if t["id"] == "axis_spot")
+                 for cid in ("wide", "tele")]
+        self.assertLess(spots[0], spots[1])
+        code, reply = summary(run, "--configuration", "efl_040p00")
+        self.assertEqual((code, reply["error"]["code"]), (4, "CONFIGURATION_UNKNOWN"))
+        self.assertEqual(reply["error"]["configurations"], ["wide", "mid", "tele"])
+        self.assertEqual(summary(run)[0], 4)
+
     def test_existing_output_is_refused_without_overwrite(self):
         code, summary, stderr = _zoom(self.spec, self.root / "out", self.base)
         self.assertEqual(code, 4)
@@ -655,6 +676,34 @@ class ContinuityTests(unittest.TestCase):
             self.assertIn("## Continuity lost", report)
             self.assertIn("Between anchor mid (70 mm) and anchor tele (120 mm)", report)
             self.assertIn("| UNVERIFIED | 17 of 26 |", report)
+
+    def test_an_anchor_on_another_branch_is_passed_over(self):
+        # 'mid' declared at 120 mm on the other branch; the march from 'wide' goes on past it and arrives at 'tele'
+        spec = _case_spec(efl_mm={"start": 35, "stop": 160, "step": 5})
+        spec["groups"][2]["travel_mm"] = [20, 150]
+        x2, x3 = reference_positions(130.0)
+        spec["anchors"][1] = {"efl_mm": 120, "configuration_id": "mid",
+                              "positions_mm": {"variator": 16.5479, "compensator": 43.0958}}
+        spec["anchors"][2] = {"efl_mm": 130, "configuration_id": "tele",
+                              "positions_mm": {"variator": x2, "compensator": x3}}
+        with TempDir() as tmp:
+            code, summary, stderr = _refused(tmp, spec, json.loads((CASE / "project.json").read_text("utf-8")))
+            self.assertEqual(code, 1, stderr)
+            self.assertEqual(summary["counts"], {"PASS": 25, "FAIL": 1, "INFEASIBLE": 0, "UNSOLVED": 0,
+                                                 "UNVERIFIED": 0})
+            self.assertEqual([a["branch_ok"] for a in summary["anchors"]], [None, False, True])
+            (past,) = summary["continuity"]["breaks"]
+            self.assertEqual((past["from_anchor"], past["to_anchor"], past["unverified_samples"]), ("wide", "mid", 0))
+            self.assertEqual(past["confirmed_past"]["anchors"], ["wide", "tele"])
+            trajectory = json.loads((tmp / "out" / "trajectory.json").read_text(encoding="utf-8"))
+            samples = {s["efl_requested_mm"]: s for s in trajectory["samples"]}
+            self.assertEqual([r["code"] for r in samples[120.0]["reasons"]], ["BRANCH_MISMATCH"])
+            for efl in (70.0, 115.0, 125.0):
+                self.assertAlmostEqual(samples[efl]["positions_mm"]["compensator"], reference_positions(efl)[1],
+                                       delta=1e-5)
+            report = (tmp / "out" / "report.md").read_text(encoding="utf-8")
+            self.assertIn("marched past mid", report)
+            self.assertIn("confirms the samples between anchors wide and tele", report)
 
 
 if __name__ == "__main__":

@@ -45,6 +45,11 @@ metadata), piquasso Apache-2.0.
 | 3 mm window compensated by its phase delay only | indistinguishability 0.95 → 0.854 |
 | 0.25 ps photons in the 1 mm Mach-Zehnder | refused: `SINGLE_FREQUENCY_MODEL_INVALID` |
 
-The export's per-path group delay makes the window's 0.163 ps group-delay mismatch visible. The quantum side
-ran with os-optics 0.13.0 on Python 3.14.7 (perceval-quandela 1.3.1, piquasso 8.0.1). The engine run is verified
-with os-optics 0.19.0, in vacuum (`environment.pressure_pa` 0), and gives the same values.
+The export's per-path group delay makes the window's 0.163 ps group-delay mismatch visible.
+
+The windows are assumed lossless in bulk (`absorption_coefficient_per_mm` 0), because the export refuses glass
+without a stated bulk loss. From SCHOTT's N-BK7 data the loss would be under 0.05 % in these windows; the two uncoated
+faces lose 8 % by Fresnel reflection, which the network includes. For your own glass, state its measured value.
+
+The layouts and the quantum side ran with os-optics 0.19.0 on Python 3.14.10 (perceval-quandela 1.3.1, piquasso
+8.0.1), in vacuum (`environment.pressure_pa` 0).

@@ -14,7 +14,7 @@ from ..team.store import actor as host_actor
 from ..tree import store as st
 from ..workflow_common import WorkflowError
 from . import registry
-from .channel import WORKSPACE_CHANNEL_DIR, folder_workspace
+from .channel import channel_workspace, folder_workspace
 
 
 class Access:
@@ -48,9 +48,8 @@ class Access:
                     places.add(found)
         if not named:
             return []
-        common = set()
-        if self.channel.name == WORKSPACE_CHANNEL_DIR and self.channel.parent.name == STORE_DIR:
-            common.add(self.channel.parent.parent)
+        workspace = channel_workspace(self.channel)
+        common = {workspace} if workspace is not None else set()
         try:
             common.add(st.locate().workspace.resolve())
         except (WorkflowError, FileNotFoundError):  # the last: a deleted current directory

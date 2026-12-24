@@ -16,7 +16,7 @@ os-optics catalog sync
 | 扩展 | 用途 |
 | --- | --- |
 | `plot` | 所有图片（matplotlib） |
-| `render` | 系统视图和动画，另需已安装的 Chrome 或 Chromium |
+| `render` | 系统视图和动画，另需已安装的 Chrome 或 Chromium（Windows 上没有时使用 Edge） |
 | `media` | MP4 动画；GIF 只需要 `plot` |
 
 运行的普通系统视图（例如案例插图）既不需要 `render` 扩展，也不需要浏览器：引擎用
@@ -217,7 +217,8 @@ os-optics-kit mtf run --monitor image --request request.json --out frequencies -
 
 ## 动画
 
-`init --animate` 加入第一个运行的环绕动画（`orbit-nominal`）和第一个研究的样本回放（`playback-study`）：
+`init --animate` 加入第一个运行的环绕动画（`orbit-nominal`）和第一个研究的样本回放（`playback-study`），
+回放中绘出该研究第一个随样本变化的目标：
 
 ```bash
 os-optics-kit present init nominal study --out motion --title "Focusing lens" --animate
@@ -302,6 +303,8 @@ os-optics-kit report nominal --project project.json --plots talk-report/assets/t
 | `SOURCE_MISSING` | 把 `sources.<id>.path` 指向运行目录（含 `manifest.json`）或研究目录（含 `summary.json`），路径相对于 `presentation.json` |
 | `FONT_MISSING` | 安装 Noto Sans CJK SC、Microsoft YaHei 或 PingFang SC，或设置 `theme.font_family` |
 | `BROWSER_NOT_FOUND` | 安装 Chrome 或 Chromium，或传入 `--browser PATH` |
+| `CAPTURE_NOT_INSTALLED` | `python -m pip install "os-optics-kit[render]"` |
+| `PLOT_EXTRA_MISSING` | `python -m pip install "os-optics-kit[plot]"` |
 | `MEDIA_EXTRA_MISSING` | `python -m pip install "os-optics-kit[media]"`，或设置 `"formats": ["gif"]` |
 | `OUTPUT_EXISTS` | 换一个 `--out`；`bundle --overwrite` 可替换之前的材料包 |
 | `OUTPUT_INVALID` | 在已保存的运行和研究之外、同一磁盘上构建 |

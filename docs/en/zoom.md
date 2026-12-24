@@ -78,7 +78,11 @@ The focal lengths are visited by continuation:
    samples marched outward (below the first anchor, above the last) from an end anchor whose only check failed. An
    interval between two anchors that agree keeps its status. `continuity` in `trajectory.json` (and the stdout
    summary and `report.md`) names each break: both anchors, their focal lengths, the deviation and the samples left
-   unverified.
+   unverified;
+7. an anchor that agrees with neither neighbour is passed over: the march goes on from the anchor before it to the
+   next one. When it arrives at that anchor's solution, the samples between the two are its solutions and are
+   verified. The anchor passed over keeps its own solution and its `BRANCH_MISMATCH`, so the study still exits 1 when
+   it lies in the requested range; its break names the two anchors that agree (`confirmed_past`).
 
 The compensator may reverse direction along the way; in the example it does near 53.7 mm. Travel and clearance are
 not imposed on the solve: they are checked afterwards, so a position outside its travel is reported as it was
@@ -142,12 +146,17 @@ unsolved sample is a refused sample), so the study tools apply: `--workers`, `--
 --set assets.playback-study.y=target:axis_spot` for a playback of the samples that plots the spot radius. In the example the on-axis spot radius on the image plane grows as λf / (πw₀) from
 0.00705 mm at 35 mm to 0.02115 mm at 105 mm: the traced beam stays focused on the fixed plane.
 
+A `PASS` in `trajectory.json` is about the zoom tolerances, travel and clearance only. The `--study` runs also assess
+the base Project's own targets, so a sample that passes there can still be `FAIL` in the study: a maximum spot radius
+chosen for the shortest focal length, for example, is exceeded at the long ones.
+
 ## Limits
 
 - The solve is paraxial; aberrations of the solved configurations show in their traced runs.
 - Two moving groups, one straight axis (no mirrors), an object at infinity.
 - One solution branch, followed from the anchors. Past a fold of the zoom equation the samples are `UNSOLVED`;
-  where two anchors disagree, the samples their marches reach are `UNVERIFIED`.
+  where two anchors disagree, and no march past the disagreeing one is confirmed, the samples they reach are
+  `UNVERIFIED`.
 - The groups are the whole path: an element before the image plane that is in no group is refused when its aperture
   (the native model's clear or edge radius) reaches the axis or is not stated; an element whose aperture stays clear
   of the axis is not looked at; an optical element the paraxial analysis cannot take on its own (tilted, cylindrical

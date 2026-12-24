@@ -172,7 +172,13 @@ Project 中没有的 ID 会使请求被拒绝（`ELEMENT_NOT_FOUND`，并列出�
 | `GLASS_BODY_INVALID`、`SURFACES_INTERSECT`、`PROFILE_UNDEFINED_INSIDE_OUTLINE` | 不是有效实体的玻璃体 |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | STEP 的 B 样条无法在 `--max-deviation` 内表示的非球面 |
 | `STEP_CHECK_FAILED` | 回读结果与 Project 不一致的 STEP 文件（不应出现；请报告） |
-| `DRAWING_DOES_NOT_FIT` | 文字（过长的注释或数值）无法在一张 A3 图纸上清晰排版的图纸；`details.layout` 列出放不下的内容 |
+
+STEP 文件正确、但图纸无法生成的元件为 `INCOMPLETE`：只写出其已核对的 STEP 文件，`missing_files` 列出缺少的 PDF 和
+DXF。STEP 文件不含公差，因此无论规格内容如何，它都不是该零件的生产发布：
+
+| 问题 | 图纸 |
+| --- | --- |
+| `DRAWING_DOES_NOT_FIT` | 文字（过长的注释或数值）无法在一张 A3 图纸上清晰排版；`details.layout` 列出放不下的内容 |
 | `DIMENSION_NOT_EXACT` | 名义值不是模型精确值的带公差标注（不应出现；请报告） |
 
 ### 制造规格
@@ -238,13 +244,14 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
   比例、单位、状态、Project 及其 SHA-256、版本）。Project 给出的每个尺寸都打印其精确值，从不舍入：中心厚度、外形直径
   或宽度（恰为给定半宽的两倍）、半径、通光孔径和自身边缘。因此带公差尺寸的极限就是围绕 STEP 实体名义值的规定极限：
   5.000049 mm 厚、公差 `±0.00001` 打印为 `5.000049 ±0.00001`，绝不会是 `5 ±0.00001`。只有计算得到的参考尺寸边缘厚度
-  四舍五入到 4 位小数。名义值不是模型精确值的带公差标注不会被绘出（元件为 `UNSUPPORTED`，`DIMENSION_NOT_EXACT`）。
-  表格单元格中的公差在其 `/` 之后换行，绝不在数字中间断开。文字无法清晰排版的图纸为 `DRAWING_DOES_NOT_FIT`，其
+  四舍五入到 4 位小数。名义值不是模型精确值的带公差标注不会被绘出（`DIMENSION_NOT_EXACT`）。
+  表格单元格中的公差在其 `/` 之后换行，绝不在数字中间断开；含较长数字的列会加宽。比例取整张图纸仍清晰可读的
+  最大比例。文字无法清晰排版的图纸为 `DRAWING_DOES_NOT_FIT`，其
   `details.layout` 列出放不下的内容：互相重叠的文字、比所在表格单元格更宽的数字，或视图所需尺寸与图纸空闲区域的对比。
   DXF 中零件在模型空间按真实尺寸绘制，带有测量该几何的真正 DIMENSION 实体。每个实体都带有与 PDF 相同的文字，并放在
   PDF 上的同一位置，因此重新生成尺寸的 CAD 程序无法舍入其名义值。精度和公差记录为覆盖值，零件周围的图纸按绘图比例
   缩放。
-- `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`geometry`、`drawing.callouts`（特征、文本、
+- `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`missing_files`、`geometry`、`drawing.callouts`（特征、文本、
   数值、模型的精确 `nominal`（计算得到的边缘厚度为 null）、公差及其给出的 `limits_mm`）、`specification`（缺失字段及
   每个值的来源）和 `problems`。
 
@@ -252,7 +259,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 | --- | --- |
 | `EXPORTED`：每个选中元件都按生产图导出 | 0 |
 | `QUOTATION_DRAFT`：全部导出，部分为草图 | 2 |
-| `INCOMPLETE`：部分元件为 `UNSUPPORTED` | 2 |
+| `INCOMPLETE`：部分元件为 `UNSUPPORTED`，或缺少图纸（`INCOMPLETE`） | 2 |
 | `NOTHING_EXPORTED`：没有元件能够导出 | 2 |
 | 被拒绝（未知 ID、无效规格、两个零件同名文件的 `PART_FILE_CONFLICT`、`OUTPUT_EXISTS`） | 4 |
 
@@ -272,8 +279,13 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 文件中的倒角会替换规格文件的倒角。每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
 谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返或偏心的系统只写出损失日志并
-以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。不写出 XLSX 和 PDF；CSV 可以用电
-子表格程序打开。
+以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。加 `--xlsx` 会把这些表和
+损失日志另存为 `manufacturing.xlsx`。不写出 PDF。
+
+加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的
+[公差研究](studies.md#公差报告)中扰动它的参数：采样的偏移范围、对每个目标的贡献，以及在预算中的占比。同样的行写在
+`manufacturing-tolerances.csv` 中。研究中保持标称值的字段列为未模拟；不属于任何元件的参数单独列出并注明原因。这些是模拟
+过的偏移量，不是图纸公差：图纸公差仍要在规格文件中给出，在此之前显示为缺失。
 
 ## 与光学处方核对
 
@@ -282,10 +294,28 @@ d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波�
 ```bash
 os-optics-kit import-prescription lens.zmx --out lens-zmx.json
 os-optics-kit cad import lens.step --material N-BK7 --out lens-cad.json
+os-optics-kit export compare lens-zmx.json lens-cad.json --lens L1 --tolerance-mm 0.01 --out check
 ```
 
-CAD 报告中的 `elements[].surfaces[].radius_mm` 与处方中的曲率半径应在厂商公差内一致；两个 Project 的近轴焦点显示
-这一差异对设计的影响。
+`export compare` 列出差异超过容差的每个曲率半径、厚度和直径；玻璃折射率不同时也会列出。两个 Project 的近轴焦点显示这一
+差异对设计的影响。
+
+## 核对导出的文件
+
+一种文件格式可能保留了所有曲率半径和厚度，却丢失了边缘定义：原本是平边的地方，曲面会继续延伸，玻璃的最小厚度随之改变，
+而光学结果不变。交付文件之前，或在其他程序保存过它之后，请重新读取并核对：
+
+```bash
+os-optics-kit export zmx design.json --out handoff
+os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
+```
+
+`handoff-check/comparison.md` 列出差异。每个面：面形、通光直径、曲面终止处的直径和机械直径；面与面之间：中心厚度或空气
+间隔、玻璃的最小厚度和边缘厚度、最小空气间隙；此外还有玻璃、镀膜、顺序和系统数据。只有一侧给出的量列为未比较。相交的面
+即使两侧一致也会列出；面表不包含的内容（例如目标、探测器数据和机械件）同样会列出。退出码 0 为
+`MATCH`，1 为 `DIFFERENT`（折返或偏心系统为 `REFUSED`），2 为 `INCOMPLETE`：没有差异，但有的量无法比较。对只含一个透镜的
+STEP 文件，先用 `cad import` 导入，再用 `--lens ID` 比较得到的 Project。两侧都由同一个引擎读取，因此结果不能说明其他程序
+如何读取该文件。
 
 ## 限制
 

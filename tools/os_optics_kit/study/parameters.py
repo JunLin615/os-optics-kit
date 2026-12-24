@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import sys
 
 from .. import sweep_parameters as sweep, tolerance_binds, workflow_common as wc
 from ..edit_project import EditError, apply_edits
@@ -29,7 +30,8 @@ def common_parameter(parameter, index, *, build=None, base=None):
     ops = parameter.get("ops")
     if build is None:
         if not isinstance(ops, list) or not ops:
-            raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: ops must be a non-empty list of op templates")
+            raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: ops must be a non-empty list of op templates "
+                                   "(only a study run from Python with its own build function states none)")
         if sweep.substitute(ops, 0.0, unit) == sweep.substitute(ops, 1.0, unit):
             raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: the ops contain no \"$value\" placeholder")
     if "nominal" in parameter:
@@ -124,6 +126,10 @@ def base_nominal(document, parameter):
 
 def quantity(value, unit, path):
     """A bare number in ``unit`` or {"value", "unit"} converted to ``unit``."""
+    number = value["value"] if wc.is_quantity(value) else value
+    if isinstance(number, int) and abs(number) > sys.float_info.max:  # math.isfinite would raise OverflowError
+        raise wc.WorkflowError("SPEC_INVALID", f"{path}: expected a finite number, got an integer beyond the "
+                               "float range", path=path)
     if wc.is_quantity(value):
         if unit is None or unit in wc.UNITLESS:
             if value["unit"] not in wc.UNITLESS:

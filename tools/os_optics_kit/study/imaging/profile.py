@@ -44,7 +44,11 @@ def require(test: Any, message: str, *, code: str = "IMAGING_INVALID", **details
 
 
 def finite(value: Any) -> bool:
-    return type(value) in (float, int) and math.isfinite(value)
+    """Whether this is a number that a float can hold. JSON sets no such limit on an integer."""
+    try:
+        return type(value) in (float, int) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def positive(value: Any) -> bool:
@@ -91,7 +95,7 @@ def check_profile(profile: dict) -> dict:
             len(azimuths) == len(set(azimuths)) and all(0 <= az < 360 for az in azimuths), "invalid field set")
     waves, weights = p["wavelengths_nm"], p["incident_weights"]
     require(len(set(waves)) == len(waves) == len(weights) and min(waves) > 0 and p["chief_nm"] in waves
-            and min(weights) >= 0 and math.isclose(math.fsum(weights), 1, rel_tol=0, abs_tol=1e-12),
+            and 0 <= min(weights) <= max(weights) <= 1 + 1e-12 and math.isclose(math.fsum(weights), 1, rel_tol=0, abs_tol=1e-12),
             "distinct wavelengths and normalized nonnegative incident weights required")
     _check_sampling(p)
     if "losses" in p:

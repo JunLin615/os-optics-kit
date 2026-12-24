@@ -62,8 +62,9 @@ from .access import Access
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      _stat_key, attempt_liveness, end_status, epoch, valid_case_key, valid_id)
-from .registry import (RETENTION_S, process_namespace, run_binding, same_input, solution_of, valid_design,
-                       valid_session, valid_version_id)
+from .provider import CommandTail
+from .registry import (RETENTION_S, former_workspace, placed, process_namespace, run_binding, same_input, solution_of,
+                       valid_design, valid_session, valid_version_id)
 from .results import spot_diagrams, thinned
 
 __all__ = ["CANCELLED_EXIT_CODE", "FINISHED_EXIT_CODES", "LiveHub", "compact_summary", "offer", "owns_run",
@@ -291,6 +292,8 @@ class _Attempt:
     verify_tries: int = 0
     verify_after: float = 0.0
     legacy: bool = False  # an earlier kit's stream: its attempts are not bound to registered bytes
+    channel: Path | None = None
+    former: Path | None = None  # where its workspace lay when it was recorded (``registry.former_workspace``)
     bound_stat: tuple[int, int] | None = None  # the run's project.json (mtime_ns, size) when last bound
     # the session history (the page's strip): its events per second of the server's clock (start, records, end)
     secs: dict[int, int] = field(default_factory=dict)
@@ -368,8 +371,20 @@ class _Attempt:
 
     @property
     def run_dir(self) -> str | None:
-        value = self.doc.get("run_dir") or (self.end or {}).get("run_dir")
+        value = self._placed(self.doc.get("run_dir") or (self.end or {}).get("run_dir"))
         return value if isinstance(value, str) else None
+
+    @property
+    def project(self) -> Any:
+        return self._placed(self.doc.get("project"))
+
+    def _placed(self, path: Any) -> Any:
+        return placed(path, self.former, self.channel) if self.channel is not None else path
+
+    def locate(self) -> None:
+        """Find the recorded paths again where a moved workspace has them now."""
+        if self.channel is not None:
+            self.former = former_workspace(self.channel, self.case_key, self.n, self.doc, self.end)
 
     @property
     def node_id(self) -> str | None:
@@ -417,7 +432,7 @@ class _Attempt:
             "design": self.design,
             "variant": _design(doc.get("variant")) if self.design else None,
             "solution": self.solution,
-            "project": doc.get("project"),
+            "project": self.project,
             "run_dir": self.run_dir,
             "started_at": doc.get("started_at") or _iso(self.started_t),
             "started_t": self.started_t,
@@ -615,7 +630,7 @@ class LiveHub:
         self._started = time.time()
         self._liveness_at = 0.0
         self._commands: list[dict[str, Any]] = []
-        self._commands_offset = 0
+        self._command_tail = CommandTail(self.channel)
 
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
@@ -722,9 +737,7 @@ class LiveHub:
     def _poll_commands_locked(self) -> None:
         """New command records of the channel (``live.provider``): kept (the newest ``COMMANDS_KEPT`` of the last
         ``RETENTION_S``) and passed on as ``command`` messages."""
-        from .provider import read_commands
-
-        records, self._commands_offset = read_commands(self.channel, self._commands_offset)
+        records = self._command_tail.read()
         if not records:
             return
         since = time.time() - RETENTION_S
@@ -812,7 +825,7 @@ class LiveHub:
             if att is None:
                 return "ATTEMPT_NOT_FOUND", None
             tail, run_dir = case.tail, att.run_dir
-            path, sha = att.doc.get("project"), att.doc.get("project_sha256")
+            path, sha = att.project, att.doc.get("project_sha256")
             copy = self._version_copy(tail, att.version_id)
             named = {other.run_dir for each in self._cases.values() for other in each.attempts.values()}
             version = ["--version", att.version_id] if att.version_id is not None and not tail.legacy else []
@@ -1018,7 +1031,8 @@ class LiveHub:
             # The counters as they were when the attempt appeared: its records follow as their own messages, so the
             # attempt message never counts a record the page has not been sent yet.
             att = _Attempt(case_key, n, att_tail, counters=dict(event.get("counters") or {}), used=time.monotonic(),
-                           legacy=tail.legacy)
+                           legacy=tail.legacy, channel=self.channel)
+            att.locate()
             case.attempts[n] = att
             started = att.started_t
             if case.archived and started is not None and started >= self._started - RETENTION_S:
@@ -1054,6 +1068,7 @@ class LiveHub:
                                "missing_to": event["missing_to"]})
         elif kind == "end":
             att.end = event["end"]
+            att.locate()
             att.count(att.finished_t)
             att.status, att.liveness, att.lost_reason = end_status(att.end), None, None
             att.superseded = False
@@ -1201,7 +1216,7 @@ class LiveHub:
 
     def _session_inputs(self, att: _Attempt, kind: str) -> dict[str, Any]:
         case = self._cases[att.case_key]
-        return {"project": att.doc.get("project"), "project_sha256": att.doc.get("project_sha256"),
+        return {"project": att.project, "project_sha256": att.doc.get("project_sha256"),
                 "bound_sha256": att.bound_sha256, "bound_document": att.bound_document, "end": att.end,
                 "version_copy": self._version_copy(case.tail, att.version_id), "run_dir": att.run_dir, "kind": kind}
 
