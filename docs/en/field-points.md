@@ -44,7 +44,11 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   (64, refined to 128) takes about 13 minutes here, the field-point geometry of
   eleven points 2 minutes.
 - **Files**: `--out DIR` must be new or empty (`--overwrite` replaces this
-  command's files). `--write-run` also writes the evaluated run `DIR/run`, which
+  command's files). `--overwrite` also removes the run and the imaging documents that
+  an earlier `field-points` left there, even when the new request writes none, so
+  `mtf DIR/run` never reads an earlier request. They are recognized by what the
+  earlier report or evaluated Project recorded; any other file stays, including
+  your own `run/`, `imaging.json` or notes inside `DIR/run`. `--write-run` also writes the evaluated run `DIR/run`, which
   `os-optics-kit field`, `fans` and `mtf` read; it is a full run (minutes on a large
   lens).
 
@@ -139,7 +143,11 @@ configurations: in a lens Project configurations are design states.
 - **Image heights** are measured on the plane from the on-axis chief ray's hit
   point. An IMAGE_HEIGHT request solves the angle (object at infinity) or object
   height (finite object) from the first-order guess until the height is within
-  `--height-tolerance-mm` (default 1e-4 mm). An on-axis point is always traced
+  `--height-tolerance-mm` (default 1e-4 mm). When a solved chief ray does not reach
+  the plane through the on-axis surfaces, the solve steps back towards the last one
+  that did. A height beyond the field ends there: `reason` is why the chief ray was
+  lost (`NO_ARRIVAL`, `CHIEF_RAY_PATH_DIFFERS`) and `message` gives the largest
+  height reached with its angle or object height. An on-axis point is always traced
   (a requested zero, or `FP_AXIS`).
 - **Plane aperture**: while aiming, the plane's active area is widened so every hit
   point is read; the evaluated Project keeps the declared aperture unless a point
@@ -154,9 +162,16 @@ configurations: in a lens Project configurations are design states.
 - **First-order comparison** (`FIRST_ORDER_COMPARISON`, not a distortion figure):
   object at infinity, `f tan(theta)` with the EFL of the Engine's paraxial analysis
   of the elements on the reference axis at the chief-ray wavelength, and the
-  paraxial focus's distance from the plane; finite object, `|m| h` with `m` the A
-  element of the paraxial ABCD from the object plane to the plane. When the
-  paraxial analysis is refused the reference is null with its reason.
+  paraxial focus's distance from the plane; finite object, the height of the paraxial
+  chief ray, `|chief_ray_magnification| h`. That is `A + B u`, with the paraxial ABCD
+  from the object plane to the plane and `u` the chief ray's slope per mm of object
+  height through the entrance pupil, so it holds on a defocused plane too.
+  `magnification` (A alone) equals it on the object's paraxial image;
+  `paraxial_image_from_plane_mm` says how far that lies from the plane (positive:
+  beyond it, null: at infinity). With the entrance pupil unknown (a probe chief ray
+  missed the stop), a plane that is not the paraxial image has no reference
+  (`PLANE_NOT_CONJUGATE`). When the paraxial analysis is refused the reference is
+  null with its reason.
 - **MTF**: per point, line, direction and frequency, read through the kit's
   imaging reader, never interpolated: `value`, `status`, `value_kind`, `reason`,
   `converged`, `model_basis`. Only `EXACT` values (state `KNOWN`, converged,
@@ -171,8 +186,9 @@ configurations: in a lens Project configurations are design states.
   `configuration_id`.
 - `evaluated`: `evaluated-project.json` with its hashes, the Engine's `execution`
   record and `derivation` (removed sources and targets, added sources with their
-  poses, the plane's declared and evaluated aperture, the compute budget); `engine`
-  version and build.
+  poses, `spectrum` with the reference's declared emission, the copies' evaluated one
+  and the rule `REFERENCE_LINES` or `EQUAL_SHARES`, the plane's declared and
+  evaluated aperture, the compute budget); `engine` version and build.
 - `conditions`: field kind and unit, azimuth and field direction, `requested` (in
   request order), conjugate, reference source facts (its axis, the plane normal,
   its chief ray's hit and stop offset), chief-ray wavelength, lines and their
