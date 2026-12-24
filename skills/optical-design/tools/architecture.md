@@ -3,7 +3,7 @@ name: architecture
 description: Build native lens groups from signed powers, adapt a donor or split and bend a singlet. Spend a protected first-order recovery budget, check a direct pupil path and optionally retain the trial and evidence on a design-tree solution.
 version: 0.1.0
 command: os-optics-kit architecture
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: tool
 ---
 
@@ -65,4 +65,4 @@ pupil arrival. Read target assessments separately. The coarse group signature ca
 
 ## Version
 
-Unreleased. First version.
+0.1.0 (os-optics-kit 0.10.0): first version.

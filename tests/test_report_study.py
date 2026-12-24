@@ -225,6 +225,25 @@ def test_pre_diagnostics_archive_verifies_existing_fields_without_upgrading(arch
         br.build_report([archive])
 
 
+def test_reaggregated_pre_diagnostics_archive_can_be_reported(archive):
+    """Records from Kit 0.9.0 have no plane states; the current aggregation still writes its own columns."""
+    for sample in (archive / "samples").iterdir():
+        record = wc.read_json(sample / "sample.json")
+        record.pop("observation_power_states")
+        wc.write_json(sample / "sample.json", record)
+    study.aggregate_generic(archive)
+    assert "state" in wc.read_json(archive / "summary.json")["columns"]
+    report = br.build_report([archive], evidence=index(archive))
+    assert [s["verification"] for s in report["section"]["samples"]] == ["SAVED_RUN"] * 2
+
+    # The record still has the target-level fact, so it must agree with the saved run.
+    record["targets"][0]["observation_power_state"] = "NOT_COMPUTED"
+    wc.write_json(sample / "sample.json", record)
+    study.aggregate_generic(archive)
+    with pytest.raises(wc.WorkflowError, match="saved run and sample differ at targets"):
+        br.build_report([archive])
+
+
 @pytest.mark.parametrize("key", ["state", "refused", "observation_power_states", "target:spot_radius:issue_codes"])
 def test_missing_diagnostic_in_current_summary_is_not_legacy(archive, key):
     summary = wc.read_json(archive / "summary.json")

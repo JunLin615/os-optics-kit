@@ -3,7 +3,7 @@ name: run-case
 description: Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.
 version: 0.6.0
 command: os-optics-kit cases
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: workflow
 ---
 
@@ -63,7 +63,7 @@ rerun and read the new assessments; expected.json no longer applies to the edite
 
 ## Version
 
-0.6.0 (unreleased) adds local case and candidate checks.
+0.6.0 (os-optics-kit 0.10.0) adds local case and candidate checks.
 
 0.5.0 (os-optics-kit 0.6.0): kind workflow; routes to lens starting points.
 0.4.0 (os-optics-kit 0.6.0): modulator cases and `cases patterns`.

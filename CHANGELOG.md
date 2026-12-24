@@ -5,7 +5,17 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
-## Unreleased
+## 0.10.0
+
+Released 2026-12-24. Kit requires `os-optics>=0.19,<0.20`, verified with os-optics 0.19.0 and catalog release
+2026-10-28.1. A Kit release supports one Engine minor: use os-optics-kit 0.9.0 with os-optics 0.18. os-optics 0.19.0
+has request schema 1.14.0, which changes every Engine input hash: a run saved with 0.18.0 or earlier reads
+`HISTORICAL` (`ENGINE_CHANGED`). Run the Project again before you compare it with new candidates. Project hashes stay
+the same. This release adds delivery portfolios, imaging studies of lenses as built, metered numerical jobs,
+independent evaluation of finished designs, lens starting points with recorded ancestry, physical tolerance groups,
+the figure studio and a Live page that follows the traced light.
+
+### Added
 
 - [Edit and replay a delivery portfolio](docs/en/delivery.md) on a design tree, including replacement,
   restoration, cut membership, role decisions, optional staged reviews and host CPU receipts. Local names
@@ -16,8 +26,6 @@ that are not in a release yet come first, under "Unreleased".
   a reading marked as unchecked for convergence. Two example study profiles are included as data.
   `--measure` takes the readings from an installed Engine that has sensor imaging, and other producers can still
   supply receipts. The air gap between tilted lenses is proven ring by ring when their Z ranges come close.
-- Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
-  with a review criterion for contributions.
 - [Run numerical jobs under one CPU budget](docs/en/numerical-jobs.md) with `os-optics-kit jobs`. It measures each
   command, cancels and retries it once, and writes cumulative receipts for the delivery ledger. A result becomes final
   only when no earlier CPU time can still be corrected, in whatever order the host settles the executions. Linux and
@@ -26,12 +34,6 @@ that are not in a release yet come first, under "Unreleased".
   queue measures anonymous native Projects once per condition and keeps failed, unsupported and unknown readings
   apart. The installed Engine can take the readings. Without a measurement function, common-sensor diffraction is
   reported as unsupported.
-- Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
-  that keeps team journals and the first review packet tied to one experimental condition.
-
-- Rebuilt the image records for all 21 cases with [Engine request schema 1.14.0](https://github.com/JunLin615/os-optics/commit/6eed9e921c8f3a16ab99c9d0499eb03914b80a65).
-  The new requests change all 21 input hashes. The 61 target assessments and all 38 rendered views are
-  unchanged. Rerun projects saved under the earlier schema before comparing candidates.
 - Start or adapt a lens with [architecture](docs/en/lens-starts.md) and follow the donor, edits and recovery
   attempts in the design tree. [Import a prescription](docs/en/prescription-import.md) with a material map and
   inspect the saved Project, the optical prescription identity and any mechanical losses.
@@ -46,12 +48,26 @@ that are not in a release yet come first, under "Unreleased".
 - Replay [physical tolerance groups](docs/en/physical-tolerances.md), lock [one focus per unit and condition](docs/en/locked-focus.md)
   and inspect paired gains, losses and unresolved samples with [compare](docs/en/paired-tolerance.md).
   Investigate [group effects](docs/en/sensitivity-interventions.md) and plan [temperature studies](docs/en/thermal-study.md).
-- [Studies](docs/en/studies.md) check saved runs against their requests on resume, distinguish command exits
-  from sample and target outcomes, and account for resource usage and retries. Summaries and the viewer keep
-  unavailable power readings explicit. Windows descriptor readers retry short sharing conflicts.
 - Preserve the evidence behind design methods and reviews. Reports can verify a portable evidence package.
   Case proposals retain failed predictions. [Presentations](docs/en/presentation.md) can show recorded
   ancestry, same-scale sections and measured curve envelopes.
+- In the [figure studio](docs/en/viewer.md#figure-studio), turn the result on screen into a paper figure,
+  a diagram for an article or aligned transparent video layers. Edit labels, compare orthogonal sections
+  and enlarge traced ray crossings. Reuse the layout on new results or run `os-optics-kit figure` in batch.
+- Added process-local FAREMA ablation controls, four [experiment profiles](docs/en/farema.md), and a receipt
+  that keeps team journals and the first review packet tied to one experimental condition.
+
+### Changed
+
+- All 21 cases are verified with os-optics 0.19.0 and name it. The 61 target assessments and all 38 rendered views are
+  unchanged, and 19 cases give the same numbers as with 0.18.0. In `aspheric-lens` and `sonnar-telephoto-lens` the
+  traced beams agree to rounding, and the upper bound on the power at the image plane, which includes light the trace
+  does not follow, moves by less than 0.4 %.
+- The guides no longer ask for an Engine built from source: os-optics 0.19.0 has the polychromatic transfer, the
+  prescription options and the sensor imaging that they use.
+- [Studies](docs/en/studies.md) check saved runs against their requests on resume, distinguish command exits
+  from sample and target outcomes, and account for resource usage and retries. Summaries and the viewer keep
+  unavailable power readings explicit. Windows descriptor readers retry short sharing conflicts.
 - Live follows the traced polylines through reflections, prisms and splitters. The travelling front, the
   follow camera and the detector marks share the same distance along each branch. A folded bench waits for
   traced rays, while a straight bench can show a subdued preview during a run.
@@ -65,12 +81,19 @@ that are not in a release yet come first, under "Unreleased".
   footprints, even where a ray continues in another branch. The viewer loads independent display settings
   for both themes from `live-appearance.json`. Dashboard traces, fills, rate bars, grids and task animations
   use `live-instruments.json`. Numeric adjustments alone run focused CI checks.
-- In the [figure studio](docs/en/viewer.md#figure-studio), turn the result on screen into a paper figure,
-  a diagram for an article or aligned transparent video layers. Edit labels, compare orthogonal sections
-  and enlarge traced ray crossings. Reuse the layout on new results or run `os-optics-kit figure` in batch.
+- Shared tools follow a [design principle for independent use](CONTRIBUTING.md#design-for-independent-use-and-composition),
+  with a review criterion for contributions.
 
-Some measurements require matching capabilities in the installed Engine. The commands describe missing
-support or unavailable values. Existing offline workflows do not require commercial software.
+### Limits
+
+- `os-optics-kit jobs` needs Linux or another POSIX system. It measures each command as a whole: a nominal check that a
+  tolerance command runs by itself has no charge of its own. A CPU rate limit is enforced only where the kernel offers
+  it, and the receipts say which boundary was in force.
+- `study imaging --measure` covers refracting lenses with plane, spherical, conic or even aspheric faces and a physical
+  stop. Other systems give `UNSUPPORTED`. Glass loss needs transmittance data in the catalog release.
+- The supplied study profiles are example data. None of them is a certified specification.
+- Some measurements depend on the Project and the installed Engine. The commands name missing support and unavailable
+  values. Offline workflows need no commercial software.
 
 ## 0.9.0
 

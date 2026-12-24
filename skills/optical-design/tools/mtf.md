@@ -3,7 +3,7 @@ name: mtf
 description: Read tangential and sagittal optical MTF from an imaging analysis. Export individual spectral lines and optional polychromatic results, complex OTFs, grid differences and refusal reasons.
 version: 0.2.0
 command: os-optics-kit mtf
-requires: os-optics>=0.18,<0.19; os-optics-kit[plot] for figures
+requires: os-optics>=0.19,<0.20; os-optics-kit[plot] for figures
 kind: tool
 ---
 
@@ -25,11 +25,8 @@ kind: tool
 - `RUN --monitor PLANE --out DIR` runs one analysis. Add `--configuration ID` for configurations.
   In `--request FILE` set `fields` and `frequencies_cyc_per_mm` for comparable samples.
   Otherwise each line gets its own axis and clipped fields are excluded.
-- Check `os-optics schema imaging-request` for `polychromatic`. Engine 0.18.0 from PyPI
-  supports individual lines only. For a compatible [Engine checkout](https://github.com/JunLin615/os-optics)
-  beside Kit, run `python -m pip install -e ../os-optics` from Kit.
-  Set `"polychromatic": true`. Positive `spectral_weights` follow `wavelengths_nm`
-  in order and default to relative source powers.
+- Set `"polychromatic": true` in the request for a spectral sum. Positive `spectral_weights` follow
+  `wavelengths_nm` in order and default to relative source powers.
 - `--imaging FILE --out DIR [--run RUN]` replays a saved analysis. `--run` checks its identity.
 - `--no-figures` needs no matplotlib. Other options include `--theme presentation|report|FILE`,
   `--set language=zh-CN` and `--overwrite`.
@@ -65,6 +62,6 @@ os-optics-kit mtf --imaging mtf/imaging.json --run run --out mtf-zh --set langua
 
 ## Version
 
-0.2.0 (Unreleased) adds spectral sums, complex OTFs and launch-grid comparisons.
+0.2.0 (os-optics-kit 0.10.0) adds spectral sums, complex OTFs and launch-grid comparisons.
 
 0.1.0 (os-optics-kit 0.6.0): first version, verified with os-optics 0.14.0.

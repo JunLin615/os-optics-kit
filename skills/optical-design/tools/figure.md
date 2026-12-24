@@ -3,7 +3,7 @@ name: figure
 description: Draw editable optical sections from recorded rays, reuse labels after recalculating a design, or export registered transparent layers for a video. 论文光路图、镜头截面、局部放大、分层出图。
 version: 0.1.0
 command: os-optics-kit figure
-requires: os-optics>=0.18,<0.19; os-optics-kit[render] for SVG and PNG
+requires: os-optics>=0.19,<0.20; os-optics-kit[render] for SVG and PNG
 kind: tool
 ---
 

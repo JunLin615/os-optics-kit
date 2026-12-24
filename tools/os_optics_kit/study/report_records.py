@@ -102,7 +102,7 @@ def _check_job(record, request):
             _different(sid, "failed or refused sample claims a result")
 
 
-def _check_result(folder, record, request, *, legacy):
+def _check_result(folder, record, request):
     """A kept complete run is an attachment, distinct from a session's selective evaluation."""
     sid = record["sample_id"]
     selected = record.get("selected_targets")
@@ -124,9 +124,10 @@ def _check_result(folder, record, request, *, legacy):
         return "SESSION_ATTACHMENT"
     _, fields = wc.read_saved_run(folder / "run", selected, require_integrity=True)
     for key, value in fields.items():
-        # Archived samples still have the target-level power facts. Check every
-        # recorded field and leave an absent full plane map absent.
-        if legacy and key == "observation_power_states" and key not in record:
+        # Records from Kit 0.9.0 and older have the target-level power facts but no full
+        # plane map, also after a newer Kit aggregated the study again. Check every
+        # recorded field and leave an absent map absent.
+        if key == "observation_power_states" and key not in record:
             continue
         if key != "run_dir" and record.get(key) != value:
             _different(sid, f"saved run and sample differ at {key}")
@@ -165,7 +166,7 @@ def _read_record(study_dir, plan, sid, *, legacy):
                     or any(record.get(k) != v for k, v in request["labels"].items())):
         _different(sid, "sample request or labels differ from plan")
     binding = _check_binding(folder, request, record)
-    return record, _check_result(folder, record, request, legacy=legacy), binding
+    return record, _check_result(folder, record, request), binding
 
 
 def _nominal_row(study_dir, study, summary, plan, *, legacy):

@@ -29,10 +29,10 @@
   "project_sha256": "bec07d2425d7b4228e31978212980eed6c773ef34b7ae99deef12166e1659aa6",
   "run": {
     "catalog": null,
-    "engine": "0.18.0",
+    "engine": "0.19.0",
     "engine_input_hash": "828cbdea726f568c2cb924a3d9c5ee5a0b2b8b760396d767a8c8066aafdd8e47",
     "project_hash": "9849218a74142712c7a9af89d66d7730d183d9f4ee07ed5be4298370d3a3d55e",
-    "scene_content_hash": "68c8a7e08d114cfa02f4654606620ed113cb04f0557f48a21dd60a36a39f6afd"
+    "scene_content_hash": "603ddd05f79be3e13a30c5b5877c5cf966f4551d28e9bc09f5ee65ac37503ea2"
   },
   "schema": "os-optics-kit.case-images",
   "schema_version": 1

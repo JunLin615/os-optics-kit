@@ -3,7 +3,7 @@ name: sensitivity
 description: Finite-difference sensitivity of selected targets to explicit design parameters, with two step sizes checked against each other and every sample saved; ranks parameters per target. Use it to find which positions, angles or values a target depends on most.
 version: 0.5.0
 command: os-optics-kit sensitivity
-requires: os-optics>=0.18,<0.19
+requires: os-optics>=0.19,<0.20
 kind: tool
 ---
 
@@ -69,7 +69,7 @@ os-optics-kit sensitivity sensitivity.json --out sens
 
 ## Version
 
-Unreleased adds grouped interventions.
+os-optics-kit 0.10.0 adds grouped interventions.
 0.5.0: `node`.
 0.4.0: optional `binds`.
 0.3.0 (os-optics-kit 0.4.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

@@ -47,11 +47,8 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 
 ## 多色传递函数
 
-运行前先用 `os-optics schema imaging-request` 确认引擎支持 `polychromatic`。
-若缺少该选项，请在 Kit 环境中安装包含这一功能的[引擎源码](https://github.com/JunLin615/os-optics)。
-若两个仓库并排放置，可在 Kit 环境的仓库根目录执行 `python -m pip install -e ../os-optics`。
-PyPI 的 0.18.0 引擎支持默认单色分析，收到多色合成请求会明确拒绝。用 `--imaging` 和 `--no-figures`
-读取已保存的分析文件时，只需安装 Kit。
+本 Kit 支持的引擎版本都能进行多色合成。`os-optics schema imaging-request` 会列出 `polychromatic` 选项。
+用 `--imaging` 和 `--no-figures` 读取已保存的分析文件时，只需安装 Kit。
 
 在 Kit 仓库根目录把下面的消色差镜头请求保存为 `color.json`。三个权重按 `wavelengths_nm`
 给出的顺序排列。省略 `spectral_weights` 时采用光源各谱线的相对功率。

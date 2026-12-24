@@ -65,4 +65,4 @@ interpolation. Their plotted rows do not count as independent direct measurement
 
 ## Version
 
-0.1.0 (unreleased). First version.
+0.1.0 (os-optics-kit 0.10.0): first version.

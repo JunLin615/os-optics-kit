@@ -55,12 +55,8 @@ diffraction MTF (`PUPIL_UNDERSAMPLED`) and the table says so.
 
 ## Polychromatic transfer
 
-Check `os-optics schema imaging-request` for `polychromatic` before running a new analysis.
-If it is absent, use an [Engine checkout](https://github.com/JunLin615/os-optics)
-with that option. With the checkouts side by side, run `python -m pip install -e ../os-optics`
-from the Kit root in its environment. Engine 0.18.0 from PyPI supports the default
-single-line analysis and refuses the spectral-sum request. Reading a saved analysis with `--imaging` and
-`--no-figures` needs only Kit.
+The Engine versions this Kit supports run the spectral sum. `os-optics schema imaging-request` shows the
+`polychromatic` option. Reading a saved analysis with `--imaging` and `--no-figures` needs only Kit.
 
 From the Kit repository root, save this request as `color.json` for the achromatic lens.
 The three weights follow the order of `wavelengths_nm`. Omit `spectral_weights` to use

@@ -3,7 +3,7 @@ name: image
 description: Render an angular PNG through field-dependent geometric PSFs with floating-point detector weights and per-wavelength energy accounting.
 version: 0.1.0
 command: os-optics-kit image
-requires: os-optics>=0.18,<0.19; os-optics-kit[image]
+requires: os-optics>=0.19,<0.20; os-optics-kit[image]
 kind: tool
 ---
 
