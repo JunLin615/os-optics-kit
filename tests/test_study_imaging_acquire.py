@@ -186,6 +186,138 @@ def test_command_measures_and_focus_fills_missing_receipts(unit, source, tmp_pat
     assert run(*arguments, out="replayed.json", expected=0) == done
 
 
+@pytest.fixture
+def asked(monkeypatch):
+    """The sensor positions of every request the Engine gets."""
+    from os_optics.local import json_api
+
+    found, real = [], json_api.sensor_imaging
+    monkeypatch.setattr(json_api, "sensor_imaging", lambda project, ask: (
+        found.append(ask.get("sensor_shifts_mm")), real(project, ask))[1])
+    return found
+
+
+def _same(a, b, tolerance=1e-10):
+    if isinstance(a, dict):
+        assert a.keys() == b.keys() and all(_same(a[k], b[k], tolerance) for k in a if k != "seconds")
+    elif isinstance(a, list):
+        assert len(a) == len(b) and all(_same(x, y, tolerance) for x, y in zip(a, b))
+    else:
+        assert a == (pytest.approx(b, rel=0, abs=tolerance) if type(a) is float else b)
+    return True
+
+
+@pytest.mark.parametrize("first_order", ["as_built", "centered"])
+def test_positions_measured_together_equal_the_same_positions_alone(source, asked, first_order):
+    need_snapshot(VERSION)
+    p = {**BENCH, "sigma": {"decenter_mm": .02, "tilt_rad": .004}, "pupil_samples": [17], "first_order": first_order}
+    d = import_prescription(PROBE.with_suffix(".zmx"), p, VERSION)
+    lens = assemble(d, batch(p, "search", "real", 4, count=1), 0)
+    samples = [request(lens, z, 17, source) for z in (-.08, 0, .05)]
+    together = acquire.measure_positions(samples)
+    assert asked[-1] == pytest.approx([0, .08, .13]) and len(asked) == (2 if first_order == "centered" else 1)
+    asked.clear()
+    alone = [acquire.measure(sample) for sample in samples]
+    assert not any(asked)  # a position on its own keeps its single request
+    for sample, one, many in zip(samples, alone, together, strict=True):
+        assert many["status"] == "MEASURED" and many["request_hash"] == sample["request_hash"] and _same(one, many)
+        assert consume(sample, many)["min_mtf"] == pytest.approx(consume(sample, one)["min_mtf"], abs=1e-10)
+    assert len({tuple(r["fields"][1]["mtf"]) for r in together}) == 3
+    other = request(lens, .05, 18, source)
+    with pytest.raises(wc.WorkflowError, match="more than the sensor"):
+        acquire.measure_positions([samples[0], other])
+
+
+def test_a_focus_search_asks_once_for_what_it_lacks_and_keeps_saved_receipts(source, asked, tmp_path):
+    need_snapshot(VERSION)
+    lens = assemble(import_prescription(PROBE.with_suffix(".zmx"), {**BENCH, "pupil_samples": [17]}, VERSION))
+    folder = tmp_path / "receipts"
+    early = request(lens, .02, 17, source)
+    path = wc.write_json(folder / (early["request_hash"] + ".json"), acquire.measure(early))
+    kept = path.read_bytes()
+    asked.clear()
+    arguments = ["study", "imaging", "focus", str(wc.write_json(tmp_path / "lens.json", lens)), "--shifts-mm", "-0.09", "0",
+                 "0.02", "0.07", "--producer", str(wc.write_json(tmp_path / "source.json", source)), "--receipts", str(folder)]
+    code, _, error = invoke(cli.main, [*arguments, "--measure", "--out", str(tmp_path / "first.json")])
+    assert code == 0, error
+    assert asked == [pytest.approx([0, .09, .16])] and path.read_bytes() == kept
+    assert {p.stem for p in folder.iterdir()} == {request(lens, z, 17, source)["request_hash"] for z in (-.09, 0, .02, .07)}
+    code, _, error = invoke(cli.main, [*arguments, "--measure", "--out", str(tmp_path / "again.json")])
+    assert code == 0 and len(asked) == 1
+    done = wc.read_json(tmp_path / "again.json")
+    assert done == wc.read_json(tmp_path / "first.json") and done["optimum"] == "KNOWN"
+
+
+def test_a_position_the_engine_refuses_leaves_the_others_measured(unit, source, monkeypatch):
+    from os_optics.local import json_api
+
+    real = json_api.sensor_imaging
+    samples = [request(unit, z, 17, source) for z in (0, .05)]
+    refused = samples[1]["project"]
+
+    def answer(project, ask):
+        if project == refused or ask.get("sensor_shifts_mm"):
+            return {"ok": False, "error": {"code": "SENSOR_IMAGING_INVALID", "message": "no"}}
+        return real(project, ask)
+
+    monkeypatch.setattr(json_api, "sensor_imaging", answer)
+    assert [raw["status"] for raw in acquire.measure_positions(samples)] == ["MEASURED", "EXECUTION_ERROR"]
+
+
+def test_a_sensor_inside_the_lens_does_not_take_the_f_number_of_the_others(source, asked):
+    need_snapshot(VERSION)
+    lens = assemble(import_prescription(PROBE.with_suffix(".zmx"), {**BENCH, "pupil_samples": [17]}, VERSION))
+    samples = [request(lens, z, 17, source) for z in (-20, 0)]  # the first lies before the last vertex
+    together = acquire.measure_positions(samples)
+    assert asked == [[0, 20], None, None]
+    assert [raw["status"] for raw in together] == ["UNKNOWN", "MEASURED"]
+    assert together[1]["f_number"] == acquire.measure(samples[1])["f_number"] is not None
+
+
+def test_a_body_that_blocks_one_position_vetoes_only_that_one(unit, source):
+    from os_optics.local import json_api
+
+    first, second = (request(unit, z, 17, source) for z in (0, .05))
+    report = json_api.sensor_imaging(first["project"], acquire.engine_request(first, shifts_mm=[0, .05]))
+    (trace,) = report["fields"][1]["traces"]
+    dark = {"sensor_shifts_mm": [.05], "status": "BLOCKED",
+            "colours": [{"wavelength_nm": 587.56, "blocked_by": {"STOP/stop": 1.0}}]}
+    report["fields"][1]["traces"] = [{**trace, "sensor_shifts_mm": [0]}, dark]
+    assert acquire.receipt(first, report, 0.0)["status"] == "MEASURED"
+    raw = acquire.receipt(second, report, 0.0, traced=first)
+    assert raw["status"] == "OBSTRUCTED" and consume(second, raw)["status"] == "OBSTRUCTED"
+
+
+def test_a_colour_without_incident_light_is_left_out_of_the_request(source):
+    need_snapshot(VERSION)
+    readings = []
+    for weights in ({"incident_weights": [.4, 0, .6]}, {"incident_weights": [.4, .6], "wavelengths_nm": [486.13, 656.27],
+                                                      "chief_nm": 486.13}):
+        lens = assemble(import_prescription(PROBE.with_suffix(".zmx"), {**BENCH, **weights}, VERSION))
+        sample = request(lens, 0, 17, source)
+        raw = acquire.measure(sample)
+        assert consume(sample, raw)["status"] == "MEASURED"
+        readings.append(raw["fields"][0])
+    assert [line["wavelength_nm"] for line in readings[0]["lines"]] == [486.13, 656.27]
+    assert readings[0]["mtf"] == pytest.approx(readings[1]["mtf"], abs=1e-9)  # the axis, whatever the chief wavelength
+
+
+def test_a_modulus_just_above_one_near_zero_frequency_is_a_reading(unit, source, answer):
+    p = {**unit["profile"], "field_radii": [0, .7, 1], "azimuths_deg": [0, 90, 180], "frequency_cyc_per_mm": .001}
+    d = import_prescription(PROBE.with_suffix(".zmx"), p, VERSION)
+    lens = assemble(d, batch(p, "development", FIXTURE["batch"], FIXTURE["seed"]), FIXTURE["unit"])
+    sample = request(lens, 0, 16, source)
+    raw = acquire.measure(sample)
+    assert max(math.hypot(*axis) for row in raw["fields"] for line in row["lines"] for axis in line["otf"]) > 1
+    assert 1 - 1e-6 < consume(sample, raw)["min_mtf"] <= 1
+    # A larger excess is no reading at all.
+    sample, report, _ = answer
+    report = deepcopy(report)
+    report["positions"][0]["fields"][1]["levels"][0]["colours"][0]["transfer"][0]["sagittal"] = [1.01, 0.0]
+    raw = acquire.receipt(sample, report, 0.0)
+    assert raw["status"] == consume(sample, raw)["status"] == "UNKNOWN" and "modulus" in raw["reason"]
+
+
 def test_one_real_density_is_measured_and_never_called_converged(source):
     """A profile with nothing but the measurement, at 128 samples, through evaluation and uneven focus moves."""
     need_snapshot(VERSION)

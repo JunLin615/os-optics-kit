@@ -368,6 +368,23 @@ class Subcommands(Workspace):
             self.assertIn(notice, effective.statement)
 
 
+    def test_an_unbounded_uncertainty_scope_is_warned_about_once(self) -> None:
+        method = dict(fx.base_profile()["methods"][0], expanded_uncertainty={
+            "value": "100", "unit": "nm", "k": "2", "basis": "USER_QUALIFIED", "source_refs": ["S-1"],
+            "applies_to": {"characteristic": "SURFACE_FORM"}})
+        mine = fx.write_json(self.tmp / "u.json", fx.overlay(status=pf.USER_DEFINED, methods=[method]))
+        code, out, err = self.dfx("profile", "validate", str(mine), "--base", str(self.profile))
+        self.assertEqual((code, out and out["status"], out and len(out["warnings"])), (0, "VALID", 1), err)
+        code, out, err = self.dfx("profile", "export", "--profile", str(self.profile), "--overlay", str(mine),
+                                  "--out", str(self.tmp / "eff"))
+        self.assertEqual(code, 0, err)
+        code, out, err = self.dfx("check", str(self.project), "--profile", str(self.tmp / "eff"), "--out",
+                                  str(self.tmp / "out"))
+        self.assertEqual(code, 0, err)
+        assert out is not None
+        self.assertEqual(sum(notice.count("excludes no surface") for notice in out["notices"]), 1)
+
+
 class Help(unittest.TestCase):
     def test_help_without_engine(self) -> None:
         """Help, the metric catalog and the profile commands need no Engine."""
@@ -413,6 +430,67 @@ class EngineRun(unittest.TestCase):
             code, again, err = invoke(dfx_tool.main, ["check", str(project), "--out", str(tmp / "dfx2")])
             self.assertEqual(code, 0, err)
             self.assertEqual((tmp / "dfx" / "dfx.json").read_bytes(), (tmp / "dfx2" / "dfx.json").read_bytes())
+
+
+@requires_engine
+class EngineSharedFacts(unittest.TestCase):
+    """The families of one check share the certified facts of a surface over one radius; nothing outlives the check."""
+
+    def test_each_surface_and_radius_is_analysed_once_per_check(self) -> None:
+        from os_optics_kit.dfx import surface_metrics as sm
+
+        original, calls = sm.analyse_surface, []
+
+        def counted(surface, element_id, domain, radius_mm, **kwargs):
+            calls.append((element_id, surface.surface_id, float(radius_mm)))
+            return original(surface, element_id, domain, radius_mm, **kwargs)
+
+        project = ROOT / "docs" / "examples" / "dfx" / "project.json"
+        rows = {}
+        with TempDir() as tmp, patch.object(sm, "analyse_surface", counted):
+            for family in ("dfm,dft", "dfm", "dft"):
+                calls.clear()
+                code, _, err = invoke(dfx_tool.main, ["check", str(project), "--family", family, "--out",
+                                                      str(tmp / family)])
+                self.assertEqual(code, 0, err)
+                self.assertTrue(calls, "a new check computes its own facts")
+                self.assertEqual(len(calls), len(set(calls)), family)
+                rows[family] = json.loads((tmp / family / "dfx.json").read_text(encoding="utf-8"))["rows"]
+        self.assertEqual(rows["dfm,dft"], rows["dfm"] + rows["dft"])
+
+
+@requires_engine
+class EngineChamferAndOverrun(unittest.TestCase):
+    """A chamfer of the lens spec and an overrun of the requirements reach the report."""
+
+    def test_report(self) -> None:
+        example = ROOT / "docs" / "examples" / "dfx"
+        with TempDir() as tmp:
+            spec = fx.write_json(tmp / "spec.json", {
+                "schema": "os-optics-kit.lens-spec", "schema_version": 1,
+                "defaults": {"surfaces": {"*": {"chamfer": {"width_mm": 0.3, "angle_deg": 45}}}}})
+            wanted = json.loads((example / "requirements.json").read_text(encoding="utf-8"))
+            wanted["parts"]["A1"]["surfaces"]["S1"]["polishing_overrun_mm"] = "1"
+            requirements = fx.write_json(tmp / "req.json", wanted)
+            reports = {}
+            for name, extra in (("plain", ["--requirements", str(example / "requirements.json")]),
+                                ("stated", ["--requirements", str(requirements), "--spec", str(spec)])):
+                code, _, err = invoke(dfx_tool.main, ["check", str(example / "project.json"), "--family", "dfm", *extra,
+                                                      "--out", str(tmp / name)])
+                self.assertEqual(code, 0, err)
+                rows = json.loads((tmp / name / "dfx.json").read_text(encoding="utf-8"))["rows"]
+                reports[name] = {(r["rule_id"], r["subject"]["id"]): r for r in rows}
+        plain, stated = reports["plain"], reports["stated"]
+        self.assertEqual({key for key in plain if stated[key] != plain[key]}, {("FAB.ET.MIN", "A1")})
+        edge = stated[("FAB.ET.MIN", "A1")]
+        self.assertEqual(edge["details"]["chamfers"]["S1"]["source"], "spec:defaults.surfaces.*.chamfer")
+        lost = sum(float(c["axial_mm"]) for c in edge["details"]["chamfers"].values())
+        self.assertAlmostEqual(float(edge["metric"]["value"]) + lost,
+                               float(plain[("FAB.ET.MIN", "A1")]["metric"]["value"]), places=9)
+        added = set(stated) - set(plain)
+        self.assertEqual({subject for _, subject in added}, {"A1/S1@OVERRUN"})
+        self.assertEqual({stated[key]["reason"] for key in added if stated[key]["metric"]["state"] == "EXACT"},
+                         {"NO_LIMIT_IN_SCOPE"})
 
 
 @requires_engine

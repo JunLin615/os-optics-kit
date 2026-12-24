@@ -538,6 +538,30 @@ class TreeReadTests(unittest.TestCase):
                         source.artifact(ref["sha256"])
                     self.assertEqual((caught.exception.code, caught.exception.status), ("ARTIFACT_NOT_FOUND", 404), ref)
 
+    def test_a_temporary_folder_exists_only_from_the_first_preview_to_the_end(self):
+        """A viewer that is killed cannot remove its folder, so one that shows no preview has none."""
+        made: list[Path] = []
+        real = ts._tempdir.mkdtemp
+
+        def mkdtemp(*args, **kwargs):
+            made.append(Path(real(*args, **kwargs)))
+            return str(made[-1])
+
+        with mock.patch.object(ts._tempdir, "mkdtemp", mkdtemp):
+            source = ts.TreeSource(FIXTURE, poll_interval=60)
+            self.addCleanup(source.close)
+            source.nodes()
+            self.assertEqual(made, [])
+            view = source.view(_id("m02"))
+            self.assertEqual(view.render()["source"], "preview")
+            root, folder = made
+            self.assertEqual(folder.resolve().parent, root.resolve())
+            source.close()
+            self.assertFalse(root.exists())
+            with self.assertRaises(ts.TreeSourceError) as caught:
+                source._preview_folder(_id("m02"))
+            self.assertEqual((caught.exception.code, len(made)), ("VIEWER_CLOSING", 2))
+
     def test_malformed_nodes_are_refused_before_any_path_is_built(self):
         """Nodes whose identity passes the digest check but breaks the fields read here: TREE_OBJECT_CORRUPT (422),
         left out of ``nodes``, never a path outside the store; archived decodes run one at a time."""

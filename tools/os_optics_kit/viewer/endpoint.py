@@ -577,11 +577,27 @@ def canonical_port(descriptor: dict) -> int | None:
     return port
 
 
-def probe(descriptor: dict, *, timeout: float = PROBE_TIMEOUT_S) -> bool:
+def _process_gone(pid: Any) -> bool:
+    """Whether the process ``pid`` has certainly ended (Windows, where asking a closed loopback port takes about 2 s;
+    elsewhere the port refuses at once and is asked)."""
+    if sys.platform != "win32":
+        return False
+    from ..study.store import process_state
+
+    return not process_state(pid)[0]
+
+
+def probe(descriptor: dict, *, timeout: float = PROBE_TIMEOUT_S, refused: set[str] | None = None) -> bool:
     """Is the Viewer of ``descriptor`` alive and the authenticated instance it names? An authenticated health check at
-    the literal published address (redirects are never followed); the secret never leaves this process."""
+    the literal published address (redirects are never followed); the secret never leaves this process.
+
+    ``refused`` keeps, for the checks of one start, the instances whose port refused the connection: nobody listens
+    there, and an instance never listens again, so it is not asked twice."""
     port = canonical_port(descriptor)
     if port is None:
+        return False
+    instance = str(descriptor.get("instance_id"))
+    if (refused is not None and instance in refused) or _process_gone(descriptor.get("pid")):
         return False
     nonce = embed_auth.b64u_encode(secrets.token_bytes(32))
     conn = http.client.HTTPConnection(EMBED_HOST, port, timeout=timeout)
@@ -592,6 +608,10 @@ def probe(descriptor: dict, *, timeout: float = PROBE_TIMEOUT_S) -> bool:
         if resp.status != 200:
             return False
         answer = json.loads(body.decode("utf-8"))
+    except ConnectionRefusedError:
+        if refused is not None:
+            refused.add(instance)
+        return False
     except (OSError, http.client.HTTPException, UnicodeDecodeError, ValueError):
         return False
     finally:
@@ -611,11 +631,13 @@ def input_record(spec: Any, *, live: bool, evaluate: bool = False) -> dict:
 
 
 def reusable(descriptor: dict | None, *, workspace: str, parent_origins: tuple[str, ...],
-             channel: str | None, input_spec: dict | None = None, tree_root: str | None = None) -> bool:
+             channel: str | None, input_spec: dict | None = None, tree_root: str | None = None,
+             refused: set[str] | None = None) -> bool:
     """May ``--ensure`` reuse the Viewer of ``descriptor``? The same workspace, Kit version, parent origins, channel,
     design tree (``tree_root``: a ``--tree`` start never reuses a tree-less Viewer, nor the reverse) and input (PATH,
     ``--project``, ``--run``, ``--configuration``, ``--live``, ``--evaluate``), a view with this session's rights in the
-    workspace's team deliveries (``live.access.same_view``), and a verified health proof."""
+    workspace's team deliveries (``live.access.same_view``), and a verified health proof (``probe``, with
+    ``refused``)."""
     from ..live.access import same_view
 
     if descriptor is None:
@@ -627,7 +649,7 @@ def reusable(descriptor: dict | None, *, workspace: str, parent_origins: tuple[s
             embed.get("parent_origins") != list(parent_origins) or descriptor.get("input") != input_spec or \
             not same_view(descriptor.get("session", "unknown"), workspace, channel):
         return False
-    return probe(descriptor)
+    return probe(descriptor, refused=refused)
 
 
 def publish(path: Path, descriptor: dict) -> None:
@@ -649,11 +671,11 @@ def retract(path: Path, instance_id: str, *, wait_s: float = RETRACT_WAIT_S) -> 
         return False
 
 
-def retract_dead(path: Path) -> bool:
+def retract_dead(path: Path, *, refused: set[str] | None = None) -> bool:
     """With the start lock already held: remove the descriptor at ``path`` when the Viewer it names does not answer
     its authenticated health check (a crashed or failed start), so no stale descriptor outlives a failed start."""
     current = read_descriptor(path)
-    if current is None or probe(current):
+    if current is None or probe(current, refused=refused):
         return False
     try:
         _unlink_descriptor(path)
@@ -713,6 +735,7 @@ class EmbeddedLaunch:
         self.config: EmbedConfig | None = None
         self.published = False
         self.replaced: dict | None = None
+        self._refused: set[str] = set()  # instances whose port refused this start (``probe``)
 
     @classmethod
     def from_args(cls, args: Any) -> "EmbeddedLaunch | None":
@@ -777,7 +800,7 @@ class EmbeddedLaunch:
                 yield
             except BaseException:
                 if not self.published:
-                    retract_dead(self.endpoint_file)
+                    retract_dead(self.endpoint_file, refused=self._refused)
                 raise
 
     def reusable_record(self) -> dict | None:
@@ -786,7 +809,8 @@ class EmbeddedLaunch:
         current = read_descriptor(self.endpoint_file)
         if current is None or not reusable(current, workspace=str(self.workspace), parent_origins=self.parent_origins,
                                            channel=self.channel, input_spec=self.input_spec,
-                                           tree_root=str(self.tree_root) if self.tree_root else None):
+                                           tree_root=str(self.tree_root) if self.tree_root else None,
+                                           refused=self._refused):
             return None
         record = {key: current[key] for key in ("url", "host", "port", "pid", "instance_id", "kit_version",
                                                 "started_at") if key in current}
@@ -809,7 +833,8 @@ class EmbeddedLaunch:
                                           tree_root=str(self.tree_root) if self.tree_root else None,
                                           channel=self.channel, started_at=utc_now(), input_spec=self.input_spec)
             previous = read_descriptor(self.endpoint_file)
-            if previous is not None and previous.get("instance_id") != self.config.instance_id and probe(previous):
+            if previous is not None and previous.get("instance_id") != self.config.instance_id and \
+                    probe(previous, refused=self._refused):
                 self.replaced = {"pid": previous.get("pid"), "instance_id": previous.get("instance_id")}
             publish(self.endpoint_file, descriptor)
             self.published = True

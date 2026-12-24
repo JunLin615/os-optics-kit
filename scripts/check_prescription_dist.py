@@ -20,10 +20,14 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import venv
 
 VERSION = re.compile(r"\d+(?:\.\d+)+(?:a\d+|b\d+|rc\d+|\.post\d+|\.dev\d+)?")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+#: Seconds before the install of a published Engine is tried again: pip's index view can lack a release for a few
+#: minutes after PyPI's JSON API has it.
+INDEX_WAITS_S = (30, 90)
 
 
 def engine_constraint(engine_wheel: Path | None, engine_version: str | None) -> str | None:
@@ -71,7 +75,17 @@ def install(run, work: Path, archive: Path, engine_wheel: Path | None, engine_ve
         path = work / "engine-constraint.txt"
         path.write_text(constraint, encoding="utf-8")
         options = ["--constraint", str(path)]
-    run("python", "-m", "pip", "install", "--report", str(report), *options, str(archive))
+    command = ("python", "-m", "pip", "install", "--report", str(report), *options, str(archive))
+    for wait in INDEX_WAITS_S if engine_version and not engine_wheel else ():
+        try:
+            run(*command)
+            break
+        except subprocess.CalledProcessError:
+            print(f"pip could not install with os-optics {engine_version}; a new release may not be in its index yet. "
+                  f"Trying again in {wait} s", flush=True)
+            time.sleep(wait)
+    else:
+        run(*command)
     run("python", "-m", "pip", "check")
     installed = {item["metadata"]["name"]: item for item in json.loads(report.read_text("utf-8"))["install"]}
     kit = installed["os-optics-kit"]

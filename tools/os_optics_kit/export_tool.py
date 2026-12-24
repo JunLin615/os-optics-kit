@@ -7,6 +7,8 @@ log names each component, surface or field the file could not state, and the com
 
 ``export tolerance-report`` (``export_tolerance``) writes a tolerance budget, the Monte Carlo yield and the
 compensators of saved tolerance and sensitivity studies, with the same loss log; it needs no Engine.
+
+``export compare`` (``export_compare``) reads an exported file again and compares it with its source Project.
 """
 
 from __future__ import annotations
@@ -73,6 +75,12 @@ def _catalog(path: Path | None) -> tuple[object, dict]:
     return catalog, {"path": path.absolute().as_posix(), "sha256": wc.sha256_bytes(data), "bytes": len(data)}
 
 
+def project_file(path: Path) -> Path:
+    """The Project a command reads: the file given, or the ``project.json`` of a run directory."""
+    path = Path(path).absolute()
+    return path / "project.json" if path.is_dir() else path
+
+
 def _project(path: Path) -> tuple[dict, bytes]:
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Project does not exist or is not a file: {path}")
@@ -103,7 +111,7 @@ def _counts(entries: list[dict]) -> dict:
 
 
 def export_zmx(args) -> dict:
-    project_path = Path(args.project).absolute()
+    project_path = project_file(args.project)
     out_dir = Path(args.out).absolute()
     document, data = _project(project_path)
     keep = (project_path, args.catalog)
@@ -159,13 +167,13 @@ def export_zmx(args) -> dict:
 
 def build_parser() -> wc.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit export", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,manufacturing,tolerance-report}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,manufacturing,tolerance-report,compare}")
     zmx = commands.add_parser("zmx", help="the whole coaxial system as a sequential .zmx subset, with its loss log",
                               description="Write PROJECT's optics as OUT/system.zmx (a sequential subset), the surface "
                               "table it was written from as OUT/surface-table.json, and every conversion entry as "
                               "OUT/loss-log.json. A refused system writes only the loss log and exits 1; an invalid Project or "
                               "configuration writes only the loss log and exits 4.")
-    zmx.add_argument("project", type=Path, help="the native Project JSON")
+    zmx.add_argument("project", type=Path, help="the native Project JSON, or a run directory")
     zmx.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
     zmx.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")
     zmx.add_argument("--glass", choices=("name", "model"), default="name",
@@ -179,10 +187,15 @@ def build_parser() -> wc.ArgumentParser:
     from . import export_tolerance  # imported here: it reads this module's loss-log constants
 
     export_tolerance.add_parser(commands)
+    from . import export_compare
+
+    export_compare.add_parser(commands)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import export_compare
+
     def workflow() -> dict:
         args = build_parser().parse_args(argv)
         if args.command == "manufacturing":
@@ -193,9 +206,11 @@ def main(argv: list[str] | None = None) -> int:
             from . import export_tolerance
 
             return export_tolerance.export_tolerance_report(args)
+        if args.command == "compare":
+            return export_compare.export_compare(args)
         return export_zmx(args)
 
-    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
+    return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES | export_compare.EXIT_CODES)
 
 
 if __name__ == "__main__":  # pragma: no cover

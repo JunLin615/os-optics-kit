@@ -98,20 +98,26 @@ def _run(args):
         if args.samples:
             settings = {"pupil_samples": args.samples}
 
-        def measure(request):
-            path = args.receipts / (request["request_hash"] + ".json")
-            if args.measure and not path.exists():
-                wc.write_json_atomic(path, acquire.measure(request))
-            profile.require(path.is_file(), "missing requested receipt", code="RECEIPT_MISSING",
-                            request_hash=request["request_hash"])
-            return wc.read_json(path)
+        def saved(request):
+            return args.receipts / (request["request_hash"] + ".json")
 
-        if action == "evaluate":
-            return measurement.evaluate(assembly, args.shift_mm, src, measure, settings=settings)
-        if args.n is None and args.shifts_mm is None:
+        def measure(requests):
+            missing = [request for request in requests if args.measure and not saved(request).exists()]
+            for i in range(0, len(missing), acquire.TOGETHER):
+                group = missing[i:i + acquire.TOGETHER]
+                for request, receipt in zip(group, acquire.measure_positions(group), strict=True):
+                    wc.write_json_atomic(saved(request), receipt)
+            for request in requests:
+                profile.require(saved(request).is_file(), "missing requested receipt", code="RECEIPT_MISSING",
+                                request_hash=request["request_hash"])
+            return [wc.read_json(saved(request)) for request in requests]
+
+        if action == "focus" and args.n is None and args.shifts_mm is None:
             profile.require(assembly["unit"] is None, "use --n or --shifts-mm for an assembly")
-            return measurement.evaluate(assembly, 0.0, src, measure, settings=settings)
-        return focus.focus(assembly, args.n, src, measure, shifts_mm=args.shifts_mm, settings=settings)
+        elif action == "focus":
+            return focus.focus(assembly, args.n, src, measure, shifts_mm=args.shifts_mm, settings=settings, together=True)
+        shift = args.shift_mm if action == "evaluate" else 0.0
+        return measurement.evaluate_together(assembly, [shift], src, measure, settings=settings)[0]
 
     design = wc.read_json(args.design)
     p = profile.check_profile(design["profile"])

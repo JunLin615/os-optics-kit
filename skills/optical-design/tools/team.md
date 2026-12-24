@@ -44,9 +44,9 @@ kind: tool
   `briefs/`, `reviews/RN/` (brief-initial.md, initial.md, brief-history.md, final.md), `skills/`.
 - `brief` and `review start`: `path`, `tokens`, `withheld` (what stage one leaves out) and `prompt`, the one line
   to give the new instance. `review history` is refused before the initial judgement.
-- `status`: observations (commits since each review, routes, unrouted solutions, requirement
-  counts by origin, open tasks, `design_mode`, `reviews`); no thresholds. A stopped route is not infeasible.
-- Writers (`actor`), reused starts, `HISTORY_NOT_READ`, independence: `tools/team/record.md`.
+- `status`: observations (commits, mandate changes since reviews, routes, unrouted solutions, requirement
+  counts, open tasks, `design_mode`, `reviews`), no thresholds. A stopped route is not infeasible.
+- `actor`, reused starts, `HISTORY_NOT_READ`, independence: `tools/team/record.md`.
 - Exit 0; 4 refused: `TEAM_NOT_FOUND`, `SOURCE_REQUIRED`, `EVIDENCE_REQUIRED`, `SKILL_EXISTS`, ...
 
 ## Minimal example

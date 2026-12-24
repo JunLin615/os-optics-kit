@@ -16,6 +16,13 @@ that are not in a release yet come first, under "Unreleased".
 - The Live result card says on a line of its own when a result is outside the model's scope or the Engine status is undetermined, apart from the targets (#248).
 - The Live page says why a finished attempt shows no beam: still being checked, replaced, run folder gone, other input, or not current with the reason. Beside it is a command that recomputes the recorded Project as a new attempt. The closed Figure button gives the same reason (#250).
 - Live view: **HOLD VIEW** (保持视角, key `H`) keeps the camera on the framing you chose, still open to orbit, pan and zoom, while light, results and newer versions of the same design go on. Releasing it, or going to another design, gives the camera back. Off by default (#251).
+- `os-optics-kit live case style CASE [auto|optical|bench]` reads or sets how the Live page draws one design: as optics alone, or on a laboratory bench. Open pages follow in place. No Project, hash, run or design node changes. (#264)
+- `os-optics-kit dfx check` reads an optional `chamfer` and `polishing_overrun_mm` per surface from the requirements file. A chamfer (the width of its face and its angle to the surface, as on the `cad export` drawing) is deducted from the edge and minimum thickness of round parts. An overrun adds the `OVERRUN` domain to the surface metrics; the bundled profile sets no limits for it. A chamfer in `--spec` is now deducted too, and `export manufacturing` prefers the requirements file's chamfer to the spec's. (#120)
+- `os-optics-kit dfx profile validate` (`warnings`) and the DFX report (`notices`) name a test uncertainty whose `applies_to` excludes no surface. (#124)
+- `os-optics-kit team status` shows `mandate_changes_since_review` beside `commits_since_review`, so a changed requirement is visible without a new design commit. Each review also reports `head_is_reviewed_project`, which is true again when a changed design was restored. (#190, #228)
+- A requirement's record says who changed its statement (`by`, `requirement set --by user|assistant`) and keeps the first statement in `original`, which the limit of 20 revisions never drops. Earlier records stay valid without an author. (#209)
+- `os-optics-kit export compare PROJECT FILE` compares an exported or re-imported file with its source Project: order, radii, diameters, thickness, air gaps, glass data, coatings, stop and aperture. It lists every difference, every value that could not be compared, faces that cross, and what the surface table does not hold. (#192, #134)
+- `os-optics-kit export manufacturing` takes `--tolerance` and `--sensitivity` studies of the same Project and lists, per lens element, the perturbed parameters with their sensitivity, budget share and inverse tolerance. `--xlsx` also writes the tables as a workbook. The `export` commands accept a run directory as the Project. (#134)
 
 ### Changed
 
@@ -23,6 +30,10 @@ that are not in a release yet come first, under "Unreleased".
   with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
   open from the working directory.
 - Development tools: `scripts/dev_env.py` names the Engine in the Kit version when the wheel requires exactly that Engine (`X.Y.Z+git.COMMIT.engine.VERSION`), so Kit wheels of one commit built for different Engines no longer share a file name (#253).
+- The Live page draws a lens design as optics alone, without a table, posts or a body for each field source, and frames its optics and rays. Interferometers and other laboratory layouts keep the bench. (#264)
+- The design-team and optical-review skill pages say what a review covers, when delegated work can close and that a change of depth supersedes the strategy entry. The tolerance page suggests separate rows for traced and budget-conditioned yield. (#222)
+- `os-optics-kit study imaging focus --measure` measures the missing sensor positions of one pupil density in one Engine request, up to 8 at a time. On the public probe this took about 30% less CPU time for three positions and 25 to 40% less for eight. Each position keeps its own receipt and request hash, and saved receipts stay valid. In Python: `acquire.measure_positions` and `focus(..., together=True)`. (#239)
+- `render`, `present` and `figure` on Windows also find a Chrome installed for one user, and use Edge when there is no Chrome or Chromium. (#197)
 
 ### Fixed
 
@@ -67,6 +78,16 @@ that are not in a release yet come first, under "Unreleased".
 - Projects that read modulator patterns from files keep them when `edit`, `field-points`, `optimize`, `architecture` or `cad import --into` writes a copy in another folder, and in every sample of a sweep, sensitivity, tolerance or candidate study. A missing or changed pattern file is reported with its name and the folder searched (#97).
 - A sweep or candidate study in which every sample ends in ERROR reports `NO_RESULT` with exit code 4 instead of `COMPLETED`, or `NO_FEASIBLE` for a constrained sweep (#97).
 - A recorded run that cannot be shown gets the state `not-current` with its reason (`result_reasons`) instead of staying pending. An attempt with no Project left answers 404 `PROJECT_UNAVAILABLE` instead of an endless 503, and a verified result that fails a later check is withdrawn (#147).
+- The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
+- `os-optics-kit dfx check` reports a surface extreme as `BOUNDED` instead of `EXACT` where rounding noise near a vertical tangent dominates it, and analyses each surface and domain radius once per check. (#125, #126)
+- Live page, light theme: a thin traced ray keeps a contrast of 3:1 along its path also where it crosses glass.
+- `project_changes_since_start` of a team review stays known when a node that a branch or HEAD moved through was collected: the design tree's `ref` and `head` events now record the Project. (#228)
+- `os-optics-kit requirement set` keeps earlier revisions exactly as they are, including members a host added and entries the Kit cannot read. (#209)
+- `os-optics-kit study imaging`: a profile number too large for a float gives `IMAGING_INVALID`, `batch` without a size names `--count`, a wavelength of incident weight 0 no longer stops a measurement with the Engine, and a modulus just above 1 near zero frequency no longer makes the receipt invalid. (#240)
+- The access check of a team delivery compares the content of its ledger, so an edit that keeps the file's size and times is noticed. (#240)
+- The embedded Viewer on Windows: a start no longer asks the port of a Viewer whose process has ended, and asks a port that refuses only once. Ctrl-Break stops a serving Viewer cleanly, so its descriptor and temporary folders are removed. (#197)
+- A `view --live` that fails to start no longer marks the folder's live channel, which sent later runs there instead of to the workspace's channel. `view --tree` makes its temporary folder only for the first node preview. (#197)
+- `os-optics-kit skills list`, `skills show` and `contrib` print UTF-8 like `cases`. They ended in a `UnicodeEncodeError` where stdout uses a codec without Chinese characters, such as piped output on a Western Windows.
 
 ## 0.10.0
 

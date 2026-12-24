@@ -65,6 +65,7 @@ import sys
 
 from . import _engine as _kit_engine
 from . import _frontmatter as fm
+from . import _output
 from . import _tempdir
 from . import case_taxonomy as T
 from ._resources import ROOT_ENV, data_root
@@ -144,21 +145,6 @@ class CaseError(Exception):
 class ArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         raise CaseError("BAD_ARGUMENT", message)
-
-
-def _write(text):
-    """UTF-8 on stdout whatever the console code page is (CASE.md holds units such as µm and °)."""
-    stream = getattr(sys.stdout, "buffer", None)
-    if stream is None:
-        sys.stdout.write(text)
-    else:
-        sys.stdout.flush()
-        stream.write(text.encode("utf-8"))
-        stream.flush()
-
-
-def _emit(document):
-    _write(json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
 def normalized_json(document):
@@ -1759,24 +1745,24 @@ def run(argv):
                    "publication": args.publication, "scale": args.scale, "tag": args.tag, "catalog": args.catalog}
         if any(value is not None for value in filters.values()):
             document = {**document, "cases": filter_cases(document["cases"], filters)}
-        _emit(document)
+        _output.emit(document)
         return EXIT_OK
     if args.command == "vocabulary":
-        _emit(T.vocabulary())
+        _output.emit(T.vocabulary())
         return EXIT_OK
     if args.command == "show":
-        _write((case_dir(args.name) / "CASE.md").read_text(encoding="utf-8"))
+        _output.write((case_dir(args.name) / "CASE.md").read_text(encoding="utf-8"))
         return EXIT_OK
     if args.command == "copy":
-        _emit(copy_case(args.name, args.dest, force=args.force))
+        _output.emit(copy_case(args.name, args.dest, force=args.force))
         return EXIT_OK
     if args.command == "images":
-        _emit(_images_command(args))
+        _output.emit(_images_command(args))
         return EXIT_OK
     if args.command == "patterns":
         engine_command()
         document = write_case_patterns(args.name, args.dest, catalog=args.catalog)
-        _emit(document)
+        _output.emit(document)
         return EXIT_OK if document["status"] == "WRITTEN" else EXIT_DIFFERENT
     if args.command == "verify":
         if sum(map(bool, (args.all, args.names, args.local))) != 1 or (args.local and args.root):
@@ -1792,16 +1778,16 @@ def run(argv):
                               prediction=args.prediction)
         except (OSError, ValueError) as exc:
             raise CaseError("CASE_IO", str(exc)) from None
-        _emit(document)
+        _output.emit(document)
         return EXIT_OK if document["status"] == "MATCH" else EXIT_DIFFERENT
     problems = check_all()
     if args.write:
         if problems:
-            _emit({"status": "PROBLEMS", "problems": problems})
+            _output.emit({"status": "PROBLEMS", "problems": problems})
             return EXIT_DIFFERENT
         index = build_index()
         index_path().write_text(index_text(index), encoding="utf-8", newline="\n")
-        _emit({"status": "WRITTEN", "path": "cases.json", "cases": len(index["cases"])})
+        _output.emit({"status": "WRITTEN", "path": "cases.json", "cases": len(index["cases"])})
         return EXIT_OK
     try:
         current = index_path().read_text(encoding="utf-8")
@@ -1814,8 +1800,8 @@ def run(argv):
     if generated is not None and current != generated:
         problems.append({"case": None, "code": "INDEX_STALE",
                          "message": "cases.json differs from the cases; run 'os-optics-kit cases index --write'"})
-    _emit({"status": "OK" if not problems else "PROBLEMS", "cases": len(case_names()), "root": data_root().as_posix(),
-           "problems": problems})
+    _output.emit({"status": "OK" if not problems else "PROBLEMS", "cases": len(case_names()),
+                  "root": data_root().as_posix(), "problems": problems})
     return EXIT_OK if not problems else EXIT_DIFFERENT
 
 

@@ -53,6 +53,7 @@ import re
 import sys
 
 from . import _frontmatter as fm
+from . import _output
 from ._engine import ENGINE_DISTRIBUTION, ENGINE_REQUIREMENT
 from ._resources import data_root
 from ._version import __version__
@@ -532,7 +533,7 @@ def legacy_names(history):
 
 def cmd_list(args):
     index = load_index(args.root)
-    print(json.dumps(index, ensure_ascii=False, separators=(",", ":")))
+    _output.emit(index)
     return EXIT_OK
 
 
@@ -568,7 +569,7 @@ def cmd_show(args):
     root = Path(args.root or data_root())
     index = load_index(root)
     path = resolve_page(index, args.name, args.page)
-    sys.stdout.write((root / index["skill"]["dir"] / path).read_text(encoding="utf-8"))
+    _output.write((root / index["skill"]["dir"] / path).read_text(encoding="utf-8"))
     return EXIT_OK
 
 
@@ -577,7 +578,7 @@ def cmd_index(args):
     catalog, problems = collect(root)
     summary = {"skill": ENTRY_NAME, "references": len(catalog["references"])}
     if problems:
-        _print({"status": "INVALID", **summary, "problems": problems})
+        _output.emit({"status": "INVALID", **summary, "problems": problems})
         return EXIT_FAILED
     text = index_text(build_index(catalog))
     path = root / INDEX_FILE
@@ -598,10 +599,10 @@ def cmd_index(args):
             state = "missing" if history_current is None else "missing hashes of the current pages"
             stale.append(f"{HISTORY_FILE} is {state}")
         if stale:
-            _print({"status": "STALE", **summary,
+            _output.emit({"status": "STALE", **summary,
                     "problems": [f"{p}; run 'os-optics-kit skills index --write'" for p in stale]})
             return EXIT_FAILED
-        _print({"status": "CURRENT", **summary})
+        _output.emit({"status": "CURRENT", **summary})
         return EXIT_OK
     written = []
     for target, old_text, new_text in ((path, current, text), (stored, history_current, history_new)):
@@ -609,7 +610,7 @@ def cmd_index(args):
             with open(target, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(new_text)
             written.append(target.as_posix())
-    _print({"status": "WRITTEN" if written else "UNCHANGED", **summary, "written": written})
+    _output.emit({"status": "WRITTEN" if written else "UNCHANGED", **summary, "written": written})
     return EXIT_OK
 
 
@@ -894,12 +895,8 @@ def install(dest, *, only=None, force=False, root=None, dry_run=False, history=N
 
 def cmd_install(args):
     only = [name.strip() for name in args.only.split(",") if name.strip()] if args.only else None
-    _print(install(args.dest, only=only, force=args.force, root=args.root, dry_run=args.dry_run))
+    _output.emit(install(args.dest, only=only, force=args.force, root=args.root, dry_run=args.dry_run))
     return EXIT_OK
-
-
-def _print(document):
-    print(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
 
 
 def build_parser():

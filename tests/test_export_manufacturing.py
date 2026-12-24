@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 from os_optics_kit import cli, export_manufacturing as em, import_prescription
 from tests.test_cli import run_blocked
+from tests.test_export_tolerance import edit_json, write_study
 from tests.workflow_fixtures import HAS_ENGINE, TempDir, invoke, requires_engine
 
 DATA = Path(__file__).parent / "data"
@@ -205,6 +206,27 @@ def _bounded_glass(material_id: str, max_nm: str) -> dict:
             source["spectral_lines"] = [line for line in source["spectral_lines"]
                                         if Decimal(str(line["wavelength_nm"])) <= Decimal(max_nm)]
     return document
+
+
+def _sheets(data: bytes) -> dict[str, list[list[tuple[str, bool]]]]:
+    """``{sheet: rows of (text, is a number)}`` of a workbook, read by its XML."""
+    from xml.etree import ElementTree
+    import zipfile
+
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = [s.get("name") for s in ElementTree.fromstring(archive.read("xl/workbook.xml")).iter(f"{ns}sheet")]
+        out = {}
+        for i, name in enumerate(names, 1):
+            rows = []
+            for row in ElementTree.fromstring(archive.read(f"xl/worksheets/sheet{i}.xml")).iter(f"{ns}row"):
+                cells = {c.get("r").rstrip("0123456789"): c for c in row}
+                width = rows and len(rows[0]) or len(cells)
+                letters = [(chr(64 + k // 26) if k >= 26 else "") + chr(65 + k % 26) for k in range(width)]
+                rows.append([("", False) if cells.get(at) is None else ("".join(cells[at].itertext()),
+                                                                        cells[at].get("t") is None) for at in letters])
+            out[name] = rows
+    return out
 
 
 @requires_extraction
@@ -466,6 +488,22 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertIn(("L1", "surfaces.S1.slope_error"), missing)
         self.assertNotIn(("L1", "centering"), missing)
 
+    def test_a_chamfer_of_the_requirements_replaces_the_specs(self):
+        requirements = self.temp / "chamfer-requirements.json"
+        requirements.write_text(json.dumps({
+            "schema": "os-optics-kit.dfx-requirements", "schema_version": 1,
+            "parts": {"L1": {"surfaces": {"S1": {"chamfer": {"width_mm": "0.15", "angle_deg": "30"}},
+                                          "S2": {"chamfer": None}}}}}), encoding="utf-8")
+        out = self.temp / "chamfer"
+        code, _, err = _export(MANUFACTURING / "5000548a.json", out, "--spec", MANUFACTURING / "spec.json",
+                               "--requirements", requirements)
+        self.assertEqual((code, err), (0, ""))
+        surfaces = {e["element_id"]: e["surfaces"] for e in _read(out)[0]["elements"]}
+        self.assertEqual(surfaces["L1"][0]["chamfer"]["source"], "requirements:parts.L1.surfaces.S1.chamfer")
+        self.assertEqual(surfaces["L1"][0]["chamfer"]["value"]["width"], "0.15")
+        self.assertIsNone(surfaces["L1"][1]["chamfer"]["value"])
+        self.assertEqual(surfaces["L2"][0]["chamfer"]["source"], "spec:defaults.surfaces.*.chamfer")
+
     def test_a_spec_part_that_names_no_lens_is_refused(self):
         spec = json.loads((MANUFACTURING / "spec.json").read_text(encoding="utf-8"))
         spec["parts"]["L9"] = {"part_number": "X"}
@@ -596,6 +634,127 @@ class ManufacturingTableTests(unittest.TestCase):
                 self.assertEqual(written, (GOLDEN / name).read_bytes())
         log = json.loads((out / "loss-log.json").read_text(encoding="utf-8"))
         self.assertEqual(log["files"]["json"]["sha256"], em.wc.sha256_bytes((GOLDEN / "manufacturing.json").read_bytes()))
+
+
+    def studies(self, name: str) -> tuple[Path, Path]:
+        """The small studies of ``test_export_tolerance`` on the microscope objective: ``R2`` bends L1/S2,
+        ``L1_decentre_x`` moves L1 and ``pair_shift`` moves two lenses, which binds it to none."""
+        document = json.loads((MANUFACTURING / "5000548a.json").read_text(encoding="utf-8"))
+        model = next(c["optical_model_id"] for c in document["components"] if c["instance_id"] == "L1")
+        tol, sens = write_study(self.temp / name, project=document)
+
+        def rebase(study):
+            for parameter in [*study["normalized"]["parameters"], *study.get("spec", {}).get("parameters", [])]:
+                for op in parameter["ops"]:
+                    if "model_id" in op:
+                        op["model_id"] = model
+            study["base_project"]["document_sha256"] = em.wc.canonical_digest(document)
+
+        edit_json(tol / "study.json", rebase)
+        edit_json(sens / "study.json", rebase)
+        return tol, sens
+
+    def test_simulated_tolerances_are_listed_with_the_lens_they_perturb(self):
+        tol, sens = self.studies("joined")
+        out = self.temp / "joined-out"
+        code, reply, err = _export(MANUFACTURING / "5000548a.json", out, "--tolerance", tol, "--sensitivity", sens)
+        self.assertEqual((code, err, reply["status"]), (0, "", "EXPORTED"))
+        self.assertEqual(sorted(p.name for p in out.iterdir()), sorted([*OUTPUTS, "manufacturing-tolerances.csv"]))
+        model, log, rows = _read(out)
+        elements = {e["element_id"]: e for e in model["elements"]}
+        radius, decentre = elements["L1"]["tolerances"]
+        self.assertEqual((radius["parameter"], radius["surface"], radius["field"], radius["low"], radius["high"]),
+                         ("R2", "S2", "R", -0.1, 0.1))
+        self.assertEqual((decentre["surface"], decentre["field"], decentre["unit"]), (None, "decentre_x", "um"))
+        # |0.3 mm/mm x 0.1 mm| and |-1 mm/mm x 40 um|
+        contributions = [entry["targets"][0]["contribution"] for entry in (radius, decentre)]
+        self.assertEqual([round(c, 12) for c in contributions], [0.03, 0.04])
+        self.assertAlmostEqual(decentre["targets"][0]["rss_share"], 0.04 ** 2 / (0.03 ** 2 + 0.04 ** 2))
+        self.assertEqual(elements["L2"]["tolerances"], [])
+        # a simulated offset is no drawing tolerance: that field stays missing
+        self.assertIn("surfaces.S2.radius_tolerance", elements["L1"]["missing"])
+        self.assertIsNone(elements["L1"]["surfaces"][1]["radius_tolerance"]["value"])
+        left = {(r["surface"], r["field"]) for r in elements["L1"]["not_simulated"]}
+        self.assertIn(("S1", "R"), left)
+        self.assertNotIn(("S2", "R"), left)
+        (other,) = model["other_tolerances"]
+        self.assertEqual((other["parameter"], other["element"]), ("pair_shift", None))
+        codes = {(e["code"], e["where"]) for e in log["entries"]}
+        self.assertIn(("PARAM_UNBOUND", "parameter:pair_shift"), codes)
+        self.assertIn(("TOLERANCE_NOT_SIMULATED", "L2/S1"), codes)
+        table = list(csv.DictReader(io.StringIO((out / "manufacturing-tolerances.csv").read_text(encoding="utf-8"))))
+        self.assertEqual([(r["element_id"], r["parameter"]) for r in table],
+                         [("L1", "R2"), ("L1", "L1_decentre_x"), ("", "pair_shift")])
+        self.assertEqual((table[2]["contribution"], table[2]["note"] != ""), ("", True))
+        self.assertIn("| S2 | R | -0.1 to 0.1 mm | R2 | spot | 0.03 mm | 0.36 |",
+                      (out / "manufacturing.md").read_text(encoding="utf-8"))
+
+    def test_a_study_of_another_design_is_not_joined(self):
+        tol, sens = self.studies("other")
+        edit_json(sens / "study.json", lambda s: s["base_project"].update(project_hash="b" * 64))
+        out = self.temp / "other-out"
+        code, reply, err = _export(MANUFACTURING / "5000548a.json", out, "--tolerance", tol, "--sensitivity", sens)
+        self.assertEqual((code, reply["status"]), (1, "REFUSED"))  # written, with the contributions missing
+        model, log, _ = _read(out)
+        self.assertEqual(log["refused"], ["SENSITIVITY_STUDY_MISMATCH"])
+        self.assertIsNone(model["elements"][0]["tolerances"][0]["targets"][0]["contribution"])
+        edit_json(tol / "study.json", lambda s: s["base_project"].update(document_sha256="c" * 64))
+        for args, expected in ((("--tolerance", tol), "PROJECT_MISMATCH"), (("--sensitivity", sens), "BAD_ARGUMENT")):
+            code, _, err = _export(MANUFACTURING / "5000548a.json", self.temp / "never", *args)
+            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, expected))
+        self.assertFalse((self.temp / "never").exists())
+
+    def test_a_zero_tolerance_study_is_named(self):
+        tol, _ = self.studies("zero")
+        edit_json(tol / "summary.json", lambda s: s["sampling"].update(zero_tolerance=True))
+        out = self.temp / "zero-out"
+        code, reply, _ = _export(MANUFACTURING / "5000548a.json", out, "--tolerance", tol)
+        self.assertEqual((code, reply["status"]), (1, "REFUSED"))
+        self.assertEqual(_read(out)[1]["refused"], ["ZERO_TOLERANCE_STUDY"])
+
+    def test_the_workbook_holds_the_same_cells(self):
+        tol, sens = self.studies("book")
+        args = ("--tolerance", tol, "--sensitivity", sens, "--spec", MANUFACTURING / "spec.json", "--xlsx")
+        books = []
+        for name in ("book-1", "book-2"):
+            code, reply, err = _export(MANUFACTURING / "5000548a.json", self.temp / name, *args)
+            self.assertEqual((code, err, reply["files"]["xlsx"]), (0, "", "manufacturing.xlsx"))
+            books.append((self.temp / name / "manufacturing.xlsx").read_bytes())
+        self.assertEqual(*books)
+        sheets = _sheets(books[0])
+        self.assertEqual(list(sheets), ["Elements", "Tolerances", "Losses", "Limitations"])
+        for sheet, file in (("Elements", "manufacturing.csv"), ("Tolerances", "manufacturing-tolerances.csv")):
+            text = (self.temp / "book-1" / file).read_text(encoding="utf-8")
+            self.assertEqual([[value for value, _ in row] for row in sheets[sheet]], list(csv.reader(io.StringIO(text))))
+        header, first = sheets["Elements"][:2]
+        kinds = {name: number for (name, _), (_, number) in zip(header, first)}
+        self.assertTrue(kinds["front_radius_mm"] and kinds["nd"])
+        self.assertFalse(kinds["part_number"] or kinds["front_radius_iso10110"])
+        log = json.loads((self.temp / "book-1" / "loss-log.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(sheets["Losses"]), 1 + len(log["entries"]))
+
+
+class JoinTests(unittest.TestCase):
+    """Which element a parameter belongs to, without an Engine."""
+
+    def test_a_cemented_face_belongs_to_both_glasses_and_a_component_to_all(self):
+        def glass(element_id, component, *surfaces):
+            return {"element_id": element_id, "component": component, "surfaces": [{"surface_id": s} for s in surfaces]}
+
+        def parameter(name, element, surface):
+            return {"name": name, "unit": "mm", "nominal": 0.0, "low": -1.0, "high": 1.0, "tolerance": 1.0,
+                    "distribution": "uniform", "binds": {"element": element, "surface": surface, "field": "R"},
+                    "binds_source": "spec", "unbound_reason": None}
+
+        body = {"elements": [glass("L2:G1", "L2", "S1", "S2"), glass("L2:G2", "L2", "S2", "S3")]}
+        em.join_tolerances(body, {"budgets": [], "not_simulated": [], "parameters": [
+            parameter("face", "L2", "S2"), parameter("rim", "L2", "S3"), parameter("tilt", "L2", None),
+            parameter("stop", "STOP", None)]})
+        self.assertEqual([[(t["parameter"], t["also"]) for t in e["tolerances"]] for e in body["elements"]],
+                         [[("face", ["L2:G2"]), ("tilt", ["L2:G2"])],
+                          [("face", ["L2:G1"]), ("rim", []), ("tilt", ["L2:G1"])]])
+        self.assertEqual([(t["parameter"], t["reason"]) for t in body["other_tolerances"]],
+                         [("stop", "STOP is not a glass element of this table")])
 
 
 @requires_extraction

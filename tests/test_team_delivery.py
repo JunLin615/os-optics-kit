@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 import os
+from pathlib import Path
 import queue
 import time
 from unittest import mock
@@ -862,6 +863,23 @@ def test_the_access_check_of_measured_work_does_not_grow_with_the_ledger(tmp_pat
     refuse("DELIVERY_CORRUPT", guard_delivery, "measure")
 
 
+def test_an_edit_that_keeps_size_and_times_of_the_ledger_is_still_read(tmp_path, monkeypatch):
+    commit(tmp_path)
+    r = Run(tmp_path, "B1")
+    r.job("long")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    path = r.lead.path
+    before, stat = path.stat(), Path.stat
+    # As on a file system with coarse times, or on one that lets a program set them back.
+    monkeypatch.setattr(Path, "stat", lambda self, **how: before if self.name == path.name else stat(self, **how))
+    guard_delivery("measure")
+    text = path.read_text()
+    path.write_text(text.replace("choose-long", "choose-song"))
+    assert len(path.read_bytes()) == before.st_size and path.read_text() != text
+    refuse("DELIVERY_CORRUPT", guard_delivery, "measure")
+
+
 def test_the_optical_history_holds_the_last_report_of_running_work(tmp_path):
     commit(tmp_path)
     r = Run(tmp_path)
@@ -947,7 +965,7 @@ def test_live_cases_of_a_team_delivery_are_closed_to_other_sessions(tmp_path, mo
         assert lead.path.read_bytes() == before  # a viewer attempts nothing, so nothing is recorded
 
         # Naming a closed case is an attempt: it is refused, changes nothing and is recorded.
-        for argv in (["show", "team"], ["current", "team", "v1"]):
+        for argv in (["show", "team"], ["current", "team", "v1"], ["style", "team", "bench"]):
             before = lead.path.read_bytes()
             assert live_tool.main(["case", *argv, "--channel", str(channel)]) == 4
             assert lead.path.read_bytes() != before
@@ -984,7 +1002,7 @@ def test_a_running_viewer_is_reused_only_for_the_same_view(tmp_path, monkeypatch
     node = commit(tmp_path, requirement=team_id)
     channel = str(live_channel.workspace_channel(tmp_path))
     config = EmbedConfig(instance_id="a" * 32, workspace=str(tmp_path), parent_origins=(), secret=b"s" * 32)
-    monkeypatch.setattr(endpoint, "probe", lambda descriptor: True)
+    monkeypatch.setattr(endpoint, "probe", lambda descriptor, **_options: True)
 
     def session(name):
         if name is None:

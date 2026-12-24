@@ -111,7 +111,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
     "export": (
         "export_tool",
-        "a .zmx subset of the system, a manufacturing table or a tolerance report, with a loss log",
+        "a .zmx subset of the system and its check, a manufacturing table or a tolerance report",
     ),
     "modulator": ("modulator", "generic SLM/DMD profiles and drive patterns (.npy + SHA-256) for MODULATOR devices"),
     "cad": ("cad_tool", "import STEP, IGES or STL parts: optics as exact surfaces, mechanics as opaque facets"),

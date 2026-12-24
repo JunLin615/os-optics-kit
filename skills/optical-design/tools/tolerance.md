@@ -66,7 +66,9 @@ os-optics-kit tolerance --verify-seed tol
 
 ## Limits
 
-- Fractions describe simulated samples under the declared distributions.
+- Fractions describe simulated samples under the declared distributions. When some errors enter a yield only as a
+  budget (outside the model's scope, so not traced), two labelled rows read more honestly than one: the yield with
+  the errors the Engine perturbed, and the yield conditional on the budget, naming what the budget stands for.
 - For each sampling rule, the same seed and spec reproduce `samples.csv`.
 
 ## Version
