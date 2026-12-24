@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import io
 import json
 import struct
 from xml.etree import ElementTree as ET
+import zipfile
 
 import pytest
 
@@ -200,6 +202,97 @@ def test_a_section_change_keeps_the_use_and_its_settings(executable, tmp_path):
         layout = _layout(page)
         assert (layout["plane"], layout["preset"], layout["stroke_percent"]) == (second, "paper", 138)
         assert layout["labels"][0]["name"] is None
+
+
+def _alpha(png):
+    """The transparency of a corner and the most opaque pixel."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as image:
+        assert image.mode == "RGBA"
+        alpha = image.getchannel("A")
+        return alpha.getpixel((0, 0)), alpha.getextrema()[1]
+
+
+@pytest.fixture
+def studio(executable, tmp_path):
+    pytest.importorskip("PIL.Image")
+    out = tmp_path / "editor"
+    assert figure.main([str(put(tmp_path / "input.json", section())), "--out", str(out), "--format", "html"]) == 0
+    with offline(executable, out / "figure.html") as page:
+        page.set_viewport_size({"width": 1250, "height": 880})
+        page.locator("#preset").select_option("video")
+        page.locator("#dpi").select_option("300")
+        yield page
+
+
+def test_export_all_layers_writes_one_archive_of_registered_plates(studio):
+    page = studio
+    single = {}
+    for part in ("", "optics", "labels", "rays"):
+        page.locator("#layer").select_option(part)
+        single[part or "composite"] = download(page, "#save-png")
+    page.locator("#zoom-in").click()
+    before = page.locator("#layer").input_value(), page.locator("#fit").inner_text()
+    with page.expect_download() as result:
+        page.locator("#export-layers").click()
+    assert result.value.suggested_filename == "input_video_XZ_layers.zip"
+    page.locator("#export-layers:enabled").wait_for()
+    assert "Skipped" not in page.locator("#message").inner_text()
+    assert (page.locator("#layer").input_value(), page.locator("#fit").inner_text()) == before == ("rays", "125%")
+
+    with zipfile.ZipFile(result.value.path()) as archive:
+        assert archive.testzip() is None
+        plates = {name: archive.read(name) for name in archive.namelist()}
+    assert list(plates) == [f"input_video_XZ_{part}.png" for part in ("composite", "optics", "rays", "labels")]
+    for name, png in plates.items():
+        assert png == single[name.removesuffix(".png").rsplit("_", 1)[1]]  # the same picture as a single export
+        assert struct.unpack(">II", png[16:24]) == (1920, 1080)
+        corner, most = _alpha(png)
+        assert corner == 0 and most > 200, name
+
+    # An empty layer is left out by name.
+    page.locator("#layer").select_option("")
+    page.locator("#annotate").uncheck()
+    with page.expect_download() as result:
+        page.locator("#export-layers").click()
+    page.locator("#message", has_text="Skipped empty layers: Annotations").wait_for()
+    with zipfile.ZipFile(result.value.path()) as archive:
+        assert archive.testzip() is None
+        assert [n.rsplit("_", 1)[1] for n in archive.namelist()] == ["composite.png", "optics.png", "rays.png"]
+    page.locator("#preset").select_option("paper")
+    assert page.locator("#export-layers").is_hidden()
+
+
+def test_preview_backdrop_never_reaches_the_files(studio):
+    from PIL import Image
+
+    page = studio
+    files = [download(page, button) for button in ("#save-png", "#save-layout")]
+    # The corner of the sheet is transparent, so a screenshot shows what lies behind it.
+    seen = {}
+    for backdrop in ("white", "dark", "checker"):
+        page.locator("#backdrop").select_option(backdrop)
+        with Image.open(io.BytesIO(page.locator("#artboard").screenshot())) as image:
+            seen[backdrop] = {c for _, c in image.convert("RGB").crop((4, 4, 34, 34)).getcolors()}
+        assert [download(page, button) for button in ("#save-png", "#save-layout")] == files
+    assert seen["white"] == {(255, 255, 255)} and seen["dark"] == {(13, 28, 43)}
+    assert len(seen["checker"]) > 1
+    page.locator("#transparent").uncheck()
+    assert page.locator("#backdrop").is_hidden()
+
+
+def test_a_failed_layer_export_never_reports_success(studio):
+    page = studio
+    downloads = []
+    page.on("download", lambda d: downloads.append(d.suggested_filename))
+    page.evaluate("""() => {
+        const real = OSOFigureRender.png;
+        OSOFigureRender.png = (sheet, part) => part === 'rays' ? Promise.reject(Error('no memory')) : real(sheet, part);
+    }""")
+    page.locator("#export-layers").click()
+    page.locator('#message[data-error="true"]:text-is("no memory")').wait_for()
+    assert page.locator("#export-layers").is_enabled() and downloads == []
 
 
 def test_layout_keeps_ids_after_reorder_and_refuses_incompatible_input(executable, tmp_path):

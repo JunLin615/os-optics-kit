@@ -7,11 +7,13 @@ Two verified runs have distinguishable splitter labels so the exported drawing i
 from __future__ import annotations
 
 import base64
+import io
 import json
 import shutil
 import struct
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+import zipfile
 
 import pytest
 
@@ -230,4 +232,59 @@ def test_embedded_live_studio_uses_the_pinned_attempt_and_inspect_saves_via_the_
         assert page.evaluate("() => window.__msgs.filter(m => m.data.type === 'os-optics.download').length") == 2
         assert page.evaluate("() => window.__loads") == 1
         assert not downloads and len(ctx.pages) == 1, downloads
+        assert not errors, errors
+
+
+def test_embedded_layer_export_sends_a_zip_only_to_a_host_that_takes_one(browser, runs, tmp_path):
+    """A host that never named ZIP would drop it unseen. It gets the plates one by one, as slowly as it accepts them."""
+    from playwright.sync_api import expect
+
+    channel, _, _ = runs
+    port = workbench._workbench_port()
+    with workbench._viewer(channel, None, parents=(f"http://127.0.0.1:{port}",)) as (server, config), \
+            workbench._workbench_at(server.url + "?camera=wide", port, sandbox=True), \
+            browser.new_context(viewport={"width": 1180, "height": 770}, locale="en-US") as ctx:
+        page, live, errors = workbench._open_embedded(ctx, server, config, port)
+        vb._wait_atts(live, "L.isCurrent(A['alpha/2'])")
+        expect(live.locator("#open-figure")).to_be_enabled()
+        live.locator("#open-figure").click()
+        studio = live.frame_locator("#figure-frame")
+        expect(studio.locator("#artboard svg")).to_be_visible(timeout=15000)
+        studio.locator("#preset").select_option("video")
+        studio.locator("#dpi").select_option("300")
+        frame = next(f for f in live.child_frames if f.url.endswith("/assets/figure.html"))
+        # Record the pauses between files instead of sitting through them.
+        frame.evaluate("""() => {
+            const real = window.setTimeout;
+            window.__pauses = [];
+            window.setTimeout = (fn, ms, ...rest) => {
+              if (ms < 1000 || ms > 2000) return real(fn, ms, ...rest);
+              window.__pauses.push(ms);
+              return real(fn, 0, ...rest);
+            };
+        }""")
+        export, message = studio.locator("#export-layers"), studio.locator("#message")
+        export.click()
+        expect(message).to_have_text("The app did not take a ZIP. Sent as separate PNG files.", timeout=20000)
+        page.wait_for_function("() => window.__msgs.filter(m => m.data.type === 'os-optics.download').length === 4")
+        sent = page.evaluate(workbench._MSGS_JS, "os-optics.download")
+        assert {(m["filename"].rsplit("_", 1)[1], m["mime"]) for m in sent} == {
+            (f"{part}.png", "image/png") for part in ("composite", "optics", "rays", "labels")}
+        assert len(frame.evaluate("window.__pauses")) == 3
+        plates = {m["filename"]: base64.b64decode(m["data"], validate=True) for m in sent}
+
+        challenge = {**vb._challenge(vb._nonce(), config.instance_id), "downloads": ["zip"]}
+        page.evaluate("m => window.toViewer(m)", challenge)
+        page.wait_for_function("() => window.__msgs.filter(m => m.data.type === 'os-optics.ready').length === 2")
+        archive = _host_save(page, config, export, 5, "_layers.zip", "application/zip")
+        expect(message).to_have_text("Sent to the app for saving", timeout=20000)
+        with zipfile.ZipFile(io.BytesIO(archive)) as saved:
+            assert saved.testzip() is None
+            assert {n: saved.read(n) for n in saved.namelist()} == plates
+
+        # A host that takes neither form gets no success message.
+        live.evaluate("window.__osOpticsEmbed.download = () => false")
+        export.click()
+        expect(message).to_contain_text("The app could not accept this file.", timeout=20000)
+        expect(message).to_have_attribute("data-error", "true")
         assert not errors, errors

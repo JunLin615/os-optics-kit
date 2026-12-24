@@ -17,6 +17,9 @@
     width:['Column','栏宽'], single:['Single · 90 mm','单栏 · 90 mm'], double:['Double · 180 mm','双栏 · 180 mm'],
     stroke:['Line weight','线宽'], mono:['Monochrome','黑白'], transparent:['Transparent','透明背景'],
     layer:['Layer','导出图层'], full:['Composite','合成图'], optics:['Elements','元件'], rays:['Rays','光线'],
+    exportLayers:['Export all layers','导出全部图层'], skipped:['Skipped empty layers: ','已跳过空图层：'],
+    separate:['The app did not take a ZIP. Sent as separate PNG files.','应用未接收 ZIP，已改为逐张交给应用保存 PNG。'],
+    backdrop:['Preview on','预览底色'], checker:['Checkerboard','棋盘格'], white:['White','白色'], dark:['Dark','深色'],
     path:['Optical path','光路'], plane:['Section','截面'], wave:['Wavelength','波长'], all:['All wavelengths','全部波长'],
     detail:['Enlarge','局部放大'], waist:['Ray intersection','边缘光线交点'], magnify:['Magnification','放大倍率'],
     fields:['Ray groups','光线组'], allFields:['All','全部'], evenly:['Spread','均匀选取'],
@@ -40,17 +43,18 @@
   };
   let locale = 'en', source = '', saveToHost, onClose, noticeTimer, useCurrent;
   let cuts, view, layout, sheet, zoom = 1, item = 0, layer = '', drag = null;
-  let uses = {}, undo = [], redo = [], inputTicket = 0, startWeight = null;
+  let uses = {}, undo = [], redo = [], inputTicket = 0, startWeight = null, exporting = false;
+  const HOST_SAVE_MS = 1200; // An app takes one file a second.
   const lastPlane = new Map();
   const t = k => words[k][locale.startsWith('zh') ? 1 : 0];
 
-  function notify(value, error = false) {
+  function notify(value, error = false, ms = error ? 7000 : 2850) {
     const box = $('message');
     clearTimeout(noticeTimer);
     box.dataset.error = String(error);
     box.textContent = value;
     box.hidden = !value;
-    if (value) noticeTimer = setTimeout(() => { box.hidden = true; },error ? 7000 : 2850);
+    if (value) noticeTimer = setTimeout(() => { box.hidden = true; },ms);
   }
 
   function preferences(prefs) {
@@ -133,7 +137,7 @@
     $('width-mm').value = u.width_mm;
     $('stroke').value = u.stroke_percent;
     $('stroke-value').textContent = u.stroke_percent+'%';
-    $('layer-row').hidden = !video;
+    $('layer-row').hidden = $('export-layers').hidden = !video;
     for (const option of $('layer').options) {
       option.disabled = !!option.value && !sheet.visible.includes(option.value);
     }
@@ -143,6 +147,7 @@
     $('label-mode').disabled = !u.annotate;
     for (const k of ['mono','transparent','scale','pupils','annotate','arrows']) $(k).checked = u[k];
     $('transparent').disabled = !!layer;
+    $('backdrop-row').hidden = !u.transparent && !layer;
     if (layer) $('transparent').checked = true;
     $('arrows').disabled = !sheet.channels.rays.length;
     const sizes = [...new Set([80,90,100,110,120,135,u.font_percent])].sort((a,b) => a-b);
@@ -191,7 +196,8 @@
     $('hint').hidden = !u.annotate || !sheet.positions.length || (layer && layer!=='labels');
     $('overlap').hidden = !sheet.risk.length;
     $('overlap').textContent = t('alert');
-    $('save-svg').disabled = $('save-png').disabled = $('save-layout').disabled = false;
+    $('save-svg').disabled = $('save-layout').disabled = false;
+    $('save-png').disabled = $('export-layers').disabled = exporting;
   }
 
   // Remember the cut's own edits, and what each use was last set to in this session.
@@ -287,6 +293,8 @@
     preview();
     controls();
   });
+  // Seen behind a transparent preview only. Neither the layout nor an exported file has it.
+  select('backdrop',v => { art.dataset.backdrop = v; });
   for (const k of ['mono','transparent','scale','pupils','annotate','arrows']) {
     wire(k,'change',e => change({[k]:e.target.checked}));
   }
@@ -419,24 +427,36 @@
     wire(input,'change',e => { load(e.target.files[0],input==='layout-file'); e.target.value = ''; });
   }
 
-  function filename() {
+  function filename(part = layer) {
     const stem = source.replace(/(?:\.scene|\.project)?\.json$/i,'').replace(/[^\p{L}\p{N}._-]/gu,'_').slice(0,52) || 'Optics';
-    return stem+'_'+layout.preset+'_'+view.pl.name.replace('+','-')+(layer ? '_'+layer : '');
+    return stem+'_'+layout.preset+'_'+view.pl.name.replace('+','-')+(part ? '_'+part : '');
+  }
+  // False when the app refuses the file. The app or the browser asks where to save it.
+  function save(blob,name) {
+    if (saveToHost) return saveToHost(name,blob)===true;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url),30000);
+    return true;
   }
   function download(blob,name) {
-    if (saveToHost) {
-      if (saveToHost(name,blob)!==true) throw Error(t('denied'));
-      notify(t('sent'));
-    } else {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url),30000);
-      notify(t('saved'));
+    if (!save(blob,name)) throw Error(t('denied'));
+    notify(t(saveToHost ? 'sent' : 'saved'));
+  }
+  async function busy(job) {
+    exporting = true;
+    $('save-png').disabled = $('export-layers').disabled = true;
+    notify(t('working'),false,60000);
+    try { await job(); }
+    catch (e) { notify(e.message,true); }
+    finally {
+      exporting = false;
+      $('save-png').disabled = $('export-layers').disabled = false;
     }
   }
   wire('save-layout','click',() => {
@@ -454,14 +474,29 @@
       } else download(render.svgBlob(svg),filename()+'.svg');
     } catch (e) { notify(e.message,true); }
   });
-  wire('save-png','click',async () => {
+  wire('save-png','click',() => busy(async () => {
     const name = filename()+'.png';
-    $('save-png').disabled = true;
-    notify(t('working'));
-    try { download(await render.png(sheet,layer),name); }
-    catch (e) { notify(e.message,true); }
-    finally { $('save-png').disabled = false; }
-  });
+    download(await render.png(sheet,layer),name);
+  }));
+  // Every plate comes from the sheet on screen at the click, whatever is edited meanwhile.
+  wire('export-layers','click',() => busy(async () => {
+    const shot = sheet, stem = filename('');
+    const empty = render.layers.filter(k => !shot.visible.includes(k));
+    const note = empty.length ? '  '+t('skipped')+empty.map(k => t(k==='labels' ? 'notes' : k)).join(', ') : '';
+    const files = [];
+    for (const part of ['',...shot.visible]) {
+      files.push({name:stem+'_'+(part || 'composite')+'.png',blob:await render.png(shot,part)});
+    }
+    let result = saveToHost ? 'sent' : 'saved';
+    if (!save(await render.zip(files),stem+'_layers.zip')) {
+      result = 'separate';
+      for (const [i,{name,blob}] of files.entries()) {
+        if (i) await new Promise(resolve => setTimeout(resolve,HOST_SAVE_MS));
+        if (!save(blob,name)) throw Error(t('denied')+'  '+name);
+      }
+    }
+    notify(t(result)+note,false,7000);
+  }));
   wire('copy','click',async () => {
     $('svg-code').select();
     try {

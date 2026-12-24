@@ -46,7 +46,11 @@ Choose **Figure** on a computed result in either viewer. The drawing keeps the r
 3. Enlarge an element or a crossing of the recorded marginal rays. The inset has its own scale bar. Read the calculated metrics for focal length and aberrations.
 4. Drag a label to reposition it, double-click to rename it, or use the controls to reset, undo, adjust line weight or switch to monochrome. **Save layout** records the section, component IDs, labels and their positions. **Load layout** matches those IDs on a subsequent result. **Lock frame** retains the physical bounds for a sequence. If a new result extends past those bounds, reframe the shot.
 
-The standalone viewer downloads an SVG with editable text or a PNG. In an embedded viewer the host handles PNG and layout JSON. **SVG source** opens selectable code for copying. The in-page studio works without a browser automation package.
+The standalone viewer downloads an SVG with editable text or a PNG. In an embedded viewer the host handles PNG and layout JSON. **SVG source** opens selectable code for copying.
+
+With the **Video** preset, **Export all layers** saves one ZIP with `composite`, `optics`, `rays` and `labels` PNG files from the figure on screen. All share one size and origin. The three layers are transparent, and the composite follows the **Transparent** switch. Empty layers are left out, and the page names them. An app that cannot save a ZIP receives the PNG files one by one. **Preview on** shows a transparent figure over a checkerboard, white or dark background. This affects the preview only, never a saved file.
+
+The in-page studio works without a browser automation package.
 
 ### Batch output
 
