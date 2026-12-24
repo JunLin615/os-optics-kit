@@ -193,7 +193,14 @@ is reported against its id as `UNSUPPORTED` with its problems, and gets no files
 | `GLASS_BODY_INVALID`, `SURFACES_INTERSECT`, `PROFILE_UNDEFINED_INSIDE_OUTLINE` | a body that is no valid solid |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | an asphere the STEP B-spline cannot hold within `--max-deviation` |
 | `STEP_CHECK_FAILED` | a STEP file whose read-back disagrees with the Project (should not happen; report it) |
-| `DRAWING_DOES_NOT_FIT` | a drawing whose texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
+
+An element whose STEP file is right but whose drawing cannot be made is `INCOMPLETE`. It gets its checked STEP file
+alone; `missing_files` names the PDF and DXF that are not there. The STEP file states no tolerance, so it is not a
+production release of the part, whatever the spec holds:
+
+| Problem | Drawing |
+| --- | --- |
+| `DRAWING_DOES_NOT_FIT` | its texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
 | `DIMENSION_NOT_EXACT` | a toleranced callout whose nominal is not the model's exact value (should not happen; report it) |
 
 ### The manufacturing spec
@@ -269,14 +276,15 @@ a first quotation.
   apertures and own edges. A toleranced dimension's limits are therefore the specified limits around the STEP solid's
   nominal: a 5.000049 mm thickness with `±0.00001` prints `5.000049 ±0.00001`, never `5 ±0.00001`. Only the
   computed reference edge thickness is rounded half up to 4 decimals. A toleranced callout whose nominal is not the
-  model's exact value is never drawn (the element is `UNSUPPORTED` with `DIMENSION_NOT_EXACT`). Table cells break a
-  tolerance after its `/` and never inside a number. A sheet whose texts cannot be laid out legibly is
+  model's exact value is never drawn (`DIMENSION_NOT_EXACT`). Table cells break a tolerance after its `/`
+  and never inside a number; a column that holds a longer number is wider. The scale is the largest at which the whole
+  sheet is legible. A sheet whose texts cannot be laid out legibly is
   `DRAWING_DOES_NOT_FIT`, and its `details.layout` names what does not fit: overlapping texts, a number wider than its
   table cell, or the views' size against the free areas of the sheet. In the DXF the part is at true size in model
   space with real DIMENSION entities that measure it. Each one carries the PDF's text, written out at the PDF's place,
   so a CAD program that regenerates a dimension cannot round its nominal. The precision and tolerance are recorded as
   overrides, and the sheet around the part is scaled by the drawing scale.
-- `export.json`: per element `status`, `files` (names, SHA-256, sizes), `geometry`, `drawing.callouts` (feature, text,
+- `export.json`: per element `status`, `files` (names, SHA-256, sizes), `missing_files`, `geometry`, `drawing.callouts` (feature, text,
   value, the model's exact `nominal` (null for the computed edge thickness), tolerance and the `limits_mm` it gives),
   `specification` (missing fields and where each value came from) and `problems`.
 
@@ -284,7 +292,7 @@ a first quotation.
 | --- | --- |
 | `EXPORTED`: every selected element exported for production | 0 |
 | `QUOTATION_DRAFT`: all exported, some as drafts | 2 |
-| `INCOMPLETE`: some elements `UNSUPPORTED` | 2 |
+| `INCOMPLETE`: some elements `UNSUPPORTED`, or without their drawing (`INCOMPLETE`) | 2 |
 | `NOTHING_EXPORTED`: no element could be exported | 2 |
 | refused (unknown id, invalid spec, `PART_FILE_CONFLICT` for two parts with one file name, `OUTPUT_EXISTS`) | 4 |
 

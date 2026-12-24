@@ -37,6 +37,7 @@ BACK = "BACK"
 #: ``LensPart.status`` of the selected element in the result (set by ``lens_export``).
 EXPORTED = "EXPORTED"
 QUOTATION_DRAFT = "QUOTATION_DRAFT"
+INCOMPLETE = "INCOMPLETE"
 UNSUPPORTED = "UNSUPPORTED"
 #: Roundoff of the dimensionless conic radicand at the domain edge, as in the Engine's surface mesh.
 DOMAIN_MARGIN = 8 * math.ulp(1.0)

@@ -91,8 +91,18 @@ def cylindrical() -> LensPart:
                 LensSurface("S2", BACK, 4.0, clear_aperture=rectangle("18", "10")), "4", rectangle("20", "12"))
 
 
+def tiny() -> LensPart:
+    """A biconcave lens of 0.67 mm with own edges: on both sides its dimension texts are far longer than the part, and
+    the inner ones move past the extension lines of the outer ones."""
+
+    ca, edge = circle("0.3640527384996"), circle("0.4640527384996")
+    return lens("L7", LensSurface("S1", FRONT, 0.0, radius_text="-1.1234567890123", clear_aperture=ca, edge=edge),
+                LensSurface("S2", BACK, 0.3, radius_text="1.1234567890123", clear_aperture=ca, edge=edge), "0.3",
+                circle("0.6684111925052"))
+
+
 PARTS = {"biconvex": biconvex, "meniscus": meniscus_annulus, "asphere": asphere, "cemented": cemented,
-         "cylindrical": cylindrical}
+         "cylindrical": cylindrical, "tiny": tiny}
 
 
 def complete_spec(part: LensPart, *, chamfer: bool = True) -> PartSpec:
@@ -474,10 +484,10 @@ class LayoutTests(unittest.TestCase):
 
     def test_a_number_wider_than_its_cell_is_reported(self):
         part, spec, tables = drawn("biconvex")
-        tables["iso_table"]["rows"][0][1] = "R 50.0000000000000000000000000000001 CX"
+        tables["iso_table"]["rows"][0][1] = "R 50." + "0" * 100 + "1 CX"
         sheet = ld.layout(part, spec, tables, CONTEXT)
         problems = ld.layout_problems(sheet)
-        self.assertTrue(any("'50.0000000000000000000000000000001' is" in p and "wider than its" in p
+        self.assertTrue(any("'50." + "0" * 100 + "1' is" in p and "wider than its" in p
                             for p in problems), problems)
         with self.assertRaises(ld.DrawingDoesNotFit) as caught:
             ld.build_drawing(part, spec, tables, CONTEXT)
@@ -512,6 +522,62 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(diameter=diameter):
                 self.assertEqual(ld.layout_problems(sheet), [])
                 self.assertEqual(sheet.scale_text, "50:1" if diameter == "2" else "1:1")
+
+    def test_radii_with_every_digit_of_an_import_fit(self):
+        """Small lenses of prescriptions 5000548a and US04384765-1: a radius read from a curvature has some 24 digits.
+        The table's surface columns take the room it needs, at a scale that shows the part."""
+
+        for name, front, back, ct, ca_front, ca_back, diameter in (
+                ("L2", "7.59600000000000041778", "-8.7219999999999992089146", "2.902", "7.78435929411",
+                 "8.043617104422", "8.043617104422"),
+                ("L1", "-13.612000000000000900896608", "36.445999999999999860120252", "4", "6", "6", "6"),
+                ("L2:G2", "5.2000000000000004784", "-116.29000000000001418575194", "3.5", "8.6", "8.6", "8.6")):
+            part = lens(name, LensSurface("S1", FRONT, 0.0, radius_text=front, clear_aperture=circle(ca_front)),
+                        LensSurface("S2", BACK, float(ct), radius_text=back, clear_aperture=circle(ca_back)), ct,
+                        circle(diameter))
+            for spec in (complete_spec(part), draft_spec(part)):
+                sheet = ld.layout(part, spec, tables_for(part, spec), CONTEXT)
+                with self.subTest(part=name, complete=spec.complete):
+                    self.assertEqual(ld.layout_problems(sheet), [])
+                    self.assertGreaterEqual(sheet.scale, 10.0)
+
+    def test_a_scale_whose_table_overflows_gives_way_to_a_smaller_one(self):
+        """The scale is chosen for the whole sheet: 20:1 needs the narrow table beside the views, 10:1 does not."""
+
+        part = lens("L2", LensSurface("S1", FRONT, 0.0, radius_text="7.596"),
+                    LensSurface("S2", BACK, 2.902, radius_text="-8.722"), "2.902", circle("8.04"))
+        spec = draft_spec(part)
+        tables = tables_for(part, spec)
+        self.assertEqual(ld.layout(part, spec, tables, CONTEXT).scale_text, "20:1")
+        for cell in (1, 2, 3):
+            tables["iso_table"]["rows"][0][cell] = "1." + "2" * 22
+        sheet = ld.layout(part, spec, tables, CONTEXT)
+        self.assertEqual(ld.layout_problems(sheet), [])
+        self.assertEqual(sheet.scale_text, "10:1")
+
+    def test_long_texts_of_tiny_lenses_keep_clear(self):
+        """Texts far longer than the part: a clear aperture inside a larger outline (its text would cross the
+        outline's extension line) and a radius whose leader above would cross another text."""
+
+        def surface(sid, role, z, radius, ca):
+            return LensSurface(sid, role, z, radius_text=radius, clear_aperture=circle(ca))
+
+        parts = [lens("L5", surface("S1", FRONT, 0.0, "0.5909999999999999", "1.1752620182986"),
+                      surface("S2", BACK, 0.59, "0.704", "0.6909867642786"), "0.59", circle("1.1752620182986")),
+                 lens("L6", surface("S1", FRONT, 0.0, None, "0.4684111925052"),
+                      surface("S2", BACK, 0.06, None, "0.3640527384996"), "0.06", circle("0.4684111925052")),
+                 tiny()]
+        for part in parts:
+            for spec in (complete_spec(part), complete_spec(part, chamfer=False), draft_spec(part)):
+                with self.subTest(part=part.element_id, complete=spec.complete,
+                                  chamfers=any(x.chamfer for x in spec.surfaces.values())):
+                    sheet = ld.layout(part, spec, tables_for(part, spec), CONTEXT)
+                    self.assertEqual(ld.layout_problems(sheet), [])
+                    self.assertEqual(sheet.scale_text, "50:1")
+                    features = [a.feature for a in all_annotations(sheet)]
+                    self.assertEqual(len(features), len(set(features)))
+                    self.assertLessEqual({"clear_aperture:S1", "clear_aperture:S2", "radius:S1", "radius:S2",
+                                          "outline_diameter", "centre_thickness", "edge_thickness"}, set(features))
 
 
 def pdf_text(data: bytes) -> str:

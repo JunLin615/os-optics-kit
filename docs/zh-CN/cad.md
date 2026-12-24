@@ -172,7 +172,13 @@ Project 中没有的 ID 会使请求被拒绝（`ELEMENT_NOT_FOUND`，并列出�
 | `GLASS_BODY_INVALID`、`SURFACES_INTERSECT`、`PROFILE_UNDEFINED_INSIDE_OUTLINE` | 不是有效实体的玻璃体 |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | STEP 的 B 样条无法在 `--max-deviation` 内表示的非球面 |
 | `STEP_CHECK_FAILED` | 回读结果与 Project 不一致的 STEP 文件（不应出现；请报告） |
-| `DRAWING_DOES_NOT_FIT` | 文字（过长的注释或数值）无法在一张 A3 图纸上清晰排版的图纸；`details.layout` 列出放不下的内容 |
+
+STEP 文件正确、但图纸无法生成的元件为 `INCOMPLETE`：只写出其已核对的 STEP 文件，`missing_files` 列出缺少的 PDF 和
+DXF。STEP 文件不含公差，因此无论规格内容如何，它都不是该零件的生产发布：
+
+| 问题 | 图纸 |
+| --- | --- |
+| `DRAWING_DOES_NOT_FIT` | 文字（过长的注释或数值）无法在一张 A3 图纸上清晰排版；`details.layout` 列出放不下的内容 |
 | `DIMENSION_NOT_EXACT` | 名义值不是模型精确值的带公差标注（不应出现；请报告） |
 
 ### 制造规格
@@ -238,13 +244,14 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
   比例、单位、状态、Project 及其 SHA-256、版本）。Project 给出的每个尺寸都打印其精确值，从不舍入：中心厚度、外形直径
   或宽度（恰为给定半宽的两倍）、半径、通光孔径和自身边缘。因此带公差尺寸的极限就是围绕 STEP 实体名义值的规定极限：
   5.000049 mm 厚、公差 `±0.00001` 打印为 `5.000049 ±0.00001`，绝不会是 `5 ±0.00001`。只有计算得到的参考尺寸边缘厚度
-  四舍五入到 4 位小数。名义值不是模型精确值的带公差标注不会被绘出（元件为 `UNSUPPORTED`，`DIMENSION_NOT_EXACT`）。
-  表格单元格中的公差在其 `/` 之后换行，绝不在数字中间断开。文字无法清晰排版的图纸为 `DRAWING_DOES_NOT_FIT`，其
+  四舍五入到 4 位小数。名义值不是模型精确值的带公差标注不会被绘出（`DIMENSION_NOT_EXACT`）。
+  表格单元格中的公差在其 `/` 之后换行，绝不在数字中间断开；含较长数字的列会加宽。比例取整张图纸仍清晰可读的
+  最大比例。文字无法清晰排版的图纸为 `DRAWING_DOES_NOT_FIT`，其
   `details.layout` 列出放不下的内容：互相重叠的文字、比所在表格单元格更宽的数字，或视图所需尺寸与图纸空闲区域的对比。
   DXF 中零件在模型空间按真实尺寸绘制，带有测量该几何的真正 DIMENSION 实体。每个实体都带有与 PDF 相同的文字，并放在
   PDF 上的同一位置，因此重新生成尺寸的 CAD 程序无法舍入其名义值。精度和公差记录为覆盖值，零件周围的图纸按绘图比例
   缩放。
-- `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`geometry`、`drawing.callouts`（特征、文本、
+- `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`missing_files`、`geometry`、`drawing.callouts`（特征、文本、
   数值、模型的精确 `nominal`（计算得到的边缘厚度为 null）、公差及其给出的 `limits_mm`）、`specification`（缺失字段及
   每个值的来源）和 `problems`。
 
@@ -252,7 +259,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 | --- | --- |
 | `EXPORTED`：每个选中元件都按生产图导出 | 0 |
 | `QUOTATION_DRAFT`：全部导出，部分为草图 | 2 |
-| `INCOMPLETE`：部分元件为 `UNSUPPORTED` | 2 |
+| `INCOMPLETE`：部分元件为 `UNSUPPORTED`，或缺少图纸（`INCOMPLETE`） | 2 |
 | `NOTHING_EXPORTED`：没有元件能够导出 | 2 |
 | 被拒绝（未知 ID、无效规格、两个零件同名文件的 `PART_FILE_CONFLICT`、`OUTPUT_EXISTS`） | 4 |
 

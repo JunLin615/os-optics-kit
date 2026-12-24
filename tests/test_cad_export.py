@@ -373,20 +373,28 @@ class Refusals(ExportCase):
 @requires_engine
 @requires_cad
 class IllegibleDrawing(ExportCase):
-    def test_a_drawing_that_does_not_fit_is_not_written(self):
+    def test_a_drawing_that_does_not_fit_leaves_the_step_file_alone(self):
         spec = json.loads(json.dumps(SPEC))
         spec["defaults"]["notes"] = [f"Note {i}: " + "x" * 230 for i in range(12)]
         spec["parts"]["L1"]["notes"] = [f"Part note {i}: " + "y" * 225 for i in range(12)]
         write(self.spec, spec)
         code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec))
         self.assertEqual(code, 2, err)
-        self.assertEqual(summary["status"], "NOTHING_EXPORTED")
+        self.assertEqual(summary["status"], "INCOMPLETE")
+        self.assertEqual(summary["elements"][0]["missing_files"], ["OSK-1001.pdf", "OSK-1001.dxf"])
         (element,) = self.report()["elements"]
-        self.assertEqual(element["status"], "UNSUPPORTED")
+        self.assertEqual(element["status"], "INCOMPLETE")
         self.assertEqual([p["code"] for p in element["problems"]], ["DRAWING_DOES_NOT_FIT"])
         self.assertTrue(element["problems"][0]["details"]["layout"], element["problems"][0])  # what does not fit
-        self.assertNotIn("files", element)
-        self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), ["export.json"])
+        # the STEP file is there, checked as ever; the drawing is named as missing and nothing claims production
+        self.assertEqual(element["missing_files"], ["OSK-1001.pdf", "OSK-1001.dxf"])
+        self.assertEqual({k: f["name"] for k, f in element["files"].items()}, {"step": "OSK-1001.step"})
+        self.assertTrue(element["geometry"]["step_check"]["ok"])
+        self.assertEqual(element["specification"]["missing"], [])
+        self.assertNotIn("drawing", element)
+        self.assertNotIn("PRODUCTION", json.dumps(element))
+        self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()),
+                         ["OSK-1001.step", "export.json"])
 
 
 def model_of(document: dict, model_id: str) -> dict:
@@ -592,12 +600,9 @@ class TolerancedNominals(ExportCase):
         write(self.spec, spec)
         self.project = ROOT / "cases" / "aspheric-lens" / "project.json"
         code, summary, err = self.export("--lens", "AS", "--spec", str(self.spec))
-        self.assertIn(summary["status"], ("EXPORTED", "INCOMPLETE"), err)
+        self.assertEqual(summary["status"], "EXPORTED", err)
         exported = 0
         for entry in self.report()["elements"]:
-            if entry["status"] == "UNSUPPORTED":  # only an illegible sheet may stop a part here
-                self.assertEqual([p["code"] for p in entry["problems"]], ["DRAWING_DOES_NOT_FIT"], entry)
-                continue
             exported += 1
             callouts = {c["feature"]: c for c in entry["drawing"]["callouts"]}
             self.assertEqual(callouts["centre_thickness"]["nominal"], entry["geometry"]["centre_thickness_mm"])

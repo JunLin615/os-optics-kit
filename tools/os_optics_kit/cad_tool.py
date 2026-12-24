@@ -29,7 +29,8 @@ material file).
 group; a unit id for all its lenses), a millimetre STEP solid of the nominal lens and one dimensioned drawing as PDF and
 DXF, named by part number, plus ``export.json``. Tolerances, ISO 10110 codes, coatings, chamfers and part numbers come
 from ``--spec`` only; a part missing a required value is a ``QUOTATION_DRAFT`` listing the missing fields, and an
-element whose geometry cannot be exported is ``UNSUPPORTED`` with its problems and no files.
+element whose geometry cannot be exported is ``UNSUPPORTED`` with its problems and no files. One whose drawing cannot
+be laid out keeps its checked STEP file alone and is ``INCOMPLETE``.
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ from pathlib import Path
 from . import workflow_common as wc
 
 #: Statuses of this tool and their exit codes: a Project of every part, or of some parts (the report lists the rest);
-#: export: every part exported for production, or drafts, some elements unsupported, nothing exported.
+#: export: every part exported for production, or drafts, some elements unsupported or without their drawing, nothing
+#: exported.
 EXIT_CODES = {"INSPECTED": 0, "IMPORTED": 0, "INCOMPLETE": 2,
               "EXPORTED": 0, "QUOTATION_DRAFT": 2, "NOTHING_EXPORTED": 2}
 ROLES = ("auto", "lens", "window", "prism", "mirror", "mechanical", "ignore")

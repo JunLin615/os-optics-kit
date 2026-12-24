@@ -14,8 +14,9 @@ DIMENSION entities, the sheet scaled by 1/scale around it).
 The sheet: the frame (ISO 5457), the title block (part number, element, title, material, scale, sheet, units, revision,
 drawing status, project file and short sha256, the Kit and Engine versions, ``ISO 10110``) in the lower right corner, a
 text column above it (the draft's missing data, the asphere tables, the notes), the ISO 10110 table under the views or
-in the column, and the views at the largest ISO scale at which every annotation text stays clear of the section, the
-lines and the other texts (``layout_problems`` states what is not). Surface callouts: ``R`` with the model's radius
+in the column, and the views at the largest ISO scale at which the whole sheet is legible: every annotation text clear
+of the section, the lines and the other texts, every number inside its table cell (``layout_problems`` states what is
+not). Surface callouts: ``R`` with the model's radius
 text, ``CX``/``CC`` (ISO 10110, seen from the air), ``ASPH`` for a conic or asphere (see its table), ``CYL`` for a
 cylindrical surface (drawn curved in the section across its straight axis; the other section says ``CYL, see section
 ..``), ``PL`` for a plane. Clear apertures: ``Øe`` for a round one, ``CA`` and the width for a rectangular one (per
@@ -36,10 +37,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
-from functools import partial
+from functools import lru_cache
+from itertools import chain
 import math
 import re
-from typing import Any, Callable, Iterable, Sequence, Union
+from typing import Any, Callable, Iterable, Iterator, Sequence, Union
 
 from . import drawing_pdf as pdf
 from .lens_model import CIRCLE, LensPart, LensSurface, Outline, PartSpec, Tolerance, decimal_text
@@ -78,6 +80,8 @@ TEXT_GAP = 1.0
 #: the chord tolerance of sampled profiles (mm, at true size)
 CHORD_MM = 0.0005
 HATCH_SPACING = 2.0
+#: the room left and right of a table cell's text (paper mm)
+CELL_PAD = 1.2
 PRODUCTION = "PRODUCTION"
 DRAFT_STATUS = "QUOTATION DRAFT - NOT FOR PRODUCTION"
 STANDARD = "ISO 10110"
@@ -509,9 +513,11 @@ def _tolerance_suffix(tolerance: Tolerance | None) -> str:
 
 def _linear(view_t: Transform, *, feature: str, p1: Point, p2: Point, direction: str, line_paper: float,
             prefix: str, nominal: str, tolerance: Tolerance | None, reference: bool, value_mm: float,
-            side: int, stated: bool = True) -> Annotation:
+            side: int, stated: bool = True, crossing: Sequence[float] = ()) -> Annotation:
     """A linear dimension between two feature points of a view. ``line_paper``: the dimension line's paper x (``V``)
-    or y (``H``); ``side``: the side its extension lines leave the part toward (+1 right/up, -1 left/down)."""
+    or y (``H``); ``side``: the side its extension lines leave the part toward (+1 right/up, -1 left/down);
+    ``crossing``: where the extension lines of the dimensions farther out cross this one's line (paper), which its
+    text keeps clear of."""
 
     body = prefix + nominal + _tolerance_suffix(tolerance)
     text = f"({body})" if reference else body
@@ -545,16 +551,25 @@ def _linear(view_t: Transform, *, feature: str, p1: Point, p2: Point, direction:
     mid = 0.5 * (lo[k] + hi[k])
     # the text sits above (H) or left of (V) the dimension line, centred. When it is wider than the room between the
     # arrows: on the side away from the part it stays centred, clear of the extension lines' overshoot; on the side
-    # toward the part (where the extension lines run) it moves beyond the upper (V) or right (H) end of the line
+    # toward the part (where the extension lines run) it moves beyond the upper (V) or right (H) end of the line. It
+    # moves there too, and past the last of them, where the extension lines of dimensions farther out would cross it
     text_side = 1 if direction == "H" else -1
     offset = TEXT_GAP
     text_line: Polyline | None = None
+    # the room at each end of a moved text: the font a CAD program puts in Helvetica's place runs up to 1/7 wider
+    spare = probe.width / 14.0
+
+    def crossed(centre: float) -> bool:
+        return any(abs(at - centre) < 0.5 * probe.width + spare + 0.5 for at in crossing)
+
     if probe.width > room:
-        if text_side == side:
+        if text_side == side and not crossed(mid):
             offset = EXTENSION + TEXT_GAP
         else:
-            start = hi[k] + (ARROW + 2.0 if span < 2 * ARROW + 2.0 else 1.5)
-            far = start + probe.width + 1.0
+            start = hi[k] + (ARROW + 2.0 if span < 2 * ARROW + 2.0 else 1.5) + spare
+            if crossed(start + 0.5 * probe.width):
+                start = max(start, max(crossing) + 1.5 + spare)
+            far = start + probe.width + spare + 1.0
             text_line = Polyline((hi, (hi[0], far) if k else (far, hi[1])), "DIMENSION")
             g.append(text_line)
             mid = start + 0.5 * probe.width
@@ -584,12 +599,6 @@ def _leader(view_t: Transform, *, feature: str, tip: Point, knee: Point, side: i
     points = (tip, view_t.inverse(knee), view_t.inverse(end))
     return Annotation(feature=feature, kind="LEADER", text=text, value_mm=value_mm, tolerance=tolerance,
                       graphics=tuple(g), label=label, points=points, nominal=nominal, decimals=_decimals(nominal))
-
-
-def _leader_at(view_t: Transform, feature: str, tip: Point, side: int, text: str, value_mm: float | None,
-               tolerance: Tolerance | None, nominal: str, knee: Point) -> Annotation:
-    return _leader(view_t, feature=feature, tip=tip, knee=knee, side=side, text=text, value_mm=value_mm,
-                   tolerance=tolerance, nominal=nominal)
 
 
 def _radius_text(surface: LensSurface, spec: PartSpec, profile: _Profile,
@@ -674,50 +683,68 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
     for side, items, base in ((-1, left_items, left), (1, right_items, right)):
         for n, (_, d) in enumerate(items):
             line = base + side * (DIM_FIRST + DIM_STEP * n)
+            crossing = [t((0.0, sign * half))[1] for half, _ in items[n + 1:] for sign in (1, -1)]
             annotations.append(_linear(t, feature=d["feature"], p1=(d["u"], d["half"]), p2=(d["u"], -d["half"]),
                                        direction="V", line_paper=line, prefix=d["prefix"], nominal=d["nominal"],
                                        tolerance=d["tolerance"], reference=d["reference"],
-                                       value_mm=float(Decimal(d["nominal"])), side=side))
+                                       value_mm=float(Decimal(d["nominal"])), side=side, crossing=crossing))
 
-    # horizontal dimensions: the edge thickness (reference) above, the centre thickness below
-    uf, ub = sec.front.u(h), sec.back.u(h)
-    et = drawing_number(ub - uf)
-    annotations.append(_linear(t, feature="edge_thickness" + ("" if part.rotational else f":{plane}"),
-                               p1=(uf, h), p2=(ub, h), direction="H", line_paper=top + DIM_FIRST, prefix="",
-                               nominal=et, tolerance=None, reference=True, value_mm=ub - uf, side=1, stated=False))
+    # horizontal dimensions: the centre thickness below, the edge thickness (reference) above
     chamfers = [(s, spec.surface(s.surface_id).chamfer) for s in part.surfaces]
     chamfers = [(s, c) for s, c in chamfers if c is not None and not c.none and c.width_text is not None]
+    centre: list[Annotation] = []
     if first:
         ct = exact_number(part.centre_thickness_text)
         below = bottom - DIM_FIRST - (4.0 if chamfers else 0.0)
-        annotations.append(_linear(t, feature="centre_thickness", p1=(part.front.vertex_z_mm, 0.0),
-                                   p2=(part.back.vertex_z_mm, 0.0), direction="H", line_paper=below, prefix="",
-                                   nominal=ct, tolerance=spec.centre_thickness_tolerance, reference=False,
-                                   value_mm=float(Decimal(ct)), side=-1))
+        centre.append(_linear(t, feature="centre_thickness", p1=(part.front.vertex_z_mm, 0.0),
+                              p2=(part.back.vertex_z_mm, 0.0), direction="H", line_paper=below, prefix="",
+                              nominal=ct, tolerance=spec.centre_thickness_tolerance, reference=False,
+                              value_mm=float(Decimal(ct)), side=-1))
+    clear = _Clearance(t, geometry, sec.boundary, [*annotations, *centre])
 
-    # leaders: each surface's radius above, the protective chamfers below, each at the first knee (outward, then
-    # higher or lower) where it crosses no other annotation and its text meets nothing
-    clear = _Clearance(t, geometry, sec.boundary, annotations)
+    def place(options: Iterator[Annotation]) -> None:
+        """The first option whose text meets nothing and whose lines cross no other text (else the first one)."""
 
-    def place(candidates: Iterable[Point], make: Callable[[Point], Annotation]) -> None:
-        options = [make(knee) for knee in candidates]
-        chosen = next((a for a in options if clear.free(a)), options[0])
+        first_option = next(options)
+        chosen = next((a for a in chain([first_option], options) if clear.free(a)), first_option)
         clear.add(chosen)
         annotations.append(chosen)
 
+    # the edge thickness is on the first line above the part, or above the texts that stand beside it there
+    uf, ub = sec.front.u(h), sec.back.u(h)
+    et = drawing_number(ub - uf)
+    text_top = max([top] + [a.label.box()[3] for a in annotations])
+    place(_linear(t, feature="edge_thickness" + ("" if part.rotational else f":{plane}"), p1=(uf, h), p2=(ub, h),
+                  direction="H", line_paper=line, prefix="", nominal=et, tolerance=None, reference=True,
+                  value_mm=ub - uf, side=1, stated=False)
+          for line in (top + DIM_FIRST, max(top + DIM_FIRST, text_top + TEXT_GAP + 1.0)))
+    annotations += centre
+
+    # leaders: each surface's radius above, the protective chamfers below, each at the first knee (outward, then
+    # higher or lower) where it crosses no other annotation and its text meets nothing. A radius with no free knee
+    # above goes below, and either one, last, beside the part beyond its vertical dimensions
     top_text = max([top] + [a.label.box()[3] for a in annotations])
-    bottom_text = min([bottom] + [a.label.box()[1] for a in annotations if a.direction == "V"])
+    low = min([bottom] + [a.label.box()[1] for a in annotations if a.direction == "V"])
+    drops = (6.0, 12.0, 18.0, 24.0)
+
+    def beside(side: int) -> list[Point]:
+        count = len(left_items if side < 0 else right_items)
+        x = (left if side < 0 else right) + side * (DIM_FIRST + DIM_STEP * count)
+        return [(x, bottom + (top - bottom) * i / 8 - TEXT_HEIGHT) for i in range(8, -1, -1)]
+
     for side, profile in ((-1, sec.front), (1, sec.back)):
         s = profile.surface
         feature, text, value, nominal = _radius_text(s, spec, profile, other_plane)
         tp = 0.55 * profile.edge
         if s.clear_aperture is not None:
             tp = min(tp, 0.55 * min(s.clear_aperture.half_widths))
-        tip = (profile.u(tp), tp)
         tol = spec.surface(s.surface_id).radius_tolerance if feature.startswith("radius:") and value else None
         x0 = left if side < 0 else right
-        place([(x0 + side * dx, top_text + dy) for dy in (6.0, 12.0, 18.0) for dx in (3.0, 8.0, 14.0, 20.0, 28.0)],
-              partial(_leader_at, t, feature, tip, side, text, value, tol, nominal))
+        knees = [(tp, (x0 + side * dx, top_text + dy)) for dy in drops[:3] for dx in (3.0, 8.0, 14.0, 20.0, 28.0)]
+        knees += [(-tp, (x0 + side * dx, low - dy)) for dy in drops for dx in (3.0, 8.0, 14.0, 20.0, 28.0)]
+        knees += [(tp, knee) for knee in beside(side)]
+        place(_leader(t, feature=feature, tip=(profile.u(v), v), knee=knee, side=side, text=text, value_mm=value,
+                      tolerance=tol, nominal=nominal) for v, knee in knees)
     if first:
         for s, chamfer in chamfers:
             assert chamfer is not None and chamfer.width_text is not None
@@ -725,11 +752,11 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
             corner = ((sec.front if front else sec.back).u(-h), -h)
             side = -1 if front else 1
             x0 = left if front else right
-            low = min(bottom, bottom_text)
-            place([(x0 + side * dx, low - dy) for dy in (6.0, 12.0, 18.0) for dx in (3.0, 8.0, 14.0, 20.0)],
-                  partial(_leader_at, t, f"chamfer:{s.surface_id}", corner, side,
-                          f"{s.surface_id}  chamfer {chamfer.text()}", float(chamfer.width_text),
-                          chamfer.width_tolerance, exact_number(chamfer.width_text)))
+            corners = [(x0 + side * dx, low - dy) for dy in drops for dx in (3.0, 8.0, 14.0, 20.0)]
+            place(_leader(t, feature=f"chamfer:{s.surface_id}", tip=corner, knee=knee, side=side,
+                          text=f"{s.surface_id}  chamfer {chamfer.text()}", value_mm=float(chamfer.width_text),
+                          tolerance=chamfer.width_tolerance, nominal=exact_number(chamfer.width_text))
+                  for knee in corners + beside(side)[::-1])
     title = f"SECTION {plane} ({'y' if plane == 'XZ' else 'x'} = 0)"
     return View(plane=plane, title=title, transform=t, geometry=tuple(geometry), annotations=tuple(annotations),
                 section=sec.boundary)
@@ -801,6 +828,11 @@ def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = Fals
     the line stays whole on its own line and overflows it (``layout_problems`` reports a text wider than its
     ``limit``). ``whole_numbers`` False (identifiers: a part number, a project name) breaks digits like letters."""
 
+    return list(_wrapped(text, width, height, bold, whole_numbers))
+
+
+@lru_cache(maxsize=2048)  # the same texts are wrapped again for every scale tried
+def _wrapped(text: str, width: float, height: float, bold: bool, whole_numbers: bool) -> tuple[str, ...]:
     lines: list[str] = []
     line = ""
     for word in pdf.printable(text).split(" "):
@@ -828,7 +860,7 @@ def wrap(text: str, width: float, height: float = TEXT_HEIGHT, bold: bool = Fals
             word = word[cut:]
         line = word
     lines.append(line)
-    return lines
+    return tuple(lines)
 
 
 def _pitch(height: float) -> float:
@@ -853,7 +885,7 @@ def _table(x: float, top: float, widths: Sequence[float], rows: Sequence[Sequenc
            bold_first_column: bool = False) -> tuple[list[Primitive], float]:
     """A ruled table: each cell's text wrapped to its column; returns its primitives and height."""
 
-    pad = 1.2
+    pad = CELL_PAD
     pitch = _pitch(TEXT_HEIGHT)
     items: list[Primitive] = []
     y = top
@@ -888,6 +920,23 @@ def _heading(x: float, top: float, text: str, width: float) -> tuple[list[Primit
     return items, len(lines) * _pitch(TITLE_HEIGHT) + 0.5
 
 
+def _column_widths(width: float, columns: Sequence[Sequence[str]]) -> list[float]:
+    """The widths of a table's columns: equal, but a column holding a number that needs more gets what it needs and
+    the others share the rest (equal again when the numbers need more than the table has)."""
+
+    # wrapped at no width at all, a cell breaks everywhere it may: what is left is its numbers
+    least = [max((pdf.text_width(piece, TEXT_HEIGHT) for cell in column for piece in wrap(cell, 0.0)), default=0.0)
+             + 2 * CELL_PAD + 0.1 for column in columns]
+    share = width / len(columns)
+    if sum(least) > width:
+        return [share] * len(columns)
+    wide: dict[int, float] = {}
+    while more := [c for c in range(len(columns)) if c not in wide and least[c] > share]:
+        wide.update((c, least[c]) for c in more)
+        share = (width - sum(wide.values())) / max(1, len(columns) - len(wide))
+    return [wide.get(c, share) for c in range(len(columns))]
+
+
 def _iso_table_block(tables: dict) -> _Block:
     iso = tables.get("iso_table") or {}
     columns = [str(c) for c in iso.get("columns", ["Left surface", "Material", "Right surface"])]
@@ -897,9 +946,9 @@ def _iso_table_block(tables: dict) -> _Block:
         labels = [row[0] for row in rows] if rows else [""]
         first = min(max(pdf.text_width(label, TEXT_HEIGHT, True) for label in labels) + 3.0, 0.22 * width)
         first = max(first, 12.0)
-        rest = (width - first) / 3.0
+        rest = _column_widths(width - first, [[row[c] for row in rows if c < len(row)] for c in (1, 2, 3)])
         items, height = _heading(x, top, "ISO 10110 SPECIFICATION", width)
-        cells, th = _table(x, top - height, [first, rest, rest, rest], [[""] + columns] + rows,
+        cells, th = _table(x, top - height, [first, *rest], [[""] + columns] + rows,
                            bold_first_column=True)
         return items + cells, height + th
 
@@ -1115,74 +1164,74 @@ def nominal_problems(sheet: Sheet, part: LensPart, spec: PartSpec) -> list[str]:
 
 
 def layout(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext) -> Sheet:
-    """The drawing model of a part: the sheet, the views at the largest ISO scale whose views fit with no overlapping
-    annotations, the tables and the title block.
+    """The drawing model of a part: the sheet, the views, the tables and the title block at the largest ISO scale at
+    which they are legible together (``layout_problems``); when none is, a layout that shows what is not.
 
     The title block is in the frame's lower right corner with a text column above it (the missing production data of
     a draft, the asphere tables, the notes). The ISO 10110 table goes under the views (tried first) or into the text
     column; a block the column cannot hold goes above the views. The views take the left of the sheet, or the whole
     width under the text column, whichever holds them at the larger scale."""
 
-    draft = not spec.complete
-    planes = ("XZ",) if part.rotational else ("XZ", "YZ")
-    arrangements = ("row",) if len(planes) == 1 else ("row", "column")
-    iso = _iso_table_block(tables)
-    blocks: list[_Block] = []
-    if draft:
-        blocks.append(_missing_block(list(tables.get("missing") or spec.missing)))
-    blocks += [_asphere_block(a) for a in tables.get("asphere_tables", [])]
-    notes = [str(n) for n in tables.get("notes", [])]
-    if notes:
-        blocks.append(_notes_block(notes))
+    best: tuple[int, Sheet] | None = None
+    for sheet in _sheets(part, spec, tables, context):
+        problems = len(layout_problems(sheet))
+        if not problems:
+            return sheet
+        if best is None or problems < best[0]:
+            best = (problems, sheet)
+    shown = next(_sheets(part, spec, tables, context, legible_texts=False), None) if best is None else best[1]
+    if shown is None:
+        reasons = _no_fit_problems(part, spec, tables, context)
+        raise DrawingDoesNotFit(f"the views of {part.element_id} with their dimension texts do not fit a free "
+                                f"area of the A3 sheet at any scale down to 1:50: " + "; ".join(reasons), reasons)
+    return shown
 
-    chosen: tuple[tuple[int, int], list[View], list[Primitive], list[Region]] | None = None
-    fallback = None
+
+def _planes(part: LensPart) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The part's section planes and the arrangements of their views to try."""
+
+    return (("XZ",), ("row",)) if part.rotational else (("XZ", "YZ"), ("row", "column"))
+
+
+def _sheets(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext,
+            legible_texts: bool = True) -> Iterator[Sheet]:
+    """Every sheet that holds the part's views, the largest scale first; with ``legible_texts``, only those whose
+    tables, notes and title block are legible by themselves (no view changes them)."""
+
+    planes, arrangements = _planes(part)
+    draft = not spec.complete
     for scale in SCALES:
-        s = scale[0] / scale[1]
         for iso_place in ("bottom", "column"):
-            column = list(blocks)
-            if iso_place == "column":
-                column.insert(1 if draft else 0, iso)
-            text_items, text_regions, areas = _place_text(part, spec, context, _scale_text(scale), draft, column,
-                                                          iso if iso_place == "bottom" else None)
+            text_items, text_regions, areas = _place_text(part, spec, tables, context, _scale_text(scale), iso_place)
+            if legible_texts and _text_problems([i for i in text_items if isinstance(i, Text)], text_regions):
+                continue
             for area in areas:
                 for arrangement in arrangements:
-                    views, titles = _place_views(part, spec, planes, s, area, arrangement)
+                    views, titles = _place_views(part, spec, planes, scale[0] / scale[1], area, arrangement)
                     if views is None:
                         continue
-                    candidate = (scale, views, text_items + titles, text_regions)
-                    fallback = fallback or candidate
-                    if not _view_problems(views):
-                        chosen = candidate
-                        break
-                if chosen:
-                    break
-            if chosen:
-                break
-        if chosen:
-            break
-    if chosen is None:
-        if fallback is None:
-            problems = _no_fit_problems(part, spec, planes, arrangements, areas)
-            raise DrawingDoesNotFit(f"the views of {part.element_id} with their dimension texts do not fit a free "
-                                    f"area of the A3 sheet at any scale down to 1:50: " + "; ".join(problems),
-                                    problems)
-        chosen = fallback
-    scale, views, extra, regions = chosen
-    items = _frame() + extra
-    regions = regions + [Region(f"view:{view.plane}", view_box(view)) for view in views]
-    callouts = tuple(a.callout() for v in views for a in v.annotations)
-    title = f"{spec.part_number} {part.element_id}"
-    return Sheet(width=SHEET_SIZE[0], height=SHEET_SIZE[1], title=title, scale=scale[0] / scale[1],
-                 scale_text=_scale_text(scale), views=tuple(views), items=tuple(items),
-                 underlay=tuple(_watermark()) if draft else (), regions=tuple(regions), draft=draft,
-                 callouts=callouts)
+                    yield Sheet(width=SHEET_SIZE[0], height=SHEET_SIZE[1], title=f"{spec.part_number} {part.element_id}",
+                                scale=scale[0] / scale[1], scale_text=_scale_text(scale), views=tuple(views),
+                                items=tuple(_frame() + text_items + titles),
+                                underlay=tuple(_watermark()) if draft else (),
+                                regions=(*text_regions, *(Region(f"view:{v.plane}", view_box(v)) for v in views)),
+                                draft=draft, callouts=tuple(a.callout() for v in views for a in v.annotations))
 
 
-def _place_text(part: LensPart, spec: PartSpec, context: DrawingContext, scale_text: str, draft: bool,
-                column: Sequence[_Block], bottom: _Block | None) -> tuple[list[Primitive], list[Region], list[Box]]:
-    """The title block, the text column and (``bottom``) the ISO table under the views; returns their primitives,
-    their regions and the areas the views may take."""
+def _place_text(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext, scale_text: str,
+                iso_place: str) -> tuple[list[Primitive], list[Region], list[Box]]:
+    """The title block, the text column and the ISO table (``iso_place``: ``bottom``, under the views, or ``column``);
+    returns their primitives, their regions and the areas the views may take."""
+
+    draft = not spec.complete
+    iso = _iso_table_block(tables)
+    column = [_missing_block(list(tables.get("missing") or spec.missing))] if draft else []
+    if iso_place == "column":
+        column.append(iso)
+    column += [_asphere_block(a) for a in tables.get("asphere_tables", [])]
+    notes = [str(n) for n in tables.get("notes", [])]
+    if notes:
+        column.append(_notes_block(notes))
 
     l, b, r, t = FRAME
     gap = 5.0
@@ -1194,10 +1243,10 @@ def _place_text(part: LensPart, spec: PartSpec, context: DrawingContext, scale_t
     left_x0, left_x1 = l + gap, tb_box[0] - gap
     lw = left_x1 - left_x0
     floor_left = b + gap
-    if bottom is not None:
-        h = bottom.height(lw)
-        out += bottom.draw(left_x0, floor_left + h, lw)
-        regs.append(Region(bottom.name, (left_x0, floor_left, left_x1, floor_left + h)))
+    if iso_place == "bottom":
+        h = iso.height(lw)
+        out += iso.draw(left_x0, floor_left + h, lw)
+        regs.append(Region(iso.name, (left_x0, floor_left, left_x1, floor_left + h)))
         floor_left += h + gap
     col_x0, col_x1 = tb_box[0] + gap, r - gap
     width = col_x1 - col_x0
@@ -1249,12 +1298,13 @@ def _need(probes: Sequence[tuple[str, str | None, Box, View]], arrangement: str)
             sum(b[3] - b[1] for b in boxes) + VIEW_SPACING * (len(boxes) - 1))
 
 
-def _no_fit_problems(part: LensPart, spec: PartSpec, planes: Sequence[str], arrangements: Sequence[str],
-                     areas: Sequence[Box]) -> list[str]:
+def _no_fit_problems(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext) -> list[str]:
     """Why no arrangement of the views fits the sheet at the smallest scale: what they need, the free areas, and the
     widest annotation texts (whose paper size no scale reduces)."""
 
     scale = SCALES[-1]
+    planes, arrangements = _planes(part)
+    areas = _place_text(part, spec, tables, context, _scale_text(scale), "column")[2]
     probes = _probes(part, spec, planes, scale[0] / scale[1])
     problems = []
     for arrangement in arrangements:
@@ -1379,9 +1429,15 @@ def layout_problems(sheet: Sheet) -> list[str]:
     the cell it was wrapped into (a number ``wrap`` cannot break), overlapping regions, texts overlapping one another,
     and annotation texts on lines or on the section. ``[]`` when clean."""
 
-    problems = _view_problems(sheet.views)
     texts: list[Text] = [i for i in sheet.items if isinstance(i, Text)]
     texts += [a.label for v in sheet.views for a in v.annotations]
+    return _view_problems(sheet.views) + _text_problems(texts, sheet.regions)
+
+
+def _text_problems(texts: Sequence[Text], regions: Sequence[Region]) -> list[str]:
+    """The problems of ``layout_problems`` that need only the texts and the regions."""
+
+    problems: list[str] = []
     for text in texts:
         if text.height < TEXT_HEIGHT - 1e-9:
             problems.append(f"text {text.text!r} is {text.height} mm high")
@@ -1395,7 +1451,6 @@ def layout_problems(sheet: Sheet) -> list[str]:
         for j in range(i + 1, len(boxes)):
             if boxes_overlap(boxes[i], boxes[j]):
                 problems.append(f"text {texts[i].text!r} overlaps text {texts[j].text!r}")
-    regions = list(sheet.regions)
     for i in range(len(regions)):
         if not _fits(regions[i].box, FRAME):
             problems.append(f"{regions[i].name} leaves the frame")
