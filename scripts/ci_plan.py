@@ -72,13 +72,26 @@ ENGINE_JOBS = frozenset({"tests", "windows", "tools", "cases", "browser", "dist"
 # The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs, each with one pytest worker per runner core
 # (--dist loadscope: a class, with its setUpClass, stays on one worker): one job per tuple and a last one with every other
 # test file, so each test runs in exactly one group and a new test file joins the last. An entry FILE::CLASS runs that class
-# there and the rest of the file in the group that lists the file (else the last group). The three files below trace dense
-# ray bundles in a few long classes (the longest 167 s of 540 s in run 51391358330) and would hold up the last group.
+# there and the rest of the file in the group that lists the file (else the last group). The files below hold about half
+# of the suite's test time in runs 51449040001 and 51493835924 (tests.xml); the long ones that are left run in the last group.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
     (
         "tests/test_ray_fans_engine.py",
-        "tests/test_field_aberrations_refractive_engine.py",
+        "tests/test_field_aberrations_engine.py",
         "tests/test_field_aberrations_known_mapping_engine.py",
+        "tests/test_field_aberrations_refractive_engine.py",
+        "tests/test_field_aberrations_stop_engine.py",
+        "tests/test_cad_export.py",
+        "tests/test_contrib_engine.py",
+        "tests/test_live_demo.py",
+        "tests/test_live_run_node.py",
+        "tests/test_optimize.py",
+        "tests/test_study_session.py",
+        "tests/test_tolerance_compensation.py",
+        "tests/test_tree_commands.py",
+        "tests/test_tree_portfolio.py",
+        "tests/test_tree_recovery.py",
+        "tests/test_zoom_engine.py",
     ),
 )
 # Tests that load every core themselves, or hold real processes to limits of about a second: they run after the parallel
