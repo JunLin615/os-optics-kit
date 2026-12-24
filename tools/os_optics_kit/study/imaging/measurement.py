@@ -5,7 +5,7 @@ coordinates, normalization and reported quantities before applying the supplied 
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from decimal import Decimal
 import math
 import re
@@ -28,6 +28,9 @@ UNITS = {"length": "mm", "wavelength": "nm_vacuum", "frequency": "cycles/mm", "f
          "dc": "transmitted/incident", "mtf": "1", "distortion": "1", "relative_illumination": "1"}
 LOST = ("clipped", "occulted", "missed", "reflected", "absorbed", "total_internal_reflection", "turned_back")
 STATUS = ("MEASURED", "UNSUPPORTED", "OBSTRUCTED", "UNKNOWN", "EXECUTION_ERROR")
+#: At a frequency near zero, a sum over pupil samples can give a color a modulus slightly above 1. Up to this limit the excess
+#: is far below the sampling error of a usual density, and the MTF is stated as 1. A larger one is no reading.
+UNIT_MODULUS = 1 + 1e-4
 
 
 def producer(kind: str, name: str, revision: str, *, wheel_sha256: str | None = None) -> dict:
@@ -129,9 +132,14 @@ def _spectrum(row: dict, p: dict, area: float | None) -> float:
     transmitted area. ``dc`` is their ratio. Dividing by a color's own clear area would hide clipping that differs
     between colors.
     """
-    lines, weights = row["lines"], p["incident_weights"]
-    require(isinstance(lines, list) and [c["wavelength_nm"] for c in lines] == p["wavelengths_nm"],
+    lines, colours = row["lines"], list(zip(p["wavelengths_nm"], p["incident_weights"], strict=True))
+    # A color without incident light adds nothing to any sum, so a producer can leave it out.
+    lit = [(nm, w) for nm, w in colours if w]
+    if isinstance(lines, list) and len(lines) == len(lit):
+        colours = lit
+    require(isinstance(lines, list) and [c["wavelength_nm"] for c in lines] == [nm for nm, _ in colours],
             "missing or reordered wavelengths")
+    weights = [w for _, w in colours]
     for c in lines:
         # Passive transmission cannot exceed incident power. A full visible hemisphere projects to pi sr.
         require(finite(c["dc"]) and 0 <= c["dc"] <= 1 + 1e-10
@@ -143,14 +151,14 @@ def _spectrum(row: dict, p: dict, area: float | None) -> float:
         if c["dc"] == 0 and c["otf"] is None:
             continue
         require(isinstance(c["otf"], list) and len(c["otf"]) == 2 and
-                all(_vector(h, 2) and math.hypot(*h) <= 1 + 1e-10 for h in c["otf"]),
+                all(_vector(h, 2) and math.hypot(*h) <= UNIT_MODULUS for h in c["otf"]),
                 "two unit-DC complex transfers in one frame required")
     flux = [w * line["dc"] for w, line in zip(weights, lines, strict=True)]
     total = math.fsum(flux)
     require(positive(total), "zero combined DC cannot be a measurement")
     require(_vector(row["mtf"], 2), "both MTF axes required")
     for i, mtf in enumerate(row["mtf"]):
-        expected = abs(sum(d * complex(*c["otf"][i]) for d, c in zip(flux, lines, strict=True) if d) / total)
+        expected = min(1.0, abs(sum(d * complex(*c["otf"][i]) for d, c in zip(flux, lines, strict=True) if d) / total))
         require(0 <= mtf <= 1 and _close(mtf, expected), "reported MTF differs from weighted complex sum",
                 field=row["id"], axis=i, expected=expected)
     return math.fsum(w * c["projected_sr"] for w, c in zip(weights, lines, strict=True))
@@ -321,7 +329,41 @@ def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[d
     With several, adjacent densities are compared and only an agreeing pair gives CONVERGED. ``adaptive`` refinement stops
     at the first such pair. ``all`` measures every density and decides on the last pair.
     """
+    return evaluate_together(assembly, [shift_mm], source, lambda samples: [measure(samples[0])], settings=settings)[0]
+
+
+def evaluate_together(assembly: dict, shifts_mm: Sequence[float], source: dict, measure: Callable[[list[dict]], list[dict]],
+                      *, settings: dict | None = None) -> list[dict]:
+    """``evaluate`` at several sensor positions, with one call of ``measure`` per pupil density for all that still need it.
+
+    The requests of a call differ only in their sensor position. ``measure`` returns their receipts in the same order."""
     guard_delivery("evaluate")
+    steps = [_evaluation(assembly, shift, source, settings) for shift in shifts_mm]
+    rows: list[dict] = [{} for _ in steps]
+    answers: dict[int, Any] = dict.fromkeys(range(len(steps)))
+    while answers:
+        asked = {}
+        for i, answer in answers.items():
+            try:
+                asked[i] = steps[i].throw(answer) if isinstance(answer, Exception) else steps[i].send(answer)
+            except StopIteration as decided:
+                rows[i] = decided.value
+        answers = dict(zip(asked, _receipts(list(asked.values()), measure), strict=True))
+    return rows
+
+
+def _receipts(samples: list[dict], measure: Callable[[list[dict]], list[dict]]) -> list:
+    """The receipts, or the failure of each request that fails on its own."""
+    if not samples:
+        return []
+    try:
+        return measure(samples)
+    except (RuntimeError, OSError) as exc:
+        return [exc] if len(samples) == 1 else [_receipts([sample], measure)[0] for sample in samples]
+
+
+def _evaluation(assembly: dict, shift_mm: float, source: dict, settings: dict | None) -> Generator[dict, Any, dict]:
+    """One position. Yields each request it needs, takes its receipt or its failure, and returns the record."""
     p = assembly["profile"]
     chosen = with_settings(p, settings)
     densities = chosen["pupil_samples"]
@@ -365,7 +407,7 @@ def evaluate(assembly: dict, shift_mm: float, source: dict, measure: Callable[[d
     for i, density in enumerate(densities):
         sample = request(assembly, shift_mm, density, source, settings=settings) if i else first
         try:
-            raw = measure(sample)
+            raw = yield sample
         except (RuntimeError, OSError) as exc:
             gates["execution"] = "UNKNOWN"
             result["failed_request"] = sample["request_hash"]

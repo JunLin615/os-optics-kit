@@ -321,6 +321,7 @@ run.
 os-optics-kit live case list --project doublet-1.json
 os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
+os-optics-kit live case style doublet bench --project doublet-1.json
 ```
 
 Each prints one JSON document. The channel is `--channel DIR`, else the one `live run` uses for the Project given
@@ -333,8 +334,40 @@ with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
   directory and `result`: `recorded` (the run directory still holds that attempt's run), `replaced` (it now holds
   another run), `other-input` (it holds a run of other Project content than the attempt's version) or `none`.
 - `current CASE VERSION`: makes that version current and prints the previous one.
+- `style CASE [auto|optical|bench]`: reads or sets how the page draws the design (below).
 
 Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VERSION_NOT_FOUND`).
+
+### Optics alone or on a bench: `live case style`
+
+The page draws a design in one of two styles.
+
+- `optical` shows the lenses, stops, light, image and observation planes, and the equipment the Project models. The
+  camera frames these and the light that reaches the first element.
+- `bench` adds a laboratory setting: a table, a rail or posts, holders and source housings. These are drawn for context.
+  No Project declares them, and they are not part of the design.
+
+A design starts with the setting `auto`, which picks the style from what the design says of itself: its title and
+requirement, a declared `design_intent`, a beam splitter, mirrors that fold the path, modelled detectors and dumps, or a
+lens prescription with an image plane. An interferometer opens on a bench. A lens opens as optics alone, however many
+field sources it has, and so does a design that gives no clear sign.
+
+Ask your assistant for the other style, or set it yourself:
+
+```bash
+os-optics-kit live case style expander bench --project expander.json
+os-optics-kit live case style expander.json bench
+os-optics-kit live case style expander --project expander.json
+os-optics-kit live case style expander auto --project expander.json
+```
+
+The design is named by its case, its Project file (also before its first run) or a run directory. The command prints
+the `setting`, the `style` drawn and `why`; without a style it only reads. An open page follows within a second, keeps a
+view you hold, and stays on the same run and version.
+
+Each design keeps its own setting, also after the viewer restarts. It is stored in the channel, apart from the design's
+records: the Project, its hash, its runs and the design tree do not change, and nothing is computed again. An unknown
+design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVALID` (exit status 4).
 
 ### Older channels and runs that declare no case
 
@@ -381,6 +414,7 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   - the glass while the Engine computes;
   - the element an edit changed;
   - the light reaching the image plane when a result lands.
+- **Scene style.** A design is drawn as optics alone or on a laboratory bench (`live case style`, above).
 - **Light on the bench.** A straight lens train may show a faint guide while the run is in progress.
   A folded bench waits for the trace. Light then follows the verified ray segments, turning at each reflection
   and continuing along each branch from its split point. The animation follows geometric path length.
@@ -388,8 +422,8 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Observation planes.** A virtual observation used solely by secondary rays stays out of the main-path view.
   Where a folded preview cannot distinguish several unassigned virtual observations, Live waits for the trace
   before placing them. Named measurement targets and catalogued devices remain visible. A non-absorbing
-  measurement followed by another screen on the same path appears as a transparent grid. Mounts and holders
-  provide visual context. The project, analysis and ray records are unchanged.
+  measurement followed by another screen on the same path appears as a transparent grid. In the bench style, mounts
+  and holders provide visual context. The project, analysis and ray records are unchanged.
 - **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
   two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
   the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results

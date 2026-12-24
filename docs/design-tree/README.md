@@ -13,10 +13,12 @@ itself as its root; the kit keeps reading and writing it where it holds nodes (`
 it), and the fixture here is one. Everything below is relative to a tree root.
 
 `design.json` (schema `os-optics.design`, `v` 1) registers the requirement: its `id`, a short `name`, the full
-statement `requirement`, and `revisions` (`[{"at", "requirement"}]`: the earlier statements, oldest first, each
-with the time it was replaced). A registration written before these fields has `title` and `spec` instead: read
-the name as `name`, else `title`, and the statement as `requirement`, else `spec`. Storage keeps the word "design"
-for what is now called a requirement (`designs/`, `design.json`, ids `d-...`). Outside a host,
+statement `requirement`, and `revisions` (`[{"at", "requirement", "by"}]`: the earlier statements, oldest first,
+each with the time it was replaced and who replaced it). `original` (`{"requirement", "by"}`) is the first statement
+and who wrote it ([what a host writes](#write-designjson-from-a-host)). `by` is `"user"` or `"assistant"`, and absent
+where nobody recorded it: read that as unknown. A registration written before these fields has `title` and `spec`
+instead: read the name as `name`, else `title`, and the statement as `requirement`, else `spec`. Storage keeps the
+word "design" for what is now called a requirement (`designs/`, `design.json`, ids `d-...`). Outside a host,
 `<workspace>/.os-optics/current.json` (`{"schema": "os-optics-kit.current", "v": 1, "requirement", "solution",
 "updated_at"}`) names the requirement and solution the workspace's commands use.
 
@@ -31,6 +33,27 @@ for what is now called a requirement (`designs/`, `design.json`, ids `d-...`). O
 
 The schema files are exactly what `os-optics-kit node schema tree|node|event|artifact` prints (JSON Schema draft
 2020-12), with a final newline; the kit's tests compare them both ways.
+
+## Write `design.json` from a host
+
+A host keeps the registrations of the conversations it binds. It writes the file by atomic replacement and keeps every
+member it does not know. For the statement:
+
+1. **First statement.** When a requirement gets its first non-empty statement, on creation or later, write
+   `"original": {"requirement": <the full statement>, "by": <author>}`. Never change or drop `original` afterwards.
+2. **Changed statement.** Append `{"at": <now>, "requirement": <the statement being replaced>, "by": <who makes this
+   change>}` to `revisions`, keep the newest 20, and leave the entries already there as they are, `by` included. `by`
+   belongs to the change made at `at`, so it names the author of the statement that comes next, not of the text in the
+   same entry. Clearing a statement and stating it again are two changes: the second entry has an empty `requirement`.
+3. **Author.** `"user"` when the person entered the text in the host's own interface, `"assistant"` when a tool call or
+   a command of the assistant did. Leave `by` out when the host cannot tell.
+4. **Earlier records.** Add no `by` to entries that lack it. A record without `original` still shows its first
+   statement while `revisions` has fewer than 20 entries: the oldest entry, or `requirement` when there is none. Copy
+   that into `original`, without `by`, at the next change. With 20 entries the first statement may be gone: leave
+   `original` out.
+
+The Kit does the same outside a host (`requirement new` and `requirement set`, `--by`, default `assistant`), and
+`os_optics_kit.design_scope.requirement_view` reads all of these forms.
 
 ## Read a tree without the kit
 
@@ -56,7 +79,8 @@ lock through the kit's CLI or Python API).
    study, on the one node the kit records for it).
 6. Events: read the rotated segments `events/*.jsonl` in name order, then `events.jsonl`. Each complete line (ending
    in a newline) is one event; hold an unfinished last line (no newline yet) until it is complete; order by `seq`
-   (gap-free from 1); skip a `type` you do not know. Known types: `commit`, `ref`, `head`, `gc`.
+   (gap-free from 1); skip a `type` you do not know. Known types: `commit`, `ref`, `head`, `gc`. `project_hash` is
+   the Project of the node an event names; `ref` and `head` events of earlier kits lack it.
 7. `provenance.jsonl` (optional): one line per commit, `{"v": 1, "node", "branch", "actor", "run", "at"}`, and
    `"auto": true` with `"kind": "run" | "study"` on a commit the kit made by itself for a finished run or study.
    Skip a line you cannot use and an unfinished last line.

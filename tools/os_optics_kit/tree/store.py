@@ -685,8 +685,9 @@ class TreeStore:
         if move and value.startswith("ref: refs/heads/") and value != target:
             named = value[len("ref: refs/heads/"):]
             if self.read_ref(named) is None and not self.started(named):
-                return self.transaction(HEAD_REF, value, target, {"type": "head", "old": value, "new": target,
-                                                                  "node_id": node_id})
+                return self.transaction(HEAD_REF, value, target, {
+                    "type": "head", "old": value, "new": target, "node_id": node_id,
+                    "project_hash": self.project_hash(node_id)})
         return None
 
     def started(self, branch: str) -> bool:
@@ -825,6 +826,11 @@ class TreeStore:
         doc = json.loads(data.decode("utf-8"))
         self._node_cache[node_id] = doc
         return doc
+
+    def project_hash(self, node_id: str) -> str:
+        """The Project hash of a stored node. A ``ref`` or ``head`` event records it, as a ``commit`` event does, so
+        the event still says which Project the ref moved to after the node is collected."""
+        return self.read_node(node_id)["identity"]["project"]["hash"]
 
     def node_ids(self) -> list[str]:
         """Every stored node id (sorted)."""

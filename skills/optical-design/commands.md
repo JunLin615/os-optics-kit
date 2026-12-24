@@ -8,12 +8,12 @@ Prefix commands with `os-optics-kit`.
 - `workflows/delivery-depth.md` — none — depth, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — published lenses.
-- `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to Projects.
-- `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
-- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts.
+- `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len.
+- `tools/export.md` — `export zmx|compare|manufacturing` — .zmx, check, lens table.
+- `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — STEP, ISO 10110.
-- `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT and pose checks.
-- `tools/candidates.md` — `candidates --category ...` — catalog parts passing filters.
+- `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT, pose.
+- `tools/candidates.md` — `candidates --category ...` — catalog parts.
 
 ## Edit and run
 
@@ -28,7 +28,7 @@ Prefix commands with `os-optics-kit`.
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
 - `guides/context-budget.md` — none — keep output small. `guides/project-schema.md` — Project fields.
 - `tools/view.md` — `view P.json|RUN` — 3D viewer; `--live`.
-- `tools/live.md` — `live run P.json` — live feed.
+- `tools/live.md` — `live run P.json` — feed, scene style.
 
 ## Studies
 

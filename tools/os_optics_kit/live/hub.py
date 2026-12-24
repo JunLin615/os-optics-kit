@@ -57,10 +57,11 @@ from typing import Any
 from ..interop import json_safe
 from ..viewer.snapshot import TargetSpec
 from ..viewer.watcher import ViewerSession
+from . import scene_style
 from .access import Access
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
-                     attempt_liveness, end_status, epoch, valid_case_key, valid_id)
+                     _stat_key, attempt_liveness, end_status, epoch, valid_case_key, valid_id)
 from .provider import CommandTail
 from .registry import (RETENTION_S, former_workspace, placed, process_namespace, run_binding, same_input, solution_of,
                        valid_design, valid_session, valid_version_id)
@@ -475,6 +476,8 @@ class _Case:
     archived: bool = False
     attempts: dict[int, _Attempt] = field(default_factory=dict)
     emitted: dict[str, Any] | None = None
+    style: dict[str, Any] | None = None  # scene_style.resolve: how the page draws it
+    shown_project: tuple[str, Any] | None = None  # the version the style was read from, and its Project document
 
     @property
     def key(self) -> str:
@@ -547,6 +550,7 @@ class _Case:
             "designs": designs,
             "solution": solutions[0] if solutions else None if tail.legacy else solution_of(meta),
             "solutions": solutions,
+            "scene_style": self.style,
             "current_version": current.get("version_id"),
             "current_set_at": current.get("set_at"),
             "versions": versions,
@@ -612,7 +616,10 @@ class LiveHub:
         self._subscribers: set[queue.Queue[Any]] = set()
         self._live_seq = 0
         self._home_sub = home_session.state.subscribe()
-        self._home_summary = compact_summary(home_session.state.envelope())
+        self._home_scene = compact_summary(home_session.state.envelope())
+        self._home_style: dict[str, Any] | None = None
+        self._home_summary = self._home_doc()
+        self._home_key: tuple[Any, str] | None = None  # the design of the home scene, and what it was told from
         self._workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="os-optics-kit-live-session")
         self._closer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="os-optics-kit-live-close")
         self._verify_wake = threading.Event()
@@ -908,7 +915,12 @@ class LiveHub:
             self._liveness_at = now
             self._follower.read_beats()
             relinked = self._follower.refresh_ends(LINK_WATCH_S)
+            home_style = self._restyle_home()
             with self._lock:
+                self._home_style = home_style
+                for case in self._cases.values():
+                    if not self._closed and self._style_locked(case) != case.style:
+                        self._emit_case_locked(case)
                 for case_key, n, end in relinked:  # a node was linked to an ended attempt (or a note added)
                     found = self._attempt(case_key, n)
                     if found is not None and found.end is not None and not self._closed:
@@ -957,7 +969,37 @@ class LiveHub:
         for sub in list(self._subscribers):
             offer(sub, ("live", payload))
 
+    def _home_doc(self) -> dict[str, Any] | None:
+        return self._home_scene and {**self._home_scene, "scene_style": self._home_style}
+
+    def _style_locked(self, case: _Case) -> dict[str, Any]:
+        """How the page draws the case (``live.scene_style``), judged by its current version."""
+        tail = case.tail
+        meta = {**tail.meta, "title": tail.meta.get("title") or tail.meta.get("project_name")}
+        version = (tail.current or {}).get("version_id")
+        if version is not None and (case.shown_project is None or case.shown_project[0] != version):
+            project = scene_style.read_project(self._version_copy(tail, version))
+            case.shown_project = None if project is None else (version, project)
+        setting = scene_style.read_setting(self.channel, *scene_style.case_keys(case.key, meta, tail.versions))
+        return scene_style.resolve(setting, case.shown_project and case.shown_project[1],
+                                   scene_style.purpose_of(self.channel, meta))
+
+    def _restyle_home(self) -> dict[str, Any] | None:
+        """The style of the scene of the PATH the viewer was given; None when that has no scene."""
+        if self._home_scene is None:
+            return None
+        path = self.home_session.spec.input_path
+        told = (_stat_key(scene_style.project_file(path)),
+                sum(len(tail.versions) for tail in self._follower.cases.values()))
+        try:
+            if self._home_key is None or self._home_key[0] != told:
+                self._home_key = told, scene_style.design_key(self.channel, path)
+            return scene_style.describe(self.channel, self._home_key[1], path)
+        except Exception:  # noqa: BLE001 - a design that cannot be told is drawn as any unconfigured one
+            return None
+
     def _emit_case_locked(self, case: _Case) -> None:
+        case.style = self._style_locked(case)
         doc = case.as_dict(with_attempts=False)
         if doc != case.emitted:
             case.emitted = doc
@@ -1292,10 +1334,11 @@ class LiveHub:
 
     def _drain_sessions_locked(self) -> None:
         if _drained(self._home_sub):
-            summary = compact_summary(self.home_session.state.envelope())
-            if summary != self._home_summary:
-                self._home_summary = summary
-                self._emit_locked({"kind": "home", "snapshot": summary})
+            self._home_scene = compact_summary(self.home_session.state.envelope())
+        summary = self._home_doc()
+        if summary != self._home_summary:
+            self._home_summary = summary
+            self._emit_locked({"kind": "home", "snapshot": summary})
         for case in self._cases.values():
             for att in case.attempts.values():
                 if att.session is not None and att.sub is not None and (_drained(att.sub) or _due(att.settle_at)):

@@ -8,7 +8,7 @@ from ... import workflow_common as wc
 from .. import compensation, locked_focus
 from .assemblies import sample_id, verify_table
 from .geometry import axial_gates, joint, verdict
-from .measurement import POSITION, evaluate, producer
+from .measurement import POSITION, evaluate, evaluate_together, producer
 from .profile import UNIT_LIMITS, finite, needs, positive, require, unchecked, with_settings
 
 #: NOT_ASSESSED: every check that ran passed, and the profile declares no limit to judge against.
@@ -155,12 +155,16 @@ def resolve(profile: dict, positions: list[dict], n: int | None = None, *, shift
     return {**report, "decision_sha256": wc.canonical_digest(report)}
 
 
-def focus(assembly: dict, n: int | None, source: dict, measure: Callable[[dict], dict], *,
-          shifts_mm: list[float] | None = None, settings: dict | None = None) -> dict:
-    """Measure the actual geometry and imaging at each move. Keep every raw receipt for replay."""
+def focus(assembly: dict, n: int | None, source: dict, measure: Callable, *, shifts_mm: list[float] | None = None,
+          settings: dict | None = None, together: bool = False) -> dict:
+    """Measure the actual geometry and imaging at each move. Keep every raw receipt for replay.
+
+    ``measure`` takes one request and returns its receipt. With ``together`` it takes a list of requests that differ only
+    in their sensor position, such as ``acquire.measure_positions``, and returns their receipts in the same order."""
     p = assembly["profile"]
     commands = moves(p, n, shifts_mm)
-    positions = [evaluate(assembly, shift, source, measure, settings=settings) for shift in commands]
+    positions = (evaluate_together(assembly, commands, source, measure, settings=settings) if together else
+                 [evaluate(assembly, shift, source, measure, settings=settings) for shift in commands])
     return {**resolve(p, positions, n, shifts_mm=shifts_mm), "batch": assembly["batch"], "unit": assembly["unit"],
             "positions": positions}
 

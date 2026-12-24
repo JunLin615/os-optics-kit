@@ -209,6 +209,7 @@ wait
 os-optics-kit live case list --project doublet-1.json
 os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
+os-optics-kit live case style doublet bench --project doublet-1.json
 ```
 
 每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`live run` 为 `--project P.json` 所给 Project 使用的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
@@ -216,8 +217,31 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 - `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent、最近一次尝试以及 `archived`（设计已有 12 小时没有任何活动时为 true）。
 - `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）、`other-input`（其中的运行所用的 Project 内容不是该次尝试的版本）或 `none`。
 - `current CASE VERSION`：把该版本设为当前版本，并输出之前的当前版本。
+- `style CASE [auto|optical|bench]`：读取或设置页面绘制该设计的方式（见下文）。
 
 未知的设计与版本以退出码 4 拒绝（`CASE_NOT_FOUND`、`VERSION_NOT_FOUND`）。
+
+### 只画光学件，或放在实验台上：`live case style`
+
+页面用两种样式之一绘制设计。
+
+- `optical`：显示镜片、光阑、光线、像面与观测面，以及 Project 中建模的设备。镜头对准这些内容和射向第一个元件的光线。
+- `bench`：加上实验室环境，即台面、导轨或支杆、镜座和光源外壳。它们只用于帮助理解场景，不在任何 Project 中，也不属于设计。
+
+设计的初始设置是 `auto`，由设计自身的信息决定样式：标题与需求、声明的 `design_intent`、分束器、折叠光路的反射镜、建模的探测器与光束收集器，以及带像面的镜头结构。干涉仪默认放在实验台上。镜头无论有多少个视场光源，都只画光学件；信息不明确的设计也是如此。
+
+需要另一种样式时，告诉助手即可，也可以自己设置：
+
+```bash
+os-optics-kit live case style expander bench --project expander.json
+os-optics-kit live case style expander.json bench
+os-optics-kit live case style expander --project expander.json
+os-optics-kit live case style expander auto --project expander.json
+```
+
+设计可以用设计 id、Project 文件（首次运行之前也可以）或运行目录指定。命令输出设置 `setting`、实际样式 `style` 和理由 `why`；不给样式时只读取。已打开的页面在一秒内更新，锁定的视角、正在显示的运行和版本都不变。
+
+每个设计各自保留设置，重启查看器后仍然有效。设置保存在通道中，与设计的记录分开：Project 及其哈希、运行和设计树都不变，也不重新计算。未知的设计以 `CASE_NOT_FOUND` 拒绝，未知的样式以 `SCENE_STYLE_INVALID` 拒绝（退出码 4）。
 
 ### 旧通道与未声明设计的运行
 
@@ -236,8 +260,9 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
   - 引擎计算时的镜片；
   - 编辑所改动的元件；
   - 结果到达时射向像面的光。
+- **场景样式：** 设计只画光学件，或放在实验台上（见上文 `live case style`）。
 - **光路展开**　计算期间，直轴镜组可以显示淡色示意光，折叠光路则等追迹结果返回后再点亮。光线沿本次运行已校验的轨迹，按几何路径长度依次经过各个反射点和分支点。各接收面在光线到达时点亮。镜片和光线在台面远近两端保持相同的对比度。
-- **观测面**　主光路视图会略去只有次级光线到达的虚拟观测面。折叠光路中有多个用途未定的虚拟观测面时，查看器等追迹结果返回再显示对应的接收面。指定了测量目标的面和有产品型号的器件仍然可见。同一路径穿过非吸收测量面后继续到达另一接收面时，中途测量面显示为透明网格。支架和底座用于辅助观察，工程、分析数据与追迹记录保持不变。
+- **观测面**　主光路视图会略去只有次级光线到达的虚拟观测面。折叠光路中有多个用途未定的虚拟观测面时，查看器等追迹结果返回再显示对应的接收面。指定了测量目标的面和有产品型号的器件仍然可见。同一路径穿过非吸收测量面后继续到达另一接收面时，中途测量面显示为透明网格。实验台样式中的支架和底座用于辅助观察，工程、分析数据与追迹记录保持不变。
 - **聚焦与反射**　查看器根据采样的瞳光线绘制光束轮廓，能呈现两个光学面之间的束腰。瞳光线停止采样后，主光线继续沿追迹轨迹显示。反射镜和棱镜处的光带按投影足迹衔接。定量读数请看结果栏。
 - **任务进度**　演示布局的彩色连线沿舞台上方和两侧连接席位、方案标签与结果，任务结束后消退。工作区开启**诊断**后可以查看任务动效。
 - **品牌角（演示布局）：** 左上角显示 OS Optics，并链接到 opensci-optics.com 与 GitHub；链接在新标签页打开，直播不受影响（嵌入时品牌角只保留名称，工作区布局中没有品牌角）。特写时它淡为标签栏左端的一行 OS Optics · opensci-optics.com（仍是链接），标签页位置不变；回到全景时面板与 GitHub 链接复原。

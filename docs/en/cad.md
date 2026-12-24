@@ -302,13 +302,20 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 
 It writes `manufacturing.json`, `manufacturing.csv` and `manufacturing.md`: one row per glass element with the Engine's
 surface table values (radii, centre thickness, clear and mechanical diameters, glass, n_d, V_d), the edge thickness and
-sags of the part, and the spec's tolerances and ISO 10110 codes. Each field states its source; a field no input states
+sags of the part (before chamfering), and the spec's tolerances and ISO 10110 codes. A chamfer in the requirements file
+replaces the spec's. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band
 is left out, and its loss-log entry names the band and the missing lines. A glass with a constant index
 (`CONSTANT_INDEX`, such as an imported glass that no catalog names) has no V_d. A folded or decentred system writes only
 the loss log and exits 1. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
-components changes. XLSX and PDF are not written; the CSV opens in a spreadsheet program.
+components changes. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`. PDF is not written.
+
+With `--tolerance STUDY_DIR`, and optionally `--sensitivity STUDY_DIR`, each element also lists the parameters of a
+finished [tolerance study](studies.md#tolerance-report) that perturb it: the offsets it sampled, their contribution to
+each target and their share of the budget. The same rows are in `manufacturing-tolerances.csv`. Fields the study left at
+nominal are listed as not simulated, and a parameter that belongs to no element is kept apart with the reason. These are
+the offsets that were simulated. A drawing tolerance still has to be stated in the spec, and is missing until then.
 
 ## Check against the prescription
 
@@ -318,10 +325,31 @@ before a design decision:
 ```bash
 os-optics-kit import-prescription lens.zmx --out lens-zmx.json
 os-optics-kit cad import lens.step --material N-BK7 --out lens-cad.json
+os-optics-kit export compare lens-zmx.json lens-cad.json --lens L1 --tolerance-mm 0.01 --out check
 ```
 
-`elements[].surfaces[].radius_mm` in the CAD report and the prescription's radii should agree within the vendor's
-tolerance; the paraxial focus of each Project shows what a difference does to the design.
+`export compare` lists every radius, thickness and diameter that differs by more than the tolerance, and the glass when
+its index does. The paraxial focus of each Project shows what a difference does to the design.
+
+## Check an exported file
+
+A format can keep every radius and thickness and still lose an edge definition. The curve then runs on where the lens
+has a flat rim, the glass has another smallest thickness, and the optical result does not change. Read an exported file
+again before you hand it over, or after another program has saved it:
+
+```bash
+os-optics-kit export zmx design.json --out handoff
+os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
+```
+
+`handoff-check/comparison.md` lists the differences: per surface the shape, the clear diameter, the diameter the curve
+ends at and the mechanical diameter; between surfaces the centre thickness or air gap, the smallest and edge thickness of
+the glass and the smallest air gap; then glasses, coatings, order and system data. A quantity only one side states is
+listed as not compared. Faces that cross are listed even when both sides agree, and so is what the surface table does not
+hold, such as targets, detector data and mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2
+`INCOMPLETE`: nothing differs, but something could not be compared. For a STEP file of one lens, import it with
+`cad import` and compare that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not
+show how another program reads the file.
 
 ## Limits
 
