@@ -169,7 +169,8 @@ outside the run directory:
   exit status, and the attempt has no result for its version (`other-input`).
 - **Run directory:** one live run at a time per run directory. A `live run` into a run directory that another live
   run is still writing is refused with exit status 4 before anything is written (`RUN_DIR_BUSY`); give it another
-  `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
+  `--out-dir`. On Linux and macOS this also holds while an Engine runs on after its `live run` was killed.
+  Running into the same directory again later is fine: the later run replaces the earlier one, whose
   result becomes `replaced`.
 - **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
   `--case` for every revision of a design, whatever the Project file is called. Give each new design its own
@@ -240,7 +241,8 @@ run with `live run`:
 - **The base file is gone or holds other content, and no case holds it:** `live run` refuses with exit status 4
   before anything is written (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's
   versions). Declare the parent with `--parent VERSION` or `--parent-project FILE`, or start a new root with
-  `--root`.
+  `--root`. An ordinary run that a host feeds or publishes by itself is not refused: its version has no parent and
+  `parent_basis` `unknown`.
 
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 

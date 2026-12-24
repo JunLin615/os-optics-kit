@@ -476,7 +476,7 @@ class RunFeed:
             channel, case_id, project, self.data, default_title=capture.fitted_name(default_label(project)),
             agent=agent, changes=changes, session=session, design=scope.design, variant=scope.variant,
             solution=scope.solution, solution_case=capture._solution_case(project, case_id, scope.design,
-                                                                          scope.solution))
+                                                                          scope.solution), require_base=False)
         self.case_id = registration.case_id
         self.manifest_before = file_identity(out_dir / "manifest.json")
         self.writer = registry.AttemptWriter(channel, self.case_id, registration.version_id)
