@@ -67,6 +67,7 @@ that are not in a release yet come first, under "Unreleased".
 - Projects that read modulator patterns from files keep them when `edit`, `field-points`, `optimize`, `architecture` or `cad import --into` writes a copy in another folder, and in every sample of a sweep, sensitivity, tolerance or candidate study. A missing or changed pattern file is reported with its name and the folder searched (#97).
 - A sweep or candidate study in which every sample ends in ERROR reports `NO_RESULT` with exit code 4 instead of `COMPLETED`, or `NO_FEASIBLE` for a constrained sweep (#97).
 - A recorded run that cannot be shown gets the state `not-current` with its reason (`result_reasons`) instead of staying pending. An attempt with no Project left answers 404 `PROJECT_UNAVAILABLE` instead of an endless 503, and a verified result that fails a later check is withdrawn (#147).
+- The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
 
 ## 0.10.0
 
