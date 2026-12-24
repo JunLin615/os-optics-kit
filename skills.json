@@ -135,15 +135,15 @@
       "name": "design-team",
       "kind": "workflow",
       "description": "Lead a long optical design with a team, independent reviews, continued exploration and private learning.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "command": "os-optics-kit team",
       "requires": "none",
       "path": "workflows/design-team.md",
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 871,
-      "sha256": "b5ccf71bd7be1fcfbebd5109dce5c9f065d6c76fdfdbaa711025644ca5fd58a1"
+      "tokens": 899,
+      "sha256": "17c3acfd9d72e1fd105047d89b754497a630781cfda41e23d014194cd676d649"
     },
     {
       "name": "design-tree",
@@ -418,15 +418,15 @@
       "name": "optical-review",
       "kind": "workflow",
       "description": "An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional diagnosis, fair-evaluation and exploration methods and experiments proposed rather than run.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit team review",
       "requires": "none",
       "path": "workflows/optical-review.md",
       "pages": [
         "workflows/optical-review/methods.md"
       ],
-      "tokens": 759,
-      "sha256": "28703b99cf3fff2959d3be6a9377f2ad0d6dce622239fe4538072eb3e6c0b4db"
+      "tokens": 898,
+      "sha256": "a5c6ba9c6da8e0a32480b66f815cdeec9ebd6b4351cf9e9335453544b18f1941"
     },
     {
       "name": "optimize",
@@ -514,13 +514,13 @@
       "name": "requirement",
       "kind": "tool",
       "description": "The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit its name and statement; each requirement owns one design tree.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit requirement",
       "requires": "none",
       "path": "tools/requirement.md",
       "pages": [],
-      "tokens": 750,
-      "sha256": "faacd6a2c8e4cbf1ca918ce5e49e787fe470cfe1ec2478318d9452f877da8e8a"
+      "tokens": 816,
+      "sha256": "223bc2b33bc9899cba48361ad26fec9d02c68ee2bc9c8afa77adc24cc54611c5"
     },
     {
       "name": "run-case",
@@ -613,8 +613,8 @@
       "pages": [
         "tools/team/record.md"
       ],
-      "tokens": 900,
-      "sha256": "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06"
+      "tokens": 898,
+      "sha256": "d7b3408cfb6c00dd9ad394131a40e8e459f18285579720f827920b553778de27"
     },
     {
       "name": "tolerance",
@@ -628,8 +628,8 @@
         "tools/tolerance/compensation.md",
         "tools/tolerance/physical-groups.md"
       ],
-      "tokens": 815,
-      "sha256": "1376205ff0a057f3f53ba3f5f9db6193a81cc0a333b789e3c5140bd03ec0bd3b"
+      "tokens": 882,
+      "sha256": "403288214a7d9bd185e00039a86df01fea7a0da189b7a999c6d40dc457fc3480"
     },
     {
       "name": "view",
@@ -966,8 +966,8 @@
     },
     {
       "path": "tools/requirement.md",
-      "sha256": "faacd6a2c8e4cbf1ca918ce5e49e787fe470cfe1ec2478318d9452f877da8e8a",
-      "tokens": 750
+      "sha256": "223bc2b33bc9899cba48361ad26fec9d02c68ee2bc9c8afa77adc24cc54611c5",
+      "tokens": 816
     },
     {
       "path": "tools/sensitivity.md",
@@ -1016,18 +1016,18 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06",
-      "tokens": 900
+      "sha256": "d7b3408cfb6c00dd9ad394131a40e8e459f18285579720f827920b553778de27",
+      "tokens": 898
     },
     {
       "path": "tools/team/record.md",
-      "sha256": "bafcd27d07240a9b0a3055beee472d85ce7e8688805ef3693e0b00accb1c52f8",
-      "tokens": 853
+      "sha256": "7f06fb67b78ff8ee70a36d3e75eff36e1a26b96c2d6ff52a220d2a3c3534ff2d",
+      "tokens": 900
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "1376205ff0a057f3f53ba3f5f9db6193a81cc0a333b789e3c5140bd03ec0bd3b",
-      "tokens": 815
+      "sha256": "403288214a7d9bd185e00039a86df01fea7a0da189b7a999c6d40dc457fc3480",
+      "tokens": 882
     },
     {
       "path": "tools/tolerance/compensation.md",
@@ -1061,8 +1061,8 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "b5ccf71bd7be1fcfbebd5109dce5c9f065d6c76fdfdbaa711025644ca5fd58a1",
-      "tokens": 871
+      "sha256": "17c3acfd9d72e1fd105047d89b754497a630781cfda41e23d014194cd676d649",
+      "tokens": 899
     },
     {
       "path": "workflows/design-team/hosts.md",
@@ -1116,8 +1116,8 @@
     },
     {
       "path": "workflows/optical-review.md",
-      "sha256": "28703b99cf3fff2959d3be6a9377f2ad0d6dce622239fe4538072eb3e6c0b4db",
-      "tokens": 759
+      "sha256": "a5c6ba9c6da8e0a32480b66f815cdeec9ebd6b4351cf9e9335453544b18f1941",
+      "tokens": 898
     },
     {
       "path": "workflows/optical-review/methods.md",
