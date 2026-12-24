@@ -447,6 +447,24 @@ class EngineInteropTests(unittest.TestCase):
         self.assertTrue(matrix["lossless"])
         self.assertTrue(all(p.get("group_delay_ps") is not None for p in exported["network"]["paths"]))
 
+    def test_layouts_with_a_window_export_its_fresnel_loss(self):
+        from os_optics.local import json_api
+
+        build_layouts = case_module("interop-quantum", "build_layouts")
+        reference = case_module("interop-quantum", "reference")
+
+        # The window glass is stated lossless, so light through it loses the Fresnel reflections of two faces only.
+        exported = json_api.linear_optical_network(build_layouts.hom(window_mm=3.0).document)
+        self.assertTrue(exported["ok"], exported)
+        transmission = sorted({round(t, 12) for t in exported["network"]["transfer_matrix"]["column_transmission"]})
+        self.assertEqual(len(transmission), 2, transmission)
+        self.assertAlmostEqual(transmission[0], reference.window_amplitude(780.0) ** 2, places=8)
+        self.assertAlmostEqual(transmission[1], 1.0, places=9)
+
+        exported = json_api.linear_optical_network(build_layouts.mzi(1.0).document)
+        self.assertTrue(exported["ok"], exported)
+        self.assertFalse(exported["network"]["transfer_matrix"]["lossless"])
+
     def test_tabulated_lens_outside_its_rows_is_out_of_model_scope(self):
         from os_optics.local import load_project, run_optical_project
         from os_optics.results import load_run

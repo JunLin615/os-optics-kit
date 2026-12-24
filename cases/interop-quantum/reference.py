@@ -4,6 +4,7 @@
   group index n_g = n - lambda dn/dlambda (analytic derivative).
 * Uncoated window at normal incidence: Fresnel power reflectance R = ((n-1)/(n+1))^2
   per face, ghost reflections not followed; flux-normalized amplitude 1 - R for two faces.
+  The glass itself is assumed lossless.
 * Splitter: symmetric lossless 50:50 beam splitter BS = [[1, i], [i, 1]] / sqrt(2). The
   HOM statistics do not depend on the splitter's phase convention; the MZI statistics do
   not either as long as both splitters follow the same convention.

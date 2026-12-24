@@ -106,6 +106,8 @@ python run_quantum.py q --inputs quantum_inputs.json
 
 情况包括：780 nm Hong-Ou-Mandel 干涉；光源 B 移动 −0.3 … +0.3 mm 的 13 次导出组成的延迟扫描；一臂放入 3 mm 窗口，另一光源分别后移窗口群延迟长度或仅后移相位延迟长度；532 nm 双输入 Mach-Zehnder，窗口厚度 0、1、1.0003 mm；以及光路上有理想薄透镜、被导出拒绝的情况（`PHASE_UNDEFINED_IDEAL_LENS`）。
 
+窗口玻璃假设没有体吸收（`absorption_coefficient_per_mm` 为 0）。未声明体损耗时，输出功率只有上界，导出会拒绝该光路（`OUT_OF_MODEL_SCOPE`），而不会写出单一的传输矩阵。
+
 Project 中的激光器只确定网络的模式、波长和偏振。所有量子参数都来自 `quantum_inputs.json`：每个光源一个光子，处于 V 模式；高斯波包（HOM 情况均方根光强时长 0.25 ps，MZI 为 1000 ps），零延迟不可区分度 0.95；每个输出面一个阈值探测器，效率 0.8，每个门的暗计数概率为 0（无损 HOM 情况和有损 1 mm MZI 情况为 0.01）。`run_quantum.py` 不导入 os-optics：
 
 * 按 `T[输出, 输入]` 读取矩阵（Perceval `Unitary(Matrix(U))` 和 Piquasso `Interferometer(U)` 的读取方式相同），并乘以 `sqrt(η)` 表示探测效率；

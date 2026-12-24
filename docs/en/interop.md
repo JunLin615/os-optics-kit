@@ -180,6 +180,10 @@ the window's group-delay length or by its phase-delay length only; a two-input
 Mach-Zehnder at 532 nm with 0, 1 and 1.0003 mm windows; an ideal thin lens on the path,
 which the export refuses (`PHASE_UNDEFINED_IDEAL_LENS`).
 
+The window glass is assumed lossless in bulk (`absorption_coefficient_per_mm` 0). Without a
+stated bulk loss the output power is only bounded, so the export refuses the layout
+(`OUT_OF_MODEL_SCOPE`) rather than write one transfer matrix.
+
 The Project's lasers only define the network's modes, wavelength and polarization.
 Every quantum quantity comes from `quantum_inputs.json`: one photon per source in the
 V mode; Gaussian wavepackets (rms intensity duration 0.25 ps for the HOM cases, 1000 ps
