@@ -29,6 +29,8 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 嵌入模式的查看器只应答 `Host` 头为其规范地址 `127.0.0.1:<port>` 的请求；其他主机名（包括 `localhost`）得到 `403 FORBIDDEN_HOST`。
 
+每个响应都请求浏览器为查看器分配独立进程（`Origin-Agent-Cluster: ?1`）。因此在 Chromium 中，由 `127.0.0.1` 提供的工作台在查看器绘制复杂场景时仍能及时响应点击和输入。
+
 ## 嵌入策略
 
 嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 `dsh-app://app`，即 DSH Desktop 提供工作台页面的来源。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。端口按浏览器序列化来源的方式以规范十进制比较：`http://127.0.0.1:05173` 记为 `http://127.0.0.1:5173`，协议的默认端口会被省略。

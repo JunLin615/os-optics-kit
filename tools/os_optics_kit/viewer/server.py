@@ -77,6 +77,9 @@ COMMON_SECURITY_HEADERS = (
     ("Referrer-Policy", "no-referrer"),
     ("X-Frame-Options", "SAMEORIGIN"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
+    # a process of its own beside another page of the same host: a workbench on 127.0.0.1 answers clicks and typing
+    # while a heavy scene is drawn
+    ("Origin-Agent-Cluster", "?1"),
 )
 APP_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
