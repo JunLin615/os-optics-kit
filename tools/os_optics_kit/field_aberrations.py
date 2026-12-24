@@ -598,6 +598,8 @@ def unreached_fields(fans: dict, result: dict, declared: list[str], reached: set
     for item in fans.get("unreached") or []:
         reason = item.get("reason")
         message = _UNREACHED_MESSAGES.get(reason, "the path has no counted rays at the plane")
+        if reason == "NO_RAYS_AT_MONITOR" and item.get("termination") == "ESCAPED":  # it left; nothing ended it
+            message = "the path leaves the system without meeting the plane"
         if item.get("termination"):
             message += f" (termination {item['termination']}" + (
                 f" at {item['termination_surface_id']})" if item.get("termination_surface_id") else ")")
