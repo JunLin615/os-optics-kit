@@ -30,7 +30,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, localcontext
 from difflib import SequenceMatcher
-import math
 from pathlib import Path
 from typing import Any
 
@@ -193,7 +192,9 @@ def match(source: list[dict], reopened: list[dict]) -> tuple[list[tuple[int, int
     a, b = [_key(r) for r in source], [_key(r) for r in reopened]
     if [k[0::2] for k in a] == [k[0::2] for k in b] and (a == b or Counter(a) != Counter(b)):
         return [(i, i) for i in range(len(a))], [], [], []
-    pairs, missing, added = [], [], []
+    pairs: list[tuple[int, int]] = []
+    missing: list[int] = []
+    added: list[int] = []
     for op, i0, i1, j0, j1 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         same = i1 - i0 == j1 - j0 and [k[0] for k in a[i0:i1]] == [k[0] for k in b[j0:j1]]
         if op == "equal" or op == "replace" and same and Counter(a) != Counter(b):
@@ -278,14 +279,15 @@ def _medium(log: _Log, source: _Side, reopened: _Side, a: dict, b: dict, where: 
         return
     waves = source.table["wavelengths"]["vacuum_nm"]
     if not waves:
-        log.add(NOT_COMPARED, "medium", "refractive_index", where, *names, reason="the source states no wavelength")
+        log.add(NOT_COMPARED, "medium", "refractive_index", where, names[0], names[1],
+                reason="the source states no wavelength")
     first, second = source.materials[names[0]], reopened.materials[names[1]]
     for wave in waves:
         try:
             index = [design_index(m, m.dispersion, Decimal(wave)) for m in (first, second)]
         except (ValueError, ArithmeticError) as exc:
-            log.add(NOT_COMPARED, "medium", "refractive_index", where, *names, reason=f"at {wave} nm: {exc}",
-                    wavelength_vacuum_nm=wave)
+            log.add(NOT_COMPARED, "medium", "refractive_index", where, names[0], names[1],
+                    reason=f"at {wave} nm: {exc}", wavelength_vacuum_nm=wave)
             continue
         status, difference = _agreement(index[0], index[1], INDEX_TOLERANCE)
         log.add(status, "medium", "refractive_index", where, *(f"{n:.9f}" for n in index), difference=difference,
@@ -294,7 +296,8 @@ def _medium(log: _Log, source: _Side, reopened: _Side, a: dict, b: dict, where: 
 
 def _thickness(log: _Log, name: str, where: str, a: Any, b: Any) -> None:
     """Compare two smallest thicknesses (``_Side.walls``, ``_Side.gaps``)."""
-    values, reasons = [], []
+    values: list[str | None] = []
+    reasons: list[str] = []
     for role, found in (("source", a), ("reopened", b)):
         if isinstance(found, str):
             values.append(None)
@@ -304,14 +307,15 @@ def _thickness(log: _Log, name: str, where: str, a: Any, b: Any) -> None:
         if not found.tight:
             reasons.append(f"{role}: known only to lie between {found.bound:.9g} and {found.value:.9g} mm")
     if reasons:
-        log.add(NOT_COMPARED, "wall", name, where, *values, reason="; ".join(reasons))
+        log.add(NOT_COMPARED, "wall", name, where, values[0], values[1], reason="; ".join(reasons))
         return
     change = b.value - a.value
     noise = float(RELATIVE) * max(abs(a.value), abs(b.value))
     status = SAME if change == 0 else WITHIN if abs(change) <= max(float(log.tolerance), noise) else DIFFERENT
     crossing = [role for role, m in (("source", a), ("reopened", b)) if m.value <= 0]
-    log.add(status, "wall", name, where, *values, difference=f"{change:.6g}", source_at=_place(a), reopened_at=_place(b),
-            **({"surfaces_cross": crossing} if crossing else {}))
+    facts: dict[str, Any] = {"surfaces_cross": crossing} if crossing else {}
+    log.add(status, "wall", name, where, values[0], values[1], difference=f"{change:.6g}", source_at=_place(a),
+            reopened_at=_place(b), **facts)
 
 
 def _place(found: Any) -> dict[str, Any]:
@@ -346,12 +350,11 @@ def _spacings(log: _Log, source: _Side, reopened: _Side, pairs: list[tuple[int, 
 def _system(log: _Log, source: _Side, reopened: _Side, pairs: list[tuple[int, int]]) -> None:
     a, b = source.table, reopened.table
     stops = [next((i for i, row in enumerate(side.rows) if row["stop"]), None) for side in (source, reopened)]
+    names = [None if i is None else _name(side.rows[i]) for i, side in zip(stops, (source, reopened))]
     if None in stops:
-        log.optional("system", "stop", *(None if i is None else _name(side.rows[i])
-                                         for i, side in zip(stops, (source, reopened))))
+        log.optional("system", "stop", names[0], names[1])
     else:
-        names = [_name(side.rows[i]) for i, side in zip(stops, (source, reopened))]
-        log.add(SAME if tuple(stops) in pairs else DIFFERENT, "system", "stop", None, *names)
+        log.add(SAME if tuple(stops) in pairs else DIFFERENT, "system", "stop", None, names[0], names[1])
     log.optional("system", "aperture_kind", a["aperture"]["kind"], b["aperture"]["kind"])
     if a["aperture"]["kind"] == b["aperture"]["kind"]:
         log.optional("system", "aperture_value", a["aperture"]["value"], b["aperture"]["value"])
