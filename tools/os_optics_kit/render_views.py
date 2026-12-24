@@ -415,8 +415,8 @@ def playwright_api():
     try:
         from playwright import sync_api
     except ImportError:
-        raise RenderError("CAPTURE_NOT_INSTALLED", 'install PNG capture with: python -m pip install "os-optics-kit[render]"; '
-                          "or use --html-only") from None
+        raise RenderError("CAPTURE_NOT_INSTALLED",
+                          'install PNG capture with: python -m pip install "os-optics-kit[render]"') from None
     return sync_api
 
 
@@ -527,7 +527,10 @@ def run(args):
         raise RenderError("BROWSER_NOT_FOUND",
                           "no Chrome/Chromium found; pass --browser PATH, or --html-only to write the pages")
     if not args.html_only:
-        playwright_api()
+        try:
+            playwright_api()
+        except RenderError as error:
+            raise RenderError(error.code, f"{error}; or use --html-only") from None
 
     background = args.background
     transparent = background == "transparent"

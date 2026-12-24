@@ -57,6 +57,8 @@ from ._version import __version__
 PROG = "os-optics-kit present"
 EXIT_CODES = {"COMPLETED": 0, "INCOMPLETE": 2}
 DEFAULT_CAMERA = [55.0, 22.0]
+#: A study target is constant over the samples when its values span less than this share of the largest one.
+PLAYBACK_CONSTANT_REL = 1e-6
 VIEW_MARGIN = 0.08
 
 
@@ -807,6 +809,17 @@ def _study_targets(path):
             and any(isinstance(r.get(c), (int, float)) for r in summary.get("rows", []))]
 
 
+def _playback_target(path):
+    """The first target of a study whose value varies over the samples, else its first; None without one."""
+    rows = wc.read_json(Path(path) / "summary.json").get("rows", [])
+    columns = _study_targets(path)
+    for column in columns:
+        values = [r[column] for r in rows if isinstance(r.get(column), (int, float))]
+        if max(values) - min(values) > PLAYBACK_CONSTANT_REL * max(map(abs, values)):
+            return column
+    return columns[0] if columns else None
+
+
 def init(paths, out_dir, *, labels=None, title=None, theme=None, settings=(), animate=False, overwrite=False):
     """Write ``out_dir/presentation.json`` with default assets for the sources; returns the compact plan."""
     out_dir = Path(out_dir)
@@ -881,10 +894,10 @@ def init(paths, out_dir, *, labels=None, title=None, theme=None, settings=(), an
         if runs:
             assets.append({"id": f"orbit-{runs[0][0]}", "kind": "animation", "mode": "orbit", "source": runs[0][0]})
         if studies:
-            columns = _study_targets(studies[0][1])
-            if columns:
+            column = _playback_target(studies[0][1])
+            if column:
                 assets.append({"id": f"playback-{studies[0][0]}", "kind": "animation", "mode": "playback",
-                               "source": studies[0][0], "y": columns[0]})
+                               "source": studies[0][0], "y": column})
     for item in settings:
         key, sep, value = item.partition("=")
         if not sep:

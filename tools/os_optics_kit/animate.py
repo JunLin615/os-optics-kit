@@ -298,12 +298,13 @@ def check_size(size, formats):
 
 
 def media_modules(formats):
-    """Import the encoders the formats need; MEDIA_EXTRA_MISSING with the install step otherwise."""
+    """Import what the formats need, or refuse with the install step: PLOT_EXTRA_MISSING without matplotlib or
+    Pillow, MEDIA_EXTRA_MISSING without the MP4 encoder."""
     try:
         from PIL import Image  # noqa: F401 - Pillow comes with matplotlib
         import matplotlib  # noqa: F401
     except ImportError:
-        raise pr.PresentationError("MEDIA_EXTRA_MISSING", "animations need matplotlib and Pillow",
+        raise pr.PresentationError("PLOT_EXTRA_MISSING", "animations need matplotlib and Pillow",
                                    recovery='python -m pip install "os-optics-kit[plot]"') from None
     if "mp4" in formats:
         try:
