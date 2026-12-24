@@ -178,6 +178,7 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
         current = _same_dir(source.get("root_run_dir") or source.get("run_dir"), attempt_run_dir)
     ledger = snap.get("power_ledger") or {}
     scene = snap.get("scene") or {}
+    execution = snap.get("execution") or {}
     return json_safe({
         "snapshot_id": snap.get("snapshot_id"),
         "revision": snap.get("revision"),
@@ -186,7 +187,10 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
         "is_computed_result": bool(snap.get("is_computed_result")),
         "is_current_result": bool(current),
         "freshness": freshness,
-        "execution_outcome": (snap.get("execution") or {}).get("outcome"),
+        "execution_outcome": execution.get("outcome"),
+        # (the model, apart from the targets: a run may meet every target outside its scope, or leave quantities open)
+        "engine_status": execution.get("engine_status"),
+        "in_model_scope": execution.get("in_model_scope"),
         "requirement_outcome": (snap.get("target_summary") or {}).get("requirement_outcome"),
         "targets": [{"id": row.get("target_id"), "assessment": row.get("assessment"), "metric": row.get("metric"),
                      "unit": row.get("unit"), "value": row.get("value"), "bounds": row.get("bounds")}
