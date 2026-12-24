@@ -35,9 +35,10 @@
    Updates come on the page's one SSE stream (/api/events, event "tree", passed in by live.js through
    window.OSOpticsTree.message): {kind: "events", from_seq, tree_seq} adds the new nodes (fetched after from_seq);
    a from_seq other than the page's tree_seq (dropped messages), {kind: "resync"} (a journal rotation, a seq gap, a
-   ref or HEAD move that made earlier nodes reachable again, a reset or an unreadable read), a hello naming another
-   tree_seq, or a reconnect (window.OSOpticsTree.connected) re-reads the authoritative state (/api/tree/state and every
-   page of /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry.
+   ref or HEAD move that made earlier nodes reachable again, a reset, an unreadable read, or the viewer now showing
+   the tree of another requirement: the current one), a hello naming another tree or tree_seq, or a reconnect
+   (window.OSOpticsTree.connected) re-reads the authoritative state (/api/tree/state and every page of
+   /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry.
 
    Scoped (window.OSOpticsTree.scope({mode, design, session, lineage}), from live.js scopeTo: the host named a
    requirement or a conversation): the tree is the scope's own, read from /api/tree/scope (tree_source.ScopedTrees) in
@@ -300,7 +301,7 @@
     if (!m || typeof m !== 'object') return;
     if (T.scope) { if (T.groups === null) scopedResync(); else probe(); return; }   // the scope's tree has its own read
     if (T.resyncing || T.seq === null) { T.buffer.push(m); if (T.seq === null && !T.resyncing) resync(); return; }
-    if (m.kind === 'hello') { if (m.tree_seq !== T.seq) resync(); return; }
+    if (m.kind === 'hello') { if (m.tree_seq !== T.seq || (m.store && m.store !== baseStore())) resync(); return; }
     if (m.kind === 'resync') { resync(); return; }
     if (m.kind !== 'events') return;
     if (typeof m.tree_seq === 'number' && m.tree_seq <= T.seq) return;          // already read (a re-read was newer)
@@ -633,7 +634,10 @@
   function score(n) {
     var m = n.metrics;
     if (!m) return { text: '', cls: '' };
-    if (!m.items) return { text: '✓', cls: 'met' };
+    // (a run without targets: computed, nothing to meet or miss)
+    if (!m.items) return { text: LT.word('done'), cls: 'neutral', title: LT('Computation finished') + ' · ' + LT('no acceptance target set') };
+    // (metrics nobody judged against a target, such as an analysis' own numbers, are no "0 of N")
+    if (!m.met && !m.unmet && !m.indeterminate) return { text: '', cls: '' };
     return { text: m.met + '/' + m.items, cls: m.met === m.items ? 'met' : 'unmet' };
   }
   var wasEnabled = null;
@@ -805,7 +809,7 @@
     if (!n.label && !said) line.appendChild(el('span', 'vt-id rt-label', short(r.id)));
     if ((n.marks || []).indexOf('delivery') >= 0) line.appendChild(el('b', 'rt-badge rt-b-delivery', LT('Delivered')));
     var sc = score(n);
-    if (sc.text) line.appendChild(el('span', 'vt-score ' + sc.cls, sc.text));
+    if (sc.text) { var sm = el('span', 'vt-score ' + sc.cls, sc.text); sm.title = sc.title || ''; line.appendChild(sm); }
     if (said) { var nt = el('span', 'vt-note', said); nt.title = said; line.appendChild(nt); }
     else if (n.auto === true) line.appendChild(el('span', 'vt-note rt-quiet', LT('automatic record')));   // a run's own node
     var a = el('a', 'vt-audit', '↗');

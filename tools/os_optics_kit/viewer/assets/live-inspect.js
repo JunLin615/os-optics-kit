@@ -288,7 +288,7 @@
   document.addEventListener('auxclick', onActivate);
 
   // ------------------------------------------------------------------------------------------- keys and pointer
-  // while it is open: Escape closes it, and the Live page's own keys (A, D, F, Escape) and outside-click closing of the
+  // while it is open: Escape closes it, and the Live page's own keys (A, D, H, F, Escape) and outside-click closing of the
   // open trees stay with the Live page (a press on the overlay is not "outside" a tree: the tree stays open behind it)
   window.addEventListener('keydown', function (e) {
     if (!isOpen()) return;

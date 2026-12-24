@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from typing import Any, NoReturn
 
-from .. import _engine, geometry3d as g3, workflow_common as wc
+from .. import _engine, geometry3d as g3, pattern_files, workflow_common as wc
 from . import mechanics, model as m
 
 REPORT_SCHEMA = "os-optics-kit.cad-report"
@@ -610,7 +610,8 @@ def import_file(args: Any) -> dict[str, Any]:
                                bodies=[{k: r.get(k) for k in ("body_id", "code", "message")} for r in rows.values()])
     project, extras = _project(parts, mech, materials, pose, bench, args, prefix)
     past_rim = {e["instance_id"]: w["message"] for e in parts for w in e["element"].warnings if w.get("code") == "EDGE_PAST_RIM"}
-    checked = _check(project, bench is not None or extras.get("probe") is not None, {p.instance_id for p in mech}, past_rim)
+    checked = _check(project, bench is not None or extras.get("probe") is not None, {p.instance_id for p in mech},
+                     past_rim, args.into.parent if bench is not None else None)
     final = checked.pop("project", project)
     incomplete = any(not r.get("imported", True) and r.get("code") != "IGNORED" for r in rows.values())
     status = "INCOMPLETE" if incomplete else "IMPORTED"
@@ -622,6 +623,8 @@ def import_file(args: Any) -> dict[str, Any]:
               "materials": [{"material_id": k, "source": materials.sources.get(k)} for k in sorted(materials.used)],
               "probe": extras.get("probe"), "compute_budget": final.get("compute_budget"), "check": checked,
               "project": str(args.out.resolve()), "warnings": doc.warnings + warnings + extras.get("warnings", [])}
+    if bench is not None:
+        pattern_files.carry(final, args.into.parent, args.out.parent, overwrite=args.overwrite)
     _write_together([(args.out, _project_text(final)), (report_path, wc.json_text(report))], args.overwrite)
     summary: dict[str, Any] = {
         "status": status, "project": str(args.out.resolve()), "report": str(report_path.resolve()), "format": doc.format,
@@ -989,11 +992,12 @@ def _focus_z(project: dict[str, Any], instance_id: str, wavelength: float, eleme
 # ---------------------------------------------------------------------------------------------------- checks
 
 def _check(project: dict[str, Any], runnable: bool, mechanical_ids: set[str],
-           past_rim: dict[str, str] | None = None) -> dict[str, Any]:
+           past_rim: dict[str, str] | None = None, pattern_dir: Path | None = None) -> dict[str, Any]:
     """The Engine's check of the Project: ``FULL`` (contract, lowering and optical solids) when it has a source, else
     ``CONTRACT`` (the contract, and the optical solids of the parts checked with a placeholder source that is not written).
     Refusals are raised (nothing is written); ``past_rim``: per optic instance, why its model reaches past the CAD glass's
-    rim (``EDGE_PAST_RIM``), stated with an overlap it is part of."""
+    rim (``EDGE_PAST_RIM``), stated with an overlap it is part of. ``pattern_dir``: the folder of the bench's modulator
+    pattern files."""
 
     def _refuse(problems: list[dict[str, Any]], mechanical_ids: set[str]) -> NoReturn:
         _refuse_project(problems, mechanical_ids, past_rim or {})
@@ -1001,7 +1005,7 @@ def _check(project: dict[str, Any], runnable: bool, mechanical_ids: set[str],
     from os_optics.local import LocalRunError, json_api, load_project
 
     if runnable:
-        answer = json_api.check_project(project)
+        answer = wc.check(project, pattern_dir)
         if not answer.get("ok"):
             _refuse((answer.get("error") or {}).get("problems", []), mechanical_ids)
         solids = answer.get("optical_solids") or {}

@@ -16,7 +16,7 @@ os-optics catalog sync
 | 扩展 | 用途 |
 | --- | --- |
 | `plot` | 所有图片（matplotlib） |
-| `render` | 系统视图和动画，另需已安装的 Chrome 或 Chromium |
+| `render` | 系统视图和动画，另需已安装的 Chrome 或 Chromium（Windows 上没有时使用 Edge） |
 | `media` | MP4 动画；GIF 只需要 `plot` |
 
 运行的普通系统视图（例如案例插图）既不需要 `render` 扩展，也不需要浏览器：引擎用

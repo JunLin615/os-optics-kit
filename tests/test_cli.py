@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -34,8 +35,9 @@ raise SystemExit(code)
 
 
 def run_blocked(blocked, *args, cwd=None):
+    # UTF-8 at both ends: the skill index holds Chinese words, which the locale's codec may not read
     return subprocess.run([sys.executable, "-c", BLOCKED_RUN, ",".join(blocked), *args], capture_output=True,
-                          text=True, timeout=120, cwd=cwd)
+                          encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=120, cwd=cwd)
 
 
 def call(argv):

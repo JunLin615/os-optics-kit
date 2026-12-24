@@ -488,6 +488,22 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertIn(("L1", "surfaces.S1.slope_error"), missing)
         self.assertNotIn(("L1", "centering"), missing)
 
+    def test_a_chamfer_of_the_requirements_replaces_the_specs(self):
+        requirements = self.temp / "chamfer-requirements.json"
+        requirements.write_text(json.dumps({
+            "schema": "os-optics-kit.dfx-requirements", "schema_version": 1,
+            "parts": {"L1": {"surfaces": {"S1": {"chamfer": {"width_mm": "0.15", "angle_deg": "30"}},
+                                          "S2": {"chamfer": None}}}}}), encoding="utf-8")
+        out = self.temp / "chamfer"
+        code, _, err = _export(MANUFACTURING / "5000548a.json", out, "--spec", MANUFACTURING / "spec.json",
+                               "--requirements", requirements)
+        self.assertEqual((code, err), (0, ""))
+        surfaces = {e["element_id"]: e["surfaces"] for e in _read(out)[0]["elements"]}
+        self.assertEqual(surfaces["L1"][0]["chamfer"]["source"], "requirements:parts.L1.surfaces.S1.chamfer")
+        self.assertEqual(surfaces["L1"][0]["chamfer"]["value"]["width"], "0.15")
+        self.assertIsNone(surfaces["L1"][1]["chamfer"]["value"])
+        self.assertEqual(surfaces["L2"][0]["chamfer"]["source"], "spec:defaults.surfaces.*.chamfer")
+
     def test_a_spec_part_that_names_no_lens_is_refused(self):
         spec = json.loads((MANUFACTURING / "spec.json").read_text(encoding="utf-8"))
         spec["parts"]["L9"] = {"part_number": "X"}

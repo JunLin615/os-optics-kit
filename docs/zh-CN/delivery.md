@@ -100,6 +100,8 @@ os-optics-kit node portfolio replay run-delivery/closed/ledger.json
 Project 保留目录数据的来源。仅修改数值的确定方式不会改变物理身份。
 同一折射镜组通过不同格式导入时，即使声明的模型有效波段不同，也只占一个槽位。
 测量仍受各模型的有效波段限制。材料和镀膜数据参与物理身份的计算。
+模型的 `approximations` 列表也参与计算：它声明镜头按什么模型仿真，引擎会根据其中一项把玻璃边缘作为不透光边框追迹。
+修改其他内容时请保持该列表不变。
 将固定的目录版本、原始许可证和必要的声明随节点保存。所有配置都要能由引擎展开，资源校验必须一致。
 设计树回收时保留交付节点及其祖先。可以检出历史中的原生 Project，编辑后再提交新节点。
 
@@ -126,7 +128,7 @@ Project 保留目录数据的来源。仅修改数值的确定方式不会改变
 要做别的工作，可将会话绑定到另一个需求，或先在宿主会话之外运行一次 `requirement use` 或 `requirement new`。
 从其他需求查看时，`requirement list` 和查看器仍会列出这项交付的名称，但不显示内容。
 查看器不会因此在该交付中登记访问尝试，已经打开的树会继续显示。
-查看器和 `live case list` 不列出这项交付的实时运行，`live case show`、`live case current` 和
+查看器和 `live case list` 不列出这项交付的实时运行，`live case show`、`live case current`、`live case style` 和
 `live run --case` 会拒绝访问。查看器按启动它的会话的权限显示内容，任何拿到地址的人都能看到，
 因此不要把设计者的查看器地址交给评审。
 设计者把初始化时得到的 `run_id` 交给计量宿主。

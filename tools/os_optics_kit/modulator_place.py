@@ -45,6 +45,7 @@ from typing import Any
 from . import _tempdir
 from . import modulator as mod
 from . import workflow_common as wc
+from .pattern_files import references
 
 PLACE_SCHEMA = "os-optics-kit.modulator-place"
 ANALYSIS_SCHEMA = "os-optics-kit.modulator-analysis"
@@ -462,17 +463,12 @@ def _check(document: dict, pattern_files: dict[str, bytes], catalog) -> dict:
 
 
 def _pattern_files(document: dict, *directories: Path) -> dict[str, bytes]:
-    """The bytes of every FILE pattern the Project binds, from the first of ``directories`` that holds it."""
+    """The bytes of every pattern file the Project binds, from the first of ``directories`` that holds it."""
     files: dict[str, bytes] = {}
-    for component in document.get("components") or ():
-        pattern = component.get("modulator_pattern") if isinstance(component, dict) else None
-        if not (isinstance(pattern, dict) and pattern.get("kind") == "FILE") or pattern["file_name"] in files:
-            continue
-        for directory in directories:
-            path = directory / pattern["file_name"]
-            if path.is_file():
-                files[pattern["file_name"]] = path.read_bytes()
-                break
+    for _component, name, _sha256 in references(document):
+        path = next((d / name for d in directories if (d / name).is_file()), None)
+        if name not in files and path is not None:
+            files[name] = path.read_bytes()
     return files
 
 

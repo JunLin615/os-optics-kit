@@ -13,7 +13,7 @@
  * Keyboard: the button opens the menu (Enter, Space, ArrowDown: first item; ArrowUp: last). In the menu ArrowDown and
  * ArrowUp move (wrapping), Home and End jump, Enter and Space choose (the menu stays open, so both can be set), Escape
  * closes it and returns focus to the button, Tab closes it and moves on from the button. A click outside closes it.
- * The page's single-key shortcuts (A, D, F, Escape) belong to the menu while it has focus.
+ * The page's single-key shortcuts (A, D, H, F, Escape) belong to the menu while it has focus.
  */
 (function () {
   'use strict';

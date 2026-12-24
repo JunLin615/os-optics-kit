@@ -191,7 +191,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "process": "enum",              # fabrication route id (profile ``processes``): --process, or the profile's default
     "surface_shape": "enum",        # PLANE | SPHERE | CONIC | EVEN_ASPHERE (rotationally symmetric shapes)
     "surface_form": "enum",         # CONVEX | CONCAVE | PLANO | MIXED (sign of the local curvature over the domain)
-    "domain": "enum",               # CLEAR | MACHINED (the region a surface metric covers)
+    "domain": "enum",               # CLEAR | MACHINED | OVERRUN (the region a surface metric covers)
     "material": "enum",             # the element's material id (N-BK7, ...)
     "characteristic": "enum",       # DFT: SURFACE_FORM, ...
     "element_shape": "enum",        # ROUND | RECTANGULAR outline
@@ -206,7 +206,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
 #: characteristic ids it declares).
 SURFACE_SHAPES = ("PLANE", "SPHERE", "CONIC", "EVEN_ASPHERE")
 SURFACE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
-DOMAINS = ("CLEAR", "MACHINED")
+DOMAINS = ("CLEAR", "MACHINED", "OVERRUN")
 CHARACTERISTICS = ("SURFACE_FORM",)
 ELEMENT_SHAPES = ("ROUND", "RECTANGULAR")
 #: What a requested surface form PV covers (requirements ``form.definition``): ``IRREGULARITY`` the deviation left
@@ -313,10 +313,10 @@ class Measurement:
 class Extremum:
     """An extreme value of a function over a radial domain and where it is: ``r_mm`` (the radial coordinate),
     ``region`` ``"VERTEX"`` (r = 0), ``"INTERIOR"`` or ``"RIM"`` (the domain's outer end). ``value`` in the unit
-    the field that holds it names: attained at ``r_mm`` (a real point evaluation). ``bound``: a certified value at or
-    beyond the true extremum on the conservative side (above a largest value; below a smallest radius), the true
-    extremum lying between ``value`` and ``bound``; ``None`` when the extremum is exact (certified to rounding
-    level)."""
+    the field that holds it names: attained at ``r_mm`` (a real point evaluation, or beside a ``bound`` the certified
+    end of one). ``bound``: a certified value at or beyond the true extremum on the conservative side (above a largest
+    value; below a smallest radius), the true extremum lying between ``value`` and ``bound``; ``None`` when the
+    extremum is exact (certified to rounding level)."""
 
     value: float
     r_mm: float

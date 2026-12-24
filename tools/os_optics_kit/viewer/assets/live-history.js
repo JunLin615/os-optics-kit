@@ -50,7 +50,8 @@
   function History(ctx) {
     this.ctx = ctx;   // {serverNow(), attempts() -> the listed attempts, commands() -> the listed commands,
                       //  marks() -> [{t, kind: 'milestone'|'delivery'|'solution'|'requirement', label}], select(a),
-                      //  version() -> changes with the data, score(targets) -> {met, total, all}}
+                      //  version() -> changes with the data, score(targets) -> {met, total, all},
+                      //  resultAbout(snapshot) -> what a result's title adds (no targets set, outside the model)}
     this.root = document.getElementById('hist');
     this.cv = document.getElementById('hist-cv');
     this.spanEl = document.getElementById('hist-span');
@@ -353,8 +354,10 @@
       var m = hh.m || {}, a = m.a;
       if (hh.kind === 'run') {
         var what = a.versionId ? a.versionId : 'a' + a.n;
-        var res = m.score && m.score.total ? LT('{met}/{total} targets met', { met: m.score.met, total: m.score.total })
-          : LT.word(a.status);
+        var about = m.score ? this.ctx.resultAbout(a.snapshot) : '';
+        var res = m.score && m.score.total
+          ? LT('{met}/{total} targets met', { met: m.score.met, total: m.score.total }) + (about ? ' · ' + about : '')
+          : about || LT.word(a.status);
         return clock(hh.t) + ' · ' + LT('run {v}', { v: what }) + ' · ' + res;
       }
       if (hh.kind === 'node') return clock(hh.t) + ' · ' + LT('node of {v}', { v: a.versionId || 'a' + a.n });

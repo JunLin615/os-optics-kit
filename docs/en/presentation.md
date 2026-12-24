@@ -17,7 +17,7 @@ os-optics catalog sync
 | Extra | Needed for |
 | --- | --- |
 | `plot` | every figure (matplotlib) |
-| `render` | system views and animations, together with an installed Chrome or Chromium |
+| `render` | system views and animations, together with an installed Chrome or Chromium (on Windows, else Edge) |
 | `media` | MP4 animations; GIF needs only `plot` |
 
 A plain system view of a run, such as a case image, needs neither the `render` extra nor a browser: the engine
