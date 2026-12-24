@@ -3012,7 +3012,8 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
                 assert (got["act"], got["st"]) == ("v1 other input", ""), got
                 assert got["tabTitle"].endswith("v1 other input: " + why), got
                 assert "stale" in got["row"][0].split() and got["row"][1].endswith(" · other input: " + why), got
-                assert got["card"] == ["other input", why], got
+                assert got["card"] == [
+                    "other input", "The run folder holds a run of a different Project, so its beam is not shown."], got
                 assert (got["sel"]["id"], got["sel"]["atts"], got["sel"]["resultAt"]) == ("mixed", {}, None), got
                 assert got["met"] == "—", got
                 page.click("#tabs-track .tabw:first-child .vt-toggle")

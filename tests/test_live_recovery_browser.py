@@ -190,6 +190,11 @@ def test_the_command_is_reachable_and_copied_in_the_workbench(browser, tmp_path)
             s.frame.evaluate("() => window.__live.hold('stale')")
             s.frame.wait_for_function("() => { const m = window.__live.stage.model; return m && m.owner === 'stale'; }",
                                       timeout=30000)
+            # (an embedded page stays hidden until the host's theme and language are there, then draws the card again)
+            s.frame.wait_for_function("""() => { const b = document.querySelector('.f-help button');
+              if (!b || getComputedStyle(b).visibility !== 'visible' || b !== window.__helpButton) {
+                window.__helpButton = b; window.__helpSince = performance.now(); return false; }
+              return performance.now() - window.__helpSince > 500; }""", timeout=20000, polling=100)
             button = s.frame.locator(".f-help button")
             button.scroll_into_view_if_needed(timeout=5000)
             s.shot(f"recovery-{size[0]}")
