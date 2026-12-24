@@ -148,6 +148,18 @@ class SavedRun(unittest.TestCase):
             row = rows[incidence.INCIDENCE, "W/S1"]
             self.assertEqual((row.state, row.reason, row.lower, row.upper), (BOUNDED, reason, row.value, None))
 
+    def test_the_kept_rays_of_an_emitter_leave_a_lower_bound(self) -> None:
+        project = steep_project()
+        project["components"][0]["source_model"] = {
+            "model_kind": "EXTENDED_EMITTER", "wavelength_nm": 587.6, "power_w": 0.001, "angular_law": "LAMBERTIAN",
+            "emitting_surface": {"shape": "DISC", "diameter_mm": 2.0}, "sampling": {"sample_count": 4096, "seed": 1}}
+        directory = self.tmp / "emitter"
+        directory.mkdir()
+        document = json.loads((run(project, directory) / "ray_data.json").read_text(encoding="utf-8"))
+        self.assertLess(len(document["paths"]), 4096)
+        row = self.measure(document)[incidence.INCIDENCE, "L1/S1"]
+        self.assertEqual((row.state, row.reason, row.upper), (BOUNDED, "SOURCE_RAYS_SAMPLED", None))
+
     def test_stopped_and_missing_rays(self) -> None:
         document = copy.deepcopy(self.document)
         for path in document["paths"]:
@@ -194,6 +206,51 @@ class SavedRun(unittest.TestCase):
         other.write_text(json.dumps(edited), encoding="utf-8")
         self.assertEqual(self.outcomes(self.report(str(self.run_dir), "--project", str(other)), "FAB.AOI.MAX"),
                          {"surfaces": ("NOT_EVALUATED", "RUN_NOT_CURRENT")})
+
+
+def bypassed_project() -> dict:
+    """A 7 mm beam of which the outer rays pass the 9 mm lens ``A`` and meet the large lens ``B`` directly."""
+
+    small = lx.sequence("A", "Small plate", [lx.surface("S1", "0", clear="4"), lx.surface("S2", "2", clear="4")],
+                        ["N-BK7"], edge="4.5")
+    large = lx.sequence("B", "Large lens", [lx.surface("S1", "0", clear="12", radius="16", coating_id="AR-RANGE"),
+                                            lx.surface("S2", "10", clear="12")], ["N-BK7"], edge="12.5")
+    source = lx.source()
+    source["source_model"]["waist_radius_mm"] = 7.0
+    return lx.project([source, lx.component("A", "A", -10.0), lx.component("B", "B", 0.0)], [small, large],
+                      [lx.observation("image", 60.0)], coatings=[coating("AR-RANGE", "0", "20")])
+
+
+@requires_engine
+class RaysThatPartFromTheChief(unittest.TestCase):
+    def test_a_lens_they_reach_unrecorded_never_meets_a_limit(self) -> None:
+        with TempDir() as tmp:
+            run_dir = run(bypassed_project(), tmp)
+            document = json.loads((run_dir / "ray_data.json").read_text(encoding="utf-8"))
+            ends = {(r["end"], r["next_surface_id"]) for p in document["paths"] for r in p["pupil"]["rays"]}
+            self.assertIn(("NOT_FOLLOWED", "B/S1"), ends)
+            code, _, err = invoke(dfx_tool.main, ["check", str(run_dir), "--rule", "FAB.AOI.MAX,FAB.AOI.RANGE", "--out",
+                                                  str(tmp / "out")])
+            self.assertEqual(code, 0, err)
+            rows = {(r["rule_id"], r["subject"]["id"]): r for r in
+                    json.loads((tmp / "out" / "dfx.json").read_text(encoding="utf-8"))["rows"]}
+            for rule in ("FAB.AOI.MAX", "FAB.AOI.RANGE"):
+                row = rows[rule, "B/S1"]
+                self.assertEqual((row["metric"]["state"], row["metric"]["reason"], row["outcome"]),
+                                 (BOUNDED, "RAYS_NOT_FOLLOWED", "NOT_EVALUATED"))
+            self.assertEqual(rows["FAB.AOI.MAX", "B/S2"]["outcome"], "NOT_EVALUATED")
+            self.assertEqual(rows["FAB.AOI.MAX", "A/S1"]["outcome"], "PASS")  # they never meet the small plate
+
+    def test_a_branch_lacks_what_its_parent_lost(self) -> None:
+        def path(path_id: str, parent: str | None, ids: list, rays: tuple = ()) -> dict:
+            return {"path_id": path_id, "parent_path_id": parent, "chief": {"surface_ids": ids}, "pupil": {"rays": rays}}
+
+        faces = {f"{name}/S{n}": incidence._Face(name, None, n == 1) for name in "AB" for n in (1, 2)}
+        ray = {"end": "NOT_FOLLOWED", "end_surface_id": None, "next_surface_id": "B/S1"}
+        lost = incidence._unfollowed(path("s", None, [None, "A/S1", "B/S1", "B/S2", "C/S1"], (ray,)), faces, set())
+        self.assertEqual(lost, {"B/S1", "B/S2", "C/S1"})
+        self.assertEqual(incidence._unfollowed(path("s.0", "s", ["B/S2", "D/S1"]), faces, lost), {"B/S2", "D/S1"})
+        self.assertEqual(incidence._unfollowed(path("s.1", "s", ["A/S1", "D/S1"]), faces, lost), set())
 
 
 @requires_engine

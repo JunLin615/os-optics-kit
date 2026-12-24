@@ -179,8 +179,12 @@ Both are `ADVISORY`. Mirrors, beam splitters, filters and polarisers have no pub
 The value holds for the recorded rays. The outermost pupil rays of a Gaussian beam lie near 1.2 beam radii, not at the edge
 of the clear aperture. `details` gives the largest ray height next to the clear radius, so you can see how much of the
 aperture was sampled. The row is `NOT_EVALUATED` without a run (`NO_SAVED_RUN`), for a run of another version of the
-Project (`RUN_NOT_CURRENT`) and where no ray crosses the surface (`NO_RAY_AT_SURFACE`). When the run recorded its
-chief rays only, or not every source, the value is `BOUNDED` from below: it can break a limit, never meet it.
+Project (`RUN_NOT_CURRENT`) and where no ray crosses the surface (`NO_RAY_AT_SURFACE`).
+
+Where some rays are missing, the value is `BOUNDED` from below: it can break a limit, never meet it. That is so when the
+run recorded its chief rays only, not every source, or only some rays of an extended emitter, and where the Engine did not
+follow a ray to the surface (`RAYS_NOT_FOLLOWED`). It stops following a pupil ray that next meets another surface than its
+chief ray, for example another lenslet of an array, or a large lens behind a small one it misses.
 
 #### Clear aperture against the mount
 

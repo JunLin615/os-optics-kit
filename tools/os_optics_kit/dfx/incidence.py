@@ -11,8 +11,9 @@ recorded point in the body's own frame. Two metrics per surface:
 
 The rays are a sample: the Engine's pupil rays lie on rings that carry equal power, the outermost near 1.2 beam radii.
 Light farther out meets a steeper surface; ``details`` gives the largest ray height next to the clear radius. Where the
-run did not record every ray (a summary file, a source without recorded rays) the value is a lower bound, which can
-break a limit but never meet it.
+run did not record every ray (a summary file, a source without recorded rays, an extended emitter), or did not follow some of its rays to the
+surface (they part from the chief ray, as at another lenslet or past the rim of a small lens), the value is a lower
+bound, which can break a limit but never meet it.
 """
 
 from __future__ import annotations
@@ -38,12 +39,15 @@ OFF_SURFACE_MM = 1e-3
 ANGLE_ROUNDING_DEG = 1e-9
 #: The end of a pupil ray that stops at its last surface (an aperture, total internal reflection).
 _STOPPED = "STOPPED_AT_SURFACE"
+#: The end of a pupil ray that would next reach another surface than its chief ray: the Engine records it no further.
+_PARTED = "NOT_FOLLOWED"
 
 _CONTEXT = ("surface_shape", "material", "element_shape", "outline_diameter_mm", "clear_diameter_mm", "coating_kind")
 _RAYS = ("Rays: the chief ray and the pupil rays of every path in the saved run's ray_data.json, all sources and "
          "wavelengths; a ray stopped at the surface or reflected inside the glass is not counted. The value holds for "
          "these rays only (details: their number, the largest ray height and the clear radius). BOUNDED from below "
-         "when the run did not record every ray. NOT_EVALUATED without a saved run that is CURRENT for the Project, "
+         "when the run did not record every ray, or did not follow a ray that parts from its chief ray on to the "
+         "surface. NOT_EVALUATED without a saved run that is CURRENT for the Project, "
          "and where no recorded ray crosses the surface. Air-to-glass surfaces only. ")
 _KIND = ("Context: coating_kind is the kind of the coating record the Project puts on the surface (NONE: no coating "
          "stated).")
@@ -92,6 +96,7 @@ class _Tally:
     stopped: int = 0
     internal: int = 0
     off_surface_mm: float | None = None
+    unfollowed: bool = False
 
 
 # --------------------------------------------------------------------------------------------- geometry
@@ -197,12 +202,45 @@ def air_faces(bodies: Sequence[GlassBody]) -> set[tuple[str, str]]:
     return {(b.element_id, face.surface_id) for b in bodies for face in (b.front, b.back)}
 
 
+def _unfollowed(path: Mapping[str, Any], faces: Mapping[str, _Face], parent: set[str]) -> set[str]:
+    """The surfaces that rays of ``path`` reach without a recorded point. A pupil ray that parts from the chief ray ends
+    before the lens body it would meet next; from there it may go on to every later surface of the chief ray. A branch
+    lacks the rays its ``parent`` path (its set of these surfaces) lost before the branch."""
+
+    ids = [i for i in path["chief"]["surface_ids"] if i]
+    if path["chief"]["surface_ids"][0] in parent:
+        return set(ids)
+    out: set[str] = set()
+    for ray in (path.get("pupil") or {}).get("rays") or ():
+        met = ray.get("next_surface_id")
+        if ray.get("end") != _PARTED or met not in faces:
+            continue
+        out |= {i for i, at in faces.items() if at.body is faces[met].body}
+        known = met if met in ids else ray.get("end_surface_id")
+        out.update(ids[ids.index(known) + 1:] if known in ids else ids)
+    return out
+
+
 def _collect(bodies: Sequence[GlassBody], document: Mapping[str, Any]) -> dict[tuple[str, str], _Tally]:
     """``(element id without :Gn, surface id)`` -> the recorded rays at it, over every placed cell."""
 
     faces = _faces(bodies)
     tallies: dict[tuple[str, str], _Tally] = {}
-    for path in document.get("paths") or ():
+    parents = {path["path_id"]: path.get("parent_path_id") for path in document.get("paths") or ()}
+    lost: dict[str, set[str]] = {}
+
+    def depth(path_id: str | None) -> int:
+        steps = 0
+        while path_id in parents:
+            path_id, steps = parents[path_id], steps + 1
+        return steps
+
+    for path in sorted(document.get("paths") or (), key=lambda p: depth(p["path_id"])):  # a parent before its branches
+        lost[path["path_id"]] = _unfollowed(path, faces, lost.get(parents[path["path_id"]] or "", set()))
+        for surface_id in lost[path["path_id"]]:
+            at = faces.get(surface_id)
+            if at is not None:
+                tallies.setdefault((at.body.element_id, at.face.surface_id), _Tally()).unfollowed = True
         for record, name, stopped_at in _rays(path):
             ids, points, directions = record["surface_ids"], record["points_mm"], record["directions"]
             for k in range(1, len(ids)):  # step 0 is the source, or the surface the path branched at (its parent's)
@@ -229,6 +267,11 @@ def _incomplete(rays: RunRays) -> tuple[str, str] | None:
     missing = sorted(set(rays.sources) - {str(p.get("source_component_id")) for p in paths})
     if missing:
         return "SOURCE_RAYS_NOT_RECORDED", f"the run recorded no rays of {', '.join(missing)}"
+    # an emitter's samples have no pupil rays, and the run keeps the first few of them
+    sampled = sorted({str(p.get("source_component_id")) for p in paths
+                      if p.get("parent_path_id") is None and not (p.get("pupil") or {}).get("ray_count")})
+    if sampled:
+        return "SOURCE_RAYS_SAMPLED", f"the run recorded only some of the rays of {', '.join(sampled)}"
     return None
 
 
@@ -262,6 +305,8 @@ def _surface_rows(part: LensPart, surface: LensSurface, tally: _Tally | None,
     coating = surface.coating
     context = {**_surface_context(part, surface, None), "coating_kind": _coating_kind(coating)}
     details: dict[str, Any] = {}
+    if incomplete is None and tally is not None and tally.unfollowed:
+        incomplete = "RAYS_NOT_FOLLOWED", "the run did not follow every ray that reaches it"
     if coating is not None:
         details["coating"] = {"coating_id": coating.coating_id, "kind": coating.kind,
                               "valid_aoi_deg": None if coating.aoi_deg is None else list(coating.aoi_deg),

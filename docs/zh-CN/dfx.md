@@ -151,8 +151,10 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
 
 数值只对记录的光线成立。高斯光束最外圈的光瞳光线约在 1.2 倍光束半径处，并不在通光口径边缘。`details` 同时给出最大光线高度和
 通光半径，可以看出口径有多大部分被采样。没有运行（`NO_SAVED_RUN`）、运行对应 Project 的另一个版本（`RUN_NOT_CURRENT`）或没有
-光线穿过该曲面（`NO_RAY_AT_SURFACE`）时，该行为 `NOT_EVALUATED`。运行只记录了主光线，或没有记录所有光源时，数值为 `BOUNDED`，
-只是下界：它可以违反限值，但不能满足限值。
+光线穿过该曲面（`NO_RAY_AT_SURFACE`）时，该行为 `NOT_EVALUATED`。
+
+运行只记录了主光线、没有记录所有光源，或只记录了扩展光源的部分光线时，数值为 `BOUNDED`，只是下界：它可以违反限值，但不能满足限值。引擎没有把某条光线继续追迹到该曲面时也是如此（`RAYS_NOT_FOLLOWED`）：光瞳光线接下来遇到的
+曲面与主光线不同，例如落在阵列的另一个小透镜上，或从小透镜旁边经过、直接射到后面的大透镜上。
 
 #### 通光口径与镜座
 
