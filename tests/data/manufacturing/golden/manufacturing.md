@@ -222,5 +222,5 @@ Component `L4`, table surfaces 6, 7. Glass `INFRARED_CAF2` (CAF2; catalog INFRAR
 - Edge thickness and sags are computed by the kit from the nominal model and written to 1e-6 mm; every other number is the surface table's or an input file's exact decimal text.
 - Sags are measured from the surface vertex along +Z (the direction light travels); a surface whose mechanical edge lies inside the part outline is held flat beyond it.
 - n_d is written only where the glass's declared validity band (vacuum wavelengths) holds the d line, and V_d only where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written. A constant-index glass has no V_d.
-- Tolerance and sensitivity study results are not joined to the fields in this version.
-- XLSX and PDF are not written in this version: manufacturing.csv opens in a spreadsheet program.
+- PDF is not written.
+- No tolerance study was given (--tolerance): the simulated tolerances of the elements are not stated.
