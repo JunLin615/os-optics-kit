@@ -75,7 +75,8 @@ and each tab opens the case's version history. It is opt-in; nothing else change
 Optics workbench it opens as an engineering *workspace* instead:
 
 - one toolbar with the design cases' tabs (each name whole; the tabs wrap to further rows rather than being cut) and
-  the camera, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces and rules;
+  the camera, hold-view, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces
+  and rules;
 - the design cases (left) and the result (right) as docked columns beside the bench, never over it, each folding to
   a rail; in a narrow frame (a chat docked beside it) the cases start as a rail (their tabs name them) and the result
   becomes a strip under the bench;
@@ -316,6 +317,7 @@ run.
 os-optics-kit live case list --project doublet-1.json
 os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
+os-optics-kit live case style doublet bench --project doublet-1.json
 ```
 
 Each prints one JSON document. The channel is `--channel DIR`, else the one `live run` uses for the Project given
@@ -328,8 +330,40 @@ with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
   directory and `result`: `recorded` (the run directory still holds that attempt's run), `replaced` (it now holds
   another run), `other-input` (it holds a run of other Project content than the attempt's version) or `none`.
 - `current CASE VERSION`: makes that version current and prints the previous one.
+- `style CASE [auto|optical|bench]`: reads or sets how the page draws the design (below).
 
 Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VERSION_NOT_FOUND`).
+
+### Optics alone or on a bench: `live case style`
+
+The page draws a design in one of two styles.
+
+- `optical` shows the lenses, stops, light, image and observation planes, and the equipment the Project models. The
+  camera frames these and the light that reaches the first element.
+- `bench` adds a laboratory setting: a table, a rail or posts, holders and source housings. These are drawn for context.
+  No Project declares them, and they are not part of the design.
+
+A design starts with the setting `auto`, which picks the style from what the design says of itself: its title and
+requirement, a declared `design_intent`, a beam splitter, mirrors that fold the path, modelled detectors and dumps, or a
+lens prescription with an image plane. An interferometer opens on a bench. A lens opens as optics alone, however many
+field sources it has, and so does a design that gives no clear sign.
+
+Ask your assistant for the other style, or set it yourself:
+
+```bash
+os-optics-kit live case style expander bench --project expander.json
+os-optics-kit live case style expander.json bench
+os-optics-kit live case style expander --project expander.json
+os-optics-kit live case style expander auto --project expander.json
+```
+
+The design is named by its case, its Project file (also before its first run) or a run directory. The command prints
+the `setting`, the `style` drawn and `why`; without a style it only reads. An open page follows within a second, keeps a
+view you hold, and stays on the same run and version.
+
+Each design keeps its own setting, also after the viewer restarts. It is stored in the channel, apart from the design's
+records: the Project, its hash, its runs and the design tree do not change, and nothing is computed again. An unknown
+design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVALID` (exit status 4).
 
 ### Older channels and runs that declare no case
 
@@ -367,7 +401,7 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Holding and history:** click a tab to keep that design case on screen (the camera keeps moving). Pick a version
   or attempt in the tree to inspect it: the page holds that attempt, marked `v2 · a1 · history`, and new activity
   never moves it. **AUTO** returns the choice to the director. Inspecting history never changes the case's current
-  version. Drag to look around; the director resumes after a pause.
+  version. Drag to look around; the director resumes after a pause, or press **HOLD VIEW** to keep your angle.
 - **Running, late or lost:** while `live run` lives it writes a heartbeat every 5 seconds, so a long run stays
   running however rarely the Engine reports progress. A heartbeat older than 20 seconds marks the run late (still
   running). A run whose `live run` process is gone, or whose heartbeat is older than 60 seconds, is lost and is never
@@ -376,6 +410,7 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   - the glass while the Engine computes;
   - the element an edit changed;
   - the light reaching the image plane when a result lands.
+- **Scene style.** A design is drawn as optics alone or on a laboratory bench (`live case style`, above).
 - **Light on the bench.** A straight lens train may show a faint guide while the run is in progress.
   A folded bench waits for the trace. Light then follows the verified ray segments, turning at each reflection
   and continuing along each branch from its split point. The animation follows geometric path length.
@@ -383,8 +418,8 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Observation planes.** A virtual observation used solely by secondary rays stays out of the main-path view.
   Where a folded preview cannot distinguish several unassigned virtual observations, Live waits for the trace
   before placing them. Named measurement targets and catalogued devices remain visible. A non-absorbing
-  measurement followed by another screen on the same path appears as a transparent grid. Mounts and holders
-  provide visual context. The project, analysis and ray records are unchanged.
+  measurement followed by another screen on the same path appears as a transparent grid. In the bench style, mounts
+  and holders provide visual context. The project, analysis and ray records are unchanged.
 - **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
   two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
   the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results
@@ -414,15 +449,36 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   command, activity and rate panels and collapses to a line in a close-up. In the workspace, open
   **Diagnostics** to see it. Very small frames can omit the strip.
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
-  results of its parent versions stay beside it, and every other case shows its newest result.
+  results of its parent versions stay beside it, and every other case shows its newest result. A run whose Project
+  declares no targets reads **Computation finished · no acceptance target set** (`done` in the rows, tabs and
+  version tree), in neither the met nor the unmet colour. While a later attempt runs, or after it failed, the
+  card says **Earlier run finished** instead. What the Engine says of the model stands on a line of its own
+  under the target count: **Outside the model's scope**, with the light paths still shown, or **Engine status:
+  undetermined**.
+- **A missing beam:** a finished attempt without a current result says why beside its result, and **Figure** stays
+  closed with the same reason. `pending`: the result is still being checked. `replaced`: another run has taken its run
+  directory, or the directory is gone. `other input`: that directory holds a run of other Project content. `not
+  current`: the run failed the current check, with the reason (the Engine or catalog has changed, the run files are
+  damaged, the Project cannot be read, ...). **Copy command** gives the `live run` command that recomputes the recorded
+  Project as a new attempt in a run directory of its own; run it in a terminal or give it to your assistant. The old
+  record stays. Should the Project file change before you run it, the command is refused (`VERSION_CONFLICT`); the page
+  then gives one that uses the channel's copy. The page itself starts nothing. Without the command it says what to do
+  instead: open the newer run of the same version, correct the Project, or run the design again from your own file.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
   choice is kept for the browser tab, including a trip to the audit page.
+- **Hold this view:** turn, pan or zoom to the framing you want, then press `H` or **HOLD VIEW** (a pin in a narrow
+  window). The camera stays there, still open to your own orbit, pan and zoom, until you press it again. Light,
+  results and panels go on, and newer versions of the same design appear under the same view. AUTO stays on that
+  design meanwhile. Releasing eases the camera back to the directed shots or the fixed wide view, whichever
+  **DIRECT** says. Going to another design releases it too, since its bench needs its own framing. The hold is off
+  when the page opens.
 - **Keys:** `A` opens the audit page of the attempt on air (the page described above, at `/audit?stream=CASE/N`, for
   example `/audit?stream=doublet/3`) inside the Live page, over the broadcast, with a **← Back to Live** control;
   that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
-  any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
+  any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `H` holds or releases the view.
+  `F` toggles full screen.
 
 ### Any agent's work: scripts, runs and lookups
 
@@ -539,11 +595,11 @@ workspace `DIR` to both pages. Without `DIR`: inside a host the bound workspace;
 viewed file's folder upward whose `.os-optics/` holds `current.json`, `VERSION` or `designs/`, else the nearest
 from the current directory upward, else the current directory itself. The tree the viewer opens is the current
 requirement's (`current.json`) once it has a node, else the workspace-wide tree of an earlier kit, else the newest
-requirement's that has a node; a workspace with requirement trees only is served like any other. A standalone
-viewer keeps the tree it opened at start, and its page has no control to change it. So in an older workspace with
-a workspace-wide tree (History), a viewer started before the current requirement's first node (or before
-`requirement use` chose another requirement) shows History, not that requirement's runs, until it is restarted:
-start the viewer again after the requirement's first node. A folder with no tree at all is
+requirement's that has a node; a workspace with requirement trees only is served like any other. A
+running viewer follows the current requirement: when a new requirement gets its first node, or `requirement use`
+chooses another one that has a node, the page changes to that requirement's tree within about two seconds, without a
+restart or a reload. Until that first node the page keeps the tree it shows (in an older workspace, the
+workspace-wide tree, named History). A folder with no tree at all is
 refused (`TREE_NOT_FOUND`, exit 4) with the step that makes the first node ("run its Project ('os-optics-kit live
 run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"),
 and `--tree` does not combine with `--once`. The ready record names the workspace and its `tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`
@@ -665,7 +721,8 @@ the wrong type) is `422` (`TREE_OBJECT_CORRUPT`) and left out of
 (`ARTIFACT_UNREADABLE`).
 
 **Live updates.** The page's own stream (`/api/events`) carries `tree` events next to `state` and `live`. The first
-is `{"kind": "hello", "tree_seq"}`. Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
+is `{"kind": "hello", "store", "tree_seq"}` (`store`: the requirement whose tree it is, `~` for the workspace-wide
+tree). Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
 "events", "refs", "head"}`: a client that holds `from_seq` applies it and reads the new nodes with
 `/api/tree/nodes?after_seq=from_seq`. `{"kind": "resync", "reason", "tree_seq"}` and any `from_seq` other than the
 one it holds tell the client to read `/api/tree/state` and every page of the nodes again; so does every reconnect.
@@ -673,7 +730,8 @@ The reasons: `rotation` (the journal rotated a segment), `gap` (the seqs read ar
 `tree_seq`; events of types this viewer does not know still count), `refs` (a ref or `HEAD` move made nodes
 reachable again that no commit in the stretch added, which `after_seq` paging would miss), each sent right after
 that stretch's `events`; and, alone, `reset` (the journal went back, as when a workspace is restored),
-`unreadable` (the journal could not be read) and `checked` (a big tree's background reader has read every node
+`unreadable` (the journal could not be read), `tree` (the viewer now shows the tree of the current requirement
+instead of the one before; `tree_seq` is the new tree's) and `checked` (a big tree's background reader has read every node
 file, so the summaries are complete). `/api/live/state` holds the tree's state under `tree`, and an attempt there names its
 node (`node_id`) when its records do. A case, a version and an attempt there also name their `solution` (null when
 the run names none; a record of an earlier kit that names a `variant` reads as that solution), and a case lists

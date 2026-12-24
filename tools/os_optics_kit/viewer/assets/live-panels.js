@@ -61,6 +61,8 @@
   // claims no more than it knows: no text of the agent's, no progress, only the time since the last call (D7).
   var THINK_S = 3;            // the pulse shows from this many seconds after the last event
   var WAIT_S = 180;           // and reads "waiting" from this many on
+  var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
+  var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
   var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
 
@@ -72,6 +74,38 @@
       if (x.assessment === 'MET') { met++; judged++; } else if (x.assessment === 'UNMET') judged++;
     });
     return { met: met, total: targets.length, judged: judged, all: targets.length > 0 && met === targets.length };
+  }
+  // a current result in one mark, for the rows, chips and tabs: its targets met ("3/4", toned met or unmet). Without
+  // declared targets there is nothing to meet or miss: the mark only says it was computed, in a tone of its own
+  function resultMark(snapshot) {
+    var sc = score(snapshot.targets);
+    if (sc.total) return { text: sc.met + '/' + sc.total, tone: sc.all ? 'met' : 'unmet' };
+    return { text: LT.word(snapshot.execution_outcome === 'PARTIAL' ? 'partial' : 'done'), tone: 'neutral' };
+  }
+  // (`earlier`: it stands on the card of an attempt that runs or failed, which must not read as finished itself)
+  function untargeted(snapshot, earlier) {
+    var partial = snapshot.execution_outcome === 'PARTIAL';
+    return LT(earlier ? (partial ? 'Earlier run partly finished' : 'Earlier run finished')
+      : partial ? 'Computation partly finished' : 'Computation finished') + ' · ' + LT('no acceptance target set');
+  }
+  // what the Engine says of the model a result was computed with, apart from its targets: null while there is nothing
+  // to add (hub.compact_summary: in_model_scope, engine_status)
+  function modelNote(snapshot) {
+    if (snapshot.in_model_scope === false) {
+      return { cls: 'out', text: LT("Outside the model's scope"),
+        why: LT('Part of this result is outside what the optical model covers. The light paths are still shown.') };
+    }
+    if (snapshot.engine_status === 'UNKNOWN') {
+      return { cls: 'open', text: LT('Engine status: undetermined'),
+        why: LT('The Engine left some quantities undetermined. Targets are judged separately.') };
+    }
+    return null;
+  }
+  // what a mark leaves out, for its title: that no target is set, and that the model does not cover the result
+  function resultAbout(snapshot) {
+    var said = snapshot.targets && snapshot.targets.length ? [] : [untargeted(snapshot)];
+    if (snapshot.in_model_scope === false) said.push(modelNote(snapshot).text);
+    return said.join(' · ');
   }
   // a script's evaluations on its run row (live.provider): how many, and the best so far; `long` (its tooltip): also
   // that its declared targets were not assessed, where no evaluation assessed them (the row has no room for that)
@@ -106,6 +140,59 @@
     'analysis done': 'an analysis of this version: it wrote no run to show'
   };
   function resultWhy(word) { return RESULT_WHY[word] || ''; }
+  // what it means for the stage, on the card and on the closed Figure button; the hub's result_reasons follow it
+  var RESULT_HELP = {
+    'pending': 'This result is still being checked. Its beam appears once it passes.',
+    'replaced': "Another run has taken this run's folder, so its beam is not shown.",
+    'not current': 'The old result did not pass the current check, so its beam is not shown.',
+    'other input': 'The run folder holds a run of a different Project, so its beam is not shown.'
+  };
+  var RUN_GONE = "This run's folder has been deleted or moved, so its beam is not shown.";
+  var REASON = {
+    'ENGINE_CHANGED': 'the Engine has changed since the run',
+    'CATALOG_CHANGED': 'the catalog has changed since the run',
+    'PHYSICS_CHANGED': 'the optical inputs no longer match the run',
+    'TARGETS_CHANGED': 'the targets no longer match the run',
+    'OTHER_PROJECT_CHANGED': 'the Project no longer matches the run',
+    'CONFIGURATIONS_CHANGED': 'the configurations no longer match the run',
+    'CONFIGURATION_NOT_IN_RUN': 'the run does not include this configuration',
+    'PROJECT_NOT_CHECKED': 'the Project does not pass the current Engine check',
+    'ENGINE_REQUEST_NOT_AVAILABLE': 'the Project does not pass the current Engine check',
+    'PROJECT_SCHEMA_UNSUPPORTED': 'the recorded file is not an OS Optics Project',
+    'PROJECT_UNAVAILABLE': 'its Project file is missing',
+    'RUN_INTEGRITY_FAILED': 'the run files are damaged or were changed',
+    'RUN_INCONSISTENT_SNAPSHOT': 'the run files are damaged or were changed',
+    'RUN_PROJECT_HASH_MISMATCH': 'the run files are damaged or were changed',
+    'RUN_UNREADABLE': 'the run files cannot be read',
+    'SCENE_UNREADABLE': 'the run files cannot be read',
+    'FILE_READ_FAILED': 'the run files cannot be read',
+    'RUN_MISSING': 'the run folder is missing',
+    'RUN_INCOMPLETE': 'the run files are incomplete'
+  };
+  function resultHelp(a, isCurrent) {
+    var word = resultWord(a, isCurrent), help = RESULT_HELP[word];
+    if (!help) return '';
+    if (word === 'replaced' && (a.resultReasons || []).indexOf('RUN_MISSING') >= 0) return LT(RUN_GONE);
+    var why = (a.resultReasons || []).map(function (code) { return REASON[code] ? LT(REASON[code]) : code; });
+    return why.length ? LT('{help} Reason: {reason}.', { help: LT(help), reason: why.join(LT(', ')) }) : LT(help);
+  }
+  // the same Project would fail again: the Project itself is what the check could not read
+  function projectAtFault(a) {
+    return (a.resultReasons || []).some(function (code) { return /^PROJECT_/.test(code) && code !== 'PROJECT_UNAVAILABLE'; });
+  }
+  // Copies the text of `code`. An embedded page may not write to the clipboard: the text is then selected and copied
+  // as a selection, else it stays selected for the keyboard. done(true | false)
+  function copyText(code, done) {
+    var select = function () {
+      var range = document.createRange(), sel = window.getSelection(), ok = false;
+      range.selectNodeContents(code);
+      sel.removeAllRanges(); sel.addRange(range);
+      try { ok = document.execCommand('copy'); } catch (e) { /* left selected */ }
+      done(ok);
+    };
+    if (!(navigator.clipboard && navigator.clipboard.writeText)) { select(); return; }
+    navigator.clipboard.writeText(code.textContent).then(function () { done(true); }, select);
+  }
   function shortProject(name) {
     name = String(name || '');
     if (name.length <= 12) return name;
@@ -225,7 +312,8 @@
   // ------------------------------------------------------------------------------------------------ Panels
   function Panels(ctx) {
     this.ctx = ctx;           // {live, seats(), isCurrent(a), isRunning(a), featuredId(), pinned(), caseOf(a), vtag(a),
-                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers; optional,
+                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers,
+                              //  recompute(a) -> a promise of {command} that runs its recorded Project again; optional,
                               //  the page's scope (live.js): mine(a), mineCase(case), counts(case, a), origin(a),
                               //  caseOrigin(case) -> the label of another conversation's attempt or case, or '';
                               //  optional, the page's groups: seatCases(seat) -> the cases a seat stands for
@@ -511,16 +599,16 @@
       if (S.runs.children[i] !== R.root) S.runs.insertBefore(R.root, S.runs.children[i] || null);
       // the score reaches the seat with its result (after it landed in the results column)
       var cur = self.ctx.isCurrent(a) && a.landed;
-      var sc = cur ? score(a.snapshot.targets) : null;
+      var res = cur ? resultMark(a.snapshot) : null, about = cur ? resultAbout(a.snapshot) : '';
       var stat = a.superseded && a.status === 'running' ? 'superseded' : a.status;
       var word = resultWord(a, self.ctx.isCurrent), stale = !!word && word !== 'pending';
-      var st = stat === 'running' ? '' : stat === 'finished' ? (sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : '') :
+      var st = stat === 'running' ? '' : stat === 'finished' ? (res ? res.text : '') :
         stat === 'failed' ? '✕' : stat === 'cancelled' ? '–' : stat === 'lost' ? LT.word('lost') : stat === 'superseded' ? LT.word('sup') : '';
       var tag = self.rowTag(a), note = self.ctx.attemptNote ? self.ctx.attemptNote(a) : '';
       var ev = scriptNote(a);
       // (a script's row leaves out its label where the seat is named by it already: its note gets the room)
       var label = ev && a.label && a.label === S.seat.name ? '' : a.label;
-      var key = tag + '|' + label + '|' + a.targetsAssessed + '|' + st + '|' + stat + '|' + (sc && sc.all) + '|' + a.liveness + '|' + word + '|' + note + '|' + ev;
+      var key = tag + '|' + label + '|' + a.targetsAssessed + '|' + st + '|' + stat + '|' + (res && res.tone) + '|' + about + '|' + a.liveness + '|' + word + '|' + note + '|' + ev;
       if (key !== R.key) {
         R.key = key;
         R.p.textContent = tag;
@@ -528,10 +616,10 @@
         R.n.textContent = ev;   // (a script's evaluations: takes what is left of the row, never widens the column)
         R.a.textContent = '';
         R.st.textContent = st;
-        R.root.className = 'run ' + stat + (sc && !sc.all ? ' unmet' : '') + (a.liveness === 'late' ? ' late' : '') +
+        R.root.className = 'run ' + stat + (res && res.tone !== 'met' ? ' ' + res.tone : '') + (a.liveness === 'late' ? ' late' : '') +
           (stale ? ' stale' : '') + (ev ? ' script' : '');
         R.root.title = tag + (label !== a.label && a.label ? ' · ' + a.label : '') + (ev ? ' · ' + scriptNote(a, true) : '') + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
-          (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '') +
+          (about ? ' · ' + about : '') + (a.liveness && stat === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (stale ? ' · ' + LT.word(word) + ': ' + LT(resultWhy(word)) : '') +
           (note ? ' · ' + note : '');
       }
       R.root.classList.toggle('air', a.id === featuredId);
@@ -567,6 +655,34 @@
     return { mode: 'wait' };
   };
 
+  // the command that recomputes an attempt, asked for again every RERUN_ASK_S while the card shows it: the Project file
+  // may be edited meanwhile, or the folder it names be taken
+  Panels.prototype.rerunOf = function (a, t) {
+    var R = this.rerun;
+    if (!R || R.id !== a.id) R = this.rerun = { id: a.id, askedAt: -Infinity, state: 'asked', command: '' };
+    if (t - R.askedAt < RERUN_ASK_S) return R;
+    R.askedAt = t;
+    this.ctx.recompute(a).then(function (doc) { R.command = doc.command; R.state = 'ready'; }, function (e) {
+      if (e && e.status === 404) R.state = 'none';   // else a lost connection: asked again
+    });
+    return R;
+  };
+  // beside a finished attempt without a current result: why its beam is missing, and how to get it back
+  Panels.prototype.helpBox = function (help, action, rerun) {
+    var box = el('div', 'f-help');
+    box.appendChild(el('p', null, help));
+    if (action) box.appendChild(el('p', null, action));
+    if (!rerun || rerun.state !== 'ready') return box;
+    var code = el('code', null, rerun.command), copy = el('button', null, LT('Copy command'));
+    copy.type = 'button';
+    copy.addEventListener('click', function () {
+      copyText(code, function (ok) { copy.textContent = LT(ok ? 'Copied' : 'Press Ctrl+C to copy'); });
+    });
+    box.appendChild(code);
+    box.appendChild(copy);
+    return box;
+  };
+
   Panels.prototype.renderFeat = function (s, t) {
     var U = this.U, self = this, ctx = this.ctx;
     var st = this.featState(s);
@@ -576,11 +692,27 @@
     var narrow = w < 200;
     var pinned = !!s && ctx.pinned() === s.id;
     var word = resultWord(s, ctx.isCurrent);
+    // (a run that just ended is checked within a moment: nothing to explain yet)
+    var help = word === 'pending' && t - (s.endedAt || 0) < PENDING_S ? '' : resultHelp(s, ctx.isCurrent);
+    var action = '', rerun = null;
+    if (help && word !== 'pending') {
+      if (st.mode === 'prior' && s.versionId && st.att.versionId === s.versionId) {
+        action = LT('Run {a} of the same version has a current result.', { a: 'a' + st.att.n });
+      } else if (projectAtFault(s)) action = LT('Correct the Project, then run it again.');
+      else {
+        rerun = this.rerunOf(s, t);
+        if (rerun.state === 'ready') {
+          action = LT('Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. It makes a new run and keeps this record.');
+        } else if (rerun.state === 'none') {
+          action = LT('Its recorded Project is no longer available. Run the design again from your Project file.');
+        }
+      }
+    }
     // whose result it is (scoped): the shown one's origin (an earlier result may be another conversation's)
     var org = st.att ? this.origin(st.att) : s ? this.origin(s) : '';
     var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' + org + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
-      hist.map(function (x) { return x.id; }).join(',') + '|' + w;
+      hist.map(function (x) { return x.id; }).join(',') + '|' + w + '|' + help + '|' + action + '|' + (rerun ? rerun.command : '');
     if (key === this.feat.key) return;
     var wasMode = this.feat.mode, wasSid = this.feat.sid;
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
@@ -608,9 +740,10 @@
     var sc = st.targets ? score(st.targets) : null;
     var row = el('div', 'f-score');
     if (st.mode === 'result' || st.mode === 'prior') {
-      var big = el('b', sc.all ? 'met' : 'unmet', sc.total ? sc.met + '/' + sc.total : '✓');
-      row.appendChild(big);
-      row.appendChild(el('span', 'f-unit', LT('met')));
+      if (sc.total) {
+        row.appendChild(el('b', sc.all ? 'met' : 'unmet', sc.met + '/' + sc.total));
+        row.appendChild(el('span', 'f-unit', LT('met')));
+      } else row.appendChild(el('span', 'f-none', untargeted(st.att.snapshot, st.mode === 'prior')));
     }
     if (s.status === 'running' && st.mode === 'wait') {
       // no result yet: the light paths this attempt has traced so far
@@ -627,7 +760,7 @@
       row.appendChild(el('span', 'f-phase bad', LT.word(s.status)));
     } else if (word && word !== 'pending') {
       var why = el('span', 'f-phase stale', LT.word(word));   // why this finished attempt has no result to show
-      why.title = LT(resultWhy(word));
+      why.title = help || LT(resultWhy(word));
       row.appendChild(why);
     }
     f.appendChild(row);
@@ -638,6 +771,13 @@
       });
       f.appendChild(ticks);
     }
+    var model = st.att ? modelNote(st.att.snapshot) : null;
+    if (model) {
+      var mn = el('div', 'f-model ' + model.cls, model.text);
+      mn.title = model.why;
+      f.appendChild(mn);
+    }
+    if (help) f.appendChild(this.helpBox(help, action, rerun));
     // spot plots: fields side by side
     var fields = (st.spots || []).slice(0, 4);
     this.feat.spots = [];
@@ -689,15 +829,15 @@
     if (hist.length && !narrow) {
       var trail = el('div', 'f-trail');
       hist.slice(-5).forEach(function (h) {
-        var hsc = score(h.snapshot.targets);
-        var c = el('div', 'h' + (hsc.all ? '' : ' unmet'));
-        c.title = ctx.vtag(h);
+        var mark = resultMark(h.snapshot), about = resultAbout(h.snapshot);
+        var c = el('div', 'h' + (mark.tone === 'met' ? '' : ' ' + mark.tone));
+        c.title = ctx.vtag(h) + (about ? ' · ' + about : '');
         var cv = spotCanvas(30, 'thumb');
         var hs = (h.snapshot.spots || []).slice(0, 1);
         drawSpot(cv, hs[0], scaleOf(hs), U, { tiny: true, dot: 1.4 });
         c.appendChild(cv);
         c.appendChild(el('span', null, h.versionId || 'a' + h.n));
-        c.appendChild(el('b', null, hsc.total ? hsc.met + '/' + hsc.total : ''));
+        c.appendChild(el('b', null, mark.text));
         trail.appendChild(c);
       });
       f.appendChild(trail);
@@ -732,7 +872,7 @@
         if (ctx.isCurrent(a) && a.landed && (!best || (a.finishedT || 0) > (best.finishedT || 0) ||
             ((a.finishedT || 0) === (best.finishedT || 0) && a.n > best.n))) best = a;
       });
-      if (best) items.push({ s: best, C: C, targets: best.snapshot.targets, spots: best.snapshot.spots || [], at: best.landedAt || 0 });
+      if (best) items.push({ s: best, C: C, spots: best.snapshot.spots || [], at: best.landedAt || 0 });
     });
     items.sort(function (a, b) { return b.at - a.at; });
     var hAvail = this.resultsEl.clientHeight - this.featEl.offsetHeight - 24;
@@ -745,8 +885,9 @@
     r.innerHTML = '';
     this.recentRows = Object.create(null);
     items.forEach(function (x) {
-      var sc = score(x.targets);
-      var row = el('div', 'rrow' + (sc.all ? '' : ' unmet'));
+      var mark = resultMark(x.s.snapshot);
+      var row = el('div', 'rrow' + (mark.tone === 'met' ? '' : ' ' + mark.tone));
+      row.title = resultAbout(x.s.snapshot);
       row.style.setProperty('--seat', x.C.color);
       row.appendChild(el('i', 'seat-dot'));
       var txt = el('div', 'rtxt');
@@ -754,7 +895,7 @@
       txt.appendChild(el('span', 'rl', (x.s.versionId || '') + (x.s.label ? (x.s.versionId ? ' · ' : '') + x.s.label : '')));
       row.appendChild(txt);
       row.appendChild(el('span', 'ra', 'a' + x.s.n));
-      row.appendChild(el('b', null, sc.total ? sc.met + '/' + sc.total : '✓'));
+      row.appendChild(el('b', null, mark.text));
       var cv = spotCanvas(28, 'thumb');
       var hs = x.spots.slice(0, 1);
       drawSpot(cv, hs[0], scaleOf(hs), U, { tiny: true, dot: 1.5 });
@@ -815,7 +956,7 @@
     var vt = s.versionId ? s.versionId + (s.label ? ' ' + s.label : '') : (s.label || 'a' + s.n);
     var row = {
       seat: s.seat, verb: verb, sid: s.id, attempt: s.n,
-      cls: script ? 'run' : cmd ? verb : verb === 'result' ? 'result' + (kind === 'unmet' ? ' unmet' : '') : 'bad',
+      cls: script ? 'run' : cmd ? verb : verb === 'result' ? 'result' + (kind === 'met' ? '' : ' ' + kind) : 'bad',
       // a run names its version; an edit and a result say what, then whose; a script its command line (no Project)
       x: verb === 'run' || script ? vt : target,
       p: script ? '' : shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
@@ -1617,12 +1758,12 @@
     ids.filter(function (id) { return !seen[id]; }).sort(byNum).forEach(function (id) { walk(id, 0, true, []); });
     return out;
   };
-  // an attempt's chip: "a1 ✕", "a2 4/5", "a3 ⟳", "a4 lost", "a5 superseded"
+  // an attempt's chip: "a1 ✕", "a2 4/5", "a2 done" (no targets), "a3 ⟳", "a4 lost", "a5 superseded"
   VersionTree.prototype.chip = function (a) {
     var ctx = this.ctx, mark, cls;
     if (ctx.isCurrent(a)) {
-      var sc = score(a.snapshot.targets);
-      mark = sc.total ? sc.met + '/' + sc.total : '✓'; cls = sc.all ? 'met' : 'unmet';
+      var res = resultMark(a.snapshot);
+      mark = res.text; cls = res.tone;
     } else if (a.status === 'running' && a.superseded) { mark = LT.word('superseded'); cls = 'lost'; }
     else if (a.status === 'running' && a.liveness !== 'lost') { mark = '⟳'; cls = 'running' + (a.liveness === 'late' ? ' late' : ''); }
     else if (a.status === 'lost' || a.liveness === 'lost') { mark = LT.word('lost'); cls = 'lost'; }
@@ -1654,6 +1795,7 @@
         title: 'a' + a.n + ' · ' + LT.word(a.superseded && a.status === 'running' ? 'superseded' : a.status) +
           (resultWord(a, ctx.isCurrent) ? ' (' + LT('result') + ' ' + LT.word(resultWord(a, ctx.isCurrent)) +
             (resultWhy(resultWord(a, ctx.isCurrent)) ? ': ' + LT(resultWhy(resultWord(a, ctx.isCurrent))) : '') + ')' : '') +
+          (ctx.isCurrent(a) && resultAbout(a.snapshot) ? ' · ' + resultAbout(a.snapshot) : '') +
           (a.liveness && a.status === 'running' ? ' (' + LT.word(a.liveness) + ')' : '') + (a.agent !== null ? ' · ' + a.agent : '') +
           (a.label ? ' · ' + a.label : '') + (a.startedAt ? ' · ' + a.startedAt : '') +
           (ctx.attemptNote && ctx.attemptNote(a) ? ' · ' + ctx.attemptNote(a) : '') };
@@ -1665,11 +1807,11 @@
       list.forEach(function (a) { if (ctx.isCurrent(a) && (!best || a.n > best.n)) best = a; });
       var newest = list[list.length - 1];
       if (!best && newest && (newest.status === 'failed' || newest.status === 'lost' || newest.liveness === 'lost')) failed = newest.status === 'failed' ? 'failed' : 'lost';
-      var sc = best ? score(best.snapshot.targets) : null;
+      var res = best ? resultMark(best.snapshot) : null;
       var note = v.label || ctx.editSummary(v.changes) || '';
       return { id: o.id, depth: o.depth, last: o.last, guides: o.guides, current: C.current === o.id, running: running,
-        air: list.some(function (a) { return a.id === air; }), score: sc ? (sc.total ? sc.met + '/' + sc.total : '✓') : (failed ? LT.word(failed) : ''),
-        scoreCls: sc ? (sc.all ? 'met' : 'unmet') : failed ? 'bad' : '', agent: v.agent || '', note: note,
+        air: list.some(function (a) { return a.id === air; }), score: res ? res.text : (failed ? LT.word(failed) : ''),
+        scoreCls: res ? res.tone : failed ? 'bad' : '', agent: v.agent || '', note: note,
         origin: ctx.versionOrigin ? ctx.versionOrigin(C, v) : '',
         parent: typeof v.parent === 'string' && C.versions[v.parent] ? v.parent : null,
         open: !self.collapsed[C.key + '\n' + o.id], atts: list.map(att) };
@@ -2221,5 +2363,6 @@
   };
 
   window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, Requirements: Requirements, score: score,
-    resultWord: resultWord, resultWhy: resultWhy, drawSpot: drawSpot, scaleOf: scaleOf };
+    resultMark: resultMark, resultAbout: resultAbout,
+    resultWord: resultWord, resultWhy: resultWhy, resultHelp: resultHelp, drawSpot: drawSpot, scaleOf: scaleOf };
 })();

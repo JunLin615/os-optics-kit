@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -33,14 +34,14 @@ LATENCY_LIMIT_S = 1.0
 STATE_SCHEMA = "os-optics-kit.live.state"
 CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at", "created_t", "order", "agents",
              "sessions", "created_session", "current_version", "current_set_at", "versions", "attempts", "design",
-             "designs", "solution", "solutions"}
+             "designs", "solution", "solutions", "scene_style"}
 ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "solution",
                 "project",
                 "run_dir", "started_at",
                 "started_t", "compute_budget", "wavelengths_nm", "changes", "engine_args", "activity", "status",
                 "liveness",
                 "lost_reason", "superseded", "phase", "completed_phases", "last", "counters", "first_t", "last_t",
-                "beat_t", "end", "finished_t", "snapshot", "result_state", "node_id",
+                "beat_t", "end", "finished_t", "snapshot", "result_state", "result_reasons", "node_id",
                 # a script's evaluations (live.provider): count, best so far, its steps
                 "evaluations", "best", "bests", "targets_assessed"}
 
@@ -110,11 +111,11 @@ class _Case:
     def version(self, version_id: str, number: int, project_bytes: bytes, *, parent: str | None = None) -> None:
         (self.folder / "versions" / f"{version_id}.project.json").write_bytes(project_bytes)
         t = time.time()
-        digest = hashlib.sha256(project_bytes).hexdigest()
         atomic_write_json(self.folder / "versions" / f"{version_id}.json", {
             "schema": "os-optics-kit.live.version", "schema_version": 1, "case_id": self.case_id,
             "version_id": version_id, "number": number, "parent": parent,
-            "parent_basis": "explicit" if parent else "root", "document_sha256": digest, "project_sha256": digest,
+            "parent_basis": "explicit" if parent else "root", "document_sha256": registry.document_digest(project_bytes),
+            "project_sha256": hashlib.sha256(project_bytes).hexdigest(),
             "project": None, "project_copy": f"versions/{version_id}.project.json", "label": None, "agent": None,
             "created_at": _iso(t), "created_t": t, "changes": None})
         atomic_write_json(self.folder / "current.json", {
@@ -242,6 +243,16 @@ def _edited(tmp: Path, name: str, shift_mm: float) -> Path:
     path = tmp / name
     path.write_text(json.dumps(document), encoding="utf-8")
     return path
+
+
+def outdate(run_dir: Path) -> None:
+    """Makes the run one of another Engine build that read the Project otherwise (in its Local Validation record):
+    HISTORICAL for the installed Engine."""
+    path = run_dir / "local_validation.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["input_hash"]["digest"] = hashlib.sha256(b"another Engine input").hexdigest()
+    record["runtime"]["engine_build_id"] = "0.18.0+0000000000000000"
+    path.write_text(json.dumps(record), encoding="utf-8")
 
 
 def _attempts(state: dict, case_key: str) -> dict[int, dict]:
@@ -417,12 +428,14 @@ class LiveViewerTests(unittest.TestCase):
             self.assertEqual((status, copy, headers["content-type"]),
                              (200, FAST_PROJECT.read_bytes(), "application/json; charset=utf-8"))
 
-            # An attempt with no Project to show never gets a session: 503 for its snapshot, 404 for its scene.
+            # An attempt with no Project to show never gets a session: its snapshot says so for good (not the 503 of
+            # one that is still being built), and it has no scene and nothing to run again.
             case.attempt(2, None, project=None, run_dir=tmp / "run2")
             live.until(lambda m: m["kind"] == "attempt" and m["attempt"] == 2)
             time.sleep(0.5)
-            status, err, _ = _http_get_status_json(f"{server.url}api/live/cases/s1/attempts/2/snapshot")
-            self.assertEqual((status, err["error"]["code"]), (503, "STREAM_SESSION_PENDING"))
+            for leaf in ("snapshot", "recompute"):
+                status, err, _ = _http_get_status_json(f"{server.url}api/live/cases/s1/attempts/2/{leaf}")
+                self.assertEqual((status, err["error"]["code"]), (404, "PROJECT_UNAVAILABLE"), leaf)
             status, err, _ = _http_get_status_json(f"{server.url}api/live/cases/s1/attempts/2/scene")
             self.assertEqual((status, err["error"]["code"]), (404, "SCENE_UNAVAILABLE"))
 
@@ -964,6 +977,120 @@ class LiveViewerTests(unittest.TestCase):
             hub._verify(job[0], inputs)
             self.assertEqual(att.result_state, "other-input")
             self.assertFalse((att.summary or {}).get("is_current_result"))
+
+    def test_a_run_that_cannot_be_shown_gets_a_verdict_with_its_reason(self):
+        """A recorded run whose Project no viewer can show, or whose files fail the integrity check, is ``not-current``
+        with the reason, not pending for good, whether its case shows it or it is verified in the background; once its
+        files are whole again it is verified."""
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            blank = b'{"schema": "something.else"}'
+            case = _Case(channel, "blank")
+            case.version("v1", 1, blank)
+            for n in (1, 2):  # 2 is the one its case shows, 1 is verified in the background
+                run = tmp / f"blank{n}"
+                run.mkdir()
+                (run / "project.json").write_bytes(blank)
+                (run / "manifest.json").write_text(json.dumps({"files": [
+                    {"role": "project", "sha256": hashlib.sha256(blank).hexdigest()}]}), encoding="utf-8")
+                case.attempt(n, "v1", project=None, project_bytes=blank, run_dir=run)
+                case.end(n, "v1", run, recorded=True)
+            whole = tmp / "whole"
+            _engine_run(LASER_PROJECT, whole)
+            result = (whole / "simulation_result.json").read_bytes()
+            (whole / "simulation_result.json").write_bytes(result + b" ")
+            damaged = _Case(channel, "damaged")
+            damaged.version("v1", 1, LASER_PROJECT.read_bytes())
+            damaged.attempt(1, "v1", project=LASER_PROJECT, run_dir=whole)
+            damaged.end(1, "v1", whole, recorded=True)
+
+            server = self._server(channel)
+            state = self._wait_state(server, lambda s: all(
+                a["result_state"] != "pending" for key in ("blank", "damaged") for a in _attempts(s, key).values()),
+                timeout=30)
+            found = {a["attempt_key"]: (a["result_state"], a["result_reasons"])
+                     for key in ("blank", "damaged") for a in _attempts(state, key).values()}
+            self.assertEqual(found, {"blank/1": ("not-current", ["PROJECT_SCHEMA_UNSUPPORTED"]),
+                                     "blank/2": ("not-current", ["PROJECT_SCHEMA_UNSUPPORTED"]),
+                                     "damaged/1": ("not-current", ["RUN_INTEGRITY_FAILED"])})
+            envelope = self._envelope(server, "api/live/cases/blank/attempts/2/snapshot")
+            self.assertEqual((envelope["snapshot"], envelope["error"]["code"]), (None, "PROJECT_SCHEMA_UNSUPPORTED"))
+
+            (whole / "simulation_result.json").write_bytes(result)
+            state = self._wait_state(server, lambda s: _attempts(s, "damaged")[1]["result_state"] == "verified", 30)
+            self.assertEqual(_attempts(state, "damaged")[1]["result_reasons"], [])
+            self.assertTrue(_attempts(state, "damaged")[1]["snapshot"]["is_current_result"])
+
+    def test_a_result_that_fails_a_later_check_is_withdrawn(self):
+        """A verified result whose run no longer passes when its session is built again is ``not-current`` and no
+        longer the current result of anything."""
+        with TempDir() as tmp:
+            run = tmp / "run"
+            _engine_run(LASER_PROJECT, run)
+            case = _Case(tmp / "channel", "z")
+            case.version("v1", 1, LASER_PROJECT.read_bytes())
+            case.attempt(1, "v1", project=LASER_PROJECT, run_dir=run)
+            case.end(1, "v1", run, recorded=True)
+            server = self._server(tmp / "channel")
+            self._wait_state(server, lambda s: _attempts(s, "z")[1]["result_state"] == "verified", 60)
+            with open(run / "simulation_result.json", "ab") as handle:
+                handle.write(b" ")
+            hub = server.live_hub
+            assert hub is not None
+            with hub._lock:
+                hub._detach_locked(hub._cases["z"].attempts[1])
+            state = self._wait_state(server, lambda s: _attempts(s, "z")[1]["result_state"] == "not-current", 30)
+            attempt = _attempts(state, "z")[1]
+            self.assertEqual(attempt["result_reasons"], ["RUN_INTEGRITY_FAILED"])
+            self.assertFalse(attempt["snapshot"]["is_current_result"])
+
+    def test_a_stale_result_names_its_reason_and_the_command_that_recomputes_it(self):
+        """A run another Engine made is ``not-current`` with that reason; the command the viewer gives runs its
+        version's recorded Project again, whatever its file holds now, as a new attempt with a current result: the old
+        run and the case's current version stay as they are, and the next command names another run directory."""
+        with TempDir() as tmp:
+            channel = tmp / "channel"
+            project = _edited(tmp, "lens a.json", 0.0)
+            registered = project.read_bytes()
+            run = tmp / "run a"
+            _engine_run(project, run)
+            outdate(run)
+            case = _Case(channel, "z")
+            case.version("v1", 1, registered)
+            case.attempt(1, "v1", project=project, run_dir=run)
+            case.end(1, "v1", run, recorded=True)
+            server = self._server(channel)
+            state = self._wait_state(server, lambda s: _attempts(s, "z")[1]["result_state"] != "pending")
+            old = _attempts(state, "z")[1]
+            self.assertEqual(old["result_state"], "not-current")
+            self.assertIn("ENGINE_CHANGED", old["result_reasons"])
+
+            route = f"{server.url}api/live/cases/z/attempts/1/recompute"
+            words = shlex.split(_http_get_status_json(route)[1]["command"])
+            self.assertEqual(words, ["os-optics-kit", "live", "run", str(project), "--out-dir",
+                                     f"{run.as_posix()}-recomputed", "--case", "z", "--version", "v1",
+                                     "--channel", str(channel.resolve())])
+            # The Project was edited since (the command already given does not run it as if it were the recorded one),
+            # and the design moved on to another version.
+            project.write_bytes(_edited(tmp, "next.json", 0.01).read_bytes())
+            refused = subprocess.run([sys.executable, *KIT, *words[1:]], capture_output=True, text=True, timeout=300)
+            self.assertEqual(refused.returncode, 4, refused.stderr)
+            self.assertIn("VERSION_CONFLICT", refused.stdout + refused.stderr)
+            case.version("v2", 2, project.read_bytes(), parent="v1")
+            self._wait_state(server, lambda s: s["cases"][0]["current_version"] == "v2")
+            status, answer, _ = _http_get_status_json(route)
+            words = shlex.split(answer["command"])
+            self.assertEqual((status, words[3], words[-1]),
+                             (200, str(channel / "designs/z/versions/v1.project.json"), "--keep-current"))
+            before = {path.name: path.read_bytes() for path in run.iterdir() if path.is_file()}
+            done = subprocess.run([sys.executable, *KIT, *words[1:]], capture_output=True, text=True, timeout=300)
+            self.assertIn(done.returncode, (0, 1, 2, 3), done.stderr)
+            state = self._wait_state(server, lambda s: _attempts(s, "z").get(2, {}).get("result_state") == "verified")
+            attempts = _attempts(state, "z")
+            self.assertEqual((attempts[2]["version_id"], attempts[2]["run_dir"]), ("v1", answer["run_dir"]))
+            self.assertEqual((attempts[1]["result_state"], state["cases"][0]["current_version"]), ("not-current", "v2"))
+            self.assertEqual({path.name: path.read_bytes() for path in run.iterdir() if path.is_file()}, before)
+            self.assertEqual(_http_get_status_json(route)[1]["run_dir"], f"{run.as_posix()}-recomputed-2")
 
     def test_archived_cases_stay_browsable(self):
         """A case idle for longer than the retention before the viewer started is archived, and still complete:

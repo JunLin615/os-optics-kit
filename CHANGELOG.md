@@ -13,6 +13,10 @@ that are not in a release yet come first, under "Unreleased".
   limits of a DFX profile (`geometry`). They never change the search or the ranking. `dfx check` measures
   `min_air_gap_mm`.
 - The figure studio's Video preset has **Export all layers**: one ZIP with the composite, optics, rays and labels as PNG files of the same size and origin. Empty layers are skipped and named. A workbench receives the ZIP when it lists `downloads: ["zip"]` in its challenge, else the PNG files one by one. **Preview on** shows a transparent figure over a checkerboard, white or dark without changing any file (#252).
+- The Live result card says on a line of its own when a result is outside the model's scope or the Engine status is undetermined, apart from the targets (#248).
+- The Live page says why a finished attempt shows no beam: still being checked, replaced, run folder gone, other input, or not current with the reason. Beside it is a command that recomputes the recorded Project as a new attempt. The closed Figure button gives the same reason (#250).
+- Live view: **HOLD VIEW** (保持视角, key `H`) keeps the camera on the framing you chose, still open to orbit, pan and zoom, while light, results and newer versions of the same design go on. Releasing it, or going to another design, gives the camera back. Off by default (#251).
+- `os-optics-kit live case style CASE [auto|optical|bench]` reads or sets how the Live page draws one design: as optics alone, or on a laboratory bench. Open pages follow in place. No Project, hash, run or design node changes. (#264)
 
 ### Changed
 
@@ -20,6 +24,7 @@ that are not in a release yet come first, under "Unreleased".
   with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
   open from the working directory.
 - Development tools: `scripts/dev_env.py` names the Engine in the Kit version when the wheel requires exactly that Engine (`X.Y.Z+git.COMMIT.engine.VERSION`), so Kit wheels of one commit built for different Engines no longer share a file name (#253).
+- The Live page draws a lens design as optics alone, without a table, posts or a body for each field source, and frames its optics and rays. Interferometers and other laboratory layouts keep the bench. (#264)
 
 ### Fixed
 
@@ -58,6 +63,13 @@ that are not in a release yet come first, under "Unreleased".
   `trf` tolerances that are all below machine epsilon. Derivatives near a bound divide by the displacement applied.
 - Development tools: `scripts/released_viewer_check.py` removes the empty directories it made when its preparation fails, and reports a record it cannot write as `SETUP_ERROR` with exit status 4. It also compares `data-requirement-outcome` and requires that the page carries its camera across revisions (#74, #70).
 - The figure studio keeps the line weight, size and switches last set for Paper, Article and Video when changing between them. **Reset** returns the current figure to its preset's defaults and leaves the other presets. Changing the section no longer brings back an earlier preset or line weight (#249).
+- A finished run without declared targets no longer shows a check mark or "met" in the Live view. The card says **Computation finished · no acceptance target set**, or **Earlier run finished** while a later attempt runs or has failed. Tabs, seats, version tree, history and design tree show it in a neutral tone (#248).
+- An open `view --tree` follows the workspace's current requirement. When a new requirement gets its first node, or `requirement use` chooses another one that has a node, the page shows that requirement's tree without a restart (#204).
+- The first `/api/tree/artifact` request on a big, just-opened design tree no longer waits for every node file to be read and checked (#203).
+- Projects that read modulator patterns from files keep them when `edit`, `field-points`, `optimize`, `architecture` or `cad import --into` writes a copy in another folder, and in every sample of a sweep, sensitivity, tolerance or candidate study. A missing or changed pattern file is reported with its name and the folder searched (#97).
+- A sweep or candidate study in which every sample ends in ERROR reports `NO_RESULT` with exit code 4 instead of `COMPLETED`, or `NO_FEASIBLE` for a constrained sweep (#97).
+- A recorded run that cannot be shown gets the state `not-current` with its reason (`result_reasons`) instead of staying pending. An attempt with no Project left answers 404 `PROJECT_UNAVAILABLE` instead of an endless 503, and a verified result that fails a later check is withdrawn (#147).
+- The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
 
 ## 0.10.0
 

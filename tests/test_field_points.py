@@ -541,7 +541,7 @@ class EarlierOutputTests(unittest.TestCase):
 
     def found(self, out, **changes):
         request = fp.Request(project=out / "p.json", plane="P", kind="ANGULAR", values=[0.0], **changes)
-        with mock.patch.object(fp.wc, "check", lambda document: {"ok": True, "engine_input_hash": "in"}):
+        with mock.patch.object(fp.wc, "check", lambda document, folder=None: {"ok": True, "engine_input_hash": "in"}):
             return fp.earlier_output(out, request)
 
     def test_the_earlier_run_and_its_imaging_documents_are_found(self):

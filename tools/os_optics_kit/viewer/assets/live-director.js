@@ -10,7 +10,10 @@
    close-up is played, a result's light runs along the bench in place and is handed over when it is done, an edit's
    element glows in place. Only a stream switch, a new bench geometry or a new safe rect / window size reframes it.
    Toggling either way eases from wherever the camera is (mid close-up, follow, image hold, edit ease, return).
-   Direction is independent of the Selector (AUTO / pinned). Exposes window.LiveDirector. */
+   Direction is independent of the Selector (AUTO / pinned).
+   Hold (setHeld): the camera stays exactly where the viewer has it and takes orbit, pan and zoom with no return,
+   while the plan goes on as in fixed wide (a result lights in place and is handed over). Releasing eases back to the
+   chosen direction. Exposes window.LiveDirector. */
 (function () {
   'use strict';
   var T = window.OPENSCI_THREE;
@@ -121,6 +124,8 @@
     this.fitSnap = true;
     this.onCut = null;
     this.directed = true;       // false: fixed wide (no automatic motion)
+    this.held = false;          // true: the viewer's own framing stays, whatever the direction
+    this.onHold = null;         // fn(held): the hold began or ended
     REG.camera = this;
   }
 
@@ -154,7 +159,12 @@
   Camera.prototype.setModel = function (model, opts) {
     this.sync();
     var changed = this.model !== model;
+    var owner = this.model && this.model.owner;
     this.model = model;
+    // a held view belongs to the design it was framed on: benches differ in size and place, so the same camera could
+    // miss another design's bench entirely. The hold ends and that bench gets its own HOME; the same design's newer
+    // geometry stays under the held view.
+    if (changed && (!model || model.owner !== owner)) this.setHeld(false);
     if (!changed || !model) return;
     this.receiverTurn = receiverTurn(model);
     this.fitSnap = !(opts && opts.keepShot && this.fitCur);
@@ -487,6 +497,9 @@
     return this.shotFor(kind, { hold: TIMING.settledClose });
   };
 
+  // the director moves the camera on its own (else it stays put: fixed wide, or a held view)
+  Camera.prototype.moves = function () { return this.directed && !this.held; };
+
   // signals --------------------------------------------------------------------------------------
   // a new attempt went on air (or the viewer switched to a running stream)
   Camera.prototype.onAttempt = function (focus, fresh) {
@@ -500,7 +513,7 @@
     this.focus = focus || null;
     this.model.focus = this.focus;
     this.queue = [];
-    if (!this.directed) {
+    if (!this.moves()) {
       // fixed wide: the edited element glows in place for a while (mode 'edit'), the camera stays
       this.mode = focus && fresh ? 'edit' : 'compute';
       this.closeLeft = 0;
@@ -531,7 +544,7 @@
     this.closeLeft = 0;
     var owner = this.model.owner || '';
     var again = this.now - (this.revealedAt[owner] === undefined ? -1e9 : this.revealedAt[owner]) < TIMING.revealAgain;
-    if (short || again || !this.directed) {
+    if (short || again || !this.moves()) {
       // in place at HOME: the light runs along the bench, then the result is handed to the page (onReturnHome)
       this.mode = 'reveal';
       this.reveal = { t0: this.now, dur: short ? TIMING.revealShort : again ? TIMING.revealInPlace : TIMING.revealFixed };
@@ -584,11 +597,26 @@
     if (on === this.directed) return;
     this.sync();
     this.directed = on;
+    if (!this.held) this.replan();   // held: the choice counts from the release
+  };
+  // keep the view as the viewer has it now (true), or give the camera back to the chosen direction (false)
+  Camera.prototype.setHeld = function (on) {
+    on = !!on && !!this.model;
+    if (on === this.held) return;
+    this.sync();
+    this.held = on;
+    // released: the camera returns at once (no resume delay for an earlier drag), unless a drag is under way
+    if (!on && this.resumeAt !== Infinity) this.paused = false;
+    this.replan();
+    if (this.onHold) this.onHold(on);
+  };
+  // moves() may have changed: carry the plan's state over (see setDirected)
+  Camera.prototype.replan = function () {
     this.queue = [];
     this.closeLeft = 0;
     if (!this.model || !this.shot) return;
     var reason = null;
-    if (!on) {
+    if (!this.moves()) {
       if (this.mode === 'reveal' || this.mode === 'reveal-hold') {
         if (this.inPlace) reason = 'reveal';
         else if (this.reveal) { reason = 'reveal'; this.inPlace = { at: this.reveal.t0 + this.reveal.dur }; }
@@ -635,7 +663,7 @@
   };
 
   Camera.prototype.next = function () {
-    if (!this.directed) {
+    if (!this.moves()) {
       // fixed wide: no close-ups; the state moves on (an edit's glow ends, a reveal settles), the camera stays HOME
       this.queue = [];
       this.closeLeft = 0;
@@ -674,7 +702,7 @@
     }
   };
 
-  // per frame: the camera pose (eye, target, fov), or null while a user drag owns the camera
+  // per frame: the camera pose (eye, target, fov), or null while the viewer owns the camera (a drag, a held view)
   Camera.prototype.update = function (now) {
     var dt = this.lastNow === undefined ? 0 : Math.max(0, Math.min(now - this.lastNow, 0.2));
     this.lastNow = now;
@@ -698,6 +726,11 @@
       var a = this.layoutAnim, k = (now - a.t0) / a.dur;
       this.layoutK = a.from + (a.to - a.from) * ease(k);
       if (k >= 1) { this.layoutK = a.to; this.layoutAnim = null; }
+    }
+    if (this.held) {
+      if (now - this.shot.t0 >= this.shot.holdFor) this.next();   // the plan's state moves on, the camera does not
+      this.beat = false;
+      return null;
     }
     if (this.paused) {
       if (now < this.resumeAt) { this.beat = false; return null; }
@@ -811,7 +844,8 @@
   // page's protection (the camera's own is added). Returns the case key to show (or null: home)
   Selector.prototype.tick = function (now, cases, busy, editBusy) {
     var self = this, cam = this.camera || REG.camera;
-    if (cam) { busy = busy || cam.isBusy(now); editBusy = editBusy || cam.editBusy(); }
+    // a held view stays on its design: AUTO goes on once it is released
+    if (cam) { busy = busy || cam.held || cam.isBusy(now); editBusy = editBusy || cam.editBusy(); }
     var home = !cam || cam.atHome();
     var ids = cases.map(function (s) { return s.id; });
     var byId = Object.create(null);
