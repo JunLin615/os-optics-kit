@@ -144,6 +144,15 @@ def workspace_channel(workspace: str | Path) -> Path:
     return Path(workspace) / STORE_DIR / WORKSPACE_CHANNEL_DIR
 
 
+def channel_workspace(channel: str | Path) -> Path | None:
+    """The workspace whose own channel ``channel`` is (``workspace_channel``), or None for a channel elsewhere."""
+    from ..tree.store import STORE_DIR
+
+    channel = Path(channel).resolve()
+    own = channel.name == WORKSPACE_CHANNEL_DIR and channel.parent.name == STORE_DIR
+    return channel.parent.parent if own else None
+
+
 def project_channel(project_path: str | Path) -> Path:
     """The channel of a Project (or a run directory, which stands where its Project would) without the environment.
 

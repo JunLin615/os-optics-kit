@@ -90,6 +90,8 @@ that are not in a release yet come first, under "Unreleased".
 - The embedded Viewer on Windows: a start no longer asks the port of a Viewer whose process has ended, and asks a port that refuses only once. Ctrl-Break stops a serving Viewer cleanly, so its descriptor and temporary folders are removed. (#197)
 - A `view --live` that fails to start no longer marks the folder's live channel, which sent later runs there instead of to the workspace's channel. `view --tree` makes its temporary folder only for the first node preview. (#197)
 - `os-optics-kit skills list`, `skills show` and `contrib` print UTF-8 like `cases`. They ended in a `UnicodeEncodeError` where stdout uses a codec without Chinese characters, such as piped output on a Western Windows.
+- Live: a workspace that was moved or imported keeps its results. Its runs are found where the workspace lies now, a run that was really replaced still shows as replaced, and the older folder is only read. (#184)
+- Live feed: a script's attempt ends after a minute without an evaluation, or with the exit code of its process. The `multiprocessing` workers of a script share its one attempt, which counts their evaluations also when a `Pool` stops them. A folder's channel takes the work of that folder and the folders directly in it only, and `commands.jsonl` is bounded: at 1 MiB it becomes `commands.1.jsonl`. (#220)
 
 ## 0.10.0
 
