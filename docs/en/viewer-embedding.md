@@ -181,7 +181,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 
 | Direction | `type` | Members |
 | --- | --- | --- |
-| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
+| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id`, optional `downloads` (`["zip"]` when the workbench saves ZIP files) |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
 | viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`), `design` and `scope` (Live page, `capabilities: ["design-scope"]`) |
@@ -331,10 +331,14 @@ the Live page, which sends it). The message is `os-optics.download` with:
 
 - `filename`: the file's own name made safe: its last path part, every character outside `[A-Za-z0-9._ ()-]`
   replaced by `_`, leading dots and spaces removed, at most 120 characters with the extension kept. Only the
-  extensions `.png`, `.csv`, `.json` and `.txt` are sent;
-- `mime`: the type for that extension (`image/png`, `text/csv`, `application/json`, `text/plain`). A file whose own
+  extensions `.png`, `.csv`, `.json`, `.txt` and `.zip` are sent;
+- `mime`: the type for that extension (`image/png`, `text/csv`, `application/json`, `text/plain`,
+  `application/zip`). A file whose own
   type is another (other than `application/octet-stream`) is not sent;
 - `data`: the file's bytes in standard base64, at most 25 MiB decoded.
+
+A `.zip` (the figure studio's **Export all layers**) is sent only when the workbench listed `"zip"` in `downloads` of its
+challenge. Without it the studio sends the PNG files one by one, 1.2 seconds apart, and says so.
 
 The workbench saves the file from its own page (its download or save flow); it accepts the message only from the
 authenticated frame at its exact origin, and checks the name, the type and the size again. A file the viewer does not
