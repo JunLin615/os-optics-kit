@@ -23,6 +23,8 @@ that are not in a release yet come first, under "Unreleased".
 - A requirement's record says who changed its statement (`by`, `requirement set --by user|assistant`) and keeps the first statement in `original`, which the limit of 20 revisions never drops. Earlier records stay valid without an author. (#209)
 - `os-optics-kit export compare PROJECT FILE` compares an exported or re-imported file with its source Project: order, radii, diameters, thickness, air gaps, glass data, coatings, stop and aperture. It lists every difference, every value that could not be compared, faces that cross, and what the surface table does not hold. (#192, #134)
 - `os-optics-kit export manufacturing` takes `--tolerance` and `--sensitivity` studies of the same Project and lists, per lens element, the perturbed parameters with their sensitivity, budget share and inverse tolerance. `--xlsx` also writes the tables as a workbook. The `export` commands accept a run directory as the Project. (#134)
+- `os-optics-kit barrel generate` puts a provisional, opaque barrel (straight or stepped, with optional lips and baffles) around a coaxial lens or lens group, as a separate derived Project. The size comes from the glass, a bore that does not take the glass is refused, and the source Project is not changed. (#271)
+- `os-optics-kit barrel compare` traces the same rays without and with the barrel and states, per field and wavelength, how much light is lost and at which wall. `barrel check` says whether the barrel still fits its lenses and configuration. (#271)
 
 ### Changed
 
