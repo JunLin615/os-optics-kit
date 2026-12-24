@@ -467,12 +467,12 @@ in that folder and the folders directly in it are fed to it.
   asked for no requirements) is no "0/4": it counts, but it is never the best and draws no step on the history
   strip; while no evaluation has assessed them, the row shows the count alone and its tooltip says the targets were
   not assessed. The attempt ends when the process exits, with its exit code; when the last evaluation failed and the
-  process still exits with 0, the attempt shows failed (4; Python 3.11 records this also for a command that returns
-  its exit code to `sys.exit`). In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute
-  without an evaluation, and the next evaluation opens a new attempt. The `multiprocessing` workers of a script
-  share its one attempt; when `Pool` kills its workers and the script evaluates nothing itself, the attempt shows as
-  lost. It registers no version and never
-  becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
+  process still exits with 0, the attempt shows failed (4). On Python 3.11 only a code given to `sys.exit` after the
+  first evaluation is seen: a command that returns its code to `sys.exit`, or raises `SystemExit`, counts as 0
+  there. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
+  the next evaluation opens a new attempt. The `multiprocessing` workers of a script share its one attempt; when `Pool`
+  kills its workers and the script evaluates nothing itself, the attempt shows as lost. It registers no version and
+  never becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
 - **`os-optics project run`** outside the workbench gets the feed `live run` gives: the run registered with its
   bytes, its progress on its seat, its result verified, and a run of a requirement a node of its solution.
 - **Lookups** (`os-optics catalog …`, `schema`, `--help`, `results …`, `project check`, the Kit's own commands that

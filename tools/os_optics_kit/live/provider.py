@@ -69,8 +69,9 @@ SCRIPT_ACTIVITY = "script"
 IDLE_S = 60.0
 #: The open attempts of a script's case, shared by the processes that write them (``ScriptFeed``).
 OPEN_FILE = "open.json"
-#: How long a process waits for its turn at ``OPEN_FILE``: to join or leave an attempt, and to write one record.
-JOIN_WAIT_S, WRITE_WAIT_S = 5.0, 0.1
+#: How long a process waits for its turn at ``OPEN_FILE``: to join or leave an attempt, and to write one record (an
+#: evaluation waits meanwhile: a second try only, and then none before the next record is due).
+JOIN_WAIT_S, WRITE_WAIT_S = 5.0, 0.005
 #: The exit code of an attempt whose process exits with 0 after a failed last evaluation (as ``_exit_code``).
 ERROR_EXIT = 4
 _OFF = frozenset({"", "0", "false", "no", "off"})
@@ -280,15 +281,19 @@ def _hook_exit() -> None:
     sys.excepthook = hook
     with contextlib.suppress(Exception):
         _watch_exit()
-    atexit.register(close_all)
+    atexit.register(_close_at_exit)
 
 
 def _watch_exit() -> None:
     """Note the code of the ``SystemExit`` that ends the process: neither ``atexit`` nor ``sys.excepthook`` sees it.
     ``sys.monitoring`` tells of an exception that leaves the outermost frame, and costs nothing while none is raised;
-    before Python 3.12, which has none, ``sys.exit`` notes the code it is called with."""
+    before Python 3.12, which has none, ``sys.exit`` notes the code it is called with (a ``raise SystemExit``, or a
+    ``sys.exit(main())`` looked up before the first evaluation, stays unseen)."""
+    main = threading.main_thread()
+
     def note(code: Any) -> None:
-        _STATE["exit_code"] = 0 if code is None else code if isinstance(code, int) else 1
+        if threading.current_thread() is main:
+            _STATE["exit_code"] = 0 if code is None else int(code) if isinstance(code, int) else 1
 
     if sys.version_info < (3, 12):
         leave = sys.exit
@@ -299,10 +304,10 @@ def _watch_exit() -> None:
 
         sys.exit = leaving
         return
-    monitoring, main = sys.monitoring, threading.main_thread()
+    monitoring = sys.monitoring
 
     def unwound(_code: Any, _offset: int, exc: BaseException) -> None:
-        if isinstance(exc, SystemExit) and threading.current_thread() is main and sys._getframe(1).f_back is None:
+        if isinstance(exc, SystemExit) and sys._getframe(1).f_back is None:
             note(exc.code)
 
     for tool in (4, 3):  # the ids Python reserves for no kind of tool
@@ -335,6 +340,17 @@ def close_all() -> None:
     for feed in feeds:
         with contextlib.suppress(Exception):
             feed.finish(code)
+
+
+def _close_at_exit() -> None:
+    """``close_all`` when the process exits. ``multiprocessing`` waits for the workers still at work only after this:
+    then once they are done, so that the attempt keeps what they evaluate."""
+    util, process = sys.modules.get("multiprocessing.util"), sys.modules.get("multiprocessing.process")
+    if util is not None and process is not None and not util.is_exiting() \
+            and any(not child.daemon for child in process.active_children()):
+        util.Finalize(None, close_all, exitpriority=-1)
+    else:
+        close_all()
 
 
 def _end_idle(feed: ScriptFeed) -> None:
@@ -373,8 +389,10 @@ class ScriptFeed:
     The attempt belongs to the script's own process, the ``root``. Each process that evaluates joins it, and they
     take turns at its files: ``attempts/open.json`` holds, per root, the attempt, its members, its last sequence
     number, its count and its best evaluation, read and written under the case's lock. The root ends the attempt when
-    it exits; where the root evaluates nothing itself, the last worker to leave does. Workers that are killed
-    (``Pool.terminate``) under such a root leave an attempt without an end, which the Viewer shows as lost."""
+    it exits; where the root evaluates nothing itself, the last worker to leave does. A worker may be killed at any
+    time (``Pool.terminate``, also at the end of ``with Pool()``), so it leaves each evaluation there as it ends
+    (``held``: not in a record yet). Workers killed under a root that evaluates nothing leave an attempt without an
+    end, which the Viewer shows as lost."""
 
     def __init__(self, channel: Path, folder: Path, argv: Sequence[str] | None = None) -> None:
         from .. import workflow_common as wc
@@ -386,12 +404,14 @@ class ScriptFeed:
         self.closed = False
         self._lock = threading.Lock()
         self._next = 0.0  # when this process may write its next record (server clock, as in the shared state)
+        self._crowded = 0.0  # until when it leaves the shared state alone: it found it taken
         self._running = 0  # evaluations in progress in this process
         self._active = time.monotonic(), time.time()  # its last sign of work
         # the evaluations not written yet: how many, the best of them, what the newest one's record says
         self._pending = 0
         self._best: dict[str, Any] | None = None
         self._held: dict[str, Any] | None = None
+        self._left = False  # a worker's evaluation waits in the shared state for its record
         self.label = entry_label(argv)
         scope, fields, session, agent = _scope_fields(folder)
         self.case_id = _case_id(_entry_identity(argv), self.label, scope.design)
@@ -422,7 +442,8 @@ class ScriptFeed:
                     "project": None, "origin_dir": folder.as_posix(), "run_dir": None, **root, "compute_budget": None,
                     "wavelengths_nm": [], "changes": None, "engine_args": [], **fields})
                 entry = shared[self._root] = {"attempt": self.writer.attempt, "events": 0, "next": 0.0, "t": 0.0,
-                                              "evaluations": 0, "best": None, "status": None, "members": {}}
+                                              "evaluations": 0, "best": None, "held": None, "status": None,
+                                              "members": {}}
             else:
                 self.writer.join(entry["attempt"])
             if not self.writer.active:
@@ -436,6 +457,7 @@ class ScriptFeed:
     @contextlib.contextmanager
     def _shared(self, wait_s: float) -> Iterator[dict[str, Any]]:
         """The open attempts of the case by root, under the case's lock; written back when the body returns."""
+        from .. import workflow_common as wc
         from . import registry
         from .follow import read_json
 
@@ -444,7 +466,7 @@ class ScriptFeed:
             found = read_json(path)
             shared = found if isinstance(found, dict) else {}
             yield shared
-            path.write_text(json.dumps(shared, separators=(",", ":")), encoding="utf-8")
+            wc.write_json_atomic(path, shared)  # whole also when a ``Pool`` kills this worker meanwhile
 
     def _over(self, attempt: int) -> bool:
         """Whether an open attempt has ended, or its root is gone without ending it."""
@@ -492,35 +514,47 @@ class ScriptFeed:
     def flush(self, force: bool = False) -> None:
         """Write the held ``evaluated`` record when the thinning lets it through (``force``: now)."""
         with self._lock:
-            if self._held is not None:
+            if self._held is not None or self._left:
                 self._write(None, force)
 
     def _write(self, record: dict[str, Any] | None, force: bool = False) -> None:
-        """Append ``record`` (None: the held evaluation) to the attempt unless the second is full. Call it with
-        ``_lock`` held."""
+        """Append ``record`` (None: the held evaluation) to the attempt unless the second is full; a worker's
+        evaluation reaches the shared state also then, and goes before the next ``record``. Call it with ``_lock``
+        held."""
         now, pause = time.time(), 1.0 / _max_records()
-        if self.closed or (not force and 0 < self._next - now <= pause):
+        keep = record is None and self._held is not None and not self._is_root and not 0 < self._crowded - now <= pause
+        if self.closed or not (force or keep) and 0 < self._next - now <= pause:
             return
-        with contextlib.suppress(OSError), self._shared(JOIN_WAIT_S if force else WRITE_WAIT_S) as shared:
-            entry = shared.get(self._root)
-            if entry is None:
-                return  # the root ended it
-            if not force and 0 < entry["next"] - now <= pause:
+        try:
+            with self._shared(JOIN_WAIT_S if force else WRITE_WAIT_S) as shared:
+                entry = shared.get(self._root)
+                if entry is None:
+                    return  # the root ended it
                 self._next = entry["next"]
-                return
-            if record is None:
-                assert self._held is not None
-                if self._best is not None and better(self._best, entry["best"]):
-                    entry["best"] = {**self._best, "evaluation": entry["evaluations"] + self._best["evaluation"]}
-                entry["evaluations"] += self._pending
-                entry["status"] = self._held["status"]
-                record = {"event": "evaluated", "evaluations": entry["evaluations"], **self._held,
-                          "best": entry["best"]}
-                self._pending, self._best, self._held = 0, None, None
-            self.writer.events = entry["events"]
-            self.writer.event(record)
-            entry["events"], entry["t"] = self.writer.events, now
-            self._next = entry["next"] = now + pause
+                full = not force and 0 < entry["next"] - now <= pause
+                if full and not keep:
+                    return
+                if record is None and self._held is not None:
+                    if self._best is not None and better(self._best, entry["best"]):
+                        entry["best"] = {**self._best, "evaluation": entry["evaluations"] + self._best["evaluation"]}
+                    entry["evaluations"] += self._pending
+                    entry["status"], entry["held"], entry["t"] = self._held["status"], self._held, now
+                    self._pending, self._best, self._held = 0, None, None
+                self._left = full
+                if not full and (record is not None or entry["held"] is not None):
+                    self._append(entry, record if entry["held"] is None else None, now)
+                    self._next = entry["next"] = now + pause
+        except OSError:
+            self._next = self._crowded = now + pause
+
+    def _append(self, entry: dict[str, Any], record: dict[str, Any] | None, now: float) -> None:
+        """One line of the attempt: ``record``, or (None) the evaluation held in the shared state."""
+        if record is None:
+            record = {"event": "evaluated", "evaluations": entry["evaluations"], **entry["held"], "best": entry["best"]}
+            entry["held"] = None
+        self.writer.events = entry["events"]
+        self.writer.event(record)
+        entry["events"], entry["t"] = self.writer.events, now
 
     def idle(self) -> bool:
         """Whether this process has evaluated nothing for ``IDLE_S``."""
@@ -548,6 +582,8 @@ class ScriptFeed:
                     members.pop(own, None)
                     if entry is not None and (self._is_root or not others):
                         del shared[self._root]
+                        if entry["held"] is not None:  # a worker's last word
+                            self._append(entry, None, entry["t"])
                         self.writer.events = entry["events"]
                         self.writer.end(exit_code=exit_code or (ERROR_EXIT if entry["status"] == "ERROR" else 0),
                                         run_dir=self.run_dir, execution_outcome=None,
@@ -783,11 +819,11 @@ def record_command(channel: Path, label: str, argv: Sequence[str], exit_code: An
                 "duration_s": _number(duration_s), "session": session, "agent": agent, "pid": os.getpid(), **fields}
         data = (json.dumps(line, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
         path = channel / COMMANDS_FILE
-        with open(path, "ab") as handle:
-            handle.write(data)
-        with contextlib.suppress(OSError):  # (Windows refuses while another process has it open: the next command)
+        with contextlib.suppress(OSError):  # (none yet; Windows refuses while another process has it open)
             if path.stat().st_size >= COMMANDS_MAX_BYTES:
                 os.replace(path, channel / EARLIER_COMMANDS_FILE)
+        with open(path, "ab") as handle:
+            handle.write(data)
         return True
     except Exception:  # noqa: BLE001 - a command is never a reason for anything to fail
         return False

@@ -279,6 +279,7 @@ def test_an_idle_script_ends_its_attempt_and_the_next_evaluation_opens_another(t
 _POOL = textwrap.dedent("""
     import concurrent.futures, multiprocessing, sys
     from os_optics_kit.live import provider
+    provider.WRITE_WAIT_S = 10.0  # (a loaded machine)
 
     def evaluate(k):
         monitor = provider.provide("evaluate", None)
@@ -290,6 +291,7 @@ _POOL = textwrap.dedent("""
     def start(barrier):
         barrier.wait(60)  # every worker evaluates
         evaluate(0)
+        barrier.wait(60)  # (a pool waits for the results it asked for, not for this)
 
     if __name__ == "__main__":
         method, pool, parent = sys.argv[1:]
@@ -324,18 +326,58 @@ def test_the_workers_of_a_script_share_its_attempt(tmp_path, method, pool, paren
     assert done.returncode == 0, done.stderr[-2000:]
     [attempt] = _attempts(channel)
     assert (attempt["status"], attempt["exit_code"]) == ("finished", 0)
-    lines = [json.loads(line) for line in
-             next(channel.rglob("events-1.jsonl")).read_text(encoding="utf-8").splitlines()]
-    assert [line["seq"] for line in lines] == list(range(1, len(lines) + 1))
-    evaluated = [line["rec"] for line in lines if line["rec"]["event"] == "evaluated"]
+    lines: dict[int, dict] = {}
+    for line in map(json.loads, next(channel.rglob("events-1.jsonl")).read_text(encoding="utf-8").splitlines()):
+        lines.setdefault(line["seq"], line["rec"])  # (as the reader: a killed worker's last line may come twice)
+    assert list(lines) == list(range(1, len(lines) + 1))
+    evaluated = [rec for rec in lines.values() if rec["event"] == "evaluated"]
     counts = [rec["evaluations"] for rec in evaluated]
     assert counts == sorted(counts)
-    if pool == "executor":  # (a killed worker takes what it had not written yet with it)
-        assert counts[-1] == 8 + (parent == "evaluates") and evaluated[-1]["best"]["merit"] == pytest.approx(1 / 7)
+    assert counts[-1] == 8 + (parent == "evaluates") and evaluated[-1]["best"]["merit"] == pytest.approx(1 / 7)
+
+
+_UNJOINED = textwrap.dedent("""
+    import multiprocessing, sys
+    from os_optics_kit.live import provider
+
+    def evaluate(count):
+        for _ in range(count):
+            provider.provide("evaluate", None).finished({"kind": "evaluate", "status": "COMPLETED"})
+
+    if __name__ == "__main__":
+        evaluate(1)
+        multiprocessing.get_context(sys.argv[1]).Process(target=evaluate, args=(3,)).start()
+        sys.exit(3)
+""")
+
+
+@pytest.mark.parametrize("method", ["spawn", "fork"])
+def test_an_attempt_lasts_as_long_as_the_workers_its_script_never_joined(tmp_path, method):
+    pytest.importorskip("os_optics")
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip(f"no {method} here")
+    ws, channel = _workspace(tmp_path)
+    assert _script(ws, _UNJOINED, method).returncode == 3
+    [attempt] = _attempts(channel)
+    assert (attempt["status"], attempt["exit_code"]) == ("finished", 3)
+    last = next(channel.rglob("events-1.jsonl")).read_text(encoding="utf-8").splitlines()[-1]
+    assert json.loads(last)["rec"]["evaluations"] == 4
+
+
+def test_a_worker_killed_while_it_writes_leaves_the_shared_state_whole(tmp_path, monkeypatch):
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(ws / "opt.py")])
+    provider.provide("evaluate", ws).finished(_summary(merit=0.5))
+    state = next(channel.rglob(provider.OPEN_FILE))
+    os.link(state, tmp_path / "before")  # a write moves the new state into place: this one is never cut short
+    before = state.read_bytes()
+    provider.close_all()
+    assert (tmp_path / "before").read_bytes() == before != state.read_bytes()
 
 
 _LEAVING = textwrap.dedent("""
-    import sys
+    import sys, threading
     from os_optics_kit.live import provider
 
     def main(status="COMPLETED"):
@@ -347,6 +389,7 @@ _LEAVING = textwrap.dedent("""
 
 @pytest.mark.parametrize("ending, code", [
     ("main()", 0), ("main(); sys.exit(3)", 3), ("main(); sys.exit('no such target')", 1),
+    ("main(); sys.exit(True)", 1), ("main(); t = threading.Thread(target=sys.exit, args=(3,)); t.start(); t.join()", 0),
     ("main('ERROR')", 4), ("main('ERROR'); sys.exit(5)", 5), ("main('ERROR'); main()", 0),
     pytest.param("sys.exit(main())", 64, marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="needs 3.12")),
     pytest.param("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0,
@@ -357,7 +400,7 @@ def test_an_attempt_ends_with_the_exit_code_of_its_process(tmp_path, ending, cod
     ws, channel = _workspace(tmp_path)
     _script(ws, _LEAVING + ending + "\n")
     [attempt] = _attempts(channel)
-    assert attempt["exit_code"] == code
+    assert attempt["exit_code"] == code and type(attempt["exit_code"]) is int
 
 
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
@@ -472,6 +515,7 @@ def test_the_commands_file_is_bounded_and_the_reader_follows_the_change_of_files
     read: list[str] = []
     for k in range(60):
         assert provider.record_command(channel, f"new {k}", [], 0, 0.1, folder=ws)
+        assert provider.read_commands(channel)[0][-1]["label"] == f"new {k}"  # shown at once, also the last of a file
         if k % 3 == 0:
             read += [record["label"] for record in tail.read()]
     read += [record["label"] for record in tail.read()]
