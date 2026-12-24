@@ -101,6 +101,107 @@ def test_batch_preserves_matching_paper_settings_and_exact_line_weight(executabl
         assert page.locator("#mono").is_checked()
 
 
+def _layout(page):
+    return json.loads(download(page, "#save-layout"))
+
+
+def test_each_use_comes_back_as_it_was_last_set(executable, tmp_path):
+    """Paper 138 % -> video -> paper keeps 138 %. A use opens with its defaults, and only Reset brings them back."""
+    src = put(tmp_path / "input.json", section())
+    out = tmp_path / "editor"
+    assert figure.main([str(src), "--out", str(out), "--format", "html"]) == 0
+    with offline(executable, out / "figure.html") as page:
+        page.set_viewport_size({"width": 1250, "height": 880})
+        use, stroke = page.locator("#preset"), page.locator("#stroke")
+        use.select_option("article")
+        page.locator("#detail").select_option(index=2)
+        page.locator("#arrows").check()
+        page.locator("#dpi").select_option("300")
+        page.locator("#scale").check()
+        stroke.fill("138")
+        article, drawing = _layout(page), download(page, "#save-svg")
+        assert (article["stroke_percent"], article["png_dpi"], article["scale"]) == (138, 300, True)
+
+        use.select_option("video")
+        video = _layout(page)
+        assert (video["stroke_percent"], video["png_dpi"], video["scale"], video["transparent"]) == (100, 600, False, True)
+        assert all(video[k] == article[k] for k in ("detail", "magnification", "arrows", "labels", "wavelength_nm"))
+        stroke.fill("150")
+        page.locator("#magnify").select_option("8")
+        use.select_option("article")
+        assert (stroke.input_value(), page.locator("#stroke-value").inner_text()) == ("138", "138%")
+        assert _layout(page) == {**article, "magnification": 8}  # shared by every use
+        page.locator("#magnify").select_option("4")
+        assert download(page, "#save-svg") == drawing
+
+        # Undo walks back through the uses, and an undone edit is not what a use was last set to.
+        for _ in range(4):
+            page.locator("#undo").click()
+        assert _layout(page) == video
+        use.select_option("article")
+        use.select_option("video")
+        assert stroke.input_value() == "100"
+        for _ in range(2):
+            page.locator("#undo").click()
+        assert _layout(page) == video
+
+        # An imported layout sets its own use. Undoing the import forgets that again.
+        page.locator("#layout-file").set_input_files(put(tmp_path / "wide.json", {**article, "stroke_percent": 171}))
+        page.locator('#preset:has(option[value="article"]:checked)').wait_for()
+        use.select_option("video")
+        use.select_option("article")
+        assert stroke.input_value() == "171"
+        for _ in range(3):
+            page.locator("#undo").click()
+        use.select_option("article")
+        assert stroke.input_value() == "138"
+
+        # Reset returns to this use's defaults and leaves the other ones alone.
+        use.select_option("video")
+        stroke.fill("120")
+        use.select_option("article")
+        page.locator("#reset").click()
+        assert (stroke.input_value(), page.locator("#dpi").input_value()) == ("100", "600")
+        use.select_option("video")
+        assert stroke.input_value() == "120"
+        use.select_option("article")
+        assert stroke.input_value() == "100"
+
+        # Another file is another session.
+        page.locator("#data-file").set_input_files(put(tmp_path / "next.json", section()))
+        page.locator('#source-name:text-is("next.json")').wait_for()
+        use.select_option("video")
+        assert stroke.input_value() == "100"
+
+
+def test_a_section_change_keeps_the_use_and_its_settings(executable, tmp_path):
+    """Edits of a cut return with it. The use and its line weight are those last set, whatever the cut was."""
+    from pathlib import Path
+
+    project = Path(__file__).resolve().parents[1] / "cases" / "cylindrical-light-sheet" / "project.json"
+    out = tmp_path / "editor"
+    assert figure.main([str(project), "--evaluate", "--out", str(out), "--format", "html"]) == 0
+    with offline(executable, out / "figure.html") as page:
+        page.set_viewport_size({"width": 1250, "height": 880})
+        use, plane, stroke = (page.locator(k) for k in ("#preset", "#plane", "#stroke"))
+        first = plane.input_value()
+        second = next(v for v in ("XZ", "YZ") if v != first)
+        page.locator("#label").fill("first cut")
+        page.locator("#label").press("Enter")
+        plane.select_option(second)
+        stroke.fill("138")
+        use.select_option("video")
+        plane.select_option(first)
+        assert use.input_value() == "video"
+        assert _layout(page)["labels"][0]["name"] == "first cut"
+        use.select_option("paper")
+        assert stroke.input_value() == "138"
+        plane.select_option(second)
+        layout = _layout(page)
+        assert (layout["plane"], layout["preset"], layout["stroke_percent"]) == (second, "paper", 138)
+        assert layout["labels"][0]["name"] is None
+
+
 def test_layout_keeps_ids_after_reorder_and_refuses_incompatible_input(executable, tmp_path):
     first = section()
     src = put(tmp_path / "input.json", first)

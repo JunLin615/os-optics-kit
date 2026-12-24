@@ -118,6 +118,7 @@ def test_classic_studio_keeps_the_open_revision_and_reopens_on_the_new_one(brows
             expect(preset).to_have_value("paper")
             preset.select_option("article")
             expect(studio.locator("#artboard")).to_have_attribute("data-profile", "article")
+            studio.locator("#stroke").fill("138")
             _check_svg(_download(page, studio.locator("#save-svg"), ".svg"))
             preset.select_option("video")
             vb._replace_dir_from_subprocess(second, watched)
@@ -129,6 +130,9 @@ def test_classic_studio_keeps_the_open_revision_and_reopens_on_the_new_one(brows
             expect(replace_result).to_be_hidden()
             expect(preset).to_have_value("video")
             _check_layout(_download(page, studio.locator("#save-layout"), ".json"), "video", "BS2")
+            preset.select_option("article")  # as set before the new result
+            assert _check_layout(_download(page, studio.locator("#save-layout"), ".json"), "article",
+                                 "BS2")["stroke_percent"] == 138
             page.keyboard.press("Escape")
             _assert_closed(page.main_frame)
 

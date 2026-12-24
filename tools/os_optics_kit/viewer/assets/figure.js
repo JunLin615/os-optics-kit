@@ -40,7 +40,7 @@
   };
   let locale = 'en', source = '', saveToHost, onClose, noticeTimer, useCurrent;
   let cuts, view, layout, sheet, zoom = 1, item = 0, layer = '', drag = null;
-  let undo = [], redo = [], inputTicket = 0, startWeight = null;
+  let uses = {}, undo = [], redo = [], inputTicket = 0, startWeight = null;
   const lastPlane = new Map();
   const t = k => words[k][locale.startsWith('zh') ? 1 : 0];
 
@@ -194,9 +194,14 @@
     $('save-svg').disabled = $('save-png').disabled = $('save-layout').disabled = false;
   }
 
+  // Remember the cut's own edits, and what each use was last set to in this session.
+  function keep(memory = uses) {
+    lastPlane.set(view.pl.name,layout);
+    uses = {...memory,[layout.preset]:state.usage(layout)};
+  }
   // A failed load never evicts a usable figure. Histories contain only small, immutable
   // style objects, and switching back to a cut restores edits made on that cut.
-  function apply(next, result) {
+  function apply(next, result, memory) {
     const target = state.choose(cuts,next.plane,locale);
     const ready = result || render.composition(target,next,locale);
     if (view !== target) { zoom = 1; item = 0; }
@@ -204,19 +209,20 @@
     layout = next;
     sheet = ready;
     if (next.preset !== 'video' || !sheet.visible.includes(layer)) layer = '';
-    lastPlane.set(view.pl.name,layout);
+    keep(memory);
     preview();
     controls();
   }
+  const here = () => ({layout,uses});
   function remember(previous) {
-    if (!previous || previous === layout) return;
+    if (!previous || previous.layout === layout) return;
     undo.push(previous);
     if (undo.length > 60) undo.shift();
     redo = [];
     controls();
   }
   function change(patch) {
-    const previous = layout;
+    const previous = here();
     const next = {...layout,...patch};
     if (next.detail==='waist' && (!next.pupils || patch.wavelength_nm != null)) next.detail = null;
     try { apply(next); remember(previous); }
@@ -224,8 +230,9 @@
   }
   function walk(from,to) {
     if (!from.length) return;
-    to.push(layout);
-    apply(from.pop());
+    to.push(here());
+    const step = from.pop();
+    apply(step.layout,null,step.uses);
   }
   function labelList(edit, initial = layout, index = item) {
     return initial.labels.map((label,i) => i===index ? {...label,...edit} : label);
@@ -239,7 +246,7 @@
     $('open-data').hidden = $('language').hidden = !!onClose;
     openData(scene,name,file,options);
   }
-  function openData(scene,name,file,options) {
+  function openData(scene,name,file,options,memory = {}) {
     const next = state.views(scene,locale);
     const start = state.setup(next,file,options,locale);
     const ready = render.composition(start.view,start.layout,locale);
@@ -252,13 +259,13 @@
     redo = [];
     layer = '';
     $('controls').inert = false;
-    apply(start.layout,ready);
+    apply(start.layout,ready,memory);
     return start.matched;
   }
 
   function wire(id, event, listener) { $(id).addEventListener(event,listener); }
   const select = (id, fn) => wire(id,'change',e => fn(e.target.value));
-  select('preset',value => { layer = ''; change(state.preset(value)); });
+  select('preset',value => { layer = ''; change(uses[value] || state.preset(value)); });
   select('width-mm',v => change({width_mm:Number(v)}));
   select('dpi',v => change({png_dpi:Number(v)}));
   select('wave',v => change({wavelength_nm:v==='all' ? 'all' : Number(v)}));
@@ -270,10 +277,9 @@
   select('label-mode',v => change({label_mode:v}));
   select('plane',v => {
     const other = state.choose(cuts,v,locale);
-    const saved = lastPlane.get(v);
-    const next = state.defaults(other,layout.preset);
-    if (saved) change(saved);
-    else change({...layout, labels:next.labels, plane:v, frame_mm:null, detail:null, wavelength_nm:next.wavelength_nm});
+    // Only what belongs to the cut comes back with it. The use and its settings stay as they are.
+    const {plane,basis,offset_mm,labels,frame_mm,detail,wavelength_nm} = lastPlane.get(v) || state.defaults(other);
+    change({plane,basis,offset_mm,labels,frame_mm,detail,wavelength_nm});
   });
   select('layer',v => {
     if (v==='labels' && !layout.annotate && !layout.scale) notify(t('unlabelled'));
@@ -286,14 +292,14 @@
   }
   wire('lock-frame','change',e => change({frame_mm:e.target.checked ? state.frame(view) : null}));
   wire('stroke','input',e => {
-    startWeight ||= layout;
+    startWeight ||= here();
     layout = {...layout,stroke_percent:Number(e.target.value)};
     sheet = render.composition(view,layout,locale);
     preview();
     $('stroke-value').textContent = layout.stroke_percent+'%';
   });
   wire('stroke','change',() => {
-    lastPlane.set(view.pl.name,layout);
+    keep();
     remember(startWeight);
     startWeight = null;
   });
@@ -318,7 +324,7 @@
     const result = useCurrent?.();
     if (!result) { updateAvailable(false); notify(t('noUpdate')); return; }
     try {
-      const matched = openData(result.scene,result.name,layout);
+      const matched = openData(result.scene,result.name,layout,undefined,uses);
       result.accept();
       notify(t('matched')+'  '+matched+' / '+layout.labels.length);
     } catch (e) { notify(e.message,true); }
@@ -337,7 +343,7 @@
     item = Number(label.dataset.label);
     const [,x,y] = sheet.positions.find(p => p[0]===item);
     const [u,v] = point(e);
-    drag = {id:e.pointerId,start:layout,dx:x/sheet.width-u,dy:y/sheet.height-v};
+    drag = {id:e.pointerId,start:here(),dx:x/sheet.width-u,dy:y/sheet.height-v};
     art.setPointerCapture(e.pointerId);
     art.dataset.moving = 'true';
     labelEditor();
@@ -351,7 +357,7 @@
     if (drag?.id !== e.pointerId) return;
     const [u,v] = point(e);
     const at = [u+drag.dx,v+drag.dy].map(n => +Math.min(1,Math.max(0,n)).toFixed(6));
-    layout = {...drag.start,labels:labelList({at},drag.start)};
+    layout = {...drag.start.layout,labels:labelList({at},drag.start.layout)};
     sheet = render.composition(view,layout,locale);
     preview();
   });
@@ -361,9 +367,9 @@
     drag = null;
     art.dataset.moving = 'false';
     if (art.hasPointerCapture(current.id)) art.releasePointerCapture(current.id);
-    if (cancel) apply(current.start);
+    if (cancel) apply(current.start.layout);
     else {
-      lastPlane.set(view.pl.name,layout);
+      keep();
       remember(current.start);
     }
   }
@@ -398,7 +404,7 @@
       if (isLayout) {
         if (!layout) throw Error(t('noData'));
         const result = state.restore(cuts,data,locale);
-        const previous = layout;
+        const previous = here();
         apply(result.layout);
         remember(previous);
         notify(t('matched')+'  '+result.matched+' / '+layout.labels.length);
