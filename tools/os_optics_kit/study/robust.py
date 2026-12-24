@@ -158,6 +158,9 @@ def _sample(adapter: ea.Adapter, document: dict, domain: str | None, metric: str
     if metric != "failure_rate" and "RAYS_LOST" in result.infeasible:
         # A clipped spot can have a smaller residual. It cannot supply a comparable loss.
         return {"outcome": "UNKNOWN", "reason": {"code": "RAYS_LOST"}}
+    if metric != "failure_rate" and any(m["margin"] is None for c in result.constraints for m in c.get("members") or ()):
+        # An exact curve fails the sample, but the curves without a usable value are missing from its loss.
+        return {"outcome": "UNKNOWN", "reason": {"code": "QUANTITY_UNAVAILABLE"}}
     return {"outcome": "PASS" if result.feasible else "FAIL", "loss": result.residual_objective,
             "infeasible": result.infeasible, "engine_input_hash": (result.identity or {}).get("engine_input_hash")}
 

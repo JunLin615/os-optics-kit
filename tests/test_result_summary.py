@@ -275,6 +275,19 @@ class ResultSummaryTests(unittest.TestCase):
                 self.assertEqual((code, stdout), (4, ""))
                 self.assertIn("message", json.loads(stderr)["error"])
 
+    def test_an_error_keeps_its_code_and_message_beside_its_own_details(self):
+        class Refused(ValueError):  # like the Engine's LocalRunError, whose document holds only its problems
+            def as_dict(self):
+                return {"problems": [{"code": "CATALOG_NOT_AVAILABLE"}]}
+
+        def workflow():
+            raise Refused("no catalog release")
+
+        code, stdout, stderr = invoke(workflow)
+        self.assertEqual((code, stdout), (4, ""))
+        self.assertEqual(json.loads(stderr)["error"], {"code": "Refused", "message": "no catalog release",
+                                                       "problems": [{"code": "CATALOG_NOT_AVAILABLE"}]})
+
 
 @requires_engine
 class IdealLensCliTests(unittest.TestCase):

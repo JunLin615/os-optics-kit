@@ -248,7 +248,7 @@ def emit_cli(workflow, *, exit_status_key="requirement_outcome", include_exit_co
     except SystemExit as exc:  # --help
         return exit_status(exc)
     except Exception as exc:  # noqa: BLE001 - every failure becomes a JSON error
-        error = exc.as_dict() if hasattr(exc, "as_dict") else error_document(exc)
+        error = {**error_document(exc), **(exc.as_dict() if hasattr(exc, "as_dict") else {})}
         print(json.dumps({"error": error}, ensure_ascii=True), file=sys.stderr)
         return ERROR_EXIT
     print(output)

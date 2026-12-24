@@ -500,6 +500,18 @@ def test_an_exact_curve_below_the_floor_decides_it_whatever_the_unusable_curve_s
     json.dumps(r.as_dict(), allow_nan=False)
 
 
+def test_a_development_sample_missing_a_curve_fails_but_gives_no_loss():
+    from os_optics_kit.study import robust
+
+    analysis = _analysis([("SRC0#0.mtf_tangential", "SRC0", 500.0, "KNOWN", [1.0, 0.5, 0.29]),
+                          ("SRC1#0.mtf_tangential", "SRC1", 500.0, "OUT_OF_MODEL_SCOPE", None)])
+    adapter = _adapter(_mtf_problem(_mtf("mtf20")), analysis=analysis)
+    assert robust._sample(adapter, adapter.problem.project, None, "failure_rate")["outcome"] == "FAIL"
+    for metric in ("mean_loss", "worst_loss"):  # the curve without a value would be left out of the loss
+        sample = robust._sample(adapter, adapter.problem.project, None, metric)
+        assert sample == {"outcome": "UNKNOWN", "reason": {"code": "QUANTITY_UNAVAILABLE"}}
+
+
 def test_a_curve_that_is_not_exact_does_not_decide_a_floor_under_exact():
     # the curve below the floor is outside the model, and the exact one holds: not established, so still refused
     analysis = _analysis([("SRC0#0.mtf_tangential", "SRC0", 500.0, "KNOWN", [1.0, 0.9, 0.8]),
