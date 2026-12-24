@@ -27,6 +27,7 @@ that are not in a release yet come first, under "Unreleased".
   open from the working directory.
 - Development tools: `scripts/dev_env.py` names the Engine in the Kit version when the wheel requires exactly that Engine (`X.Y.Z+git.COMMIT.engine.VERSION`), so Kit wheels of one commit built for different Engines no longer share a file name (#253).
 - The Live page draws a lens design as optics alone, without a table, posts or a body for each field source, and frames its optics and rays. Interferometers and other laboratory layouts keep the bench. (#264)
+- `render`, `present` and `figure` on Windows also find a Chrome installed for one user, and use Edge when there is no Chrome or Chromium. (#197)
 
 ### Fixed
 
@@ -74,6 +75,8 @@ that are not in a release yet come first, under "Unreleased".
 - The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
 - `os-optics-kit dfx check` reports a surface extreme as `BOUNDED` instead of `EXACT` where rounding noise near a vertical tangent dominates it, and analyses each surface and domain radius once per check. (#125, #126)
 - Live page, light theme: a thin traced ray keeps a contrast of 3:1 along its path also where it crosses glass.
+- The embedded Viewer on Windows: a start no longer asks the port of a Viewer whose process has ended, and asks a port that refuses only once. Ctrl-Break stops a serving Viewer cleanly, so its descriptor and temporary folders are removed. (#197)
+- A `view --live` that fails to start no longer marks the folder's live channel, which sent later runs there instead of to the workspace's channel. `view --tree` makes its temporary folder only for the first node preview. (#197)
 
 ## 0.10.0
 
