@@ -29,7 +29,8 @@ def common_parameter(parameter, index, *, build=None, base=None):
     ops = parameter.get("ops")
     if build is None:
         if not isinstance(ops, list) or not ops:
-            raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: ops must be a non-empty list of op templates")
+            raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: ops must be a non-empty list of op templates "
+                                   "(only a study run from Python with its own build function states none)")
         if sweep.substitute(ops, 0.0, unit) == sweep.substitute(ops, 1.0, unit):
             raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: the ops contain no \"$value\" placeholder")
     if "nominal" in parameter:

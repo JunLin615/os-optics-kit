@@ -88,6 +88,10 @@ PSF/MTF/能量及研究图。完整重绘使用案例的 `present` 命令。`--l
 灵敏度直接扰动已写出处方，不重新求解双透镜：R1/R2 为 ±0.05%/±0.1%，冠玻璃厚度为 ±10/±20 µm，像面位置
 为 ±25/±50 µm。Kit 记录原生 d 线目标的双步长有限差分。成像排序使用三个波长及声明步长内全孔径 RMS 的
 最大绝对变化，因此排序依赖扰动尺度。像面扰动用于焦面设定诊断；制造和装调采样保持固定像面。
+`studies/sensitivity_imaging.json` 只能通过 `workflow.py` 运行（先 `compute`，再 `study`）：冠玻璃厚度的扰动要同时移动
+两个曲面和透镜包络，因此由 `perturbed()` 生成每个样本，参数中不写编辑 `ops`；`os-optics-kit sensitivity` 需要 `ops`，
+会拒绝该文件。`studies/tolerance_imaging.json` 写有 ops，也可单独运行：
+`os-optics-kit tolerance studies/tolerance_imaging.json --base project.json --out tolerance-only`。
 
 公差例以种子 20261111 独立采样 16 次：局部 x/y 偏心为 ±50 µm 均匀分布，局部 x/y 倾斜为 σ=0.02°、
 截断于 3σ 的正态分布。这些是明确的示例装配假设。标称样本不计入通过率；原生目标计数与派生成像计数分开。
