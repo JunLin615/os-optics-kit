@@ -60,7 +60,7 @@ python scripts/dev_env.py --sources sources.json --out run-dev                 #
 run-dev/venv/bin/os-optics-kit cases verify ideal-lens-focus --out run-dev-case
 ```
 
-Each package is built from a copy of its source with a local version such as `0.18.0+git.0123abc`. When that Engine
+Each package is built from a copy of its source with a local version such as `X.Y.Z+git.0123abc`. When that Engine
 lies outside the published range, the Kit wheel requires exactly that Engine version instead, and the Kit accepts that
 Engine only; `pip check` passes either way. `run-dev/os-optics-kit.build.json` records the commits, the uncommitted
 files, the wheels with their SHA-256 and both requirements. A source that is missing, has changed or has uncommitted

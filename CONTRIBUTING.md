@@ -92,6 +92,9 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
    `cases verify`, an engine example or the tests that skip without it.
    `python -m pip install "os-optics[protected]>=0.18,<0.19" matplotlib` installs it.
 
+   To work with an Engine that is not released, name its source to `scripts/dev_env.py`
+   ([Develop against an Engine source](docs/engine-alignment.md#develop-against-an-engine-source)).
+
 3. Make the change. For a case, render and record its images with the engine (no browser needed):
    `os-optics-kit cases images my-case` writes the system views and `images.json` (a new case gets `iso`, plus
    `--section ALL --frame=scene` for a lens case; a recorded case gets its recorded views again, each with its

@@ -80,6 +80,14 @@ class DevEnv(unittest.TestCase):
         source = dev_env.Source("os-optics", self.engine, self.commit, {"commit": "0123456" + "a" * 33})
         self.assertEqual(source.suffix(), "+git.123456")
 
+    def test_a_stated_version_is_written_in_its_normal_form(self):
+        for text, normal in (("0.10.0", "0.10.0"), ("v0.10.0-rc1", "0.10.0rc1"), ("0.10.0+Git-012", "0.10.0+git.12")):
+            self.assertEqual(dev_env.normal_version(text), normal)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = dev_env.main(["--engine", str(self.engine), "--version", "next", "--out", str(self.tmp / "out")])
+        self.assertEqual((code, json.loads(err.getvalue())["error"]["code"]), (4, "VERSION_INVALID"))
+
     def test_a_source_that_is_not_there_is_refused(self):
         self.refused("REVISION_UNKNOWN", dev_env.named, "os-optics", f"{self.engine}@{'0' * 40}", False, self.scratch)
         self.refused("SOURCE_MISSING", dev_env.listed, "os-optics", {"commits": {}}, self.scratch)

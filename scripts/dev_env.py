@@ -243,6 +243,18 @@ def provided(name: str, document: dict, folder: Path) -> dict | None:
     return described(name, path, commit)
 
 
+def normal_version(text: str) -> str:
+    """A version in its normal form (PEP 440), the one a wheel is named with; refused when it is no version."""
+    try:
+        from packaging.version import InvalidVersion, Version
+    except ImportError:  # pip vendors packaging
+        from pip._vendor.packaging.version import InvalidVersion, Version  # type: ignore[no-redef]
+    try:
+        return str(Version(text))
+    except InvalidVersion:
+        raise Refused("VERSION_INVALID", f"--version {text!r} is not a version (PEP 440)") from None
+
+
 def set_version(name: str, folder: Path, suffix: str, version: str | None = None) -> None:
     """State the build's version in a copy: the source's version and ``suffix``, or ``version`` instead of both."""
     for relative in VERSION_FILES[name]:
@@ -333,6 +345,7 @@ def kit_source(args: argparse.Namespace, document: dict, scratch: Path) -> Sourc
 
 
 def develop(args: argparse.Namespace, scratch: Path) -> dict:
+    version = normal_version(args.version) if args.version is not None else None
     document = read_sources(args.sources) if args.sources else {}
     commits: dict[str, dict] = {}
     builds: dict[str, dict] = {}
@@ -358,7 +371,7 @@ def develop(args: argparse.Namespace, scratch: Path) -> dict:
         if name != KIT:
             set_version(name, folders[name], sources[name].suffix())
             builds[name] = make(name)
-    set_version(KIT, folders[KIT], sources[KIT].suffix(), args.version)
+    set_version(KIT, folders[KIT], sources[KIT].suffix(), version)
     requirement = require_engine(folders[KIT], builds[ENGINE]["version"])
     builds[KIT] = {**make(KIT), "requirement": requirement}
 

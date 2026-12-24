@@ -13,7 +13,7 @@ By default the engine comes from PyPI at the candidate version in baseline.json,
 candidate is set. An exact version, latest or a local wheel overrides this selection. The kit comes from this
 checkout or from a built wheel. The runner syncs the catalog release from the service or imports a file.
 In both cases its SHA-256 must match. alignment-checks.json lists the checks. --development accepts the wheels
-scripts/dev_env.py builds from source (versions such as 0.18.0+git.0123abc); a release check refuses them.
+scripts/dev_env.py builds from source (versions such as X.Y.Z+git.0123abc); a release check refuses them.
 A check never changes baseline.json, alignment-checks.json or any other tracked file.
 """
 
@@ -856,7 +856,7 @@ def main(argv=None):
     parser.add_argument("--kit-wheel", type=Path, help="Install os-optics-kit from this wheel (default: this checkout)")
     parser.add_argument("--development", action="store_true",
                         help="Accept wheels built from source by scripts/dev_env.py (local versions such as "
-                             "0.18.0+git.0123abc)")
+                             "X.Y.Z+git.0123abc)")
     parser.add_argument("--catalog-file", type=Path,
                         help="Import this catalog release file instead of a sync; its SHA-256 is verified")
     parser.add_argument("--catalog-release", help="Sync this catalog release instead of the baseline's")
