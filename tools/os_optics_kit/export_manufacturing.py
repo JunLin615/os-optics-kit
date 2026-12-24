@@ -19,6 +19,10 @@ Elements are the glass elements of the table, in sequence: a component's instanc
 for the glass gaps of a cemented component. The Engine has no stable element uid yet, so an edit that renumbers the
 components renames the rows.
 
+With ``--tolerance`` (and ``--sensitivity``) each element also lists the parameters of a saved study that perturb it,
+with their contributions to each target, and the fields the study left at nominal (``join_tolerances``). They are what
+was simulated, never a drawing tolerance. ``--xlsx`` writes the same tables as a workbook.
+
 A system the surface table refuses (folded, decentred, tilted, a mirror, an unsupported surface, ...) writes only the
 loss log, which names each refusal, and exits 1: no table that silently leaves an element out is ever written. An
 invalid Project, an unknown or missing ``--configuration``, an unreadable or invalid spec or requirements file and an
@@ -39,8 +43,10 @@ from . import _engine, _version, export_tool as zmx, workflow_common as wc
 JSON_NAME = "manufacturing.json"
 CSV_NAME = "manufacturing.csv"
 MD_NAME = "manufacturing.md"
+XLSX_NAME = "manufacturing.xlsx"
+TOLERANCES_NAME = "manufacturing-tolerances.csv"
 #: The command's own outputs: an --overwrite removes exactly these before writing.
-PRODUCED = (JSON_NAME, CSV_NAME, MD_NAME, zmx.LOSS_LOG_NAME)
+PRODUCED = (JSON_NAME, CSV_NAME, MD_NAME, XLSX_NAME, TOLERANCES_NAME, zmx.LOSS_LOG_NAME)
 SCHEMA = "os-optics-kit.manufacturing"
 SCHEMA_VERSION = 1
 WRITER = "os-optics-kit.manufacturing/1"
@@ -61,9 +67,15 @@ LIMITATIONS = (
     "n_d is written only where the glass's declared validity band (vacuum wavelengths) holds the d line, and V_d only "
     "where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written. A "
     "constant-index glass has no V_d.",
-    "Tolerance and sensitivity study results are not joined to the fields in this version.",
-    "XLSX and PDF are not written in this version: manufacturing.csv opens in a spreadsheet program.",
+    "PDF is not written.",
 )
+WITHOUT_STUDY = "No tolerance study was given (--tolerance): the simulated tolerances of the elements are not stated."
+WITH_STUDY = ("The tolerances of an element are the offsets a study sampled, not drawing tolerances: those are the *_tolerance "
+              "fields, stated in --spec or --requirements. A contribution is |sensitivity x tolerance|, to first order.")
+
+
+def _limitations(study: bool) -> list[str]:
+    return [*LIMITATIONS, WITH_STUDY if study else WITHOUT_STUDY]
 
 
 def _extractor():
@@ -533,6 +545,54 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
     return {"elements": elements, "apertures": apertures, "other_elements": others}, entries
 
 
+# --------------------------------------------------------------------------------------------- simulated tolerances
+
+def join_tolerances(body: dict, report: dict) -> None:
+    """Give each element of ``body`` the parameters of a tolerance ``report`` (``export_tolerance.build_report``) that
+    perturb it: ``tolerances``, and ``not_simulated`` for its fields the study left at nominal. A parameter of a whole
+    component is listed with each of its glasses, one of a cemented face with both glasses it bounds (``also``). A
+    parameter bound to nothing, or to something that is no element here, is kept in ``other_tolerances``."""
+    budgets: dict[str, list[dict]] = {}
+    for budget in report["budgets"]:
+        for row in budget["rows"]:
+            budgets.setdefault(row["parameter"], []).append(
+                {"target": budget["target"], "unit": budget["unit"],
+                 **{k: row[k] for k in ("sensitivity", "sensitivity_unit", "contribution", "rss_share",
+                                        "inverse_tolerance", "flags")},
+                 "reason": row["reason"] or row["inverse_tolerance_reason"]})
+
+    def holders(component: str | None, surface: str | None) -> list[dict]:
+        return [e for e in body["elements"] if e["component"] == component
+                and (surface is None or surface in {s["surface_id"] for s in e["surfaces"]})]
+
+    for element in body["elements"]:
+        element["tolerances"], element["not_simulated"] = [], []
+    body["other_tolerances"] = []
+    for parameter in report["parameters"]:
+        binds = parameter["binds"]
+        row = {"parameter": parameter["name"], "surface": None if binds is None else binds["surface"],
+               "field": None if binds is None else binds["field"], "unit": parameter["unit"],
+               **{k: parameter[k] for k in ("nominal", "low", "high", "tolerance", "distribution", "binds_source")},
+               "targets": budgets.get(parameter["name"], []), "source": f"tolerance_study:parameters.{parameter['name']}"}
+        found = [] if binds is None else holders(binds["element"], binds["surface"])
+        for element in found:
+            also = [e["element_id"] for e in found if e is not element]
+            element["tolerances"].append({**row, "also": also})
+        if not found:
+            body["other_tolerances"].append({**row, "element": None if binds is None else binds["element"],
+                                             "reason": parameter["unbound_reason"] if binds is None else
+                                             f"{binds['element']} is not a glass element of this table"})
+    for row in report["not_simulated"]:
+        for element in holders(row["element"], row["surface"]):
+            element["not_simulated"].append({k: row[k] for k in ("surface", "field", "reason")})
+
+
+def _table_entries(entries: list[dict]) -> list[dict]:
+    """The study's loss-log entries that concern the table: not its yield or compensators, which are not written."""
+    left_out = ("yield", "locked_focus", "compensator:")
+    return [e for e in entries if not str(e["where"]).startswith(left_out)]
+
+
 # --------------------------------------------------------------------------------------------- writers
 
 def _render(value: Any, nested: bool = False) -> str:
@@ -602,18 +662,81 @@ def _row(element: dict) -> list[str]:
     return cells
 
 
-def csv_text(model: dict) -> str:
-    """One row per glass element, in table order; UTF-8 text with LF line ends."""
+def _csv(columns: tuple[str, ...], rows: list[list[str]]) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(COLUMNS)
-    for element in model["elements"]:
-        writer.writerow(_row(element))
+    writer.writerow(columns)
+    writer.writerows(rows)
     return buffer.getvalue()
+
+
+def csv_text(model: dict) -> str:
+    """One row per glass element, in table order; UTF-8 text with LF line ends."""
+    return _csv(COLUMNS, [_row(element) for element in model["elements"]])
+
+
+TOLERANCE_COLUMNS = ("element_id", "surface", "field", "parameter", "unit", "nominal", "low", "high", "tolerance",
+                     "distribution", "target", "target_unit", "sensitivity", "sensitivity_unit", "contribution",
+                     "rss_share", "inverse_tolerance", "note")
+
+
+def tolerance_rows(model: dict) -> list[list[str]]:
+    """One row per element, simulated parameter and target; the parameters of no element last, without an element."""
+    rows = []
+    for element_id, entries in [*((e["element_id"], e["tolerances"]) for e in model["elements"]),
+                                ("", model["other_tolerances"])]:
+        for entry in entries:
+            for target in entry["targets"] or [{}]:
+                note = "; ".join(filter(None, (
+                    entry.get("reason"), target.get("reason"), ", ".join(target.get("flags") or ()),
+                    f"the same parameter as in {', '.join(entry['also'])}" if entry.get("also") else None)))
+                rows.append([_render(v) for v in (
+                    element_id, entry["surface"], entry["field"], entry["parameter"], entry["unit"], entry["nominal"],
+                    entry["low"], entry["high"], entry["tolerance"], entry["distribution"], target.get("target"),
+                    target.get("unit"), target.get("sensitivity"), target.get("sensitivity_unit"),
+                    target.get("contribution"), target.get("rss_share"), target.get("inverse_tolerance"), note)])
+    return rows
+
+
+#: Columns of the workbook that hold numbers; any other cell stays a text (a part number 0012 is one).
+NUMBER_COLUMNS = frozenset(
+    {c for c in COLUMNS if c.endswith(("_mm", "_conic", "_table_index")) or c in ("glass_index", "nd", "vd", "missing_fields")}
+    | {"nominal", "low", "high", "tolerance", "sensitivity", "contribution", "rss_share", "inverse_tolerance"})
+LOSS_COLUMNS = ("source", "code", "status", "where", "field", "detail")
+
+
+def xlsx_bytes(model: dict, entries: list[dict]) -> bytes:
+    """The tables and the loss log as one workbook."""
+    from .export_xlsx import workbook
+
+    sheets: list[Any] = [("Elements", COLUMNS, [_row(e) for e in model["elements"]], NUMBER_COLUMNS)]
+    if model["study"] is not None:
+        sheets.append(("Tolerances", TOLERANCE_COLUMNS, tolerance_rows(model), NUMBER_COLUMNS))
+    sheets.append(("Losses", LOSS_COLUMNS, [[_render(e.get(c)) for c in LOSS_COLUMNS] for e in entries], ()))
+    sheets.append(("Limitations", ("limitation",), [[text] for text in model["limitations"]], ()))
+    return workbook(sheets)
 
 
 def _md(text: Any) -> str:
     return str(text).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+
+def _tolerance_table(entries: list[dict]) -> list[str]:
+    if not entries:
+        return ["The study perturbs nothing of this element."]
+    lines = ["| Surface | Field | Offset | Parameter | Target | Contribution | RSS share |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+
+    def number(value: float | None, unit: str | None = None) -> str:
+        return "missing" if value is None else f"{value:.6g}{' ' + unit if unit else ''}"
+
+    for entry in entries:
+        offset = f"{entry['low']:.6g} to {entry['high']:.6g} {entry['unit'] or ''}".strip()
+        for target in entry["targets"] or [{}]:
+            lines.append("| " + " | ".join(_md(c) for c in (
+                entry["surface"] or "", entry["field"], offset, entry["parameter"], target.get("target") or "",
+                number(target.get("contribution"), target.get("unit")), number(target.get("rss_share")))) + " |")
+    return lines
 
 
 def markdown_text(model: dict) -> str:
@@ -652,6 +775,10 @@ def markdown_text(model: dict) -> str:
                                                               field["source"] or "")) + " |")
         for note in element["notes"]:
             lines += ["", f"Note: {_md(note)}"]
+        if element["tolerances"] is not None:
+            lines += ["", "Simulated tolerances:", "", *_tolerance_table(element["tolerances"])]
+            left = [f"{row['surface'] + ' ' if row['surface'] else ''}{row['field']}" for row in element["not_simulated"]]
+            lines += ["", f"Not simulated: {', '.join(left) or 'none listed'}."]
     if model["apertures"]:
         lines += ["", "## Apertures", "", "| Element | Table surface | Stop | Clear Ø | Mechanical Ø |",
                   "| --- | --- | --- | --- | --- |"]
@@ -663,6 +790,9 @@ def markdown_text(model: dict) -> str:
         lines += ["", "## Other elements", ""]
         lines += [f"- `{_md(o['element'])}`: table surfaces {', '.join(map(str, o['table_surfaces']))}, no glass"
                   for o in model["other_elements"]]
+    if model["other_tolerances"]:
+        lines += ["", "## Simulated tolerances of no element", ""]
+        lines += [f"- `{_md(row['parameter'])}`: {_md(row['reason'])}" for row in model["other_tolerances"]]
     lines += ["", "## Missing fields", ""]
     missing = [e for e in model["elements"] if e["missing"]]
     lines += [f"- {_md(e['element_id'])}: {', '.join(_md(p) for p in e['missing'])}" for e in missing] or ["None."]
@@ -678,7 +808,7 @@ def _input_file(path: Path | None) -> dict | None:
     return {"path": Path(path).absolute().as_posix(), "sha256": wc.sha256_file(path)}
 
 
-def _loss_log(status: str, written: bool, inputs: dict, files: dict, entries: list[dict]) -> dict:
+def _loss_log(status: str, written: bool, inputs: dict, files: dict, entries: list[dict], limitations: list[str]) -> dict:
     return {
         "schema": zmx.LOSS_LOG_SCHEMA, "schema_version": zmx.LOSS_LOG_VERSION,
         "export": "manufacturing", "status": status, "written": written,
@@ -688,7 +818,7 @@ def _loss_log(status: str, written: bool, inputs: dict, files: dict, entries: li
         "counts": zmx._counts(entries),
         "refused": sorted({e["code"] for e in entries if e["status"] == "REFUSED"}),
         "entries": entries,
-        "notes": list(LIMITATIONS),
+        "notes": limitations,
         "read_back": None,
     }
 
@@ -722,20 +852,31 @@ def export_manufacturing(args) -> dict:
     project_path = zmx.project_file(args.project)
     out_dir = Path(args.out).absolute()
     document, data = zmx._project(project_path)
-    keep = (project_path, args.spec, args.requirements)
+    keep = (project_path, args.spec, args.requirements, args.tolerance, args.sensitivity)
+    if args.sensitivity is not None and args.tolerance is None:
+        raise wc.WorkflowError("BAD_ARGUMENT", "--sensitivity weighs the parameters of a tolerance study: give --tolerance")
     wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
     spec_doc = None if args.spec is None else lens_spec.load_spec(args.spec)
     requirements_doc = None if args.requirements is None else reqs.load_requirements(args.requirements)
+    study = None
+    if args.tolerance is not None:
+        from . import export_tolerance
+
+        study = export_tolerance.report_for(document, args.configuration, args.tolerance, args.sensitivity)
+    limitations = _limitations(study is not None)
     extract = _extractor()
     table, engine_entries = extract(document, configuration_id=args.configuration)
     entries = [{"source": "engine", **entry.as_dict()} for entry in engine_entries]
     inputs = {"project": {"path": project_path.as_posix(), "sha256": wc.sha256_bytes(data)},
               "configuration": args.configuration, "spec": _input_file(args.spec),
-              "requirements": _input_file(args.requirements)}
+              "requirements": _input_file(args.requirements),
+              **{name: None if path is None else {"path": Path(path).absolute().as_posix(),
+                                                  "summary_sha256": wc.sha256_file(Path(path) / "summary.json")}
+                 for name, path in (("tolerance", args.tolerance), ("sensitivity", args.sensitivity))}}
 
     def refuse() -> dict:
         out = wc.prepare_output(out_dir, args.overwrite, PRODUCED, keep=keep)
-        loss_log = _loss_log(_worst(entries), False, inputs, {}, entries)
+        loss_log = _loss_log(_worst(entries), False, inputs, {}, entries, limitations)
         wc.write_json_atomic(out / zmx.LOSS_LOG_NAME, loss_log)
         invalid = next((e for e in entries if e["status"] == "REFUSED" and e["code"] in zmx.INPUT_ERRORS), None)
         if invalid is not None:
@@ -756,6 +897,12 @@ def export_manufacturing(args) -> dict:
     entries += kit_entries
     if any(e["status"] == "REFUSED" for e in entries):
         return refuse()
+    body["other_tolerances"] = None
+    for element in body["elements"]:
+        element["tolerances"] = element["not_simulated"] = None
+    if study is not None:  # what the study refuses is null in the table, which is still written
+        join_tolerances(body, study[0])
+        entries += _table_entries(study[1])
     table_data = table.as_dict()
     table_text = wc.json_text(table_data)
     model = {
@@ -767,19 +914,27 @@ def export_manufacturing(args) -> dict:
                    for key, value in (("spec", args.spec), ("requirements", args.requirements))},
         "producer": {"kit_version": _version.__version__, **wc.engine_identity(), "writer": WRITER},
         "units": "mm",
+        "study": None if study is None else {k: study[0]["inputs"][k] for k in ("tolerance", "sensitivity")},
         **body,
-        "limitations": list(LIMITATIONS),
+        "limitations": limitations,
     }
     texts = {"json": (JSON_NAME, wc.json_text(model)), "csv": (CSV_NAME, csv_text(model)),
              "md": (MD_NAME, markdown_text(model))}
+    if study is not None:
+        texts["tolerances_csv"] = (TOLERANCES_NAME, _csv(TOLERANCE_COLUMNS, tolerance_rows(model)))
     out = wc.prepare_output(out_dir, args.overwrite, PRODUCED, keep=keep)
     files: dict[str, dict] = {}
     for key, (name, text) in texts.items():
         wc.write_text_atomic(out / name, text)
         files[key] = zmx._file(out / name, text.encode("utf-8"))
-    loss_log = _loss_log(_worst(entries), True, inputs, files, entries)
+    if args.xlsx:
+        data = xlsx_bytes(model, entries)
+        with wc.atomic_output(out / XLSX_NAME) as staged:
+            staged.write_bytes(data)
+        files["xlsx"] = zmx._file(out / XLSX_NAME, data)
+    loss_log = _loss_log(_worst(entries), True, inputs, files, entries, limitations)
     wc.write_json_atomic(out / zmx.LOSS_LOG_NAME, loss_log)
-    return _summary("EXPORTED", out, files, loss_log, model)
+    return _summary("REFUSED" if loss_log["refused"] else "EXPORTED", out, files, loss_log, model)
 
 
 def add_parser(commands: Any) -> None:
@@ -791,7 +946,8 @@ def add_parser(commands: Any) -> None:
         "manufacturing values of --spec and --requirements, as OUT/manufacturing.json, OUT/manufacturing.csv and "
         "OUT/manufacturing.md. OUT/loss-log.json lists every missing field (SPEC_FIELD_MISSING), an n_d or V_d that "
         "the glass's band or index law does not support included. A refused system writes only the loss log and exits "
-        "1; an invalid input exits 4.")
+        "1; a sensitivity study that does not fit the tolerance study also exits 1, with its quantities null in the "
+        "table; an invalid input exits 4.")
     parser.add_argument("project", type=Path, help="the native Project JSON, or a run directory")
     parser.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
     parser.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")
@@ -799,4 +955,10 @@ def add_parser(commands: Any) -> None:
                         "tolerances, ISO 10110 codes, coatings, chamfers")
     parser.add_argument("--requirements", type=Path, metavar="REQ.json", help="the structured requirements of 'dfx "
                         "check': tolerances, form PV/RMS, slope error (they replace the spec's value of a field)")
+    parser.add_argument("--tolerance", type=Path, metavar="STUDY_DIR", help="an aggregated tolerance study of the Project: "
+                        "each element lists the parameters that perturb it (also as OUT/manufacturing-tolerances.csv)")
+    parser.add_argument("--sensitivity", type=Path, metavar="STUDY_DIR", help="a sensitivity study of the same Project: "
+                        "adds each parameter's contribution and its share of the budget")
+    parser.add_argument("--xlsx", action="store_true", help="also write the tables and the loss log as "
+                        "OUT/manufacturing.xlsx")
     parser.add_argument("--overwrite", action="store_true", help="replace this command's outputs in --out")

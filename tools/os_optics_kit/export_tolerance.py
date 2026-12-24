@@ -253,6 +253,26 @@ def _project(argument, tolerance):
                       "document_sha256": digest, "checked_against_study": expected is not None}
 
 
+def report_for(document, configuration, tolerance_dir, sensitivity_dir=None):
+    """``(report, entries)`` of saved studies for a Project already in memory (``export manufacturing``): ``document``
+    in its ``configuration`` must be the tolerance study's base Project (``PROJECT_MISMATCH``)."""
+    from .study.tolerance_results import check_grouped_summary
+
+    tolerance = _study(Path(tolerance_dir), TOLERANCE_KIND, "--tolerance")
+    sensitivity = None if sensitivity_dir is None else _study(Path(sensitivity_dir), SENSITIVITY_KIND, "--sensitivity")
+    expected = (tolerance["study"].get("base_project") or {}).get("document_sha256")
+    candidates = [document]
+    if configuration is not None:
+        candidates.append(wc.configured(document, configuration))
+    base = next((d for d in candidates if expected in (None, wc.canonical_digest(d))), None)
+    if base is None:
+        raise wc.WorkflowError("PROJECT_MISMATCH", "the Project is not the tolerance study's base Project (its "
+                               "canonical digest differs from base_project.document_sha256 in study.json)",
+                               study_dir=Path(tolerance_dir).as_posix(), expected=expected)
+    check_grouped_summary(tolerance["study"], tolerance["summary"])
+    return build_report(tolerance, sensitivity, base, None, None)
+
+
 def _nominal_rows(tolerance):
     """``{target id: target row}`` of the nominal sample record (the original record of the nominal run), or None
     when it is missing."""
