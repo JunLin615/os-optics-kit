@@ -325,15 +325,46 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
 
 
 @dataclass(frozen=True)
+class BodyFace:
+    """An outer face of a ``GlassBody``: its vertex on the body's axis (exact, model frame), the outline of the glass
+    behind it and its surface, or the ``problem`` code of a surface the parts do not describe."""
+
+    surface_id: str
+    vertex_z_mm: Decimal
+    outline: Outline
+    surface: LensSurface | None = None
+    problem: str | None = None
+
+
+@dataclass(frozen=True)
+class GlassBody:
+    """Glass without air inside (a singlet, a cemented group) at its place in the Project: the two outer faces and the
+    pose of the model frame. ``element_id`` is without ``:Gn``; ``cell_id`` names the placed member (of an array: the
+    cell), ``array`` the array's layout."""
+
+    element_id: str
+    instance_id: str
+    cell_id: str | None
+    front: BodyFace
+    back: BodyFace
+    position_mm: tuple[float, float, float]
+    quaternion_wxyz: tuple[float, float, float, float]
+    array: Any = None
+
+
+@dataclass(frozen=True)
 class ElementProblem:
     """Why a selected element (or one glass element of it) is not exported: a stable ``code`` (``SURFACE_UNSUPPORTED``,
-    ``THIN_LENS_HAS_NO_BODY``, ...), a message, and where (surface id, field) when it concerns one part."""
+    ``THIN_LENS_HAS_NO_BODY``, ...), a message, and where (surface id, field) when it concerns one part.
+    ``part``: for ``GLASS_BODY_INVALID``, the surfaces and outline as the Project states them, to measure where the
+    body fails; never a part to export."""
 
     element_id: str
     code: str
     message: str
     surface_id: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    part: LensPart | None = field(default=None, compare=False, repr=False)
 
     def as_dict(self) -> dict[str, Any]:
         entry: dict[str, Any] = {"code": self.code, "message": self.message}

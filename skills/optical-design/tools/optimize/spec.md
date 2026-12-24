@@ -46,5 +46,6 @@ Rules worth knowing before writing one:
 - `verify.ops` apply to the best Project before a second evaluation, e.g. a full
   `set_compute_budget` block with `pupil_ring_count` doubled; `verify.imaging` overrides `imaging`.
 
-Every unknown key, wrong type, MTF objective or `trf` with `sum_abs` / `max_abs` is refused before
-any evaluation: `SPEC_INVALID` with `path`, exit 4.
+A malformed spec, an op that cannot be applied at the nominals, an unknown observation, component or
+member and a wrong imaging request are refused before any evaluation: `SPEC_INVALID` with `path`,
+exit 4.
