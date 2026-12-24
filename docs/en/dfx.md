@@ -370,6 +370,9 @@ chamfer's face and `angle_deg` its angle to the optical surface where the two me
 - Only round, rotationally symmetric parts are modelled. On another part, or where the chamfer would not meet both the
   surface and the edge, the row is `BOUNDED` from above by the thickness without the chamfer
   (`CHAMFER_NOT_MODELLED`): a limit above that thickness still fails, and none passes.
+- `public-screening` limits the finished edge only for `CNC_ASPHERE` and `PRECISION_GLASS_MOLDING` (`FAB.ET.MIN`). It
+  checks a conventionally polished lens on its oversize blank and has no rule for the minimum thickness, so a chamfer on
+  an all-spherical lens changes no row there. [Your own profile](#your-own-limits) can add these limits.
 - `bevel_width_mm` of `dfx pose` is another quantity: the radial width of a bevel on an explicit rim.
 
 `polishing_overrun_mm` is how far the polishing tool runs beyond the clear aperture, measured radially. It adds the
