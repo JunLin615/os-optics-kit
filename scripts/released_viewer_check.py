@@ -94,7 +94,7 @@ EN = {
 }
 POWER_VALUE = re.compile(r"\d\s?(?:W|mW|µW|nW)(?![A-Za-z])")
 STATE_ATTRIBUTES = ("data-result-mode", "data-computed", "data-freshness", "data-project-hash",
-                    "data-execution-outcome", "data-power-available", "data-power-conserved", "data-branch-count",
+                    "data-execution-outcome", "data-requirement-outcome", "data-power-available", "data-power-conserved", "data-branch-count",
                     "data-geometry-only", "data-drawable-ray-count")
 
 
@@ -861,6 +861,7 @@ def _api_summary(envelope: dict) -> dict:
     scene = snap.get("scene") or {}
     execution = snap.get("execution") or {}
     identity = snap.get("identity") or {}
+    targets = snap.get("target_summary") or {}
     return {
         "status": envelope.get("status"), "state_seq": envelope.get("state_seq"),
         "revision": snap.get("revision"), "snapshot_id": snap.get("snapshot_id"),
@@ -872,6 +873,7 @@ def _api_summary(envelope: dict) -> dict:
         "branches": len(snap.get("branches") or []),
         "execution": {k: execution.get(k) for k in ("outcome", "requirement_outcome", "in_model_scope")}
         if snap.get("execution") else None,
+        "target_summary": {"requirement_outcome": targets.get("requirement_outcome")},
         "scene": {k: scene.get(k) for k in ("geometry_only", "branch_count", "drawable_ray_count",
                                             "scene_content_hash", "engine_view_url")},
     }
@@ -879,13 +881,16 @@ def _api_summary(envelope: dict) -> dict:
 
 def _expected_attrs(api: dict) -> dict:
     power = api["power_ledger"]
+    execution = api["execution"] or {}
     flag = {True: "true", False: "false", None: ""}
     return {
         "data-result-mode": api["result_mode"] or "",
         "data-computed": flag[api["is_computed_result"] is True],
         "data-freshness": (api["freshness"]["state"] or "") if api["freshness"]["checked"] else "",
         "data-project-hash": api["identity"]["project_hash"] or "",
-        "data-execution-outcome": (api["execution"] or {}).get("outcome") or "",
+        "data-execution-outcome": execution.get("outcome") or "",
+        "data-requirement-outcome": (execution.get("requirement_outcome")
+                                     or api["target_summary"]["requirement_outcome"] or ""),
         "data-power-available": flag[power["available"] is True],
         "data-power-conserved": flag[power["conserved"]] if power["available"] else "",
         "data-branch-count": str(api["branches"]),
@@ -938,6 +943,15 @@ def _same_camera(pose: dict | None, ref: dict | None) -> tuple[bool, dict]:
     if ok and not (pose["auto_framed"] and ref["auto_framed"] and pose["stage"] != ref["stage"]):
         ok = facts["eye_change_mm"] <= 1e-6
     return ok, facts
+
+
+def _camera_check(step: str, claim: str, frame: dict | None, before: dict | None) -> dict:
+    """The camera of the frame BEFORE is kept, and FRAME says the page carried it over: a frame that starts on the
+    engine's framing can show the same view of an unchanged geometry."""
+    frame = frame or {}
+    same, facts = _same_camera(frame.get("camera"), (before or {}).get("camera"))
+    return check(f"{step}.camera_kept", step, claim, same and frame.get("camera_attr") == "carried",
+                 {"data-camera": frame.get("camera_attr"), **facts}, defect="kit#45-V1")
 
 
 def _shot(page, out: Evidence, name: str) -> dict:
@@ -1085,10 +1099,8 @@ def _drive(plan: dict, work: Path, out: Evidence, result: dict) -> None:
                                     {"api": a2, "engine_project_hash": current_hash,
                                      "engine_freshness": (e2["freshness"]["json"] or {}).get("freshness")}))
                 checks.extend(_dom_checks("R2", o2, a2, computed=False, previous_total=total1))
-                cam_ok, cam = _same_camera((o2["frame"] or {}).get("camera"), (o1["frame"] or {}).get("camera"))
-                checks.append(check("R2.camera_kept", "R2",
-                                    "the camera is kept from the traced view to the geometry-only view",
-                                    cam_ok, cam, defect="kit#45-V1"))
+                checks.append(_camera_check("R2", "the camera is carried from the traced view to the geometry-only view",
+                                            o2["frame"], o1["frame"]))
                 revs["rev2"] = {"edit": edit, "engine": {k: v["file"] for k, v in e2.items()}, "api": a2,
                                 "dom": {k: o2[k] for k in ("attrs", "pills", "power_text", "execution_text",
                                                            "scene_meta", "branch_chips", "frame")},
@@ -1125,10 +1137,8 @@ def _drive(plan: dict, work: Path, out: Evidence, result: dict) -> None:
                                      "rev1_total_input_W": total1,
                                      "engine_freshness": (e3["freshness"]["json"] or {}).get("freshness")}))
                 checks.extend(_dom_checks("R3", o3, a3, computed=True, previous_total=None))
-                cam_ok, cam = _same_camera((o3["frame"] or {}).get("camera"), (o2["frame"] or {}).get("camera"))
-                checks.append(check("R3.camera_kept", "R3",
-                                    "the camera is kept from the geometry-only view (revision 2) back to the traced view",
-                                    cam_ok, cam, defect="kit#45-V1"))
+                checks.append(_camera_check("R3", "the camera is carried from the geometry-only view (revision 2) back "
+                                                  "to the traced view", o3["frame"], o2["frame"]))
                 revs["rev3"] = {"run": rev3_run, "engine": {k: v["file"] for k, v in e3.items()}, "api": a3,
                                 "dom": {k: o3[k] for k in ("attrs", "pills", "power_text", "execution_text",
                                                            "scene_meta", "branch_chips", "frame")},

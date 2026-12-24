@@ -482,3 +482,36 @@ def test_evidence_path_never_writes_through_a_link(tmp_path):
         rvc.Evidence(out).path("engine/x.json")
     assert list(outside.iterdir()) == []
 
+
+# --------------------------------------------------------------------------------------- what the page is checked for
+
+
+@pytest.mark.parametrize(("execution", "expected"), [
+    ({"outcome": "COMPLETED", "requirement_outcome": "PASS"}, "PASS"),
+    (None, "NOT_COMPUTED"),  # a stale run or a geometry preview: the outcome of the target summary
+])
+def test_the_requirement_outcome_of_the_page_is_compared(execution, expected):
+    api = rvc._api_summary({"snapshot": {"execution": execution,
+                                         "target_summary": {"requirement_outcome": expected}}})
+    pill = {"hidden": True, "text": "", "aria_hidden": "true"}
+    observed = {"attrs": rvc._expected_attrs(api), "pills": dict.fromkeys(("mode", "freshness", "conserved"), pill),
+                "frame": None, "hidden_with_text": [], "power_text": "", "body_text": ""}
+    assert observed["attrs"]["data-requirement-outcome"] == expected
+
+    def outcome():
+        checks = rvc._dom_checks("R2", observed, api, computed=False, previous_total=None)
+        return next(item["outcome"] for item in checks if item["id"] == "R2.state_attributes")
+
+    assert outcome() == "pass"
+    observed["attrs"]["data-requirement-outcome"] = "FAIL"
+    assert outcome() == "fail"
+
+
+@pytest.mark.parametrize(("camera_attr", "moved", "outcome"), [
+    ("carried", False, "pass"), ("default", False, "fail"), ("", False, "fail"), ("carried", True, "fail")])
+def test_a_kept_camera_is_one_the_page_carried_over(camera_attr, moved, outcome):
+    camera = {"orthographic": True, "position": [100.0, 0.0, 0.0], "target": [0.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+              "zoom": 1.0, "stage": [800, 600], "auto_framed": True}
+    now = {**camera, "position": [0.0, 100.0, 0.0]} if moved else camera
+    result = rvc._camera_check("R2", "kept", {"camera": now, "camera_attr": camera_attr}, {"camera": camera})
+    assert (result["id"], result["outcome"]) == ("R2.camera_kept", outcome)
