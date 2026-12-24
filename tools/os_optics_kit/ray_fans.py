@@ -938,6 +938,8 @@ def main(argv: list[str] | None = None) -> int:
             check_imaging(imaging)
         if args.out and not args.out.parent.is_dir():
             raise FanError("OUTPUT_NOT_WRITABLE", f"the directory of {args.out} does not exist")
+        if args.out and args.out.is_dir():
+            raise FanError("OUTPUT_IS_DIRECTORY", f"{args.out} is a folder; give a file name")
         document = build(args.run, args.monitor, args.paths, args.zones, imaging)
         text = json.dumps(document, indent=2)
         if args.out:
