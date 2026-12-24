@@ -297,18 +297,35 @@ class ChamferTests(unittest.TestCase):
         self.assertEqual(found["edge_thickness_mm"].details["chamfers"]["S1"]["axial_mm"], f"{leg:.12g}")
         self.assertEqual(float(found["edge_thickness_oversize_mm"].value), 2.0, "the blank is not chamfered yet")
 
-    def test_a_curved_face_against_the_corner_triangle(self):
-        # convex front R 20, concave back R 40, Ø24: the cone and the face are drawn as points and measured
-        p = part(surface("S1", lm.FRONT, 0.0, "20"), surface("S2", lm.BACK, 3.0, "40"), round_outline("12"), "3")
-        for s, side in ((p.front, 1), (p.back, -1)):
-            cut = th.chamfer_cut(p, s, lm.Chamfer("0.4", "30"))
-            rim = (12.0, s.profile_sag(12.0) + side * cut.axial_mm)
-            inner = (cut.start_mm, s.profile_sag(cut.start_mm))
-            self.assertAlmostEqual(math.dist(rim, inner), 0.4, delta=0.005)  # the surface side is taken straight
-            cone = math.atan2(rim[1] - inner[1], rim[0] - inner[0])
-            tangent = math.atan(sm.slope(s, 12.0))
-            self.assertAlmostEqual(math.degrees(side * (cone - tangent)), 30.0, delta=0.6)
-            self.assertAlmostEqual(cut.height(cut.start_mm), s.profile_sag(cut.start_mm), places=11)
+    def test_the_face_on_a_curved_surface_has_the_stated_width_and_angle(self):
+        # R 20 / R 40, Ø24, and a small steep meniscus: the chamfer face is measured between its two ends
+        for front, back, rim, ct in (("20", "40", "12", "3"), ("-3", "-3", "2", "2")):
+            p = part(surface("S1", lm.FRONT, 0.0, front), surface("S2", lm.BACK, float(ct), back), round_outline(rim), ct)
+            for s, side in ((p.front, 1), (p.back, -1)):
+                with self.subTest(radius=front, surface=s.surface_id):
+                    cut = th.chamfer_cut(p, s, lm.Chamfer("0.5", "30"))
+                    outer = (float(rim), s.profile_sag(float(rim)) + side * cut.axial_mm)
+                    inner = (cut.start_mm, s.profile_sag(cut.start_mm))
+                    self.assertAlmostEqual(math.dist(outer, inner), 0.5, places=11)
+                    face = math.atan2(outer[1] - inner[1], outer[0] - inner[0])
+                    tangent = math.atan(sm.slope(s, cut.start_mm))
+                    self.assertAlmostEqual(math.degrees(side * (face - tangent)), 30.0, places=9)
+                    self.assertAlmostEqual(cut.height(cut.start_mm), inner[1], places=11)
+
+    def test_a_chamfer_over_the_corner_of_a_flat_annulus(self):
+        # wider than the annulus (r 9.9 to 10): it leaves the concave surface inside its own edge; on a convex one no
+        # place gives the stated angle
+        p, convex = (part(surface("S1", lm.FRONT, 0.0, radius, edge=round_outline("9.9")), surface("S2", lm.BACK, 5.0),
+                          round_outline("10"), "5") for radius in ("-20", "20"))
+        cut = th.chamfer_cut(p, p.front, lm.Chamfer("0.4", "45"))
+        self.assertLess(cut.start_mm, 9.9)
+        self.assertAlmostEqual(cut.axial_mm, cut.height(10.0) - p.front.profile_sag(9.9), places=12)
+        self.assertAlmostEqual(math.hypot(10.0 - cut.start_mm, cut.height(10.0) - cut.height(cut.start_mm)), 0.4,
+                               places=11)
+        for q in (p, convex):
+            within = th.chamfer_cut(q, q.front, lm.Chamfer("0.13", "45"))
+            self.assertAlmostEqual(within.axial_mm, 0.13 * math.sin(math.radians(45)), places=12)
+        self.assertIsNone(th.chamfer_cut(convex, convex.front, lm.Chamfer("0.2", "45")))
 
     def test_the_minimum_of_the_chamfered_section_against_a_dense_search(self):
         # a steep concave front, whose chamfer cone runs above the surface again near the axis

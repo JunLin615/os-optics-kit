@@ -356,8 +356,8 @@ Both are optional and stated per surface. A design that states neither gets the 
 `chamfer` is the protective chamfer where the surface meets the cylindrical edge:
 `{"width_mm": "0.3", "angle_deg": "45"}`, or `"none"` for an edge stated to have none. The spec of `cad export` has the
 same field, which `check --spec` reads. It means what the drawing's callout says: `width_mm` is the width of the
-chamfer's face and `angle_deg` its angle to the optical surface. So 0.3 mm at 45° takes 0.3 sin 45° = 0.212 mm off the
-edge of a plane face, a little more on a curved one.
+chamfer's face and `angle_deg` its angle to the optical surface where the two meet. So 0.3 mm at 45° takes
+0.3 sin 45° = 0.212 mm off the edge of a plane face, a little more or less on a curved one.
 
 - **What it is deducted from:** the edge thickness (`edge_thickness_mm`), then what the chamfers leave of the
   cylindrical edge, and the minimum thickness, searched over the chamfered section. The details list each chamfer with

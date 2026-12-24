@@ -39,9 +39,9 @@ thickness if larger); otherwise the minimum lies in ``[bound, value]``.
 
 **Chamfers.** A protective chamfer (``cad.lens_model.Chamfer``) is stated by the width ``w`` of its face and its angle
 ``a`` to the surface. On a round, rotationally symmetric part it is the cone that cuts the corner of the surface and
-the cylindrical edge. With ``t`` the surface's tilt at the outline (positive where the face falls away from its vertex
-toward the glass, as a convex one does; 0 on a flat annulus) the triangle cut off, its surface side taken straight,
-has the axial leg ``w sin(a) / cos(t)`` along the edge and ends ``w cos(t + a)`` inside the outline
+the cylindrical edge: it leaves the surface at the radius ``p`` at the angle ``a`` to the surface's tangent there and
+reaches the outline ``R`` after the length ``w``, so ``R - p = w cos(t(p) + a)`` with ``t`` the surface's tilt (positive
+where the face falls away from its vertex toward the glass, as a convex one does; 0 on a flat annulus)
 (``chamfer_cut``). The edge thickness is what the chamfers leave of the cylindrical edge; the minimum thickness is
 searched over the chamfered section. On any other part the cut varies along the outline and is not modelled.
 
@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -125,33 +125,36 @@ def chamfer_cut(part: LensPart, surface: LensSurface, chamfer: Chamfer) -> Chamf
     width, angle = float(chamfer.width_text), math.radians(float(chamfer.angle_deg_text))
     rim, side = part.outline.radius, sm.material_side(surface)
     hold = math.inf if surface.edge is None else surface.edge.half_widths[0]
+
+    def flank(r: float) -> float:
+        """The angle between a chamfer that leaves the surface at ``r`` and the plane across the axis."""
+
+        return angle + (0.0 if hold < r else math.atan(side * sm.slope(surface, r)))
+
+    def short(r: float) -> float:
+        """How much farther than the chamfer's face the outline is from ``r``, across the axis."""
+
+        return rim - r - width * math.cos(flank(r))
+
+    lo, hi = rim - width, rim
     try:
-        tilt = 0.0 if hold < rim else math.atan(side * sm.slope(surface, rim))
+        if lo <= 0.0 or flank(rim) >= math.pi / 2:
+            return None
+        flat = rim - width * math.cos(angle)
+        if flat >= hold:  # it ends on the flat annulus
+            lo = hi = flat
+        while hi - lo > 1e-14 * rim and lo < (mid := 0.5 * (lo + hi)) < hi:
+            lo, hi = (mid, hi) if short(mid) > 0.0 else (lo, mid)
+        start, steep = lo, flank(lo)
+        if abs(short(start)) > 1e-9 * rim:  # it would leave the surface on the corner of a flat annulus
+            return None
     except sm.Unsupported:
         return None
-    flank = tilt + angle
-    if flank >= math.pi / 2:
-        return None
-
-    def sag(r: float) -> float:
-        z = surface.profile_sag(min(r, hold))
-        assert z is not None  # check_defined
-        return z
-
-    axial, inward = width * math.sin(angle) / math.cos(tilt), width * math.cos(flank)
-    cut = ChamferCut(rim, 0.0, axial, sag(rim) + side * axial, side * math.tan(flank))
-
-    def removed(r: float) -> float:
-        return side * (cut.height(r) - sag(r))
-
-    # where the cone meets the curved surface: inside the tangent's estimate or a little beyond it
-    lo, hi = rim - 2.0 * inward, rim
-    if lo <= 0.0 or removed(lo) >= 0.0:
-        return None
-    while hi - lo > 1e-13 * rim:
-        mid = 0.5 * (lo + hi)
-        lo, hi = (lo, mid) if removed(mid) > 0.0 else (mid, hi)
-    return replace(cut, start_mm=lo)
+    z_start, z_rim = surface.profile_sag(min(start, hold)), surface.profile_sag(min(rim, hold))
+    assert z_start is not None and z_rim is not None  # check_defined
+    height = z_start + side * width * math.sin(steep)
+    axial = side * (height - z_rim)
+    return ChamferCut(rim, start, axial, height, side * math.tan(steep)) if axial > 0.0 else None
 
 
 # --------------------------------------------------------------------------------------------- the sag
