@@ -1068,9 +1068,14 @@ class LiveViewerTests(unittest.TestCase):
             route = f"{server.url}api/live/cases/z/attempts/1/recompute"
             words = shlex.split(_http_get_status_json(route)[1]["command"])
             self.assertEqual(words, ["os-optics-kit", "live", "run", str(project), "--out-dir",
-                                     f"{run.as_posix()}-recomputed", "--case", "z", "--channel", str(channel.resolve())])
-            # The Project was edited since, and the design moved on to another version.
+                                     f"{run.as_posix()}-recomputed", "--case", "z", "--version", "v1",
+                                     "--channel", str(channel.resolve())])
+            # The Project was edited since (the command already given does not run it as if it were the recorded one),
+            # and the design moved on to another version.
             project.write_bytes(_edited(tmp, "next.json", 0.01).read_bytes())
+            refused = subprocess.run([sys.executable, *KIT, *words[1:]], capture_output=True, text=True, timeout=300)
+            self.assertEqual(refused.returncode, 4, refused.stderr)
+            self.assertIn("VERSION_CONFLICT", refused.stdout + refused.stderr)
             case.version("v2", 2, project.read_bytes(), parent="v1")
             self._wait_state(server, lambda s: s["cases"][0]["current_version"] == "v2")
             status, answer, _ = _http_get_status_json(route)

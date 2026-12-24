@@ -36,10 +36,11 @@
     'the run directory holds a run of other Project content': '运行目录中的运行来自不同的工程内容',
     'it recorded no result': '它没有记录结果',
     // why a finished attempt's beam is missing, and how to get it back (live-panels.js resultHelp, helpBox)
-    'This result is still being checked. Its beam appears after the check.': '结果仍在校验，通过后会显示光束。',
-    "Another run has taken this run's folder, so only the components are shown.": '另一次运行占用了此次运行的目录，现仅显示器件。',
-    'The old result did not pass the current check, so only the components are shown.': '旧结果未通过当前校验，现仅显示器件。',
-    'The run folder holds a run of a different Project, so only the components are shown.': '运行目录中是另一个工程的运行，现仅显示器件。',
+    'This result is still being checked. Its beam appears once it passes.': '结果仍在校验，通过后会显示光束。',
+    "Another run has taken this run's folder, so its beam is not shown.": '另一次运行占用了此次运行的目录，因此不显示光束。',
+    "This run's folder has been deleted or moved, so its beam is not shown.": '此次运行的目录已被删除或移动，因此不显示光束。',
+    'The old result did not pass the current check, so its beam is not shown.': '旧结果未通过当前校验，因此不显示光束。',
+    'The run folder holds a run of a different Project, so its beam is not shown.': '运行目录中是另一个工程的运行，因此不显示光束。',
     '{help} Reason: {reason}.': '{help}原因：{reason}。', ', ': '，',
     'the Engine has changed since the run': '计算引擎已更新',
     'the catalog has changed since the run': '器件目录已更新',
@@ -52,6 +53,7 @@
     'the recorded file is not an OS Optics Project': '记录的文件不是 OS Optics 工程',
     'its Project file is missing': '工程文件缺失',
     'the run files are damaged or were changed': '运行文件已损坏或被改动',
+    'the run files cannot be read': '无法读取运行文件',
     'the run folder is missing': '运行目录缺失',
     'the run files are incomplete': '运行文件不完整',
     'Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. It makes a new run and keeps this record.':

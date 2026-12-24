@@ -62,6 +62,7 @@
   var THINK_S = 3;            // the pulse shows from this many seconds after the last event
   var WAIT_S = 180;           // and reads "waiting" from this many on
   var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
+  var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
   var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
 
@@ -109,11 +110,12 @@
   function resultWhy(word) { return RESULT_WHY[word] || ''; }
   // what it means for the stage, on the card and on the closed Figure button; the hub's result_reasons follow it
   var RESULT_HELP = {
-    'pending': 'This result is still being checked. Its beam appears after the check.',
-    'replaced': "Another run has taken this run's folder, so only the components are shown.",
-    'not current': 'The old result did not pass the current check, so only the components are shown.',
-    'other input': 'The run folder holds a run of a different Project, so only the components are shown.'
+    'pending': 'This result is still being checked. Its beam appears once it passes.',
+    'replaced': "Another run has taken this run's folder, so its beam is not shown.",
+    'not current': 'The old result did not pass the current check, so its beam is not shown.',
+    'other input': 'The run folder holds a run of a different Project, so its beam is not shown.'
   };
+  var RUN_GONE = "This run's folder has been deleted or moved, so its beam is not shown.";
   var REASON = {
     'ENGINE_CHANGED': 'the Engine has changed since the run',
     'CATALOG_CHANGED': 'the catalog has changed since the run',
@@ -123,15 +125,22 @@
     'CONFIGURATIONS_CHANGED': 'the configurations no longer match the run',
     'CONFIGURATION_NOT_IN_RUN': 'the run does not include this configuration',
     'PROJECT_NOT_CHECKED': 'the Project does not pass the current Engine check',
+    'ENGINE_REQUEST_NOT_AVAILABLE': 'the Project does not pass the current Engine check',
     'PROJECT_SCHEMA_UNSUPPORTED': 'the recorded file is not an OS Optics Project',
     'PROJECT_UNAVAILABLE': 'its Project file is missing',
     'RUN_INTEGRITY_FAILED': 'the run files are damaged or were changed',
+    'RUN_INCONSISTENT_SNAPSHOT': 'the run files are damaged or were changed',
+    'RUN_PROJECT_HASH_MISMATCH': 'the run files are damaged or were changed',
+    'RUN_UNREADABLE': 'the run files cannot be read',
+    'SCENE_UNREADABLE': 'the run files cannot be read',
+    'FILE_READ_FAILED': 'the run files cannot be read',
     'RUN_MISSING': 'the run folder is missing',
     'RUN_INCOMPLETE': 'the run files are incomplete'
   };
   function resultHelp(a, isCurrent) {
     var word = resultWord(a, isCurrent), help = RESULT_HELP[word];
     if (!help) return '';
+    if (word === 'replaced' && (a.resultReasons || []).indexOf('RUN_MISSING') >= 0) return LT(RUN_GONE);
     var why = (a.resultReasons || []).map(function (code) { return REASON[code] ? LT(REASON[code]) : code; });
     return why.length ? LT('{help} Reason: {reason}.', { help: LT(help), reason: why.join(LT(', ')) }) : LT(help);
   }
@@ -614,14 +623,15 @@
     return { mode: 'wait' };
   };
 
-  // the command that recomputes an attempt, asked for once (and again when its case gets another attempt)
-  Panels.prototype.rerunOf = function (a) {
-    var self = this, C = this.ctx.caseOf(a), key = a.id + '|' + (C ? C.attList.length : 0), R = this.rerun;
-    if (R && R.key === key) return R;
-    R = this.rerun = { key: key, state: 'asked', command: '' };
+  // the command that recomputes an attempt, asked for again every RERUN_ASK_S while the card shows it: the Project file
+  // may be edited meanwhile, or the folder it names be taken
+  Panels.prototype.rerunOf = function (a, t) {
+    var R = this.rerun;
+    if (!R || R.id !== a.id) R = this.rerun = { id: a.id, askedAt: -Infinity, state: 'asked', command: '' };
+    if (t - R.askedAt < RERUN_ASK_S) return R;
+    R.askedAt = t;
     this.ctx.recompute(a).then(function (doc) { R.command = doc.command; R.state = 'ready'; }, function (e) {
-      if (e && e.status === 404) R.state = 'none';
-      else setTimeout(function () { if (self.rerun === R) self.rerun = null; }, 3000);   // a lost connection
+      if (e && e.status === 404) R.state = 'none';   // else a lost connection: asked again
     });
     return R;
   };
@@ -658,7 +668,7 @@
         action = LT('Run {a} of the same version has a current result.', { a: 'a' + st.att.n });
       } else if (projectAtFault(s)) action = LT('Correct the Project, then run it again.');
       else {
-        rerun = this.rerunOf(s);
+        rerun = this.rerunOf(s, t);
         if (rerun.state === 'ready') {
           action = LT('Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. It makes a new run and keeps this record.');
         } else if (rerun.state === 'none') {
@@ -717,7 +727,7 @@
       row.appendChild(el('span', 'f-phase bad', LT.word(s.status)));
     } else if (word && word !== 'pending') {
       var why = el('span', 'f-phase stale', LT.word(word));   // why this finished attempt has no result to show
-      why.title = LT(resultWhy(word));
+      why.title = help || LT(resultWhy(word));
       row.appendChild(why);
     }
     f.appendChild(row);

@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -28,11 +29,12 @@ _CARD_JS = """() => { const L = window.__live, f = document.querySelector('#resu
     beam: !!(m && m.state && m.state.traced > 0)}; }"""
 _RECOMPUTE = ("Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. "
               "It makes a new run and keeps this record.")
-_STALE = ("The old result did not pass the current check, so only the components are shown. Reason: the Engine has "
+_STALE = ("The old result did not pass the current check, so its beam is not shown. Reason: the Engine has "
           "changed since the run.")
-_REPLACED = "Another run has taken this run's folder, so only the components are shown."
-_OTHER = "The run folder holds a run of a different Project, so only the components are shown."
-_PENDING = "This result is still being checked. Its beam appears after the check."
+_REPLACED = "Another run has taken this run's folder, so its beam is not shown."
+_MISSING = "This run's folder has been deleted or moved, so its beam is not shown."
+_OTHER = "The run folder holds a run of a different Project, so its beam is not shown."
+_PENDING = "This result is still being checked. Its beam appears once it passes."
 
 
 @pytest.fixture(scope="module")
@@ -74,6 +76,9 @@ def test_a_result_that_is_not_current_says_why_and_a_recompute_brings_its_beam_b
     taken = tmp_path / "taken"
     vb._live_run(channel, project, taken, case="taken", case_title="Taken")
     (taken / "manifest.json").write_bytes((taken / "manifest.json").read_bytes() + b"\n")
+    away = tmp_path / "away"
+    vb._live_run(channel, project, away, case="away", case_title="Away")
+    shutil.rmtree(away)
     mixed = vb._LiveAttempt(channel, "mixed", project, run_dir=vb._engine_run(other, tmp_path / "mixed"), title="Mixed",
                             project_sha256=_sha256(project))
     mixed.end(0, run_dir=tmp_path / "mixed", manifest=True)
@@ -81,20 +86,27 @@ def test_a_result_that_is_not_current_says_why_and_a_recompute_brings_its_beam_b
     with vb._live_server(channel) as server:
         page, errors = vb._live_page(browser, server.url + "?camera=wide")
         page.context.grant_permissions(["clipboard-read", "clipboard-write"])
-        vb._wait_atts(page, "['stale/1', 'taken/1', 'mixed/1'].every(k => A[k] && A[k].resultState !== 'pending')")
-        for key, sentence in (("taken/1", _REPLACED), ("mixed/1", _OTHER), ("stale/1", _STALE)):
+        vb._wait_atts(page, "['stale/1', 'taken/1', 'away/1', 'mixed/1'].every(k => A[k] && A[k].resultState !== 'pending')")
+        for key, sentence in (("taken/1", _REPLACED), ("away/1", _MISSING), ("mixed/1", _OTHER), ("stale/1", _STALE)):
             card = _card(page, key, "c.command")
             assert card["text"] == [sentence, _RECOMPUTE], card
             assert (card["figure"], card["beam"]) == ([True, sentence], False), card
             assert f"{key.split('/')[0]}" in shlex.split(card["command"]), card
         page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
         page.wait_for_function("() => document.querySelector('.f-help p').textContent === "
-                               "'旧结果未通过当前校验，现仅显示器件。原因：计算引擎已更新。' "
+                               "'旧结果未通过当前校验，因此不显示光束。原因：计算引擎已更新。' "
                                "&& document.getElementById('open-figure').title === "
                                "document.querySelector('.f-help p').textContent", timeout=10000)
         page.evaluate("() => window.OSOPrefs.locale.set('en')")
 
+        # the command follows the Project file: once edited, the copy of the version is run instead
         card = _card(page, "stale/1", "c.button === 'Copy command'")
+        assert str(project) in shlex.split(card["command"]), card
+        recorded = project.read_bytes()
+        project.write_bytes(other.read_bytes())
+        card = _card(page, "stale/1", "c.command && c.command.includes('v1.project.json')")
+        project.write_bytes(recorded)
+        card = _card(page, "stale/1", "c.command && !c.command.includes('v1.project.json')")
         page.click(".f-help button")
         page.wait_for_function("() => document.querySelector('.f-help button').textContent === 'Copied'", timeout=5000)
         assert page.evaluate("() => navigator.clipboard.readText()") == card["command"]
@@ -155,7 +167,7 @@ def test_a_view_that_will_never_come_is_named_at_once(browser, tmp_path):
         page.evaluate("() => window.__live.pin('blank/1')")
         page.wait_for_function("() => document.querySelectorAll('.f-help p').length === 2", timeout=10000)
         card = page.evaluate(_CARD_JS)
-        assert card["text"] == ["The old result did not pass the current check, so only the components are shown. "
+        assert card["text"] == ["The old result did not pass the current check, so its beam is not shown. "
                                 "Reason: the recorded file is not an OS Optics Project.",
                                 "Correct the Project, then run it again."], card
         assert (card["command"], card["button"]) == (None, None), card

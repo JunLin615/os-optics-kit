@@ -214,6 +214,12 @@ def unfit_reasons(envelope: dict[str, Any]) -> list[str]:
     return [str(reason) for reason in (snap.get("freshness") or {}).get("reasons") or []]
 
 
+def replaced_reasons(run_dir: str | None) -> list[str]:
+    """``["RUN_MISSING"]`` for a replaced attempt whose run directory holds no run at all (deleted, moved away): no
+    other run took its place."""
+    return [] if run_dir is not None and (Path(run_dir) / "manifest.json").is_file() else ["RUN_MISSING"]
+
+
 def _command_line(args: list[str]) -> str:
     """``args`` as one line to paste into this machine's shell."""
     return subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
@@ -259,7 +265,7 @@ class _Attempt:
     # none | pending | verified | not-current | replaced | other-input (its run directory holds a run of other
     # Project content than the attempt registered: a finished attempt without a result for its version)
     result_state: str = "none"
-    # why it is not-current, as codes (``unfit_reasons``); empty for every other state
+    # why it is not-current (``unfit_reasons``) or replaced (``replaced_reasons``), as codes; else empty
     result_reasons: list[str] = field(default_factory=list)
     settle_at: float | None = None  # when a run session that cannot be read has its verdict (monotonic s)
     summary: dict[str, Any] | None = None
@@ -781,7 +787,8 @@ class LiveHub:
 
     def recompute(self, case_key: str, n: int) -> tuple[str, dict[str, Any] | None]:
         """``("ok", {"attempt_key", "command", "run_dir"})``: the ``live run`` command that runs the attempt's recorded
-        Project again as a new attempt of its version, into a run directory of its own (the old record stays); else
+        Project again as a new attempt of its version, into a run directory of its own (the old record stays), and is
+        refused (VERSION_CONFLICT) once the file holds other content than that version; else
         ``(code, None)`` with CASE_NOT_FOUND, ATTEMPT_NOT_FOUND or PROJECT_UNAVAILABLE (its bytes are nowhere left).
         Nothing is started here: the page only shows the command."""
         if not valid_case_key(case_key):
@@ -797,6 +804,7 @@ class LiveHub:
             path, sha = att.doc.get("project"), att.doc.get("project_sha256")
             copy = self._version_copy(tail, att.version_id)
             named = {other.run_dir for each in self._cases.values() for other in each.attempts.values()}
+            version = ["--version", att.version_id] if att.version_id is not None and not tail.legacy else []
             keep = not tail.legacy and att.version_id != (tail.current or {}).get("version_id")
             engine_args = [arg for arg in att.doc.get("engine_args") or [] if isinstance(arg, str)]
         # The Project file itself while it holds the recorded bytes (its folder may hold files it names), else the
@@ -810,7 +818,7 @@ class LiveHub:
         while new in named or os.path.lexists(new):
             new, i = f"{run_dir}-recomputed-{i}", i + 1
         command = ["os-optics-kit", "live", "run", str(project), "--out-dir", new, "--case", tail.case_id,
-                   "--channel", str(self.channel.resolve()), *(["--keep-current"] if keep else []),
+                   *version, "--channel", str(self.channel.resolve()), *(["--keep-current"] if keep else []),
                    *(["--", *engine_args] if engine_args else [])]
         return "ok", {"attempt_key": f"{case_key}/{n}", "command": _command_line(command), "run_dir": new}
 
@@ -1010,6 +1018,7 @@ class LiveHub:
                 binding = att.binding()
                 att.result_state = ("pending" if binding == "own" else
                                     "other-input" if binding == "other-input" else "replaced")
+                att.result_reasons = replaced_reasons(att.run_dir) if att.result_state == "replaced" else []
             self._emit_locked({"kind": "end", **base, "end": att.end})
             self._emit_attempt_locked(att)
             if att.result_state == "pending":
@@ -1061,7 +1070,7 @@ class LiveHub:
         """The run directory now holds another run: the attempt's result is no longer current."""
         if att.result_state == "replaced":
             return
-        self._no_result_locked(att, "replaced")
+        self._no_result_locked(att, "replaced", replaced_reasons(att.run_dir))
         if att.session_kind == "run" or att.building == "run":
             self._detach_locked(att)
         self._emit_attempt_locked(att)
