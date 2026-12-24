@@ -124,6 +124,19 @@ class GeometryTests(unittest.TestCase):
         self.assertIn("NO_PROBE_CROSSING", fg.pupil_estimate(frame, None, shift_crossing, tilt_crossing, 0.5,
                                                              1.0)["basis"])
 
+    def test_the_paraxial_chief_ray_of_a_finite_object_passes_the_entrance_pupil(self):
+        frame = frame_of(gaussian(waist_radius_mm=0.005, waist_position_mm=-200.0), centre=(30.0, 0.0, 0.0))
+        tilt = math.tan(math.radians(1.0))
+        # pupil magnification 0.8, entrance pupil 12 mm before the stop: 268 mm from the object plane at x = -250
+        crossings = [[30.0, 0.0, 0.0], [30.0, 0.8 * 0.5, 0.0], [30.0, 0.8 * -12.0 * tilt, 0.0]]
+        self.assertAlmostEqual(fg.chief_slope(frame, crossings, 0.5, 1.0), -1.0 / 268.0, places=12)
+        self.assertAlmostEqual(fg.chief_slope_through(frame, [18.0, 0.0, 0.0]), -1.0 / 268.0, places=12)
+        # a stop in the front group's focal plane: the entrance pupil is at infinity, the chief ray parallel to the axis
+        telecentric = [[30.0, 0.0, 0.0], [30.0, 0.0, 0.0], [30.0, 40.0 * tilt, 0.0]]
+        self.assertEqual(fg.chief_slope(frame, telecentric, 0.5, 1.0), 0.0)
+        self.assertIsNone(fg.chief_slope(frame, [None, *crossings[1:]], 0.5, 1.0))
+        self.assertIsNone(fg.chief_slope(frame_of(gaussian()), crossings, 0.5, 1.0))  # object at infinity
+
     def test_broyden_aiming_converges_on_a_linear_crossing_map(self):
         jacobian, bias = [[0.7, 0.05], [-0.02, 0.9]], [0.4, -0.3]
 
@@ -150,7 +163,11 @@ class GeometryTests(unittest.TestCase):
         matrix = fg.object_to_plane(thin, 200.0, 200.0)
         self.assertAlmostEqual(matrix[0][0], -1.0, places=12)  # 2f - 2f: unit magnification, inverted
         self.assertAlmostEqual(matrix[0][1], 0.0, places=9)  # the plane is the paraxial image
-        self.assertNotAlmostEqual(fg.object_to_plane(thin, 200.0, 210.0)[0][1], 0.0)
+        self.assertAlmostEqual(fg.paraxial_image_distance(matrix), 0.0, places=9)
+        beyond = fg.object_to_plane(thin, 200.0, 210.0)
+        self.assertNotAlmostEqual(beyond[0][1], 0.0)
+        self.assertAlmostEqual(fg.paraxial_image_distance(beyond), -10.0, places=9)  # the image lies before the plane
+        self.assertIsNone(fg.paraxial_image_distance(fg.object_to_plane(thin, 100.0, 200.0)))  # image at infinity
 
     def test_the_plane_aperture_is_widened_only_when_a_field_point_falls_outside(self):
         circle = {"shape": "circle", "radius_mm": 10.0, "center_offset_mm": [0.0, 0.0], "obstruction_radius_mm": 0.0}
@@ -315,13 +332,25 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(fp.FieldPointsError) as unknown:
             fp.reference_source(two, "NOPE")
         self.assertEqual(unknown.exception.code, "SOURCE_NOT_FOUND")
-        with self.assertRaises(fp.FieldPointsError) as required:
-            fp.configured({"configurations": [{"configuration_id": "wide"}]}, None)
-        self.assertEqual((required.exception.code, required.exception.details["configurations"]),
-                         ("CONFIGURATION_REQUIRED", ["wide"]))
-        with self.assertRaises(fp.FieldPointsError) as missing:
-            fp.configured({"components": []}, "wide")
-        self.assertEqual(missing.exception.code, "CONFIGURATION_UNKNOWN")
+
+    def test_the_stdout_files_open_from_the_working_directory(self):
+        # a report saved before these members existed is summarized too
+        report = {"status": "COMPLETED", "evaluated": {"file": "evaluated-project.json", "run": None}, "points": [],
+                  "imaging": [{"file": "imaging-1.json", "identity": {}}, {"file": "imaging-2.json", "identity": {"a": 1}}],
+                  "conditions": {"field_kind": "ANGULAR"}, "plane": {"widened": False}, "minima": [], "execution": {}}
+        self.assertEqual(fp.summary(report, "out/fp")["files"],
+                         {"report": "out/fp/field-points.json", "evaluated_project": "out/fp/evaluated-project.json",
+                          "imaging": ["out/fp/imaging-2.json"], "run": None})
+        report["evaluated"]["run"] = "run"
+        self.assertEqual(fp.summary(report, "out/fp")["files"]["run"], "out/fp/run")
+        table = {"status": "INCOMPLETE", "travel_span_mm": None, "rows": [
+            {"distance_mm": 100.0, "status": "COMPLETED", "nominal": None,
+             "fields": "focus-states/0000/fields/field-points.json"},
+            {"distance_mm": 5.0, "status": "INCOMPLETE", "nominal": None, "error": {"code": "X"}}]}
+        focus = fp.summary(table, "out/table")
+        self.assertEqual(focus["files"], {"report": "out/table/focus-table.json"})
+        self.assertEqual([row["fields"] for row in focus["rows"]],
+                         ["out/table/focus-states/0000/fields/field-points.json", None])
 
 
 class FakeResults:
@@ -362,6 +391,75 @@ class MeasureTests(unittest.TestCase):
         reason, message = fp._final_state(dict(first, surfaces=["L/STOP-stop:aperture_stop"]), first["surfaces"])
         self.assertEqual(reason, "CHIEF_RAY_PATH_DIFFERS")
         self.assertIn("L/S1:refract", message)
+
+
+class EdgeOfFieldSession:
+    """Evaluations of an f = 50 mm system that images angles up to ``edge_deg``: beyond it the chief ray does not
+    arrive, or (``stray``) arrives after meeting another surface."""
+
+    def __init__(self, edge_deg, stray=False):
+        self.edge_deg, self.stray, self.evaluations = edge_deg, stray, 0
+
+    def evaluate(self, document):
+        self.evaluations += 1
+        axes = {c["instance_id"]: g.rotate(c["nominal_pose"]["quaternion_wxyz"], (0.0, 0.0, 1.0))
+                for c in document["components"]}
+        self.angles = {source: g.angle_deg(axis, (1.0, 0.0, 0.0)) for source, axis in axes.items()}
+        return self
+
+    def results(self):
+        return self
+
+    def monitor(self, _plane):
+        return {"arrivals": [
+            {"beam": {"source_id": source, "spectral_index": 0, "path_id": f"{source}#0"}, "aoi_deg": angle,
+             "uv_mm": [50.0 * math.tan(math.radians(angle)), 0.0], "crossing_index": 0}
+            for source, angle in self.angles.items() if angle <= self.edge_deg or self.stray]}
+
+    def paths(self):
+        return [{"path_id": f"{source}#0", "parent_path_id": None,
+                 "lineage": ["L/S1:refract" if angle <= self.edge_deg else "L/EDGE:refract"]}
+                for source, angle in self.angles.items()]
+
+    def segments(self, _path):
+        return []
+
+
+class HeightSolveTests(unittest.TestCase):
+    def solve(self, heights, session):
+        source = gaussian()
+        frame = frame_of(source)
+        points = [fp.Point(index=i, requested=h, source_id=f"FP{i}", mode=fg.LINE, target_height_mm=h,
+                           parameter=math.degrees(math.atan2(h, 40.0))) for i, h in enumerate(heights)]
+        axis = fp.Point(index=None, requested=0.0, source_id="AXIS", mode=fg.LINE, parameter=0.0)
+        context = {"frame": frame, "aiming": False, "aim_tolerance_mm": 1e-3, "height_tolerance_mm": 1e-4,
+                   "lines": [{"wavelength_nm": 587.56, "power_w": 0.001}], "chief_index": 0, "axis_point": axis,
+                   "max_object_height_mm": math.inf, "base": {"components": [source]}, "reference": source,
+                   "plane_id": "image", "working_aperture": None, "budget": lambda *_: None, "stops": [], "stop": None}
+        with mock.patch.object(fp, "_evaluate", lambda session, document: session.evaluate(document)):
+            return points, fp.solve(session, context, [*points, axis])
+
+    def test_a_height_beyond_the_field_ends_with_the_lost_chief_rays_reason_and_the_largest_height(self):
+        for stray, expected in ((False, "NO_ARRIVAL"), (True, "CHIEF_RAY_PATH_DIFFERS")):
+            with self.subTest(reason=expected):
+                points, loop = self.solve([10.0, 40.0, 200.0], EdgeOfFieldSession(30.0, stray))
+                self.assertLess(loop["evaluations"], fp.MAX_EVALUATIONS)
+                self.assertEqual([p.reason for p in points], [None, expected, expected])
+                self.assertAlmostEqual(points[0].parameter, math.degrees(math.atan2(10.0, 50.0)), places=3)
+                for point in points[1:]:
+                    height, angle = point.highest
+                    self.assertAlmostEqual(height, 50.0 * math.tan(math.radians(angle)), places=9)
+                    self.assertLessEqual(30.0 * (1 - 2 * fp.EDGE_FRACTION), angle)
+                    self.assertLessEqual(angle, 30.0)
+                    self.assertGreater(point.parameter, 30.0)  # the point stays where its chief ray was lost
+                    self.assertIn(f"largest height reached is {height:.6g} mm", point.message)
+                    self.assertNotIn("None", point.message)
+
+    def test_a_height_inside_the_field_is_solved_after_the_first_guess_lost_its_chief_ray(self):
+        # 28.5 mm needs 29.68 deg of the 30 deg field; the first guess is 35.5 deg
+        points, _loop = self.solve([28.5], EdgeOfFieldSession(30.0))
+        self.assertIsNone(points[0].reason)
+        self.assertAlmostEqual(points[0].parameter, math.degrees(math.atan2(28.5, 50.0)), places=3)
 
 
 class BudgetTests(unittest.TestCase):
@@ -419,6 +517,53 @@ class OutputDirectoryTests(unittest.TestCase):
                 wc.check_output(out, True, fp.produced(mtf_request), keep=(mtf_request.project,))
             self.assertEqual(replaced.exception.code, "OUTPUT_IS_INPUT")
             self.assertTrue((out / "imaging.json").is_file())
+
+
+class EarlierOutputTests(unittest.TestCase):
+    """What a rerun with --overwrite takes for its own earlier output, and what it leaves to the user."""
+
+    def leave(self, out, report=True):
+        """The directory of an earlier --write-run --mtf-frequencies run (without its report: interrupted)."""
+        from os_optics_kit import workflow_common as wc
+
+        document = {"schema": ir.SCHEMA, "analysis": ir.ANALYSIS, "arrays": {}, "quantities": [],
+                    "identity": {"physical": {"engine_input_hash": "in"}}}
+        wc.write_json(out / "imaging.json", document)
+        wc.write_json(out / "evaluated-project.json", {"schema": "opensci.project"})
+        wc.write_json(out / "run" / "manifest.json", {"engine_run": {"input_hash": {"digest": "in"}},
+                                                      "files": [{"name": "project.json"}]})
+        wc.write_json(out / "run" / "project.json", {})
+        if report:
+            wc.write_json(out / "field-points.json", {
+                "schema": fp.SCHEMA, "evaluated": {"engine_input_hash": "in", "run": "run"},
+                "imaging": [{"file": "imaging.json", "sha256": wc.sha256_file(out / "imaging.json")}]})
+        return document
+
+    def found(self, out, **changes):
+        request = fp.Request(project=out / "p.json", plane="P", kind="ANGULAR", values=[0.0], **changes)
+        with mock.patch.object(fp.wc, "check", lambda document: {"ok": True, "engine_input_hash": "in"}):
+            return fp.earlier_output(out, request)
+
+    def test_the_earlier_run_and_its_imaging_documents_are_found(self):
+        for report in (True, False):
+            with self.subTest(report=report), TempDir() as out:
+                self.leave(out, report)
+                self.assertEqual(self.found(out), (["imaging.json"], ["manifest.json", "project.json"]))
+                self.assertEqual(self.found(out, write_run=True, mtf_frequencies=[10.0]), ([], []))  # replaced anyway
+
+    def test_a_users_own_run_and_documents_are_not(self):
+        from os_optics_kit import workflow_common as wc
+
+        with TempDir() as out:
+            document = self.leave(out)
+            wc.write_json(out / "imaging-2.json", document)  # not one the report recorded
+            wc.write_json(out / "imaging-request.json", {"launch_grid": 32})
+            wc.write_json(out / "run" / "manifest.json", {"engine_run": {"input_hash": {"digest": "other"}}})
+            self.assertEqual(self.found(out), (["imaging.json"], []))
+        with TempDir() as out:  # no trace of field-points at all
+            wc.write_json(out / "imaging.json", document)
+            wc.write_json(out / "run" / "manifest.json", {"engine_run": {"input_hash": {"digest": "in"}}})
+            self.assertEqual(self.found(out), ([], []))
 
 
 class ImagingObjectTests(unittest.TestCase):

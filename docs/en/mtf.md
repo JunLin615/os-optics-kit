@@ -34,7 +34,8 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 
 A run of a Project with configurations holds one run per configuration: name it
 with `--configuration ID` (without it the command lists the ids,
-`CONFIGURATION_REQUIRED`). `--no-figures` writes the table and the document only
+`CONFIGURATION_REQUIRED`; an id the run does not hold is
+`CONFIGURATION_UNKNOWN`). `--no-figures` writes the table and the document only
 and needs no matplotlib. `--theme presentation|report|FILE` and
 `--set KEY=VALUE` (for example `--set language=zh-CN`) style the figures as in
 [presentation](presentation.md). The output directory must be new or empty;
@@ -165,7 +166,7 @@ The status is `COMPLETED` (exit 0) when every line's tangential and sagittal
 MTF is `KNOWN` and nothing was left out, else `INCOMPLETE` (exit 2, all files
 written). Refusals exit 4 with a JSON error on stderr: `BAD_ARGUMENT`,
 `OUTPUT_EXISTS`, `IMAGING_INVALID`, `MONITOR_NOT_FOUND`,
-`CONFIGURATION_REQUIRED`, `IMAGING_RUN_MISMATCH`, `RUN_UNREADABLE`,
+`CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN`, `IMAGING_RUN_MISMATCH`, `RUN_UNREADABLE`,
 `ANALYSIS_REFUSED` (with the engine's `engine_code`), `PLOT_EXTRA_MISSING`.
 
 ## Conventions
