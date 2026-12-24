@@ -191,9 +191,9 @@ Engine 不是从本地 wheel 安装时，用 `--wheel FILE` 指定文件。`meas
 `--measure` 时只测量缺少的回执，已有回执保持不变，因此中断的搜索可以继续。在 Python 中使用
 `acquire.installed_producer` 和 `acquire.measure`。
 
-`focus` 把同一采样密度下缺少的位置合并成一个 Engine 请求，每个请求最多 32 个位置。不必为每个位置重新追迹镜头。
+`focus` 把同一采样密度下缺少的位置合并成一个 Engine 请求，每个请求最多 8 个位置。不必为每个位置重新追迹镜头。
 对公开的示例镜头，三个位置约省时 30%，九个位置约省时 40%。每个位置仍有自己的回执，以自己的请求哈希命名，`seconds` 为平均分摊的时间。
-其数值与单独测量该位置的结果相差约 1e−11。在 Python 中把 `acquire.measure_positions` 和 `together=True` 传给 `focus`。
+其数值与单独测量该位置的结果相差约 1e−10。在 Python 中把 `acquire.measure_positions` 和 `together=True` 传给 `focus`。
 
 Kit 每个请求只发送一个采样密度，不附收敛误差限，密度之间的比较由 Kit 完成。Engine 负责光线、光瞳以及玻璃和表面损耗。
 Kit 对结果改名，检查坐标系、视场、波长和损耗设置，并用各颜色的数据重新计算多色 MTF。

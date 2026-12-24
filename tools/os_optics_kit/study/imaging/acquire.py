@@ -27,9 +27,9 @@ LOST = {"OUTSIDE_CLEAR_APERTURE": "clipped", "OCCULTED": "occulted", "MISSED_ELE
 #: Refusals that name a limit of the Engine model or its data. Any other refusal is an execution error.
 SCOPE = {"SEQUENTIAL_OUT_OF_SCOPE", "MATERIAL_OUT_OF_RANGE"}
 AXES = ("meridional", "sagittal")
-#: The most sensor positions that ``focus`` puts in one Engine request. A longer request would save little more time, and an
-#: interrupted search loses the request that was running.
-TOGETHER = 32
+#: The most sensor positions that ``focus`` puts in one Engine request. An interrupted search loses the request that was
+#: running, and a longer one would save little more time.
+TOGETHER = 8
 
 
 class _Withheld(Exception):
@@ -290,8 +290,9 @@ def measure_positions(samples: list[dict]) -> list[dict]:
     """Measure requests that differ only in the sensor position with one Engine request. Returns their receipts in order.
 
     The Engine traces each pupil once for all positions. A receipt states an equal share of the time. Its values agree to
-    about 1e-11 with those of the position measured alone. The Engine refuses a request as a whole, so after a refusal
-    every position is measured on its own."""
+    about 1e-10 with those of the position measured alone. Two answers do not serve every position: a refusal, which is of
+    the request as a whole, and separate traces, which the Engine makes when a body of the lens reaches one of the sensors.
+    It then reads the focal length and the F-number at the first sensor only. After either, every position is measured alone."""
     guard_delivery("measure")
     from os_optics.local import json_api
 
@@ -314,7 +315,8 @@ def measure_positions(samples: list[dict]) -> list[dict]:
             focal = value if value is not None and value > 0 else None  # ``receipt`` says why it is unusable
     report = json_api.sensor_imaging(first["project"], engine_request(
         first, focal_length_mm=focal, shifts_mm=shifts if len(samples) > 1 else None))
-    if len(samples) > 1 and not all(answer.get("ok") for answer in (report, centered) if answer is not None):
+    if len(samples) > 1 and not (all(answer.get("ok") for answer in (report, centered) if answer is not None)
+                                 and all(len(field["traces"]) == 1 for field in report["fields"])):
         return [measure(sample) for sample in samples]
     seconds = (time.perf_counter() - start) / len(samples)
     return [receipt(sample, report, seconds, centered=centered, traced=first) for sample in samples]

@@ -264,6 +264,16 @@ def test_a_position_the_engine_refuses_leaves_the_others_measured(unit, source, 
     assert [raw["status"] for raw in acquire.measure_positions(samples)] == ["MEASURED", "EXECUTION_ERROR"]
 
 
+def test_a_sensor_inside_the_lens_does_not_take_the_f_number_of_the_others(source, asked):
+    need_snapshot(VERSION)
+    lens = assemble(import_prescription(PROBE.with_suffix(".zmx"), {**BENCH, "pupil_samples": [17]}, VERSION))
+    samples = [request(lens, z, 17, source) for z in (-20, 0)]  # the first lies before the last vertex
+    together = acquire.measure_positions(samples)
+    assert asked == [[0, 20], None, None]
+    assert [raw["status"] for raw in together] == ["UNKNOWN", "MEASURED"]
+    assert together[1]["f_number"] == acquire.measure(samples[1])["f_number"] is not None
+
+
 def test_a_body_that_blocks_one_position_vetoes_only_that_one(unit, source):
     from os_optics.local import json_api
 

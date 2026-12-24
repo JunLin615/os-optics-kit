@@ -214,10 +214,10 @@ every installed file with the wheel. Add `--wheel FILE` when the Engine was not 
 answers one request. `--measure` on `evaluate` or `focus` measures only the receipts that are missing and keeps
 the others, so an interrupted search continues. In Python use `acquire.installed_producer` and `acquire.measure`.
 
-`focus` asks the Engine for all missing positions of one density together, up to 32 in one request, so the lens is not
+`focus` asks the Engine for all missing positions of one density together, up to 8 in one request, so the lens is not
 traced again for each. On the public probe this took about 30% less time for three positions and 40% less for nine. Every
 position still gets its own receipt under its own request hash, with an equal share of the time in `seconds`. Its values
-agree to about 1e−11 with a measurement of that position alone. In Python pass `acquire.measure_positions` and
+agree to about 1e−10 with a measurement of that position alone. In Python pass `acquire.measure_positions` and
 `together=True` to `focus`.
 
 Kit sends one density per request without a convergence tolerance and compares densities itself. The Engine traces the rays,
