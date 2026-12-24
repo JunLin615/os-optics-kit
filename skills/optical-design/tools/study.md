@@ -73,5 +73,5 @@ os-optics-kit plot sweep study --y target:spot_radius
 os-optics-kit 0.10.0: budget and run verification.
 0.5.0: `node`. 0.4.0: `--evaluator session`, `--keep-runs`.
 0.3.0: evaluation adapter, zoom, compensated tolerance.
-0.2.0: readers name the next step for an unexecuted study.
-0.1.0 (os-optics-kit 0.4.0): first version.
+0.2.0: readers name the next step.
+0.1.0: first version.
