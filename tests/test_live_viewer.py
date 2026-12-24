@@ -34,7 +34,7 @@ LATENCY_LIMIT_S = 1.0
 STATE_SCHEMA = "os-optics-kit.live.state"
 CASE_KEYS = {"case_key", "case_id", "legacy", "archived", "title", "created_at", "created_t", "order", "agents",
              "sessions", "created_session", "current_version", "current_set_at", "versions", "attempts", "design",
-             "designs", "solution", "solutions"}
+             "designs", "solution", "solutions", "scene_style"}
 ATTEMPT_KEYS = {"attempt_key", "attempt", "version_id", "label", "agent", "session", "design", "variant", "solution",
                 "project",
                 "run_dir", "started_at",
@@ -1261,6 +1261,49 @@ class LiveViewerTests(unittest.TestCase):
                                       text=True, timeout=120)
                 self.assertEqual(done.returncode, 4, args)
                 self.assertEqual(json.loads(done.stderr)["error"]["code"], "USAGE")
+
+    def test_a_failed_start_leaves_no_channel_behind(self):
+        """A folder's mark sends every later Viewer and run of the folder to its cache channel, so only a Viewer that
+        serves may leave one."""
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            damaged = tmp / "damaged.json"
+            damaged.write_text("{not json", encoding="utf-8")
+            empty = tmp / "empty"
+            empty.mkdir()
+            env = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_CHANNEL"}
+            env.update({"OPENSCI_CATALOG_CHECK_INTERVAL": "0", "XDG_CACHE_HOME": str(tmp / "cache"),
+                        "LOCALAPPDATA": str(tmp / "cache")})
+            for args in ([str(project), "--tree", str(empty)], [str(damaged)]):
+                done = subprocess.run([sys.executable, *KIT, "view", *args, "--live", "--no-open"],
+                                      capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+                self.assertEqual((done.returncode, done.stdout), (4, ""), done.stderr)
+                self.assertFalse((tmp / "cache" / "os-optics-kit" / "live").exists(), args)
+            # its own evaluation needs the channel before the Viewer serves, but not the mark
+            with socket.create_server(("127.0.0.1", 0)) as taken:
+                done = subprocess.run([sys.executable, *KIT, "view", str(project), "--live", "--evaluate", "--no-open",
+                                       "--port", str(taken.getsockname()[1])],
+                                      capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+            self.assertEqual((done.returncode, done.stdout), (4, ""), done.stderr)
+            self.assertEqual(list(tmp.glob("cache/os-optics-kit/live/*/folder.json")), [])
+
+    def test_the_viewers_own_evaluation_shows_in_a_new_channel(self):
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            env = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_CHANNEL"}
+            env.update({"OPENSCI_CATALOG_CHECK_INTERVAL": "0", "XDG_CACHE_HOME": str(tmp / "cache"),
+                        "LOCALAPPDATA": str(tmp / "cache")})
+            viewer = subprocess.Popen([sys.executable, *KIT, "view", str(project), "--live", "--evaluate", "--no-open"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=tmp)
+            try:
+                channel = Path(json.loads(viewer.stdout.readline())["live"]["channel"])
+                self.assertEqual(len(list(channel.glob("designs/*/attempts/1.json"))), 1)
+                self.assertTrue((channel / "folder.json").is_file())  # it serves, so the folder keeps the channel
+            finally:
+                viewer.terminate()
+                viewer.communicate(timeout=30)
 
     def test_a_run_that_may_write_only_its_workspace_reaches_the_running_viewer(self):
         """An agent's sandboxed shell may write only in its workspace (DSH workspace-write: bwrap, Seatbelt, a Windows

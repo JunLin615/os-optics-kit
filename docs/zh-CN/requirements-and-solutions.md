@@ -111,6 +111,8 @@ os-optics-kit requirement set --statement "780 nm, 3 mm input, 2x, under 60 mm l
 
 - `list` 列出工作区里的全部需求，并标出当前的那个。
 - `new` 新建一个需求并设为当前需求；`use` 切换到另一个；`set` 修改当前需求的名称或说明。
+- 记录会写明是谁改了说明：默认是助手，说明是你自己的原话时加 `--by user`。以前的说明保留最近 20 份，最初的那份
+  始终保留。在此之前记录的修改没有作者信息。
 - 不必先新建需求。在还没有任何记录的工作区里，第一次 `os-optics-kit node commit` 会自己建一个需求，用
   Project 的名字给它命名，建立第一个方案 `s1`，并在输出里说明。
 - 经过套件的运行才会自动记录：在 OS Optics 应用里，以及用 `os-optics-kit live run` 启动的运行。运行属于 Project
@@ -150,7 +152,7 @@ os-optics-kit node solution status asphere chosen
 ## 存在哪里
 
 每个需求在工作区里有一个文件夹 `.os-optics/designs/<id>/`，里面是需求的登记信息（`design.json`：名称、说明、
-以前的说明）、它的设计树、每个方案一份的小记录（`solutions/`）和标记（`marks.jsonl`）。在应用之外使用时，工作区
+最初的和以前的说明）、它的设计树、每个方案一份的小记录（`solutions/`）和标记（`marks.jsonl`）。在应用之外使用时，工作区
 的当前需求记在 `.os-optics/current.json`。文件夹和文件名里仍然用 “design” 这个词，这样已有的工作区不需要转换。
 
 各条命令见[设计树指南](design-tree.md)，文件格式见 [docs/design-tree](../design-tree/README.md)（英文），查看器

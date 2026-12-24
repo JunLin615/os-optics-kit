@@ -29,6 +29,8 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 嵌入模式的查看器只应答 `Host` 头为其规范地址 `127.0.0.1:<port>` 的请求；其他主机名（包括 `localhost`）得到 `403 FORBIDDEN_HOST`。
 
+每个响应都请求浏览器为查看器分配独立进程（`Origin-Agent-Cluster: ?1`）。因此在 Chromium 中，由 `127.0.0.1` 提供的工作台在查看器绘制复杂场景时仍能及时响应点击和输入。
+
 ## 嵌入策略
 
 嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 `dsh-app://app`，即 DSH Desktop 提供工作台页面的来源。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。端口按浏览器序列化来源的方式以规范十进制比较：`http://127.0.0.1:05173` 记为 `http://127.0.0.1:5173`，协议的默认端口会被省略。
@@ -61,7 +63,7 @@ Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环
 
 监听器绑定完成、校验路由可以应答之后，查看器发布描述文件，默认为工作区中的 `.os-optics/run/viewer.json`（`--endpoint-file FILE` 可指定其他位置）。给出 `--tree` 时，工作区就是查看器提供的设计树工作区（`--tree DIR`，或不带参数的 `--tree` 找到的工作区），因此描述文件总位于其所指的设计树中。未给出 `--tree` 时，工作区由 `PATH` 而非当前目录决定：`PATH` 所在目录（运行目录则为其自身）及其上级中最近的含 `.os-optics/VERSION` 的目录，否则为 Project 文件或运行目录所在的目录。文件为紧凑的 ASCII JSON（非 UTF-8 路径会被转义，读回时完全一致），成员包括：`schema`（`"os-optics-kit.viewer-endpoint"`）、`schema_version`（1）、`url`、`origin`、`host`、`port`、`pid`、公开随机标识 `instance_id`、`kit_version`、`workspace`、`tree_root`（查看器提供的设计树工作区（`--tree`），否则为 `null`）、`channel`、`input`（解析后的输入，非机密：`kind`、`path`、`project`、`run`、`configuration`、`live`、`evaluate`）、`embed`（`{"enabled": true, "parent_origins": [...]}`）、`started_at`（UTC），以及单独的每实例密钥 `secret`（32 字节密码学随机数，无填充 base64url）。
 
-每次启动都会一起生成新的 `instance_id` 和 `secret`。发布是原子的（同目录临时文件，刷盘后改名覆盖）。正常停止（Ctrl-C、SIGTERM）时，若描述文件仍指向本实例则将其删除；崩溃遗留的描述文件会被下文的健康检查识别。取得锁之后启动失败（没有 IPv4 回环、输入无法加载）时，会在仍持有锁的情况下删除其查看器未通过健康检查的描述文件，因此失败的启动不会留下过期描述文件。
+每次启动都会一起生成新的 `instance_id` 和 `secret`。发布是原子的（同目录临时文件，刷盘后改名覆盖）。正常停止（Ctrl-C、SIGTERM；Windows 上还有 Ctrl-Break）时，若描述文件仍指向本实例则将其删除；崩溃遗留的描述文件会被下文的健康检查识别。取得锁之后启动失败（没有 IPv4 回环、输入无法加载）时，会在仍持有锁的情况下删除其查看器未通过健康检查的描述文件，因此失败的启动不会留下过期描述文件。
 
 **保护。** 这些权限用于隔离操作系统用户；与查看器拥有相同文件权限的进程在此边界之内。
 

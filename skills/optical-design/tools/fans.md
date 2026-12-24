@@ -17,13 +17,13 @@ kind: tool
 ## When not to use
 
 - For MTF: `mtf`; PSF, encircled energy: `os-optics results imaging`.
-- For the wavefront of one path only: use `os-optics results wavefront`.
+- For the wavefront of one path only: `os-optics results wavefront`.
 
 ## Inputs
 
 - `RUN`: a run saved with `--ray-data full` (the default); never modified, nothing traced.
 - `--monitor PLANE`: the image plane.
-- `--path ID` (repeatable): only these paths (default: all reaching the plane).
+- `--path ID` (repeatable): only these paths.
 - `--zones N` (N >= 1): keep N rings per fan, the outermost always.
 - `--imaging FILE`: `results imaging` of this run, its request with `"crossing_index": 0`.
 - `--out FILE`: write the JSON there.
@@ -42,13 +42,16 @@ fans, with code and reason. Exit 0, or 4 with JSON on stderr
 (`BAD_ARGUMENT`, `PATH_NOT_FOUND`, `NO_FANS`, `FAN_AXIS_NOT_SAMPLED`, `PUPIL_FRAME_UNRESOLVED`,
 `IMAGING_INVALID`, `ENGINE_RESULTS_FAILED`, `OUTPUT_NOT_WRITABLE`, ...).
 
+To plot: no Kit command draws fans. With matplotlib, per path and fan, draw `transverse_um`,
+`longitudinal_mm` or `opd_waves` against `rho`, one colour per wavelength.
+
 ## Conventions
 
 - rho: launch offset in units of the source's 1/e^2 radii; vignetting does not change it.
 - Pupil frame: the source's x, y carried to the plane's (u, v), oriented by the engine's first-order map.
   Tangential: from the plane origin towards the chief ray's image point (+v there); sagittal: tangential
   turned by -90 deg.
-- Rays on a fan azimuth are used as they are; elsewhere each complete ring is Fourier-fitted in azimuth.
+- Rays on a fan azimuth are used as they are; else each complete ring is Fourier-fitted in azimuth.
 - Transverse: displacement from the chief ray along the fan, um. Longitudinal: where a fan ray crosses
   the chief ray, along the normal in the light's direction (positive = behind the plane); null when parallel.
 - OPD: the engine's per-ray OPD (reference plane through the chief ray, piston removed), in waves.
@@ -63,13 +66,12 @@ os-optics-kit fans run --monitor image_plane --imaging imaging.json --out fans.j
 
 ## Limits
 
-- Geometric optics only; no diffraction.
+- Geometric optics only.
 - `spot_rms_um` uses the saved pupil rays; the engine's spot re-traces a denser grid.
 - The first arrival at the plane only (crossing index 0).
 - Paths reflected before the plane are refused (`PUPIL_FRAME_UNRESOLVED`).
-- A ring with missing rays gives only its rays on a fan azimuth (`fan_rho_max` per fan); a fan without
-  points refuses the path (`FAN_AXIS_NOT_SAMPLED`).
+- A ring with missing rays gives only its rays on a fan azimuth (`fan_rho_max`).
 
 ## Version
 
-0.1.0 (os-optics-kit 0.5.0), for os-optics 0.14.
+0.1.0.

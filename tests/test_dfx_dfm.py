@@ -16,6 +16,7 @@ from tests.workflow_fixtures import TempDir, requires_engine
 
 from os_optics_kit.cad import lens_model as lm
 from os_optics_kit.dfx import dfm, evaluate
+from os_optics_kit.dfx import requirements as rq
 from os_optics_kit.dfx import surface_metrics as sm
 from os_optics_kit.dfx.model import (
     BOUNDED, EXACT, LENS_ELEMENT, MEASUREMENT_STATES, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE,
@@ -220,6 +221,44 @@ class PureTests(unittest.TestCase):
             self.assertIn(m.state, MEASUREMENT_STATES)
             self.assertTrue(set(m.context) <= set(SCOPE_ATTRIBUTES))
             self.assertTrue(m.message)
+
+
+class OverrunTests(unittest.TestCase):
+    """The OVERRUN domain: the clear aperture and the polishing overrun beyond it."""
+
+    def measure(self, p: lm.LensPart, width: str | None) -> list[Measurement]:
+        surfaces = {} if width is None else {"S1": {"polishing_overrun_mm": width}}
+        document = {"schema": rq.SCHEMA, "schema_version": 1, "parts": {"P1": {"surfaces": surfaces}}}
+        return dfm.measure([p], [], rq.for_parts([p], rq.parse(json.dumps(document).encode(), "req.json")))
+
+    @staticmethod
+    def lens(edge: str | None = None) -> lm.LensPart:
+        front = lens_surface("S1", lm.FRONT, 0.0, "50", conic="-0.5", clear=round_outline("8"),
+                             edge=None if edge is None else round_outline(edge))
+        return part(front, lens_surface("S2", lm.BACK, 5.0, clear=round_outline("8")), round_outline("10"), "5")
+
+    def test_the_domain_adds_rows_and_changes_none(self):
+        plain = self.measure(self.lens(), None)
+        self.assertEqual(plain, dfm.measure([self.lens()], []))
+        found = self.measure(self.lens(), "1.5")
+        extra = by_key([m for m in found if m not in plain])
+        self.assertEqual([m for m in found if m in plain], plain)
+        self.assertEqual(set(extra), {(metric, "P1/S1@OVERRUN") for metric in DOMAIN_METRICS})
+        slope = extra[("max_slope_deg", "P1/S1@OVERRUN")]
+        self.assertAlmostEqual(float(slope.value), math.degrees(math.atan(sm.slope(self.lens().front, 9.5))), places=9)
+        self.assertEqual((slope.context["domain"], slope.details["domain_radius_mm"]), ("OVERRUN", "9.5"))
+        self.assertNotIn("beyond_outline_mm", slope.details)
+
+    def test_past_the_outline_the_profile_is_continued(self):
+        slope = by_key(self.measure(self.lens(), "3"))[("max_slope_deg", "P1/S1@OVERRUN")]
+        self.assertAlmostEqual(float(slope.value), math.degrees(math.atan(sm.slope(self.lens().front, 11.0))), places=9)
+        self.assertEqual(slope.details["beyond_outline_mm"], "1")
+
+    def test_past_an_own_edge_there_is_no_polished_profile(self):
+        slope = by_key(self.measure(self.lens(edge="9"), "3"))[("max_slope_deg", "P1/S1@OVERRUN")]
+        self.assertEqual((slope.state, slope.reason), (OUT_OF_MODEL_SCOPE, "OVERRUN_BEYOND_SURFACE"))
+        within = by_key(self.measure(self.lens(edge="9"), "0.5"))[("max_slope_deg", "P1/S1@OVERRUN")]
+        self.assertEqual(within.state, EXACT)
 
 
 class CertifiedSurfaceFactTests(unittest.TestCase):

@@ -106,6 +106,8 @@ One order does count: under `FLOAT_BY_STOP` or `IMAGE_F_NUMBER` the Engine follo
 The Project retains catalog fact provenance. Changing only how a value was established leaves the key unchanged.
 For the same refractive stack, imports declaring different model validity ranges share one slot.
 The model range still limits available measurements. Material and coating data belong to the key.
+So does the `approximations` list of a model: it declares how the lens is simulated, and the Engine traces an opaque glass
+rim because of one of its entries. Keep the list unchanged when you edit something else.
 Keep catalog pins, source licenses and required notices with the node. All configurations must lower
 and resources must match. Tree garbage
 collection retains delivery nodes and ancestry. The native Project in history remains editable by
@@ -134,7 +136,7 @@ after the delivery has ended. To go on with other work, bind the session to anot
 `requirement use` or `requirement new` once outside the host session. From another requirement, `requirement list` and the
 viewer still name a closed delivery, without its contents. The viewer records no access attempt there and
 keeps the trees it already has open. It and `live case list` leave out the live runs of a closed delivery, and
-`live case show`, `live case current` and `live run --case` refuse them. A viewer shows everyone with its address what the session that started it may
+`live case show`, `live case current`, `live case style` and `live run --case` refuse them. A viewer shows everyone with its address what the session that started it may
 see, so do not give a designer's viewer to a reviewer. The designer passes the `run_id` from the issue to the host.
 
 - `assign` takes `post`, `previous` (null on first assignment) and a fresh `instance`. `delegate` and

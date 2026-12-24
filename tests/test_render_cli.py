@@ -46,6 +46,23 @@ def refusal(capsys, code):
     return result
 
 
+def test_only_the_render_command_suggests_its_own_option_without_playwright(monkeypatch):
+    monkeypatch.setitem(sys.modules, "playwright", None)
+    with pytest.raises(render.RenderError) as caught:  # what present build reports
+        render.playwright_api()
+    assert caught.value.code == "CAPTURE_NOT_INSTALLED" and "--html-only" not in str(caught.value)
+
+
+def test_the_render_command_offers_html_only_without_playwright(viewer, monkeypatch, tmp_path, capsys):
+    def missing():
+        raise render.RenderError("CAPTURE_NOT_INSTALLED", "install PNG capture")
+
+    monkeypatch.setattr(render, "playwright_api", missing)
+    monkeypatch.setattr(render, "find_browser", lambda *_args: "chromium")
+    assert invoke(tmp_path / "shots", html_only=False) == 4
+    assert refusal(capsys, "CAPTURE_NOT_INSTALLED")["error"]["message"].endswith("or use --html-only")
+
+
 @pytest.mark.parametrize("name", ["", "../outside", r"..\outside", "bad/name", "CON"])
 def test_invalid_name_cannot_escape_output(viewer, tmp_path, capsys, name):
     out = tmp_path / "shots"

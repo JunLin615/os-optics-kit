@@ -510,13 +510,15 @@ class UnreachedFields(unittest.TestCase):
         {"path_id": "B#0", "source_id": "B", "wavelength_nm": 550.0, "reason": "NO_RAYS_AT_MONITOR",
          "termination": "CLIPPED", "termination_surface_id": "AS/STOP-stop"},
         {"path_id": "C#0", "source_id": "C", "wavelength_nm": 550.0, "reason": "NO_COUNTED_RAYS_AT_MONITOR",
+         "termination": "ESCAPED", "termination_surface_id": None},
+        {"path_id": "E#0", "source_id": "E", "wavelength_nm": 550.0, "reason": "NO_RAYS_AT_MONITOR",
          "termination": "ESCAPED", "termination_surface_id": None}],
         "refused": [{"path_id": "R#0", "source_id": "R", "wavelength_nm": 550.0, "code": "PUPIL_FRAME_UNRESOLVED",
                      "message": "path R#0 is reflected before the plane"}]}
 
     def test_unreached_refused_and_missing_sources_are_listed(self):
         entries = field_aberrations.unreached_fields(self.FANS, self.RESULT, ["A", "B", "C", "D", "R"], {"A"})
-        self.assertEqual([e["source_id"] for e in entries], ["B", "C", "D", "R"])
+        self.assertEqual([e["source_id"] for e in entries], ["B", "C", "D", "E", "R"])
         by_source = {e["source_id"]: e for e in entries}
         self.assertEqual(by_source["B"], {
             "path_id": "B#0", "source_id": "B", "wavelength_nm": 550.0, "termination": "CLIPPED",
@@ -525,6 +527,8 @@ class UnreachedFields(unittest.TestCase):
         self.assertEqual(by_source["C"]["reason"], "NO_COUNTED_RAYS_AT_MONITOR")
         self.assertEqual(by_source["C"]["message"],
                          "the path meets the plane only outside its active area (termination ESCAPED)")
+        self.assertEqual(by_source["E"]["message"],
+                         "the path leaves the system without meeting the plane (termination ESCAPED)")
         self.assertEqual(by_source["R"]["reason"], "PUPIL_FRAME_UNRESOLVED")
         self.assertEqual(by_source["R"]["termination"], "DETECTED")
         self.assertIn("is reflected before the plane", by_source["R"]["message"])

@@ -136,8 +136,14 @@ also reports `commits_since_start` and `mandate_changes_since_start` (with the l
 requirement, user change, constraint or criterion recorded or superseded after the review opened means the review
 no longer covers the current goal. `project_changes_since_start` counts the commits since then whose Project differs
 from the reviewed one (`basis.project_hash`): a review covers the current design while it is 0 (when it is null,
-`commits_since_start` must be 0) and `mandate_changes_since_start` is 0. These are facts for the lead and the deliverable, not a gate: a review with
-problems stays in the record, it just does not count as independent.
+`commits_since_start` must be 0) and `mandate_changes_since_start` is 0. The count of Project changes stays above 0
+after a change was undone; `head_is_reviewed_project` then says that the newest node holds the reviewed Project again. These are facts
+for the lead and the deliverable, not a gate: a review with problems stays in the record, it just does not count as
+independent.
+
+The short summary for the last review of each kind, beside `last_review`, has `commits_since_review` (design commits
+only) and `mandate_changes_since_review`. A mandate change means that the review did not see the current goal. It says
+nothing against the calculations: a recorded result stays what it was.
 
 ## A session
 

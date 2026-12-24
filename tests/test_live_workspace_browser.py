@@ -191,12 +191,13 @@ def _viewer(channel: Path, *, tree: Path | None = None, home: Path | None = None
 
 def _cases_channel(tmp_path: Path) -> tuple[Path, Path]:
     """A design-tree workspace with a lens, a beam expander and a second lens run into its Live channel (real Engine
-    results)."""
+    results), drawn on the bench."""
     ws = vb._tree_workspace(tmp_path)
     channel = ws / "channel"
     for key, title, agent, case in _STATES + _EXTRA:
         vb._live_run(channel, ROOT / "cases" / case / "project.json", tmp_path / f"run-{key}", case=key,
                      case_title=title, agent=agent)
+        vb._on_bench(channel, key)
     return ws, channel
 
 

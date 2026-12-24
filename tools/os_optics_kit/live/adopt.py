@@ -117,12 +117,15 @@ def _published(channel: Path, run_dir: Path, identity: dict[str, Any]) -> tuple[
         end = registry.read_end(channel, case_id, n)
         if not isinstance(end, dict) or end.get("run_manifest") != identity:
             continue
+        doc = registry.read_attempt(channel, case_id, n) or {}
         try:
-            same = isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir
+            recorded = registry.placed(end.get("run_dir"),
+                                       registry.former_workspace(channel, case_id, n, doc, end), channel)
+            same = isinstance(recorded, str) and Path(recorded).resolve() == run_dir
         except (OSError, ValueError):
             same = False
         if same and registry.read_case(channel, case_id) is not None:
-            return case_id, n, registry.read_attempt(channel, case_id, n) or {}
+            return case_id, n, doc
     return None
 
 

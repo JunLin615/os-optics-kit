@@ -184,7 +184,7 @@
   --gl-glow: 0.30, 0.50, 0.70;
   --gl-ink-bg: 0.870, 0.890, 0.915;
   /* a thin ray's antialiased edge falls short of its colour's own contrast on paper: the margin keeps it at 3:1 */
-  --gl-min-contrast: 3.5;
+  --gl-min-contrast: 4;
   --cv-stage-blend: source-over;
   --cv-stage-core: 10, 22, 34;
   --cv-stage-alpha: 1.6;

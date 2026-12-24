@@ -87,8 +87,9 @@ ops must apply at offset 0 and both bounds (SPEC_INVALID), leave the base Projec
 (NOMINAL_MISMATCH) and leave every as-built sample unchanged at offset 0 (COMPENSATOR_OVERLAP: a set_* compensator on
 a field a parameter perturbs). Each sample's solve state is SOLVED, FAILED with a reason (AS_BUILT_ERROR,
 EVALUATION_ERROR, NOT_CONVERGED, BOUNDS_HIT, RUN_STOPPED, WORSE_THAN_AS_BUILT; the as-built result is kept) or
-NOT_EVALUATED (COMPENSATION_NOT_RUN: run without the compensation evaluator). The study records its evaluator,
-os_optics_kit.study.compensation:run_compensated; --plan-only prints the study run command with it. Runs: the
+NOT_EVALUATED (COMPENSATION_NOT_RUN: a record written by another evaluator, such as one from before the study
+recorded its own). The study records its evaluator, os_optics_kit.study.compensation:run_compensated, and refuses
+another one (EVALUATOR_MISMATCH); --plan-only prints the study run command with it. Runs: the
 top-level max_evaluations caps nominal + samples; each sample adds at most compensation.max_evaluations trials and one
 compensated run (runs_max = 1 + samples * (compensation.max_evaluations + 2)); --time-limit-s and --max-memory-mib
 apply to each Engine run, and a worker process (--workers) is terminated only when a sample passes the time limit
@@ -397,17 +398,20 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
     every parameter). ``seed`` / ``samples`` override the spec; ``draw_only`` writes the sample set (study.json,
     samples.csv, sampling.json) and stops (it does not take ``resume`` or ``plan_only``). Execution arguments as in ``sweep_parameters.run_sweep``.
     ``compensation``: False ignores the spec's ``compensation`` object (``study.compensation``); with one, the
-    study records and uses the evaluator ``study.compensation.run_compensated`` (``EVALUATOR_MISMATCH`` for the
-    default ``run_project``, which would skip the compensation); with ``evaluator="session"`` it records and uses
-    ``study.compensation.run_compensated_session``. ``keep_runs``: as in ``sweep_parameters.run_sweep`` (best: the
+    study records and uses the evaluator ``study.compensation.run_compensated`` (``EVALUATOR_MISMATCH``, before
+    anything is written, for any other one, which would skip the compensation); with ``evaluator="session"`` it records
+    and uses ``study.compensation.run_compensated_session``. ``keep_runs``: as in ``sweep_parameters.run_sweep`` (best: the
     nominal ``s0000``; a kept run is the as-built run)."""
     raw = spec.get("compensation") if compensation else None
-    if (isinstance(raw, dict) and raw.get("enabled", True) is not False and evaluator is not None
-            and evaluators.evaluator_name(evaluator) == evaluators.DEFAULT_EVALUATOR):
-        raise wc.WorkflowError("EVALUATOR_MISMATCH", "a compensated tolerance study is evaluated by "
-                               f"{comp_mod.EVALUATOR}; {evaluators.DEFAULT_EVALUATOR} runs the as-built samples only "
-                               "(use --no-compensation for that)", recorded=comp_mod.EVALUATOR,
-                               given=evaluators.DEFAULT_EVALUATOR)
+    if isinstance(raw, dict) and raw.get("enabled", True) is not False and evaluator is not None:
+        given = evaluators.evaluator_name(evaluator)
+        compensating = (*evaluators.EVALUATORS, *evaluators.COMPENSATED_EVALUATORS.values(),
+                        evaluators.SESSION_EVALUATOR)  # the modes, and the evaluators a mode stands for here
+        if given not in compensating:
+            given = given or repr(evaluator)
+            raise wc.WorkflowError("EVALUATOR_MISMATCH", "a compensated tolerance study is evaluated by "
+                                   f"{comp_mod.EVALUATOR}; {given} runs the as-built samples only "
+                                   "(use --no-compensation for that)", recorded=comp_mod.EVALUATOR, given=given)
     if draw_only:
         if resume:
             raise wc.WorkflowError("BAD_ARGUMENT", "--draw-only writes a new sample set and does not take --resume; "

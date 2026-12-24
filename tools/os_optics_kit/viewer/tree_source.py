@@ -675,7 +675,7 @@ class TreeSource:
         self._head: dict[str, Any] = {"branch": None, "node_id": None, "detached": False}
         self._reachable: dict[str, list[str]] = {}  # node_id -> branches whose history holds it (HEAD as "HEAD")
         self._problems: list[str] = []
-        self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+        self._temp_root: Path | None = None  # made for the first preview, removed by close()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._checked = 0.0
@@ -735,7 +735,8 @@ class TreeSource:
             view.close()
         for sub in subscribers:
             _offer(sub, None)
-        shutil.rmtree(self._temp_root, ignore_errors=True)
+        if self._temp_root is not None:
+            shutil.rmtree(self._temp_root, ignore_errors=True)
 
     def subscribe(self, sub: queue.Queue[Any]) -> None:
         with self._lock:
@@ -1614,9 +1615,19 @@ class TreeSource:
                                              fingerprint=f"tree-archive:{snap_sha}"))
         return NodeView(node_id, "archived", state, key=key, label=_project_label("archived"), tried=tried)
 
+    def _preview_folder(self, node_id: str) -> Path:
+        """A new folder for a node's preview in this tree's temporary folder, which the first preview makes: a viewer
+        that is killed without one leaves nothing behind."""
+        with self._lock:
+            if self._closed:
+                raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
+            if self._temp_root is None:
+                self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+            return Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+
     def _preview_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView:
         identity = node["identity"]
-        folder = Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+        folder = self._preview_folder(node_id)
         state: ViewerState
         session = None
         try:
