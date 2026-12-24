@@ -76,6 +76,10 @@ class DevEnv(unittest.TestCase):
         self.assertEqual((git(self.engine, "status", "--porcelain"), git(self.engine, "count-objects")),
                          (status, objects))
 
+    def test_an_all_digit_commit_gives_the_version_a_wheel_is_named_with(self):
+        source = dev_env.Source("os-optics", self.engine, self.commit, {"commit": "0123456" + "a" * 33})
+        self.assertEqual(source.suffix(), "+git.123456")
+
     def test_a_source_that_is_not_there_is_refused(self):
         self.refused("REVISION_UNKNOWN", dev_env.named, "os-optics", f"{self.engine}@{'0' * 40}", False, self.scratch)
         self.refused("SOURCE_MISSING", dev_env.listed, "os-optics", {"commits": {}}, self.scratch)
@@ -107,6 +111,8 @@ class DevEnv(unittest.TestCase):
         document = {"builds": {"os-optics": entry}}
         self.assertEqual(dev_env.provided("os-optics", document, self.tmp)["version"], "0.19.0+git.0123abc")
         self.assertIsNone(dev_env.provided("os-optics-lens", document, self.tmp))
+        for commits in ({"os-optics": "1" * 40}, {"os-optics": {"commit": "1" * 40}}):
+            self.refused("SOURCES_INVALID", dev_env.provided, "os-optics", {**document, "commits": commits}, self.tmp)
         with wheel.open("ab") as handle:
             handle.write(b"x")
         out, err = io.StringIO(), io.StringIO()

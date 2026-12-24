@@ -90,8 +90,10 @@ class Source:
         self.name, self.repository, self.tree, self.record, self.env = name, repository, tree, record, env
 
     def suffix(self) -> str:
+        """The local version, in the normal form a wheel is named with: an all-digit part is a number (PEP 440)."""
+        commit = self.record["commit"][:7]
         edits = f".d{self.record['tree'][:7]}" if self.record.get("local_edits") else ""
-        return f"+git.{self.record['commit'][:7]}{edits}"
+        return f"+git.{int(commit) if commit.isdecimal() else commit}{edits}"
 
     def copy(self, folder: Path) -> Path:
         """The source's files in a new folder, checked to be this component."""
@@ -233,7 +235,12 @@ def provided(name: str, document: dict, folder: Path) -> dict | None:
         raise Refused("SOURCES_INVALID", f"{name}: the build of --sources has no SHA-256")
     if mains_provenance.sha256(path) != entry["sha256"]:
         raise Refused("WHEEL_CHANGED", f"{name}: {path.name} does not have the SHA-256 {entry['sha256']} of --sources")
-    return described(name, path, entry.get("commit"))
+    commit = entry.get("commit")
+    source = (document.get("commits") or {}).get(name, commit)
+    source = source.get("commit") if isinstance(source, dict) else source
+    if not COMMIT.fullmatch(str(commit)) or source != commit:
+        raise Refused("SOURCES_INVALID", f"{name}: --sources gives a wheel of commit {commit} for commit {source}")
+    return described(name, path, commit)
 
 
 def set_version(name: str, folder: Path, suffix: str, version: str | None = None) -> None:
