@@ -82,6 +82,7 @@ that are not in a release yet come first, under "Unreleased".
 - The access check of a team delivery compares the content of its ledger, so an edit that keeps the file's size and times is noticed. (#240)
 - The embedded Viewer on Windows: a start no longer asks the port of a Viewer whose process has ended, and asks a port that refuses only once. Ctrl-Break stops a serving Viewer cleanly, so its descriptor and temporary folders are removed. (#197)
 - A `view --live` that fails to start no longer marks the folder's live channel, which sent later runs there instead of to the workspace's channel. `view --tree` makes its temporary folder only for the first node preview. (#197)
+- `os-optics-kit skills list`, `skills show` and `contrib` print UTF-8 like `cases`. They ended in a `UnicodeEncodeError` where stdout uses a codec without Chinese characters, such as piped output on a Western Windows.
 
 ## 0.10.0
 
