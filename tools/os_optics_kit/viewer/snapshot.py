@@ -2073,7 +2073,8 @@ def build_snapshot(spec: TargetSpec, *, revision: int = 1) -> BuiltSnapshot:
             document, spec.configuration_id, project_path=spec.project_path
         )
         applied_doc = _apply_configuration(document, selected_cfg) if selected_cfg is not None else document
-        check_info = _project_check_summary(json_api.check_project(document), selected_cfg=selected_cfg)
+        check_info = _project_check_summary(
+            json_api.check_project(document, pattern_dir=spec.project_path.parent), selected_cfg=selected_cfg)
         freshness_info = {
             "checked": False,
             "state": "NO_RUN",
@@ -2199,7 +2200,8 @@ def build_snapshot(spec: TargetSpec, *, revision: int = 1) -> BuiltSnapshot:
             document, spec.configuration_id, project_path=spec.project_path
         )
         run_info = _inspect_run_manifest(spec.run_dir)
-        check_info = _project_check_summary(json_api.check_project(document), selected_cfg=selected_cfg)
+        check_info = _project_check_summary(
+            json_api.check_project(document, pattern_dir=spec.project_path.parent), selected_cfg=selected_cfg)
 
         try:
             raw_freshness = run_freshness(document, spec.run_dir)
@@ -2431,7 +2433,8 @@ def run_explicit_local_evaluation(project_path: Path, temp_dir: Path) -> tuple[P
     from os_optics.local.configurations import run_configured_project
 
     document = _read_project_json(project_path)
-    check = json_api.check_project(document)
+    pattern_dir = project_path.parent  # its modulator pattern files
+    check = json_api.check_project(document, pattern_dir=pattern_dir)
     if not check.get("ok"):
         error = check.get("error") or {}
         raise SnapshotError(
@@ -2442,9 +2445,9 @@ def run_explicit_local_evaluation(project_path: Path, temp_dir: Path) -> tuple[P
     run_dir = temp_dir / "run"
     try:
         if _declared_configurations(document):
-            run_configured_project(document, output_dir=run_dir)
+            run_configured_project(document, output_dir=run_dir, pattern_dir=pattern_dir)
         else:
-            run_optical_project(document, output_dir=run_dir)
+            run_optical_project(document, output_dir=run_dir, pattern_dir=pattern_dir)
     except Exception as exc:  # noqa: BLE001
         raise SnapshotError("EVALUATION_FAILED", f"explicit local evaluation failed: {exc}") from None
     return run_dir, check.get("project_hash")

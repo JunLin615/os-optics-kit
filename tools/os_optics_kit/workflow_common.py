@@ -55,7 +55,8 @@ from .result_summary import summary_execution
 
 OUTCOMES = ("ERROR", "OUT_OF_MODEL", "UNKNOWN", "FAIL", "PASS", "NOT_APPLICABLE")
 #: Exit codes of the workflow tools: the run statuses of result_summary plus the study / edit outcomes.
-WORKFLOW_EXIT_CODES = {**EXIT_CODES, "COMPLETED": 0, "EDITED": 0, "ALREADY_APPLIED": 0, "NO_FEASIBLE": 1}
+WORKFLOW_EXIT_CODES = {**EXIT_CODES, "COMPLETED": 0, "EDITED": 0, "ALREADY_APPLIED": 0, "NO_FEASIBLE": 1,
+                       "NO_RESULT": 4}
 #: Exit code of a command stopped by Ctrl-C.
 INTERRUPTED_EXIT = 130
 
@@ -564,12 +565,19 @@ def target_metric_units():
 
 # --------------------------------------------------------------------------------------------- check / run
 
-def check(document):
+def check(document, pattern_dir=None):
     """``json_api.check_project``: ``{"ok": True, "project", "project_hash", "engine_input_hash", ...}`` or
-    ``{"ok": False, "error": {"code", "problems"}}``. Never runs the Engine."""
+    ``{"ok": False, "error": {"code", "problems"}}``. Never runs the Engine. ``pattern_dir``: the folder of the Project
+    file, where its modulator pattern files are (``pattern_files.py``)."""
     from os_optics.local import json_api
 
-    return json_api.check_project(document)
+    if pattern_dir is not None:
+        from . import pattern_files
+
+        _files, problems = pattern_files.find(document, pattern_dir)
+        if problems:
+            return {"ok": False, "error": {"code": problems[0]["code"], "problems": problems}}
+    return json_api.check_project(document, pattern_dir=pattern_dir)
 
 
 def _problems(exc):
@@ -790,19 +798,26 @@ def _empty_record(sample_dir, project_file, selected):
     }
 
 
-def run_sample(document, sample_dir, *, targets=None, write_run=True, monitor=None, ray_data="full"):
+def run_sample(document, sample_dir, *, targets=None, write_run=True, monitor=None, ray_data="full",
+               pattern_files=None):
     """Save ``document`` as ``sample_dir/project.json``, run it in-process into ``sample_dir/run`` and return the
     sample record. Never raises for an Engine refusal: a refusal at load (``stage: "load"``) or at run (``stage:
     "run"``) gives an ``ERROR`` record with the Engine's problem codes. ``targets``: the target ids that decide the
     outcome (default: all targets of the run). ``monitor``: an ``os_optics.run_monitor.RunMonitor`` passed to the
     run; a run it stops gives an ``ERROR`` record with code ``RUN_STOPPED`` (problem code = the stop cause:
-    ``CALLER``, ``MEMORY_LIMIT``, ``ARTIFACT_LIMIT``). ``ray_data``: ``full`` or ``summary`` (chief rays only)."""
+    ``CALLER``, ``MEMORY_LIMIT``, ``ARTIFACT_LIMIT``). ``ray_data``: ``full`` or ``summary`` (chief rays only).
+    ``pattern_files`` (``{file name: path}``): the document's modulator pattern files, copied beside
+    ``project.json``."""
     from os_optics.local import LocalRunError, load_project, run_optical_project
     from os_optics.results import load_run
     from os_optics.run_control import RunStopped
 
     sample_dir = Path(sample_dir)
     sample_dir.mkdir(parents=True, exist_ok=True)
+    if pattern_files:
+        from .pattern_files import place
+
+        place(pattern_files, sample_dir, overwrite=True)
     project_file = write_json(sample_dir / "project.json", document)
     run_dir = sample_dir / "run"
     started = time.perf_counter()
@@ -815,7 +830,7 @@ def run_sample(document, sample_dir, *, targets=None, write_run=True, monitor=No
     record["identity"]["project_hash"] = project.content_hash()
     try:
         run = run_optical_project(project, output_dir=run_dir if write_run else None, monitor=monitor,
-                                  ray_data=ray_data)
+                                  ray_data=ray_data, pattern_dir=sample_dir)
         summary = summarize_results(load_run(run))
     except RunStopped as exc:
         problem = {"code": exc.cause, "message": exc.message, "phase": exc.phase}

@@ -58,6 +58,7 @@ from . import field_geometry as fg
 from . import field_pupil
 from . import geometry3d as g
 from . import imaging_results as ir
+from . import pattern_files
 from . import workflow_common as wc
 
 PROG = "os-optics-kit field-points"
@@ -217,7 +218,7 @@ def read_input(path: Path) -> tuple[dict, dict]:
         raise FieldPointsError("PROJECT_UNREADABLE", f"{path} is not a JSON Project: {exc}") from None
     if not isinstance(document, dict):
         raise FieldPointsError("PROJECT_UNREADABLE", f"{path} is not a JSON Project object")
-    checked = wc.check(document)
+    checked = wc.check(document, Path(path).parent)
     if not checked.get("ok"):
         error = checked.get("error") or {}
         raise FieldPointsError("PROJECT_REFUSED", "the Engine refuses the input Project",
@@ -989,7 +990,8 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
 
     from os_optics.local import EvaluationSession
 
-    session = session or EvaluationSession()
+    pattern_dir = Path(request.project).parent
+    session = session or EvaluationSession(pattern_dir=pattern_dir)
     # the reference alone, on the working plane: the plane's frame, the scene's aperture stops, the reference chief ray
     declared_aperture = copy.deepcopy(plane.get("aperture") or {})
     working = _working_aperture(declared_aperture)
@@ -1124,8 +1126,9 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
                          budget=evaluated_budget)
     out = wc.prepare_output(out_dir, overwrite, produced_files, keep=inputs)
     evaluated_file = out / "evaluated-project.json"
+    pattern_files.carry(evaluated, pattern_dir, out, overwrite=True)
     wc.write_json(evaluated_file, evaluated)
-    evaluated_check = wc.check(evaluated)
+    evaluated_check = wc.check(evaluated, out)
     final_ev = _evaluate(session, evaluated)
     final_execution = execution_of(final_ev)
     evaluations += 1

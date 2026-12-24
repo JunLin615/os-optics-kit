@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from . import lens_mutations, optimize, workflow_common as wc
+from . import lens_mutations, optimize, pattern_files, workflow_common as wc
 
 
 def _invalid(message: str) -> wc.WorkflowError:
@@ -169,6 +169,11 @@ def _review(spec: dict, directory: Path, digest: str | None) -> dict:
     return donor
 
 
+def _pattern_dir(spec: dict, directory: Path) -> Path:
+    """The folder of the donor Project's modulator pattern files."""
+    return (directory / spec["project"]).parent if isinstance(spec.get("project"), str) else directory
+
+
 def _origin(spec: dict, directory: Path) -> tuple[dict, dict, str, dict, bytes | None]:
     data = None
     common = ("mutations", "materials", "recovery")
@@ -203,7 +208,7 @@ def _origin(spec: dict, directory: Path) -> tuple[dict, dict, str, dict, bytes |
         raise _invalid("name the components in propagation order, one source_id and the observation plane")
     if len(set(path)) != len(path):
         raise _invalid("the component path must have distinct ids")
-    origin.update(optimize._base_identity(project))
+    origin.update(optimize._base_identity(project, _pattern_dir(spec, directory)))
     if "lens" in origin:
         _check_media(project, origin["lens"]["result"]["media"])
     if not any(c.get("observation_id") == plane for c in project.get("observations", [])):
@@ -257,7 +262,7 @@ def _recovery(spec: Any) -> tuple[dict, list[str]]:
     return spec, ids
 
 
-def _recover(project: dict, request: dict, spec: dict, out: Path) -> tuple[dict, dict]:
+def _recover(project: dict, request: dict, spec: dict, out: Path, pattern_dir: Path) -> tuple[dict, dict]:
     from .optical_designs import by_id
 
     variables = []
@@ -274,7 +279,7 @@ def _recover(project: dict, request: dict, spec: dict, out: Path) -> tuple[dict,
                    "goal": spec[q]["goal"], "scale": spec[q]["tolerance"]}
                   for q in ("efl_mm", "bfl_mm") if q in spec]
     result = optimize.run({"project": project, "variables": variables, "objectives": objectives,
-                           "solver": {"max_evaluations": spec["max_evaluations"]}}, out)
+                           "solver": {"max_evaluations": spec["max_evaluations"]}}, out, spec_dir=pattern_dir)
     if result["status"] == "INTERRUPTED":
         raise KeyboardInterrupt
     if result["best"] is not None:
@@ -318,10 +323,11 @@ def _measure(project: dict, request: dict) -> dict:
     return {"system": reply["system"], "groups": groups, "signature": signature, "direct_path": path}
 
 
-def _trace(project: dict, request: dict, plane: str, out: Path, direct: list[str] | None) -> dict:
+def _trace(project: dict, request: dict, plane: str, out: Path, direct: list[str] | None,
+           pattern_dir: Path) -> dict:
     from os_optics.results import load_run
 
-    record = wc.run_sample(project, out)
+    record = wc.run_sample(project, out, pattern_files=pattern_files.find(project, pattern_dir)[0])
     result = {k: record.get(k) for k in ("identity", "execution", "status", "requirements", "targets", "in_model_scope",
                                          "model_scope_issues", "out_of_model_issues", "issues", "error", "seconds")}
     arrivals = []
@@ -413,10 +419,12 @@ def run(spec: dict, out_dir: str | Path, *, spec_dir: str | Path = ".", branch: 
     try:
         project, request, plane, origin, data = _origin(spec, Path(spec_dir))
         result["origin"] = origin
+        pattern_dir = _pattern_dir(spec, Path(spec_dir))
         if parent:
             base = api.show(parent, project=True, workspace=workspace)
-            if wc.check(base)["project_hash"] != origin["project_hash"]:
+            if wc.check(base, pattern_dir).get("project_hash") != origin["project_hash"]:
                 raise wc.WorkflowError("DONOR_MISMATCH", "the parent node does not contain the origin Project")
+        pattern_files.carry(project, pattern_dir, out)
         if data is not None:
             (out / "origin.json").write_bytes(data)
         else:
@@ -428,11 +436,12 @@ def run(spec: dict, out_dir: str | Path, *, spec_dir: str | Path = ".", branch: 
             candidate = lens_mutations.material_stage(project, request["components"], materials, substitutions)
             result["materials_sha256"] = wc.sha256_file(wc.write_json(out / "materials.json", candidate))
             source = _configured(candidate, origin.get("configuration"))
-            result["material_check"] = optimize._base_identity(source)
+            result["material_check"] = optimize._base_identity(source, pattern_dir)
             varying.extend(m["model_id"] for m in substitutions)
         result["stage"] = "mutation"
         trial, components, edits = lens_mutations.mutate(
-            source, request["components"], mutations[len(substitutions):], varying=tuple(varying))
+            source, request["components"], mutations[len(substitutions):], varying=tuple(varying),
+            pattern_dir=pattern_dir)
         if edits:
             result["ops_digest"] = edits["ops_digest"]
             wc.write_json(out / "edits.json", edits)
@@ -441,7 +450,7 @@ def run(spec: dict, out_dir: str | Path, *, spec_dir: str | Path = ".", branch: 
         result.update(request=request, start=start)
         if recovery:
             result["stage"] = "recovery"
-            trial, result["search"] = _recover(trial, request, recovery, out / "recovery")
+            trial, result["search"] = _recover(trial, request, recovery, out / "recovery", pattern_dir)
         result["stage"] = "verification"
         final = result["final"] = _measure(trial, request) if recovery else result["start"]
         result["comparisons"] = [
@@ -449,7 +458,8 @@ def run(spec: dict, out_dir: str | Path, *, spec_dir: str | Path = ".", branch: 
                                           abs_tol=recovery[q]["tolerance"], method="Engine paraxial")
             for q in ("efl_mm", "bfl_mm") if q in recovery
         ]
-        result["trace"] = _trace(trial, request, plane, out / "trial", final.get("direct_path"))
+        result["trace"] = _trace(trial, request, plane, out / "trial", final.get("direct_path"),
+                                 pattern_dir)
         result["status"], result["reason"] = _exit(result, recovery)
     except wc.WorkflowError as exc:
         wc.write_json(report, {**result, "status": "REFUSED", "error": exc.as_dict()})

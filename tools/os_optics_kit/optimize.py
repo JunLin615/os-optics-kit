@@ -97,7 +97,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from . import workflow_common as wc
+from . import pattern_files, workflow_common as wc
 from .study import solvers
 from .study.solvers import Settings, SettingsError, solve
 
@@ -149,10 +149,11 @@ def _numbers(item: dict[str, Any], path: str, names: tuple[str, ...]) -> None:
 
 # --------------------------------------------------------------------------------------------- spec
 
-def _base_identity(document: dict[str, Any]) -> dict[str, Any]:
+def _base_identity(document: dict[str, Any], pattern_dir: Path | None = None) -> dict[str, Any]:
     """The Engine's check of the base Project: ``project_hash``, ``engine_input_hash``, ``catalog_version``; refuses a
-    Project the Engine does not accept (PROJECT_REJECTED)."""
-    checked = wc.check(document)
+    Project the Engine does not accept (PROJECT_REJECTED). ``pattern_dir``: the folder of its modulator pattern
+    files."""
+    checked = wc.check(document, pattern_dir)
     if not checked.get("ok"):
         raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the base Project; nothing was evaluated",
                                problems=(checked.get("error") or {}).get("problems", []))
@@ -302,7 +303,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
               max_evaluations: int | None = None, edit: Callable[..., Any] | None = None,
               workers: int | None = None) -> dict[str, Any]:
     """The validated spec, resolved: ``{"spec": <spec as run>, "problem": Problem, "settings": Settings, "verify",
-    "base": <base Project>, "project": <its origin>, "spec_sha256"}``. ``spec``: a path or the parsed object
+    "base": <base Project>, "project": <its origin>, "pattern_dir": <the folder of its modulator pattern files>,
+    "spec_sha256"}``. ``spec``: a path or the parsed object
     (relative paths then resolve against ``spec_dir``, default the working directory). Raises ``WorkflowError``
     before any evaluation (module docstring)."""
     from .study import evaluation_adapter as ea
@@ -324,6 +326,7 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if "description" in document and not isinstance(document["description"], str):
         raise _invalid("must be text", "description")
     base, origin = _project(document, Path(spec_dir))
+    pattern_dir = Path(origin["file"]).parent if origin["file"] else Path(spec_dir)
     base = _configured(base, document.get("configuration"))
     variables = document.get("variables")
     if not isinstance(variables, list) or not variables:
@@ -381,7 +384,7 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
         from dataclasses import replace
         from .study import robust
 
-        compiled = robust.compile_spec(document["robust"], problem, verify)
+        compiled = robust.compile_spec(document["robust"], problem, verify, pattern_dir)
         if compiled is not None:
             problem = replace(problem, robust=compiled)
             derived = ("table", "sample_sha256", "basis_sha256", "conditions_sha256")
@@ -390,7 +393,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if refusal is not None:
         raise _invalid(refusal, "solver.lagged.sources", method=settings.method)
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
-            "project": {**origin, "configuration": document.get("configuration")}, "spec_sha256": digest,
+            "project": {**origin, "configuration": document.get("configuration")}, "pattern_dir": pattern_dir,
+            "spec_sha256": digest,
             "active_margin": run_spec["active_margin"], "variables": variables_used,
             **({"policy_inputs": policy_inputs} if policy_inputs else {})}
 
@@ -720,15 +724,17 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
     loaded = load_spec(spec, spec_dir=spec_dir, method=method, max_evaluations=max_evaluations,
                        edit=adapter_options.get("edit"), workers=workers)
     pool_size, refs = _pool_plan(loaded, session_factory, adapter_options)
-    base_identity = _base_identity(loaded["base"])
+    base_identity = _base_identity(loaded["base"], loaded["pattern_dir"])
     inputs = (Path(spec) if isinstance(spec, (str, Path)) else None, loaded["project"].get("file"),
               *loaded.get("policy_inputs", ()))
     wc.prepare_output(out, overwrite, FILES, keep=inputs)  # a stale best-project.json must not outlive a rerun
+    # beside spec.json and best-project.json, where the sessions below read them
+    pattern_files.carry(loaded["base"], loaded["pattern_dir"], out, overwrite=True)
     if session_factory is None:
         def session_factory() -> Any:
             from os_optics.local import EvaluationSession
 
-            return EvaluationSession()
+            return EvaluationSession(pattern_dir=out)
     problem, settings = loaded["problem"], loaded["settings"]
     adapter = ea.Adapter(problem, session=session if session is not None else session_factory(), **adapter_options)
     wc.write_json(out / "spec.json", loaded["spec"])

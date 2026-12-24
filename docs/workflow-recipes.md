@@ -44,10 +44,10 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | `cad inspect`, `cad import` | `INSPECTED`, `IMPORTED` | | `INCOMPLETE` (a body not imported, listed in `not_imported`) | | refused file, role, material or output (`NOTHING_IMPORTED`, `MATERIAL_REQUIRED`, `ROLE_REQUIRED`, `STL_ACCURACY_REQUIRED`, `PROJECT_REJECTED`, ...) |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |
-| `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused |
+| `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused; `NO_RESULT` (every sample ended in `ERROR`) |
 | `sensitivity` | `COMPLETED`, `PLANNED` | | `INCOMPLETE` (a derivative unavailable) | | refused |
 | `tolerance` | `COMPLETED` (at least one PASS), `DRAWN`, `PLANNED`, `REPRODUCED` | `NO_FEASIBLE` (no PASS), `MISMATCH` | | | refused |
-| `study run`, `study aggregate` | as the planning tool (candidates: `COMPLETED`) | as the planning tool | as the planning tool; `INCOMPLETE` (`study aggregate` of a study executed in part) | | refused |
+| `study run`, `study aggregate` | as the planning tool (candidates: `COMPLETED`) | as the planning tool | as the planning tool; `INCOMPLETE` (`study aggregate` of a study executed in part) | | refused; `NO_RESULT` (sweep, candidates) |
 | `study status`, `study bench` | `DESCRIBED`, `BENCHMARKED` | | | | refused |
 | `compare`, `plot`, `report` | `COMPLETED` | | | | invalid input, a study with nothing to read (`STUDY_NOT_RUN`, ...) |
 | `present build` | `COMPLETED` | | `INCOMPLETE` (an asset has a missing input or could not be drawn) | | refused |

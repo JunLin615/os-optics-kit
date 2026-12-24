@@ -43,7 +43,7 @@ Execution (`tools/study.md`): `--workers N|auto` (worker processes, same results
 `journal.jsonl`, `table.csv`, `summary.json` (rows in sample order).
 Stdout: counts per outcome with denominators, feasible count, best sample or `no_feasible`, samples with
 warnings, top rows, execution, paths, `node` (the study's node: `tools/node/runs.md`). Exit 0 completed or planned, 1 no feasible sample, 4 refused spec or
-invalid input, 130 cancelled (resumable).
+invalid input, or `NO_RESULT` (every sample `ERROR`; `no_result` says why), 130 cancelled (resumable).
 
 ## Minimal example
 

@@ -263,17 +263,18 @@ def _changed_fields(before, after):
     return out
 
 
-def check_documents(plan, base, samples, parameters=()):
+def check_documents(plan, base, samples, parameters=(), pattern_dir=None):
     """Refuse, before any run, compensators whose offset 0 is not the as-built state (module docstring).
 
     ``base``: the base Project; ``samples``: ``[(sample_id, as-built Project)]`` (refused samples left out);
-    ``parameters``: the normalized tolerance parameters (named in a ``COMPENSATOR_OVERLAP`` refusal). Raises
+    ``parameters``: the normalized tolerance parameters (named in a ``COMPENSATOR_OVERLAP`` refusal);
+    ``pattern_dir``: the folder of the base Project's modulator pattern files. Raises
     ``SPEC_INVALID`` (ops refused at offset 0 or a bound), ``NOMINAL_MISMATCH`` or ``COMPENSATOR_OVERLAP``."""
     from . import parameters as params
 
     if "conditions" in plan:
         from . import locked_focus
-        locked_focus.check_conditions(plan, base, samples)
+        locked_focus.check_conditions(plan, base, samples, pattern_dir)
     compensators = plan["compensators"]
     for comp in compensators:
         for offset in (0.0, *comp["bounds"]):
@@ -507,7 +508,7 @@ def compensated_document(document, compensators, offsets):
 
 def _sub_request(request, project, outputs):
     return {"sample_id": request["sample_id"], "project": project, "selected_targets": request["selected_targets"],
-            "outputs": outputs}
+            "outputs": outputs, "pattern_files": request.get("pattern_files")}
 
 
 def _stage_record(record, stage, sample_id, folder_name):

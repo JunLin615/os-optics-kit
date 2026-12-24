@@ -41,7 +41,9 @@ An argument that is left out is refused (BAD_ARGUMENT), as in the Designer; give
 (set_retained_dof control) or to remove the design intent.
 
 Atomic and retry-safe: every operation applies to the unchanged BASE (never modified); the edited Project is checked
-with json_api.check_project and written only when the Engine accepts it, as the normalized document. The change record
+with json_api.check_project and written only when the Engine accepts it, as the normalized document. The modulator
+pattern files it binds are read beside BASE and copied beside NEW (OUTPUT_EXISTS when another file of that name is
+there, unless --overwrite). The change record
 (NEW.changes.json, or --changes) holds every operation as given and normalized, the sha256 digest of the normalized
 operations (numbers in schema units and compared as floats, so the same edit written in other units has the same
 digest), before/after values of every affected field, the base and output project hashes and the output file sha256.
@@ -71,7 +73,7 @@ import copy
 import math
 from pathlib import Path
 
-from . import project_diff
+from . import pattern_files, project_diff
 from . import workflow_common as wc
 from .design_scope import guard_delivery
 
@@ -300,11 +302,12 @@ def normalize_ops(document, ops):
     return list(ops), [normalize_op(op, index, document) for index, op in enumerate(ops)]
 
 
-def apply_edits(document, ops, *, validate=True, expected_project_hash=None):
+def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pattern_dir=None):
     """Normalize explicit units, delegate semantic edits to the Engine, and record the change.
 
     The Engine applies the whole batch before validation. A refused operation or final
-    check leaves the original document and files unchanged.
+    check leaves the original document and files unchanged. ``pattern_dir``: the folder of the
+    Project file, where the check reads its modulator pattern files.
     """
     from os_optics.local.project_ops import (
         ProjectOpError, ProjectUpdateError, apply_project_ops, update_project,
@@ -322,18 +325,21 @@ def apply_edits(document, ops, *, validate=True, expected_project_hash=None):
         # require_check: an edited Project that does not pass the Engine's check is refused (PROJECT_REJECTED with
         # the check's problems), not returned with an unchecked result
         updated = update_project(base, applied, expected_project_hash=expected_project_hash,
-                                 require_check=True) if validate else None
+                                 require_check=True, pattern_dir=pattern_dir) if validate else None
     except (ProjectOpError, ProjectUpdateError) as exc:
         details = exc.as_dict()
         code, message = details.pop("code"), details.pop("message")
         if isinstance(exc, ProjectOpError):
             details["op_index"] = index
+        elif code == "PROJECT_REJECTED" and pattern_dir is not None:
+            # the kit's own report names the folder for a file with another SHA-256 too
+            details["problems"] = pattern_files.find(current, pattern_dir)[1] or details.get("problems")
         raise EditError(code, message, **details) from None
     record = {"kind": RECORD_KIND, "schema_version": RECORD_SCHEMA_VERSION, "ops": given, "normalized_ops": normalized,
               "ops_digest": ops_digest(normalized), "changes": changes, "warnings": []}
     if updated is None:
         return {"project": current, "record": record}
-    checked, base_check = updated.check, wc.check(base)
+    checked, base_check = updated.check, wc.check(base, pattern_dir)
     record["warnings"] = updated.warnings
     record["engine_update"] = {k: v for k, v in updated.as_dict().items() if k != "project"}
     record["base"] = {"project_hash": updated.base_project_hash, "document_sha256": wc.canonical_digest(base),
@@ -357,6 +363,7 @@ def _replay_key(record):
 
 def edit_file(base_path, ops, out_path, *, changes_path=None, overwrite=False, expect_base_hash=None):
     """File workflow of the CLI: read BASE, apply, write OUT + change record (atomic, retry-safe; module docstring).
+    The modulator pattern files the edited Project binds are copied from beside BASE to beside OUT.
 
     Returns ``{"status": "EDITED" | "ALREADY_APPLIED", ...}``."""
     guard_delivery("edit")
@@ -368,7 +375,7 @@ def edit_file(base_path, ops, out_path, *, changes_path=None, overwrite=False, e
         raise EditError("BAD_ARGUMENT", "the change record must differ from both the base and output Project files")
     document = wc.read_json(base_path)
     try:
-        edited = apply_edits(document, ops, expected_project_hash=expect_base_hash)
+        edited = apply_edits(document, ops, expected_project_hash=expect_base_hash, pattern_dir=base_path.parent)
     except EditError as exc:
         if exc.code == "PROJECT_CHANGED":
             raise EditError("BASE_CHANGED", str(exc), expected_hash=expect_base_hash,
@@ -392,6 +399,7 @@ def edit_file(base_path, ops, out_path, *, changes_path=None, overwrite=False, e
                             "--overwrite to replace it", out=out_path.as_posix(), mismatch=mismatch,
                             recorded_base_hash=_replay_key(record)[0], current_base_hash=key[0],
                             recorded_ops_digest=record.get("ops_digest"), ops_digest=key[1])
+        pattern_files.carry(edited["project"], base_path.parent, out_path.parent)
         return {"status": "ALREADY_APPLIED", "already_applied": True, "out": out_path.as_posix(),
                 "changes": changes_path.as_posix(), "project_hash": record["result"]["project_hash"],
                 "base_project_hash": key[0], "ops_digest": key[1]}
@@ -400,6 +408,7 @@ def edit_file(base_path, ops, out_path, *, changes_path=None, overwrite=False, e
     record["base"]["file"] = base_path.as_posix()
     record["output"] = {"file": out_path.as_posix(), "sha256": wc.sha256_bytes(text.encode("utf-8"))}
     record["created"] = wc.utc_now()
+    pattern_files.carry(edited["project"], base_path.parent, out_path.parent, overwrite=overwrite)
     wc.write_text_atomic(out_path, text)
     wc.write_text_atomic(changes_path, wc.json_text(record))
     return {"status": "EDITED", "already_applied": False, "out": out_path.as_posix(),
@@ -600,7 +609,8 @@ def run_edited(project_path, run_dir):
         reused = True
     elif _fed_run(project_path, run_dir) not in (0, 1, 2, 3):  # no live feed, or no run through it
         try:
-            run_optical_project(load_project(wc.read_json(project_path)), output_dir=run_dir)
+            run_optical_project(load_project(wc.read_json(project_path)), output_dir=run_dir,
+                                pattern_dir=Path(project_path).parent)
         except LocalRunError as exc:
             return {"status": "RUN_REFUSED", "run_dir": run_dir.as_posix(),
                     "problems": [p.as_dict() for p in exc.problems]}
