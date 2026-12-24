@@ -160,6 +160,10 @@ outside the run directory:
 - **Channels of earlier kits:** kits before this one used the cache folder for every Project. What they published
   there stays there: `live case list --project P.json` names it in `earlier_channel` when it exists, and
   `view P.json --live --channel DIR` or `live case list --channel DIR` reads it.
+- **A workspace that was moved or imported:** its Live history keeps its results. A recorded run is looked for at the
+  same place in the workspace as it lies now, and the same check as ever decides whether it is that attempt's: a run
+  directory that another run has used since shows as replaced. The older folder is only read. A copy must keep the
+  files' modification times, as the import of OS Optics does.
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.

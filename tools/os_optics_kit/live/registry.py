@@ -63,7 +63,8 @@ from .. import workflow_common as wc
 from ..design_scope import DESIGN_ID
 from .._filelock import open_lock
 from ..study.store import _try_lock, _unlock, process_state
-from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, file_identity, make_channel, valid_stream_id)
+from .channel import (END_SCHEMA, STREAM_SCHEMA, _read_json_file, channel_workspace, file_identity, make_channel,
+                      valid_stream_id, workspace_channel)
 
 __all__ = [
     "ATTEMPT_SCHEMA", "BEAT_S", "CASE_SCHEMA", "CURRENT_SCHEMA", "LATE_S", "LOST_S", "RETENTION_S", "SESSION_GRAMMAR",
@@ -718,6 +719,58 @@ def result_state(end: dict[str, Any] | None, run_dir: Any, doc: dict[str, Any] |
     return "recorded" if binding == "own" else binding
 
 
+# ------------------------------------------------------------------------------- records of a moved workspace
+
+def former_workspace(channel: str | Path, case_key: str, n: int, doc: dict[str, Any] | None,
+                     end: dict[str, Any] | None) -> Path | None:
+    """Where the workspace of ``channel`` lay when attempt ``n`` was recorded, or None when it lay where it does now
+    (or that cannot be told). The records name absolute paths, and a workspace that is moved, or copied into a new
+    one, takes its records and runs along: ``placed`` reads those paths where they lie now.
+
+    A former place is a folder above the recorded run whose own channel holds this attempt too (the workspace was
+    copied and the source is still there), or one for which this workspace holds the attempt's very manifest at the
+    same relative path (``file_identity``). Where neither the recorded Project nor its run is left, a folder above
+    both for which either exists here is enough: what this workspace holds there now, also another run, is then
+    what ``run_binding`` judges. Nothing is written."""
+    workspace = channel_workspace(channel)
+    doc, end = doc or {}, end or {}
+    recorded = doc.get("run_dir") or end.get("run_dir")
+    if workspace is None or not isinstance(recorded, str) or not recorded:
+        return None
+    run = Path(recorded)
+    if run.is_relative_to(workspace):
+        return None
+    record = (f"{LEGACY}/{case_key[1:]}/end-{n}.json" if case_key.startswith("~")
+              else f"{DESIGNS}/{case_key}/attempts/{n}.json")
+    manifest = end.get("run_manifest")
+    folders = list(run.parents)[::-1]  # the topmost first: the longest path in common with this workspace
+    for folder in folders:
+        if folder.is_absolute() and (workspace_channel(folder) / record).is_file():
+            return folder
+        here = workspace / run.relative_to(folder) / "manifest.json"
+        if isinstance(manifest, dict) and here.is_file() and file_identity(here) == manifest:
+            return folder
+    project = Path(doc["project"]) if isinstance(doc.get("project"), str) and doc["project"] else None
+    if (run / "manifest.json").exists() or (project is not None and project.exists()):
+        return None
+    for folder in folders:
+        if project is not None and not project.is_relative_to(folder):
+            break
+        if ((workspace / run.relative_to(folder) / "manifest.json").is_file()
+                or (project is not None and (workspace / project.relative_to(folder)).is_file())):
+            return folder
+    return None
+
+
+def placed(path: Any, former: Path | None, channel: str | Path) -> Any:
+    """A recorded path as it lies now: below ``former`` (``former_workspace``), the same path in the channel's
+    workspace; any other value unchanged."""
+    workspace = channel_workspace(channel) if former is not None and isinstance(path, str) and path else None
+    if former is None or workspace is None or not Path(path).is_relative_to(former):
+        return path
+    return (workspace / Path(path).relative_to(former)).as_posix()
+
+
 # ----------------------------------------------------------------------------------------------- writes
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -1304,6 +1357,21 @@ class AttemptWriter:
             self._fail(exc)
             return self.attempt
 
+    def join(self, attempt: int) -> None:
+        """Write to ``attempt``, which another process began. The caller keeps ``events`` in step with the others."""
+        self.attempt = attempt
+        try:
+            self._handle = open(self.folder / f"events-{attempt}.jsonl", "ab")  # noqa: SIM115
+        except OSError as exc:
+            self._fail(exc)
+
+    def close(self) -> None:
+        """Close the events file without ending the attempt."""
+        if self._handle is not None:
+            with contextlib.suppress(OSError):
+                self._handle.close()
+            self._handle = None
+
     def event(self, record: dict[str, Any]) -> None:
         """Append one Engine record as one line, in a single write, flushed (a reader never sees two half lines)."""
         if self._handle is None:
@@ -1354,21 +1422,6 @@ class AttemptWriter:
 def amend_end(channel: str | Path, case_id: str, n: int, fields: dict[str, Any]) -> bool:
     """Add ``fields`` to attempt ``n``'s end record (atomic replace, under the case's lock); members the record
     already holds are kept as they are. False when there is no end record. Raises ``ChannelUnavailable`` or OSError
-    def join(self, attempt: int) -> None:
-        """Write to ``attempt``, which another process began. The caller keeps ``events`` in step with the others."""
-        self.attempt = attempt
-        try:
-            self._handle = open(self.folder / f"events-{attempt}.jsonl", "ab")  # noqa: SIM115
-        except OSError as exc:
-            self._fail(exc)
-
-    def close(self) -> None:
-        """Close the events file without ending the attempt."""
-        if self._handle is not None:
-            with contextlib.suppress(OSError):
-                self._handle.close()
-            self._handle = None
-
     when the channel cannot be locked or written."""
     folder = case_dir(channel, case_id)
     with _case_lock(folder):
@@ -1383,11 +1436,12 @@ def amend_end(channel: str | Path, case_id: str, n: int, fields: dict[str, Any])
 
 # --------------------------------------------------------------------------------------- the CLI documents
 
-def _attempt_entry(case_key: str, n: int, doc: dict[str, Any] | None, end: dict[str, Any] | None,
+def _attempt_entry(channel: str | Path, case_key: str, n: int, doc: dict[str, Any] | None, end: dict[str, Any] | None,
                    beat: dict[str, Any] | None, *, now: float, host: str, **limits: Any) -> dict[str, Any]:
     status = attempt_status(doc, end, beat, now=now, host=host, **limits)
     doc, end_doc = doc or {}, end or {}
-    run_dir = end_doc.get("run_dir") or doc.get("run_dir")
+    run_dir = placed(end_doc.get("run_dir") or doc.get("run_dir"),
+                     former_workspace(channel, case_key, n, doc, end_doc), channel)
     finished_t = _number(end_doc.get("finished_t"))
     started_t = _number(doc.get("started_t"))
     return {"attempt": n, "attempt_key": f"{case_key}/{n}", **status, "superseded": False,
@@ -1450,9 +1504,9 @@ def case_attempts(channel: str | Path, case_key: str, *, now: float | None = Non
         for n in legacy_attempt_numbers(channel, stream_id):
             end = legacy_end(channel, stream_id, n)
             legacy_doc = legacy_attempt(channel, stream_id, n, stream, end)
-            entry = _attempt_entry(case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
+            entry = _attempt_entry(channel, case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
             if entry["status"] == "lost" and (end := legacy_end(channel, stream_id, n)) is not None:
-                entry = _attempt_entry(case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
+                entry = _attempt_entry(channel, case_key, n, legacy_doc, end, None, now=now, host=host, **limits)
             entries.append(entry)
         return entries
     for n in attempt_numbers(channel, case_key):
@@ -1460,9 +1514,9 @@ def case_attempts(channel: str | Path, case_key: str, *, now: float | None = Non
         if doc is None and end is None:
             continue  # a claim being written, or files without their start: not there yet
         beat = read_beat(channel, case_key, n)
-        entry = _attempt_entry(case_key, n, doc, end, beat, now=now, host=host, **limits)
+        entry = _attempt_entry(channel, case_key, n, doc, end, beat, now=now, host=host, **limits)
         if entry["status"] == "lost" and (end := read_end(channel, case_key, n)) is not None:
-            entry = _attempt_entry(case_key, n, doc, end, None, now=now, host=host, **limits)  # ended meanwhile
+            entry = _attempt_entry(channel, case_key, n, doc, end, None, now=now, host=host, **limits)  # ended meanwhile
         entries.append(entry)
     _mark_superseded(entries)
     return entries
