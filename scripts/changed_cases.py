@@ -25,8 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # selects, the environment and catalog store check_alignment.py builds for the step (with the default requirements),
 # the command path `python -m os_optics_kit cases verify` takes to its exit code (__main__.py, __init__.py,
 # _version.py, cli.py) and the modules cases.py imports, directly or through another of them (modulator_place.py,
-# modulator.py and workflow_common.py regenerate the modulator pattern files a case binds; workflow_common.py imports
-# result_summary.py (which checks design_scope.py before reading a run) and _filelock.py;
+# modulator.py and workflow_common.py regenerate the modulator pattern files a case binds, which pattern_files.py
+# resolves; workflow_common.py imports result_summary.py (which checks design_scope.py before reading a run) and
+# _filelock.py; _output.py prints the results;
 # _tempdir.py makes the folders cases.py and modulator_place.py write in; cli.py
 # runs _mplconfig.py before every command).
 EVERY_CASE = frozenset({
@@ -48,9 +49,11 @@ EVERY_CASE = frozenset({
     "tools/os_optics_kit/case_taxonomy.py",
     "tools/os_optics_kit/_engine.py",
     "tools/os_optics_kit/_frontmatter.py",
+    "tools/os_optics_kit/_output.py",
     "tools/os_optics_kit/_resources.py",
     "tools/os_optics_kit/modulator_place.py",
     "tools/os_optics_kit/modulator.py",
+    "tools/os_optics_kit/pattern_files.py",
     "tools/os_optics_kit/workflow_common.py",
     "tools/os_optics_kit/result_summary.py",
     "tools/os_optics_kit/design_scope.py",
