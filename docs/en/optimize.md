@@ -73,7 +73,8 @@ stays a string. It works in `os-optics-kit edit` and in variable templates, and 
 The whole spec is checked before any evaluation. An unknown key, a malformed source, MTF as an objective, `trf`
 with an aggregation other than `sum_squares`, a nominal outside its bounds, or an op that cannot apply is refused
 with `SPEC_INVALID` and the `path` of the offending field (exit 4); a nominal whose fields disagree is
-`NOMINAL_AMBIGUOUS`, a Project with configurations and no `configuration` is `CONFIGURATION_REQUIRED`.
+`NOMINAL_AMBIGUOUS`, a Project with configurations and no `configuration` is `CONFIGURATION_REQUIRED`,
+a `configuration` the Project does not declare is `CONFIGURATION_UNKNOWN`. A command-line usage error is `BAD_ARGUMENT`.
 
 ## Method
 

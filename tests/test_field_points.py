@@ -332,13 +332,25 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(fp.FieldPointsError) as unknown:
             fp.reference_source(two, "NOPE")
         self.assertEqual(unknown.exception.code, "SOURCE_NOT_FOUND")
-        with self.assertRaises(fp.FieldPointsError) as required:
-            fp.configured({"configurations": [{"configuration_id": "wide"}]}, None)
-        self.assertEqual((required.exception.code, required.exception.details["configurations"]),
-                         ("CONFIGURATION_REQUIRED", ["wide"]))
-        with self.assertRaises(fp.FieldPointsError) as missing:
-            fp.configured({"components": []}, "wide")
-        self.assertEqual(missing.exception.code, "CONFIGURATION_UNKNOWN")
+
+    def test_the_stdout_files_open_from_the_working_directory(self):
+        # a report saved before these members existed is summarized too
+        report = {"status": "COMPLETED", "evaluated": {"file": "evaluated-project.json", "run": None}, "points": [],
+                  "imaging": [{"file": "imaging-1.json", "identity": {}}, {"file": "imaging-2.json", "identity": {"a": 1}}],
+                  "conditions": {"field_kind": "ANGULAR"}, "plane": {"widened": False}, "minima": [], "execution": {}}
+        self.assertEqual(fp.summary(report, "out/fp")["files"],
+                         {"report": "out/fp/field-points.json", "evaluated_project": "out/fp/evaluated-project.json",
+                          "imaging": ["out/fp/imaging-2.json"], "run": None})
+        report["evaluated"]["run"] = "run"
+        self.assertEqual(fp.summary(report, "out/fp")["files"]["run"], "out/fp/run")
+        table = {"status": "INCOMPLETE", "travel_span_mm": None, "rows": [
+            {"distance_mm": 100.0, "status": "COMPLETED", "nominal": None,
+             "fields": "focus-states/0000/fields/field-points.json"},
+            {"distance_mm": 5.0, "status": "INCOMPLETE", "nominal": None, "error": {"code": "X"}}]}
+        focus = fp.summary(table, "out/table")
+        self.assertEqual(focus["files"], {"report": "out/table/focus-table.json"})
+        self.assertEqual([row["fields"] for row in focus["rows"]],
+                         ["out/table/focus-states/0000/fields/field-points.json", None])
 
 
 class FakeResults:

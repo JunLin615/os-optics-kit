@@ -26,7 +26,7 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   保留原功率。改用另一组波长时，各谱线平分总功率。若需要保持主光线波长，请用
   `--chief-ray-wavelength-nm` 指定它，默认取第一条谱线。
 - **配置**：声明了配置的 Project 需要 `--configuration ID`（`CONFIGURATION_REQUIRED` 会列出可选
-  的配置）；所选配置用 Engine 的配置展开 Project 处理。
+  的配置，不在其中的 ID 以 `CONFIGURATION_UNKNOWN` 拒绝）；所选配置用 Engine 的配置展开 Project 处理。
 - **MTF**：`--mtf-frequencies F,..`（周/毫米）在评估用 Project 上运行一次成像分析（每次调用最多
   32 个视场点）。`--launch-grid`、`--no-convergence` 和 `--imaging-request FILE`（`os-optics schema
   imaging-request` 中的其他字段）设定光瞳采样；视场、谱线、频率和主光线的穿越序号由本命令自行设定。
@@ -131,6 +131,9 @@ os-optics-kit field-points objective.json --source SRC --plane sensor --out tabl
   范围内）才算得到确认。
 
 ## 读取结果
+
+stdout 是一份紧凑的 JSON；其中的 `files`（以及焦表每行的 `fields`）是包含 `--out` 的路径，可直接从当前工作目录
+打开。`field-points.json` 内的文件名则相对于它所在的目录。
 
 `field-points.json`（模式 `os-optics-kit.field-points` v1）：
 

@@ -61,6 +61,7 @@ from . import geometry3d as g
 from . import imaging_results as ir
 from . import ray_fans
 from . import workflow_common as wc
+from .workflow_common import configured
 
 PROG = "os-optics-kit field-points"
 SCHEMA = "os-optics-kit.field-points"
@@ -114,11 +115,6 @@ SCOPE = {
 
 class FieldPointsError(wc.WorkflowError):
     """A refused field-points request (exit 4)."""
-
-
-class _Parser(wc.ArgumentParser):
-    def error(self, message):  # usage errors are BAD_ARGUMENT
-        raise FieldPointsError("BAD_ARGUMENT", message)
 
 
 # ------------------------------------------------------------------------------------------- request
@@ -236,25 +232,6 @@ def read_input(path: Path) -> tuple[dict, dict]:
                 "project_hash": checked.get("project_hash"), "engine_input_hash": checked.get("engine_input_hash"),
                 "catalog_version": checked.get("catalog_version"), "configuration_id": None}
     return document, identity
-
-
-def configured(document: dict, configuration_id: str | None) -> dict:
-    """The Project of one configuration (the Engine's configured Project), or the Project itself without
-    configurations. CONFIGURATION_REQUIRED / CONFIGURATION_UNKNOWN otherwise."""
-    ids = [c.get("configuration_id") for c in document.get("configurations") or []]
-    if not ids:
-        if configuration_id is not None:
-            raise FieldPointsError("CONFIGURATION_UNKNOWN", f"the Project declares no configurations, so there is no "
-                                   f"{configuration_id!r}", configurations=[])
-        return copy.deepcopy(document)
-    if configuration_id is None:
-        raise FieldPointsError("CONFIGURATION_REQUIRED", "the Project declares configurations: choose one with "
-                               "--configuration", configurations=ids)
-    if configuration_id not in ids:
-        raise FieldPointsError("CONFIGURATION_UNKNOWN", f"no configuration {configuration_id!r}", configurations=ids)
-    from os_optics.local.configurations import configured_project
-
-    return configured_project(document, configuration_id).payload()
 
 
 def _sources(document: dict) -> list[dict]:
@@ -1541,17 +1518,23 @@ def _aperture_summary(measurement: dict) -> dict:
 
 
 def summary(report: dict, out_dir: str | Path) -> dict:
-    """The compact stdout document: status, files, counts, one row per point and the minima over all lines."""
+    """The compact stdout document: status, files (paths that open from the working directory), counts, one row per
+    point and the minima over all lines."""
+
+    def path(name: str | None) -> str | None:
+        return None if name is None else (Path(out_dir) / name).as_posix()
+
     if "rows" in report:
-        return {"status": report["status"], "out": Path(out_dir).as_posix(), "files": {"report": "focus-table.json"},
+        return {"status": report["status"], "out": Path(out_dir).as_posix(),
+                "files": {"report": path("focus-table.json")},
                 "travel_span_mm": report["travel_span_mm"],
                 "rows": [{"distance_mm": row["distance_mm"], "status": row["status"],
                           "focus_mm": (row["nominal"] or {}).get("focus_mm"),
                           "rms_radius_mm": (row["nominal"] or {}).get("rms_radius_mm"),
-                          "fields": row.get("fields"), "error": row.get("error")} for row in report["rows"]]}
-    files = {"report": "field-points.json", "evaluated_project": report["evaluated"]["file"],
-             "imaging": [entry["file"] for entry in report["imaging"] if entry.get("identity")],
-             "run": report["evaluated"]["run"]}
+                          "fields": path(row.get("fields")), "error": row.get("error")} for row in report["rows"]]}
+    files = {"report": path("field-points.json"), "evaluated_project": path(report["evaluated"]["file"]),
+             "imaging": [path(entry["file"]) for entry in report["imaging"] if entry.get("identity")],
+             "run": path(report["evaluated"]["run"])}
     points = report["points"]
     return {"status": report["status"], "out": Path(out_dir).as_posix(), "files": files,
             "counts": {"points": len(points), "evaluated": sum(p["status"] == EVALUATED for p in points),
@@ -1571,7 +1554,7 @@ def summary(report: dict, out_dir: str | Path) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", help="the input Project (never modified)")
     parser.add_argument("--plane", required=True, help="observation plane (fixed image plane) to read")
     parser.add_argument("--out", required=True, help="output directory (new or empty)")

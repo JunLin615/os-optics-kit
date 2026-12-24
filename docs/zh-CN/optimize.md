@@ -66,7 +66,8 @@ os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 
 整个规格在任何计算之前检查。未知键、格式错误的来源、把 MTF 作为目标量、`trf` 配合 `sum_squares` 以外的聚合方式、
 超出边界的 nominal、无法施加的操作，都以 `SPEC_INVALID` 拒绝，并给出出错字段的 `path`（退出码 4）；字段间不一致的
-nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Project 为 `CONFIGURATION_REQUIRED`。
+nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Project 为 `CONFIGURATION_REQUIRED`，
+Project 未声明的 `configuration` 为 `CONFIGURATION_UNKNOWN`。命令行用法错误为 `BAD_ARGUMENT`。
 
 ## 方法
 

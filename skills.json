@@ -242,8 +242,8 @@
         "tools/field-points/lens.md",
         "tools/field-points/traps.md"
       ],
-      "tokens": 898,
-      "sha256": "f4eda7a8ec5a7e03cdda320d96b8fed29113d70053c1a6dafdf76f263f6483b4"
+      "tokens": 899,
+      "sha256": "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f"
     },
     {
       "name": "figure",
@@ -795,8 +795,8 @@
     },
     {
       "path": "tools/field-points.md",
-      "sha256": "f4eda7a8ec5a7e03cdda320d96b8fed29113d70053c1a6dafdf76f263f6483b4",
-      "tokens": 898
+      "sha256": "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f",
+      "tokens": 899
     },
     {
       "path": "tools/field-points/focus.md",

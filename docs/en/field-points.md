@@ -33,7 +33,8 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   shares the total power equally. Set `--chief-ray-wavelength-nm` to keep the same
   chief ray wavelength across permutations. The first line is the default.
 - **Configurations**: a Project that declares configurations needs
-  `--configuration ID` (`CONFIGURATION_REQUIRED` lists them); that configuration
+  `--configuration ID` (`CONFIGURATION_REQUIRED` lists them, `CONFIGURATION_UNKNOWN`
+  refuses an id that is not one of them); that configuration
   is flattened with the Engine's configured Project.
 - **MTF**: `--mtf-frequencies F,..` (cycles/mm) runs one imaging analysis on the
   evaluated Project (32 field points per call). `--launch-grid`, `--no-convergence`
@@ -178,6 +179,10 @@ configurations: in a lens Project configurations are design states.
   in-model) count as confirmed.
 
 ## Read the results
+
+Stdout is one compact JSON document; its `files` (and each focus row's `fields`) are
+paths under `--out` that open from the working directory. File names inside
+`field-points.json` are relative to its own directory.
 
 `field-points.json` (schema `os-optics-kit.field-points` v1):
 
