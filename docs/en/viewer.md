@@ -169,7 +169,8 @@ outside the run directory:
   exit status, and the attempt has no result for its version (`other-input`).
 - **Run directory:** one live run at a time per run directory. A `live run` into a run directory that another live
   run is still writing is refused with exit status 4 before anything is written (`RUN_DIR_BUSY`); give it another
-  `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
+  `--out-dir`. On Linux and macOS this also holds while an Engine runs on after its `live run` was killed.
+  Running into the same directory again later is fine: the later run replaces the earlier one, whose
   result becomes `replaced`.
 - **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
   `--case` for every revision of a design, whatever the Project file is called. Give each new design its own

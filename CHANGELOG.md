@@ -26,6 +26,11 @@ that are not in a release yet come first, under "Unreleased".
 - The open viewer frames the whole design again when a new revision moves or adds parts and the reader has not moved the
   camera. It kept the earlier frame, so parts could sit off screen. The note shown while a revision loads now follows a
   language switch, and an edit of a Project with a stale run no longer reads that run's scene again each time.
+- On Linux and macOS a run directory stays `RUN_DIR_BUSY` while an Engine runs on after its `live run` was killed, and on
+  a file system that ignores case (macOS by default) `R1` and `r1` are one directory.
+- Ctrl-C while a finished run is being recorded in the design tree keeps the run's exit code and gives a
+  `NODE_NOT_RECORDED` warning with the command that records it. Publishing a run no longer reads the records of every
+  earlier run of the channel.
 
 ## 0.10.0
 

@@ -95,6 +95,9 @@ BEAT_S, LATE_S, LOST_S = 5.0, 20.0, 60.0
 #: A case with no file newer than this (before the viewer started; before now for ``live case list``) is archived:
 #: the viewer gives it no tab and no session until it gets a new attempt.
 RETENTION_S = 12 * 3600
+#: How much older than a run's manifest the end file that names it may read.
+END_TIME_SLACK_S = 60.0
+
 #: Seconds registration waits for the case lock (held only while another run registers) before giving up.
 LOCK_WAIT_S = 10.0
 #: Known version ids a PARENT_NOT_FOUND refusal lists.
@@ -369,6 +372,22 @@ def read_end(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None
         return None
     doc = _doc(_attempts_dir(channel, case_id) / f"end-{n}.json", END_SCHEMA)
     return doc if doc is not None and doc.get("attempt") == n else None
+
+
+def ends_since(channel: str | Path, mtime_ns: int) -> list[tuple[str, int]]:
+    """``(case_id, attempt)`` of the end files written since ``mtime_ns``, newest first; found by their file times,
+    without reading them. A file up to ``END_TIME_SLACK_S`` older counts too (coarse or differing file clocks)."""
+    since, found = mtime_ns - int(END_TIME_SLACK_S * 1e9), []
+    for case_id in filter(valid_id, _listdir(Path(channel) / DESIGNS)):
+        with contextlib.suppress(OSError), os.scandir(_attempts_dir(channel, case_id)) as entries:
+            for entry in entries:
+                match = _ATTEMPT_NAME.fullmatch(entry.name)
+                if match and entry.name.startswith("end-"):
+                    with contextlib.suppress(OSError):
+                        written = entry.stat().st_mtime_ns
+                        if written >= since:
+                            found.append((written, case_id, int(match.group(1))))
+    return [(case_id, n) for _written, case_id, n in sorted(found, reverse=True)]
 
 
 def read_beat(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None:
