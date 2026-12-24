@@ -39,6 +39,7 @@ that are not in a release yet come first, under "Unreleased".
 - `render`, `present` and `figure` on Windows also find a Chrome installed for one user, and use Edge when there is no Chrome or Chromium. (#197)
 - `os-optics-kit present init --animate` plays back the first target that varies over the study, and a missing matplotlib or Pillow is reported as `PLOT_EXTRA_MISSING`. (#45)
 - The external comparisons of the four interop cases were rerun with os-optics 0.19.0, and the case pages and guides name the versions used. The agreement figures are unchanged, except that the metasurface pages give 5.8 % as the largest spot-radius deviation of the test set: the earlier 4.3 % left out the 1.5 degree case. (#54)
+- `cad export` keeps the checked STEP file of a lens whose drawing cannot be laid out on one A3 sheet. The element is `INCOMPLETE` (it was `UNSUPPORTED` with no files), `missing_files` names the PDF and DXF, and the export is `INCOMPLETE` with exit 2.
 
 ### Fixed
 
@@ -100,6 +101,9 @@ that are not in a release yet come first, under "Unreleased".
 - Live: a workspace that was moved or imported keeps its results. Its runs are found where the workspace lies now, a run that was really replaced still shows as replaced, and the older folder is only read. (#184)
 - Live feed: a script's attempt ends after a minute without an evaluation, or with the exit code of its process. The `multiprocessing` workers of a script share its one attempt, which counts their evaluations also when a `Pool` stops them. A folder's channel takes the work of that folder and the folders directly in it only, and `commands.jsonl` is bounded: at 1 MiB it becomes `commands.1.jsonl`. (#220)
 - The `interop-quantum` case runs again. Its window glass now states that it is assumed lossless in bulk, which the Engine's network export needs; its four layouts with a window were refused as `OUT_OF_MODEL_SCOPE`. (#86)
+- `cad export` draws small and strongly curved lenses it refused with `DRAWING_DOES_NOT_FIT`. The scale is the largest at which the whole sheet is legible, the ISO 10110 table gives a long radius the width it needs, and the dimension texts and radius leaders of very small parts keep clear of each other.
+- On a `cad export` drawing, the radius leader of a concave surface reaches it from the air side where there is room, instead of through the glass of the rim.
+- The `achromatic-imaging` case says that `studies/sensitivity_imaging.json` runs only through its `workflow.py`, and the refusal of a study parameter without `ops` says when a spec may leave them out.
 
 ## 0.10.0
 
