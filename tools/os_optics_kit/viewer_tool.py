@@ -173,7 +173,7 @@ def _wait_until_stopped(stop_event: threading.Event) -> None:
 
 
 def _open_channel(channel: Path, spec: Any, *, default: bool) -> None:
-    """The live channel of a Viewer that serves (a start that fails makes none): it exists from now on, so the work
+    """The live channel of a Viewer that serves (a start that fails marks none): it exists from now on, so the work
     of any agent here is fed to it (the Engine's monitor provider, ``live.provider``), not only ``live run``.
     ``default``: a folder's cache channel this Viewer follows stays the folder's channel when a workspace is created
     around the folder while it runs (the first ``node commit``), so later runs still reach it."""
@@ -286,8 +286,11 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps(json_safe(reused), ensure_ascii=True, separators=(",", ":")), file=stdout,
                           flush=True)
                     return 0
-            if live_channel is not None and args.evaluate:  # the evaluation shows in the channel too
-                _open_channel(live_channel, spec, default=args.channel is None)
+            if live_channel is not None and args.evaluate:  # its own evaluation is fed to a channel that exists
+                from .live.channel import make_channel
+
+                with contextlib.suppress(OSError):
+                    make_channel(live_channel)
             session = ViewerSession(
                 spec,
                 poll_interval=args.poll_interval,

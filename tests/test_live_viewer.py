@@ -1280,6 +1280,13 @@ class LiveViewerTests(unittest.TestCase):
                                       capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
                 self.assertEqual((done.returncode, done.stdout), (4, ""), done.stderr)
                 self.assertFalse((tmp / "cache" / "os-optics-kit" / "live").exists(), args)
+            # its own evaluation needs the channel before the Viewer serves, but not the mark
+            with socket.create_server(("127.0.0.1", 0)) as taken:
+                done = subprocess.run([sys.executable, *KIT, "view", str(project), "--live", "--evaluate", "--no-open",
+                                       "--port", str(taken.getsockname()[1])],
+                                      capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+            self.assertEqual((done.returncode, done.stdout), (4, ""), done.stderr)
+            self.assertEqual(list(tmp.glob("cache/os-optics-kit/live/*/folder.json")), [])
 
     def test_the_viewers_own_evaluation_shows_in_a_new_channel(self):
         with TempDir() as tmp:
@@ -1293,6 +1300,7 @@ class LiveViewerTests(unittest.TestCase):
             try:
                 channel = Path(json.loads(viewer.stdout.readline())["live"]["channel"])
                 self.assertEqual(len(list(channel.glob("designs/*/attempts/1.json"))), 1)
+                self.assertTrue((channel / "folder.json").is_file())  # it serves, so the folder keeps the channel
             finally:
                 viewer.terminate()
                 viewer.communicate(timeout=30)
