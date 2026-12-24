@@ -18,6 +18,7 @@ that are not in a release yet come first, under "Unreleased".
 - `field-points`, `optimize` and `mtf` refuse a missing configuration with `CONFIGURATION_REQUIRED` and an unknown one
   with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
   open from the working directory.
+- Development tools: `scripts/dev_env.py` names the Engine in the Kit version when the wheel requires exactly that Engine (`X.Y.Z+git.COMMIT.engine.VERSION`), so Kit wheels of one commit built for different Engines no longer share a file name (#253).
 
 ### Fixed
 
@@ -54,6 +55,7 @@ that are not in a release yet come first, under "Unreleased".
 - `optimize` refuses a spec that cannot work before it evaluates anything, with `SPEC_INVALID` and the path: an op that
   cannot be applied, an unknown observation, component, source or member, an imaging request the Engine rejects, or
   `trf` tolerances that are all below machine epsilon. Derivatives near a bound divide by the displacement applied.
+- Development tools: `scripts/released_viewer_check.py` removes the empty directories it made when its preparation fails, and reports a record it cannot write as `SETUP_ERROR` with exit status 4. It also compares `data-requirement-outcome` and requires that the page carries its camera across revisions (#74, #70).
 
 ## 0.10.0
 
