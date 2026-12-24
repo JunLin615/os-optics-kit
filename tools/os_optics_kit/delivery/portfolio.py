@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
 import threading
 from typing import Any, Callable
@@ -18,30 +19,39 @@ from .validation import require, token
 NAME = "delivery.json"
 
 
-def read(path: Path, known: State | None = None) -> State:
+def _bytes(path: Path) -> bytes:
     try:
-        return fold(wc.read_json(path), known)
+        return path.read_bytes()
     except FileNotFoundError:
         raise wc.WorkflowError("DELIVERY_MISSING", "no portfolio was issued for this requirement") from None
+
+
+def _verified(data: bytes, known: State | None = None) -> State:
+    try:
+        return fold(json.loads(data), known)
     except ValueError:
         raise wc.WorkflowError("DELIVERY_CORRUPT", "unreadable delivery ledger") from None
 
 
-_followed: dict[Path, tuple[tuple[int, ...], State]] = {}
+def read(path: Path) -> State:
+    return _verified(_bytes(path))
+
+
+_followed: dict[Path, tuple[bytes, State]] = {}
 _following = threading.Lock()
 
 
 def follow(path: Path) -> State:
     """The verified state for a decision on access, for reading only. A study asks before every measurement, and the
-    work it measures must not pay for the length of the ledger. So an unchanged ledger is not read again, and of a
-    longer one only the new events are verified."""
+    work it measures must not pay for the length of the ledger. So a ledger with the same bytes is not verified again, and
+    of a longer one only the new events are. The bytes are compared at every call, because the size and times of a file
+    can stay the same when its content changes."""
     with _following:
-        info = path.stat()
-        mark = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        data = _bytes(path)
         seen, state = _followed.pop(path, (None, None))
-        if state is None or seen != mark:
-            state = read(path, state)
-        _followed[path] = mark, state
+        if state is None or data != seen:
+            state = _verified(data, state)
+        _followed[path] = data, state
         return state
 
 

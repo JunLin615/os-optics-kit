@@ -106,6 +106,8 @@ One order does count: under `FLOAT_BY_STOP` or `IMAGE_F_NUMBER` the Engine follo
 The Project retains catalog fact provenance. Changing only how a value was established leaves the key unchanged.
 For the same refractive stack, imports declaring different model validity ranges share one slot.
 The model range still limits available measurements. Material and coating data belong to the key.
+So does the `approximations` list of a model: it declares how the lens is simulated, and the Engine traces an opaque glass
+rim because of one of its entries. Keep the list unchanged when you edit something else.
 Keep catalog pins, source licenses and required notices with the node. All configurations must lower
 and resources must match. Tree garbage
 collection retains delivery nodes and ancestry. The native Project in history remains editable by
