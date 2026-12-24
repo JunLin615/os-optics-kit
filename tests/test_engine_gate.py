@@ -228,6 +228,20 @@ class InstalledTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn(engine_gate.MISMATCH, summary)
 
+    def test_the_kit_wheel_built_for_the_engine_must_be_installed(self):
+        selection = ["--expect", "0.15.0", "--expect-sha256", SHA, "--expect-kit-sha256"]
+        report = {**self.report("0.15.0", verified=False), "kit_source": {"mode": "wheel", "sha256": OTHER_SHA}}
+        report["engine_source"]["mode"] = "local-wheel"
+        code, summary, _ = self.run_installed(report, *selection, OTHER_SHA)
+        self.assertEqual(code, 0)
+        self.assertIn(f"| Kit wheel SHA-256 | {OTHER_SHA} |", summary)
+        from_checkout = {**report, "kit_source": {"mode": "source"}}
+        for installed, digest in ((report, SHA), (report, ""), (from_checkout, OTHER_SHA)):
+            with self.subTest(digest=digest, kit=installed["kit_source"]):
+                code, _, out = self.run_installed(installed, *selection, digest)
+                self.assertEqual(code, 1)
+                self.assertIn("installed Kit wheel SHA-256", out)
+
 
 class BaselineMovesTests(unittest.TestCase):
     def test_moves(self):

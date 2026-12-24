@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -163,6 +164,40 @@ class DevEnv(unittest.TestCase):
                 self.assertEqual(dev_env.require_engine(self.tmp, version), {"declared": declared, "built": built})
                 self.assertEqual((self.tmp / "pyproject.toml").read_text(encoding="utf-8"),
                                  text.replace(declared, built))
+
+    def test_stated_versions_give_a_pair_without_local_versions(self):
+        (self.version_file).write_text('__version__ = "9.0.0"\n', encoding="utf-8")
+        git(self.engine, "commit", "-qam", "an Engine outside the published range")
+        made = {}
+
+        def build(name, folder, out, commit):
+            made[name] = {relative: (folder / relative).read_text(encoding="utf-8")
+                          for relative in (*dev_env.VERSION_FILES[name], "pyproject.toml")}
+            return {"commit": commit, "version": "9.0.0" if name == dev_env.ENGINE else "KIT"}
+
+        argv = ["--engine", str(self.engine), "--revision", "HEAD", "--wheel-only", "--out", str(self.tmp / "out")]
+        with patch.object(dev_env, "build", side_effect=build), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev_env.main([*argv, "--stated-versions"]), 0)
+        record = json.loads(out.getvalue())["builds"][dev_env.KIT]
+        self.assertEqual(record["requirement"]["built"], "os-optics==9.0.0")
+        self.assertIn('"os-optics==9.0.0"', made[dev_env.KIT]["pyproject.toml"])
+        self.assertNotIn("+git", "".join(text for files in made.values() for name, text in files.items()
+                                         if name != "pyproject.toml"))
+        for other in (["--working-tree"], ["--version", "1.0"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                dev_env.main(["--engine", str(self.engine), "--out", str(self.tmp / "out"), "--stated-versions", *other])
+
+    def test_the_source_archive_is_recorded_with_its_digest(self):
+        def build(argv, what, env):
+            folder = Path(argv[argv.index("--outdir") + 1])
+            folder.mkdir()
+            (folder / "os_optics_kit-0.10.0.tar.gz").write_bytes(b"archive")
+
+        with patch.object(dev_env, "run", side_effect=build):
+            record = dev_env.build_sdist(self.scratch / "kit", self.tmp)
+        self.assertEqual(record, {"file": "os_optics_kit-0.10.0.tar.gz",
+                                  "sha256": hashlib.sha256(b"archive").hexdigest()})
+        self.assertEqual((self.tmp / record["file"]).read_bytes(), b"archive")
 
     def test_the_kit_accepts_only_the_engine_its_build_requires(self):
         def supported(installed, requirement):

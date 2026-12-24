@@ -269,6 +269,7 @@ SCRIPT_JOBS = {
     "scripts/check_prescription_dist.py": ("dist",),
     "scripts/report_alignment.py": ("tools",),
     "scripts/engine_gate.py": tuple(sorted(ENGINE_JOBS)),
+    "scripts/dev_env.py": ("dist", "mains"),
     "scripts/changed_cases.py": ("cases",),
     "scripts/verified_tree.py": ("cases",),
     "scripts/lens_workflow_smoke.py": ("mains",),

@@ -37,9 +37,9 @@ Development and release are separate tracks.
   independent of the engine gate, PyPI, tags and the catalog service ([In CI](#in-ci)). It checks the interface the
   lens workflow uses across the three repositories; other Kit changes need no Lens and no local build of another
   repository's `main` ([Choose the checks](../CONTRIBUTING.md#choose-the-checks)). The CI Engine jobs test a wheel
-  built from Engine `main`; a branch that moves the verified Engine or catalog baseline uses the
-  published Engine instead. When catalog data is needed, a development check uses a catalog fixture from the
-  Engine checkout or the pinned snapshot of `baseline.json` (below). A development check never pins or downgrades a
+  built from Engine `main`, whatever version it states, with a Kit wheel built for it; a branch that moves the
+  verified Engine or catalog baseline uses the published Engine instead. When catalog data is needed, a development
+  check uses a catalog fixture from the Engine checkout or the pinned snapshot of `baseline.json` (below). A development check never pins or downgrades a
   package to a published PyPI version to pass, and never takes the live online catalog as its acceptance baseline.
 - **Release**: the PyPI packages, the official website and the online catalog form their own coordinated release
   and deployment track, run by the maintainers. `os-optics-lens` is on PyPI as its own release; the Kit does
@@ -64,7 +64,9 @@ Each package is built from a copy of its source with a local version such as `X.
 lies outside the published range, the Kit wheel requires exactly that Engine version instead, and the Kit accepts that
 Engine only; `pip check` passes either way. `run-dev/os-optics-kit.build.json` records the commits, the uncommitted
 files, the wheels with their SHA-256 and both requirements. A source that is missing, has changed or has uncommitted
-changes you did not ask for is refused; a published package never replaces it.
+changes you did not ask for is refused; a published package never replaces it. `--sdist` adds the Kit's source archive,
+built from the same copy. `--stated-versions` leaves out the local version, as the CI Engine jobs need it for tests that
+compare versions; then only the commits and SHA-256 of the record tell such a build from a release.
 
 Run the command again after a change (`--venv DIR` updates an environment you keep), or run the code of the checkout in
 that environment with `PYTHONPATH=tools`. For the checks and cases of the alignment runner, pass it the two wheels:
@@ -237,11 +239,11 @@ jobs, test files and cases that read the files you name, as a guide for a local 
 
 - **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
   Engine and Lens built from source)") checks the lens starting-point workflow. It checks out the Kit commit under
-  test, `JunLin615/os-optics` `main` and `JunLin615/os-optics-lens` `main`, builds each as a wheel
-  (`python -m build --wheel`) and installs the three wheel files together into one new environment; only third-party
-  dependencies come from the package index. It never reads the engine gate or `baseline.json`'s engine selection,
-  never installs an OpenSci package from PyPI and uses no tag or release. `scripts/mains_provenance.py` then records
-  the three commit SHAs (and the parents of the Kit commit) with each wheel's file name,
+  test, `JunLin615/os-optics` `main` and `JunLin615/os-optics-lens` `main`; `scripts/dev_env.py` builds each as a wheel
+  and installs the three wheel files together into one new environment, also when that Engine is outside the Kit's
+  published range; only third-party dependencies come from the package index. It never reads the engine gate or
+  `baseline.json`'s engine selection, never installs an OpenSci package from PyPI and uses no tag or release.
+  `scripts/mains_provenance.py` then records the three commit SHAs (and the parents of the Kit commit) with each wheel's file name,
   version and SHA-256 in the job summary and `run-mains/sources.json`, and fails unless each of the three
   distributions in the environment was installed from that very wheel (PEP 610 `direct_url.json`: the `file://` URL
   and the SHA-256). The environment then runs `scripts/lens_workflow_smoke.py`, the complete worked example of
@@ -258,13 +260,16 @@ jobs, test files and cases that read the files you name, as a guide for a local 
 - **Engine jobs** of `ci.yml` check the Kit against a wheel built from Engine `main`, also when a compatible Engine is
   already on PyPI. A branch whose verified Engine or catalog baseline differs from its merge base with `main`
   selects the published Engine and its release-tag fixtures instead. "Engine candidate gate" reads `baseline.json`;
-  "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, builds
-  one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. The prescription fixtures
+  "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, runs
+  `scripts/dev_env.py` once: one Engine wheel and one Kit wheel that accepts it
+  ([Develop against an Engine source](#develop-against-an-engine-source)), shared with every Engine job as the artifact
+  `engine-wheel` with the record of their commits and SHA-256. The prescription fixtures
   of that checkout reach "Kit distributions" as the artifact `engine-fixtures`. Each job below except
-  "Kit distributions" installs that wheel (or the published version, from PyPI) into a new environment with the
-  alignment runner and fails unless `scripts/engine_gate.py installed` finds exactly the selected version and
-  SHA-256; the step "Installed engine" writes both to the job summary. "Kit distributions" compares the same
-  version and SHA-256 with pip's install report (`scripts/check_prescription_dist.py`). A selection without a SHA-256 fails rather
+  "Kit distributions" installs those two wheels (or the published version from PyPI, and the Kit of the checkout) into a
+  new environment with the alignment runner and fails unless `scripts/engine_gate.py installed` finds exactly the
+  selected version and SHA-256, and that Kit wheel; the step "Installed engine" writes them to the job summary.
+  "Kit distributions" compares the same version and SHA-256 with pip's install report
+  (`scripts/check_prescription_dist.py`). A selection without a SHA-256 fails rather
   than comparing the version alone (`ENGINE_SHA256_MISSING`): the gate refuses a published release the index lists
   without one, and the check fails on an empty digest.
   - "Engine tests (group N)": the runner's check `offline-tests` (the test suite with an empty catalog store,
@@ -297,7 +302,9 @@ jobs, test files and cases that read the files you name, as a guide for a local 
     installed commands. For each archive, pip installs the Engine through the Kit's dependency metadata, held to the
     selected Engine by a constraint: the shared wheel, or for a published release exactly `os-optics==VERSION`, so a
     newer release of the Kit's range on PyPI is not installed. The job fails unless pip's install report has the
-    selected version and SHA-256 (`--engine-version`, `--engine-sha256`). Run without these options, the script
+    selected version and SHA-256 (`--engine-version`, `--engine-sha256`). When Engine `main` is outside the Kit's
+    published range, the job installs the wheel and the source archive "Engine under test" built to require that Engine
+    instead of the package job's, which no longer admit it. Run without these options, the script
     tests what pip takes from the Kit's range.
 - **Local checks beyond CI**: no workflow runs on a schedule. Another operating system, another Python version of
   `baseline.json` (the runner uses the interpreter that runs it), a newer engine release on PyPI as a candidate
