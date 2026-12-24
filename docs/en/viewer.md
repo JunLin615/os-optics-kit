@@ -420,6 +420,15 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   card says **Earlier run finished** instead. What the Engine says of the model stands on a line of its own
   under the target count: **Outside the model's scope**, with the light paths still shown, or **Engine status:
   undetermined**.
+- **A missing beam:** a finished attempt without a current result says why beside its result, and **Figure** stays
+  closed with the same reason. `pending`: the result is still being checked. `replaced`: another run has taken its run
+  directory, or the directory is gone. `other input`: that directory holds a run of other Project content. `not
+  current`: the run failed the current check, with the reason (the Engine or catalog has changed, the run files are
+  damaged, the Project cannot be read, ...). **Copy command** gives the `live run` command that recomputes the recorded
+  Project as a new attempt in a run directory of its own; run it in a terminal or give it to your assistant. The old
+  record stays. Should the Project file change before you run it, the command is refused (`VERSION_CONFLICT`); the page
+  then gives one that uses the channel's copy. The page itself starts nothing. Without the command it says what to do
+  instead: open the newer run of the same version, correct the Project, or run the design again from your own file.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The

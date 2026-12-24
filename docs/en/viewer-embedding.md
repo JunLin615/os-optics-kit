@@ -348,6 +348,10 @@ be read after the click, so when it then turns out not to be such a file (or is 
 started for it then, as if it had not been sent. A standalone page (a browser tab of its own) downloads directly, as
 before.
 
+**Recomputing.** The viewer starts no run and has no message that asks the workbench for one. Where a result is no
+longer current, the Live page shows the `live run` command that recomputes it, for a terminal or the assistant. Its
+copy button also works in a frame without the `clipboard-write` permission.
+
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque
 origin. A workbench document that is itself sandboxed (an opaque `"null"` origin) is refused: no proof is ever sent to it. The workbench enforces the published destination through redirects for both its liveness probe and the iframe

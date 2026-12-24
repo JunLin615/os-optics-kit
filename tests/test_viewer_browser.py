@@ -2698,7 +2698,7 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
 def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_stage_curtained(tmp_path):
     """A featured attempt with no snapshot is asked for at once (a version-tree pin, a held tab) and again while it has
     none, so its view comes in seconds, not at the next keep-alive. An attempt that cannot get one (its Project is no
-    Project; no Project at all, past the wait) never keeps the stage curtained: the stage shows the home bench and a note
+    Project) or does not get one within the wait never keeps the stage curtained: the stage shows the home bench and a note
     says why."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
@@ -2751,8 +2751,10 @@ def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_st
                     assert (st["caseKey"], st["attemptKey"], st["owner"]) == ("gamma", "gamma/1", "~home"), st
                     assert st["note"] == "Gamma · v1 · a1: its Project cannot be shown · showing the home bench", st
 
-                    # no Project at all (the hub keeps preparing): dark while it may still come, asked for again, then
-                    # the home bench with a note
+                    # a hub that keeps preparing: dark while the view may still come, asked for again, then the home
+                    # bench with a note
+                    page.route("**/cases/delta/attempts/1/snapshot", lambda route: route.fulfill(
+                        status=503, json={"error": {"code": "STREAM_SESSION_PENDING", "message": "preparing"}}))
                     page.evaluate("() => window.__live.hold('delta')")
                     page.wait_for_function("() => document.getElementById('curtain').classList.contains('hold')",
                                            timeout=5000)
@@ -3012,7 +3014,8 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
                 assert (got["act"], got["st"]) == ("v1 other input", ""), got
                 assert got["tabTitle"].endswith("v1 other input: " + why), got
                 assert "stale" in got["row"][0].split() and got["row"][1].endswith(" · other input: " + why), got
-                assert got["card"] == ["other input", why], got
+                assert got["card"] == [
+                    "other input", "The run folder holds a run of a different Project, so its beam is not shown."], got
                 assert (got["sel"]["id"], got["sel"]["atts"], got["sel"]["resultAt"]) == ("mixed", {}, None), got
                 assert got["met"] == "—", got
                 page.click("#tabs-track .tabw:first-child .vt-toggle")

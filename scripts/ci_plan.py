@@ -105,6 +105,7 @@ VIEWER_TESTS = (
     "tests/test_live_design_scope_browser.py",
     "tests/test_live_requirement_page_browser.py",
     "tests/test_live_history_browser.py",
+    "tests/test_live_recovery_browser.py",
     "tests/test_live_result_card_browser.py",
     "tests/test_live_path_reveal_browser.py",
     "tests/test_live_instruments_browser.py",

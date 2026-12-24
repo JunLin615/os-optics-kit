@@ -699,6 +699,19 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-model { width: fit-content; max-width: 100%; margin-top: 10px; font: 500 11px/1.35 var(--sans); color: var(--dim); }
 .f-model.out { padding: 3px 7px; border: 1px solid var(--line); border-left: 2px solid var(--ink-2); color: var(--ink-2); }
 .prior .f-model { color: var(--dim); }
+/* why the beam is missing and the command that brings it back: readable, selectable text */
+.f-help { margin-top: 10px; font: 400 12px/1.45 var(--sans); color: var(--ink-3); pointer-events: auto; }
+.f-help p { margin: 0 0 6px; }
+.f-help code {
+  display: block; max-height: 9em; overflow-y: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 3px;
+  font: 500 11px/1.4 var(--mono); color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text;
+}
+.f-help button {
+  margin-top: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 3px; background: none; cursor: pointer;
+  font: 500 12px/1 var(--sans); color: var(--ink-2);
+}
+.f-help button:hover { border-color: currentColor; }
+.f-help button:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
 .f-spots { display: flex; gap: 6px; margin-top: 14px; }
 .f-spots .cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .f-spots canvas { border-radius: 50%; background: var(--spot-bg); }
