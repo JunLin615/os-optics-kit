@@ -9,9 +9,12 @@ import json
 import math
 import unittest
 
+from os_optics_kit import field_geometry as fg
 from os_optics_kit import field_points as fp
+from os_optics_kit import geometry3d as g
 from os_optics_kit import imaging_results as ir
 
+from test_field_aberrations_stop_engine import stop_project
 from workflow_fixtures import HAS_ENGINE, ROOT, TempDir, invoke, requires_engine
 
 CASE = ROOT / "cases" / "aspheric-lens" / "project.json"
@@ -112,6 +115,8 @@ class AngularFieldPoints(unittest.TestCase):
         self.assertEqual(len(derivation["removed_sources"]), 9)
         self.assertEqual([s["source_id"] for s in derivation["added_sources"]], ["FP0", "FP1", "FP2"])
         self.assertEqual(json.loads(CASE.read_text(encoding="utf-8"))["components"][1]["instance_id"], "SRC0_0")
+        self.assertEqual((derivation["spectrum"]["rule"], derivation["spectrum"]["changed"]),
+                         ("REFERENCE_LINES", False))
 
 
 @requires_engine
@@ -139,8 +144,8 @@ class ImageHeightsAndConjugates(unittest.TestCase):
 
     def test_object_heights_need_a_finite_object(self):
         project = json.loads(CASE.read_text(encoding="utf-8"))
-        reference = next(c for c in project["components"] if c["instance_id"] == REFERENCE)
-        reference["source_model"].update(waist_radius_mm=0.002, waist_position_mm=-500.0)
+        reference_source = next(c for c in project["components"] if c["instance_id"] == REFERENCE)
+        reference_source["source_model"].update(waist_radius_mm=0.002, waist_position_mm=-500.0)
         finite = self.base / "finite.json"
         finite.write_text(json.dumps(project), encoding="utf-8")
         report = fp.run(_request(project=finite, kind="OBJECT_HEIGHT", values=[0.0, 20.0], mtf_frequencies=None,
@@ -151,10 +156,82 @@ class ImageHeightsAndConjugates(unittest.TestCase):
         self.assertEqual(point["chief_ray"]["aim"], "AIMED")
         self.assertEqual(point["first_order"]["kind"], "MAGNIFICATION_TIMES_HEIGHT")
         self.assertLess(point["first_order"]["magnification"], 0.0)  # a real, inverted image
+        # the plane is the infinity focus, short of the object's image: the first-order height is the paraxial chief ray's
+        reference = report["conditions"]["first_order"]
+        self.assertIsNone(point["first_order"]["reason"])
+        self.assertGreater(reference["paraxial_image_from_plane_mm"], 1.0)
+        self.assertGreater(point["first_order"]["reference_height_mm"], 1.0)
+        self.assertLess(abs(point["first_order"]["relative_difference"]), FIRST_ORDER_TOLERANCE)
+        # without the entrance pupil A h is the reference on the object's image and there is none on another plane
+        conjugate = report["conditions"]["conjugate"]
+        frame = fg.make_frame(reference_source, conjugate, report["plane"]["u_axis"], report["plane"]["v_axis"], 0.0,
+                              report["conditions"]["aim"]["centre_mm"])
+        origin = report["plane"]["origin_mm"]
+        for shift, reason in ((0.0, "PLANE_NOT_CONJUGATE"), (reference["paraxial_image_from_plane_mm"], None)):
+            image = g.add(origin, g.scale(frame.axis, shift))
+            unknown = fp.paraxial_reference(project, REFERENCE, PLANE, 587.5618, frame, image)
+            self.assertEqual(unknown["reason"], reason)
+            self.assertEqual(unknown["chief_ray_magnification"], None if reason else unknown["magnification"])
         code, _out, err = invoke(fp.main, [str(CASE), "--plane", PLANE, "--source", REFERENCE, "--out",
                                            str(self.base / "x"), "--object-heights-mm", "1"])
         self.assertEqual(code, 4)
         self.assertIn('"OBJECT_AT_INFINITY"', err)
+
+    def test_a_height_beyond_the_field_gives_the_reason_and_the_largest_height_reached(self):
+        report = fp.run(_request(kind="IMAGE_HEIGHT", values=[0.0, 8.0, 40.0], mtf_frequencies=None, launch_grid=None,
+                                 imaging_request=None), self.base / "edge", session=self.session)
+        self.assertLess(report["execution"]["evaluations"], fp.MAX_EVALUATIONS)
+        self.assertEqual(report["points"][1]["status"], "EVALUATED")
+        beyond = report["points"][2]
+        self.assertIn(beyond["reason"], ("NO_ARRIVAL", "CHIEF_RAY_PATH_DIFFERS"))
+        self.assertIn("the largest height reached is", beyond["message"])
+
+    def test_a_stop_behind_the_lens(self):
+        # an ideal f = 100 mm lens at x = 10, its object 300 mm before it; the stop 40 mm behind it puts the entrance
+        # pupil 200/3 mm behind it, the stop in its focal plane at infinity
+        def project(name, stop_x, plane_x):
+            document = stop_project((0.0, 0.0))
+            document["components"] = [c for c in document["components"] if c["instance_id"] in ("STOP", "LENS", "AXIS")]
+            for component in document["components"]:
+                if component["instance_id"] == "STOP":
+                    component["nominal_pose"]["position_mm"][0] = stop_x
+                elif component["instance_id"] == "AXIS":
+                    component["source_model"].update(waist_radius_mm=0.01, waist_position_mm=-290.0)
+            document["observations"][0]["pose"]["position_mm"][0] = plane_x
+            path = self.base / f"{name}.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            return path
+
+        for name, stop_x, plane_x, per_height, image in (("behind", 50.0, 110.0, 3.0 / 11.0, 50.0),
+                                                         ("telecentric", 110.0, 160.0, 0.5, 0.0)):
+            with self.subTest(name):
+                path = project(name, stop_x, plane_x)
+                report = fp.run(fp.Request(path, "focus", "OBJECT_HEIGHT", [0.0, 2.0]), self.base / name,
+                                session=self.session)
+                point = report["points"][1]
+                self.assertAlmostEqual(point["chief_ray"]["image_height_mm"], 2.0 * per_height, places=9)
+                self.assertAlmostEqual(point["first_order"]["reference_height_mm"], 2.0 * per_height, places=9)
+                self.assertAlmostEqual(report["conditions"]["first_order"]["paraxial_image_from_plane_mm"], image,
+                                       places=9)
+        report = fp.run(fp.Request(self.base / "behind.json", "focus", "IMAGE_HEIGHT", [0.0, 1.0, 30.0]),
+                        self.base / "rim", session=self.session)
+        self.assertEqual([p["reason"] for p in report["points"]], [None, None, "NO_ARRIVAL"])
+        # the lens rim (12.7 mm) ends the field where the ray towards the entrance pupil passes it: 19.05 mm
+        message = report["points"][2]["message"]
+        largest = float(message.split("largest height reached is ")[1].split(" mm")[0])
+        self.assertTrue(19.05 * 0.97 < largest <= 19.05, message)
+
+    def test_the_derivation_states_the_copies_spectrum(self):
+        waves = [486.1, 587.5618, 656.3]
+        report = fp.run(_request(values=[0.0], wavelengths_nm=waves, mtf_frequencies=None, launch_grid=None,
+                                 imaging_request=None), self.base / "spectrum", session=self.session)
+        spectrum = report["evaluated"]["derivation"]["spectrum"]
+        self.assertEqual((spectrum["rule"], spectrum["changed"]), ("EQUAL_SHARES", True))
+        self.assertEqual(spectrum["declared"]["wavelength_nm"], 587.5618)
+        evaluated = json.loads((self.base / "spectrum" / "evaluated-project.json").read_text(encoding="utf-8"))
+        copy = next(c for c in evaluated["components"] if c["instance_id"] == "FP0")
+        self.assertEqual(spectrum["evaluated"], {"spectral_lines": copy["source_model"]["spectral_lines"]})
+        self.assertEqual([line["wavelength_nm"] for line in spectrum["evaluated"]["spectral_lines"]], waves)
 
     def test_refusals_name_what_to_state(self):
         cases = {"SOURCE_REQUIRED": ["--angles-deg", "5"],
@@ -187,6 +264,15 @@ class ImageHeightsAndConjugates(unittest.TestCase):
         project = json.loads((self.base / "r" / "run" / "project.json").read_text(encoding="utf-8"))
         self.assertEqual(sorted(c["instance_id"] for c in project["components"] if c["optical_role"] == "source"),
                          ["FP0", "FP1"])
+        # a rerun without the run and the MTF leaves neither beside its report; the user's files stay
+        for note in ("notes.txt", "run/notes.txt", "imaging-7.json"):
+            (self.base / "r" / note).write_text("mine", encoding="utf-8")
+        fp.run(fp.Request(project=ideal, plane="focus", kind="ANGULAR", values=[0.0, 5.0], pivot_mm=[10.0, 0.0, 20.0]),
+               self.base / "r", overwrite=True, session=self.session)
+        self.assertEqual(sorted(p.relative_to(self.base / "r").as_posix() for p in (self.base / "r").rglob("*")),
+                         ["evaluated-project.json", "field-points.json", "imaging-7.json", "notes.txt", "run",
+                          "run/notes.txt"])
+
 
 if __name__ == "__main__" and HAS_ENGINE:
     unittest.main()

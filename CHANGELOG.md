@@ -13,6 +13,12 @@ that are not in a release yet come first, under "Unreleased".
   limits of a DFX profile (`geometry`). They never change the search or the ranking. `dfx check` measures
   `min_air_gap_mm`.
 
+### Changed
+
+- `field-points`, `optimize` and `mtf` refuse a missing configuration with `CONFIGURATION_REQUIRED` and an unknown one
+  with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
+  open from the working directory.
+
 ### Fixed
 
 - `field`, `fans` and `mtf` compare each chief ray's surfaces with the on-axis field's (`chief_ray_path`). A ray that
@@ -41,6 +47,10 @@ that are not in a release yet come first, under "Unreleased".
   that is gone. Its version has no parent and says that its ancestry is unknown. `live run` still refuses such an edit.
 - A Live case created before its requirement had a solution belongs to the first solution that runs it, so another
   solution gets its own case.
+- `field-points` compares a finite object with the paraxial chief ray's height on the plane, also on a defocused one. An
+  image height beyond the field ends with the reason its chief ray was lost and the largest height reached.
+  `evaluated.derivation` records the spectrum of the copies. `--overwrite` removes the run and imaging documents that an
+  earlier `field-points` left when the new request writes none.
 - `optimize` refuses a spec that cannot work before it evaluates anything, with `SPEC_INVALID` and the path: an op that
   cannot be applied, an unknown observation, component, source or member, an imaging request the Engine rejects, or
   `trf` tolerances that are all below machine epsilon. Derivatives near a bound divide by the displacement applied.

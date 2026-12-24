@@ -220,7 +220,7 @@ def _configured(project: dict, configuration: str | None) -> dict:
     from os_optics.local import LocalRunError
 
     try:
-        return optimize._configured(project, configuration)
+        return wc.configured(project, configuration, option='"configuration" in the spec', path="configuration")
     except LocalRunError as exc:
         raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the Project while selecting its configuration",
                                problems=wc._problems(exc)) from None

@@ -23,6 +23,7 @@ What it provides:
   never PASS or NOT_APPLICABLE (UNKNOWN when its selected targets are met or none is selected), keeps FAIL /
   OUT_OF_MODEL, and exits 3 whatever its class (``requirement_exit_code``), as under the Engine's ``requirements`` exit
   contract;
+* ``configured``: the Project of one configuration, with one set of refusals (``check_configuration``);
 * ``freshness`` delegates to the Engine's CURRENT / HISTORICAL / UNDETERMINED decision with its reasons;
 * sha256 / JSON / CSV writers (LF line endings), the kit's one atomic text writer (``write_text_atomic``) and
   bounded-output helpers.
@@ -33,6 +34,7 @@ The Engine is imported only inside the functions that need it, so ``--help`` of 
 from __future__ import annotations
 
 import contextlib
+import copy
 import csv
 from decimal import Decimal
 import errno
@@ -70,6 +72,13 @@ class WorkflowError(Exception):
 
     def as_dict(self):
         return {"code": self.code, "message": str(self), **json_safe(self.details)}
+
+
+class UsageParser(ArgumentParser):
+    """A command's parser whose usage errors are refusals with the code ``BAD_ARGUMENT``."""
+
+    def error(self, message):
+        raise WorkflowError("BAD_ARGUMENT", message)
 
 
 #: ``errno`` of a refused write that waiting does not end: no permission (a read-only sandbox, folder or file) or a
@@ -595,6 +604,34 @@ def check(document):
     from os_optics.local import json_api
 
     return json_api.check_project(document)
+
+
+def check_configuration(ids, configuration_id, *, what="the Project", option="--configuration", **details):
+    """Refuse a choice among the configurations ``ids`` of ``what`` that names none of them: the one set of codes of
+    the kit's commands. ``CONFIGURATION_REQUIRED`` when there are configurations and none is named by ``option``,
+    ``CONFIGURATION_UNKNOWN`` for an id that is not one of them (also when there are none); both list
+    ``configurations``. ``details`` go into the refusal."""
+    ids = list(ids)
+    if configuration_id is None:
+        if ids:
+            raise WorkflowError("CONFIGURATION_REQUIRED", f"{what} declares configurations: choose one with {option} "
+                                f"({', '.join(map(str, ids))})", configurations=ids, **details)
+    elif configuration_id not in ids:
+        declared = f"its configurations are {', '.join(map(str, ids))}" if ids else "it declares no configurations"
+        raise WorkflowError("CONFIGURATION_UNKNOWN", f"{what} has no configuration {configuration_id!r}: {declared}",
+                            configurations=ids, **details)
+
+
+def configured(document, configuration_id, **naming):
+    """The Project of one configuration (the Engine's configured Project), or a copy of the Project itself when it
+    declares none. An unknown or missing choice is refused by ``check_configuration``, which takes ``naming``."""
+    ids = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
+    check_configuration(ids, configuration_id, **naming)
+    if not ids:
+        return copy.deepcopy(document)
+    from os_optics.local.configurations import configured_project
+
+    return configured_project(document, configuration_id).payload()
 
 
 def _problems(exc):

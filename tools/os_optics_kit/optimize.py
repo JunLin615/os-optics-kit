@@ -89,7 +89,8 @@ the search.
 Status / exit: CONVERGED 0 (the solver converged; best feasible Project written), NO_FEASIBLE 1 (no feasible
 candidate; no best-project.json, every candidate's margins in history.jsonl), STOPPED 2 (budget, iteration cap or a
 solver stop with a feasible best), INTERRUPTED 130 (Ctrl-C; files written so far kept), errors 4 (JSON on stderr:
-SPEC_INVALID, NOMINAL_AMBIGUOUS, CONFIGURATION_REQUIRED, PROJECT_REJECTED, OUTPUT_EXISTS, ...).
+BAD_ARGUMENT, SPEC_INVALID, NOMINAL_AMBIGUOUS, CONFIGURATION_REQUIRED, CONFIGURATION_UNKNOWN, PROJECT_REJECTED,
+OUTPUT_EXISTS, ...).
 """
 
 from __future__ import annotations
@@ -166,23 +167,6 @@ def _base_identity(document: dict[str, Any]) -> dict[str, Any]:
         raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the base Project; nothing was evaluated",
                                problems=(checked.get("error") or {}).get("problems", []))
     return {key: checked.get(key) for key in ("project_hash", "engine_input_hash", "catalog_version")}
-
-
-def _configured(document: dict[str, Any], configuration_id: Any) -> dict[str, Any]:
-    configurations = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
-    if not configurations:
-        if configuration_id is not None:
-            raise _invalid("the Project declares no configurations", "configuration")
-        return document
-    if configuration_id is None:
-        raise wc.WorkflowError("CONFIGURATION_REQUIRED", "the Project declares configurations: name one with "
-                               "\"configuration\" (it is flattened into a Project of that state)",
-                               configurations=configurations)
-    if configuration_id not in configurations:
-        raise _invalid(f"unknown configuration {configuration_id!r}", "configuration", configurations=configurations)
-    from os_optics.local.configurations import configured_project
-
-    return configured_project(document, configuration_id).payload()
 
 
 def _project(spec: dict[str, Any], spec_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -452,7 +436,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if "description" in document and not isinstance(document["description"], str):
         raise _invalid("must be text", "description")
     base, origin = _project(document, Path(spec_dir))
-    base = _configured(base, document.get("configuration"))
+    base = wc.configured(base, document.get("configuration"), option='"configuration" in the spec',
+                         path="configuration")
     variables = document.get("variables")
     if not isinstance(variables, list) or not variables:
         raise _invalid("give at least one variable", "variables")
@@ -1042,7 +1027,7 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
 # --------------------------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
-    parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("spec", type=Path, help="optimize spec (os-optics-kit.optimize-spec v1)")
     parser.add_argument("--out", type=Path, required=True, help="output directory (new or empty)")
     parser.add_argument("--method", choices=solvers.METHODS, help="solver (overrides the spec's solver.method)")

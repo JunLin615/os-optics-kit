@@ -41,7 +41,7 @@ Stdout: one compact JSON summary. Exit 0 COMPLETED (every line's tangential and 
 convergence check and every requested field was analysed; a request with convergence false runs no check, and
 counts.convergence_not_checked_curves says so), 2 INCOMPLETE (written anyway; mtf.json says what is missing), 4 refused: JSON
 error on stderr (BAD_ARGUMENT, OUTPUT_EXISTS, IMAGING_INVALID, MONITOR_NOT_FOUND, CONFIGURATION_REQUIRED,
-IMAGING_RUN_MISMATCH, RUN_UNREADABLE, ANALYSIS_REFUSED, PLOT_EXTRA_MISSING, ENGINE_NOT_INSTALLED).
+CONFIGURATION_UNKNOWN, IMAGING_RUN_MISMATCH, RUN_UNREADABLE, ANALYSIS_REFUSED, PLOT_EXTRA_MISSING, ENGINE_NOT_INSTALLED).
 
 Python:
   from os_optics_kit import mtf
@@ -100,11 +100,6 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]+")
 _FIGURE_SUFFIXES = (".png", ".svg", ".pdf", ".caption.txt", ".provenance.txt")
 
 
-class _Parser(wc.ArgumentParser):
-    def error(self, message):
-        raise wc.WorkflowError("BAD_ARGUMENT", message)
-
-
 # --------------------------------------------------------------------------------------------- Engine access
 
 def _engine_refusal(exc: Exception, **details: Any) -> wc.WorkflowError:
@@ -133,23 +128,17 @@ def _configurations(run: Path) -> list[dict[str, Any]] | None:
 
 def resolve_run(run: str | Path, configuration: str | None = None) -> Path:
     """The run directory holding the results: ``run`` itself, or ``run/configurations/<id>`` of a run of a Project
-    with configurations (``CONFIGURATION_REQUIRED`` without a known ``configuration``; ``BAD_ARGUMENT`` for a
-    ``configuration`` on an ordinary run)."""
+    with configurations (``CONFIGURATION_REQUIRED`` without a ``configuration``, ``CONFIGURATION_UNKNOWN`` for one
+    the run does not hold, also on an ordinary run)."""
     guard_delivery("mtf")
     run = Path(run)
     if not run.is_dir():
         raise wc.WorkflowError("RUN_UNREADABLE", f"{run} is not a run directory", run=run.as_posix())
     entries = _configurations(run)
-    if entries is None:
-        if configuration is not None:
-            raise wc.WorkflowError("BAD_ARGUMENT", f"{run} is not a run of a Project with configurations; omit "
-                                                   "--configuration", run=run.as_posix())
+    ids = [str(entry.get("configuration_id")) for entry in entries or []]
+    wc.check_configuration(ids, configuration, what=f"the Project of run {run}", run=run.as_posix())
+    if entries is None or configuration is None:
         return run
-    ids = [str(entry.get("configuration_id")) for entry in entries]
-    if configuration is None or configuration not in ids:
-        what = "needs --configuration ID" if configuration is None else f"has no configuration {configuration!r}"
-        raise wc.WorkflowError("CONFIGURATION_REQUIRED", f"{run} is a run of a Project with configurations and {what}; "
-                               f"configurations: {', '.join(ids) or 'none'}", run=run.as_posix(), configurations=ids)
     entry = entries[ids.index(configuration)]
     if entry.get("manifest_sha256") is None:
         raise wc.WorkflowError("RUN_UNREADABLE", f"configuration {configuration} of {run} was not written",
@@ -696,7 +685,7 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _Parser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run", nargs="?", type=Path, help="run directory (os-optics project run --out-dir RUN)")
     parser.add_argument("--monitor", help="observation plane of the analysis (RUN mode)")
     parser.add_argument("--out", type=Path, required=True, help="output directory (new or empty)")
