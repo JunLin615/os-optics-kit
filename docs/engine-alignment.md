@@ -32,12 +32,12 @@ Development and release are separate tracks.
 
 - **Development** aligns GitHub `main` with `main`. Kit, Engine and, for the workflows that use it, Lens
   (`os-optics-lens`) are built from their `origin/main` source in isolated environments. The CI job "Development
-  mains" does exactly that for a change that reaches the lens starting-point workflow: the Kit tree under test, Engine
+  mains" (suite `mains`) does exactly that on request: the Kit tree under test, Engine
   `main` and Lens `main`, each built as a wheel into one new environment, run the lens starting-point workflow,
   independent of the engine gate, PyPI, tags and the catalog service ([In CI](#in-ci)). It checks the interface the
   lens workflow uses across the three repositories; other Kit changes need no Lens and no local build of another
   repository's `main` ([Choose the checks](../CONTRIBUTING.md#choose-the-checks)). The CI Engine jobs test a wheel
-  built from Engine `main` for ordinary pull requests; a change to the verified Engine or catalog baseline uses the
+  built from Engine `main`; a branch that moves the verified Engine or catalog baseline uses the
   published Engine instead. When catalog data is needed, a development check uses a catalog fixture from the
   Engine checkout or the pinned snapshot of `baseline.json` (below). A development check never pins or downgrades a
   package to a published PyPI version to pass, and never takes the live online catalog as its acceptance baseline.
@@ -189,22 +189,29 @@ A check that could not run is `SKIPPED` with the category of the check that bloc
 
 ## In CI
 
-The job "Plan checks" (`scripts/ci_plan.py`) of `.github/workflows/ci.yml` selects, from the files a pull request or
-the push that merges it into `main` changes, the jobs, Engine test files and cases below; "CI result" accepts the
-run only when every selected job succeeded ([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Which
-results a change needs is in [Choose the checks](../CONTRIBUTING.md#choose-the-checks). `ci.yml` runs only for pull
-requests and for the push that merges one into `main`; nothing runs on a schedule, by manual dispatch or for a merge
-queue. The cost the jobs are designed for is in [CI policy and budget](ci-policy.md).
+`.github/workflows/ci.yml` runs only on request, for the branch and suite you choose
+([What CI runs today](../CONTRIBUTING.md#what-ci-runs-today)). Its results are advisory. "Plan checks" selects the jobs
+of the suite, and "CI result" accepts the run only when every selected job succeeded:
+
+| Suite | Jobs |
+| --- | --- |
+| `full` | Every job below, lint, types, the unit tests, the repository checks and the package build |
+| `unit` | The unit tests without the Engine |
+| `engine` | "Engine tests", "Engine tests on Windows (design tree)" and "Engine tools and pinned catalog" |
+| `browser` | "Browser, viewer and presentation" with every viewer state, and the presentation demo |
+| `cases` | "Verify cases", every case |
+| `mains` | "Development mains" |
+
+A suite runs all its tests, whatever the branch changes. `python scripts/ci_plan.py paths FILE...` still lists the
+jobs, test files and cases that read the files you name, as a guide for a local run.
 
 - **Development mains** (job `development-mains` of `.github/workflows/ci.yml`, check "Development mains (Kit,
-  Engine and Lens built from source)") runs when the change reaches the lens starting-point workflow: the workflow
-  pages, `scripts/lens_workflow_smoke.py`, `scripts/mains_provenance.py`, `tests/test_lens_workflow.py` and the Kit
-  modules that the `field-points` and `edit` commands import (or a change that selects every job). It checks out the Kit tree under test (on a pull request GitHub's merge commit of the pull request into `main`; on a
-  push the `main` commit), `JunLin615/os-optics` `main` and `JunLin615/os-optics-lens` `main`, builds each as a wheel
+  Engine and Lens built from source)") checks the lens starting-point workflow. It checks out the Kit commit under
+  test, `JunLin615/os-optics` `main` and `JunLin615/os-optics-lens` `main`, builds each as a wheel
   (`python -m build --wheel`) and installs the three wheel files together into one new environment; only third-party
   dependencies come from the package index. It never reads the engine gate or `baseline.json`'s engine selection,
   never installs an OpenSci package from PyPI and uses no tag or release. `scripts/mains_provenance.py` then records
-  the three commit SHAs (and, for a merge commit, its base and pull-request-head parents) with each wheel's file name,
+  the three commit SHAs (and the parents of the Kit commit) with each wheel's file name,
   version and SHA-256 in the job summary and `run-mains/sources.json`, and fails unless each of the three
   distributions in the environment was installed from that very wheel (PEP 610 `direct_url.json`: the `file://` URL
   and the SHA-256). The environment then runs `scripts/lens_workflow_smoke.py`, the complete worked example of
@@ -218,11 +225,12 @@ queue. The cost the jobs are designed for is in [CI policy and budget](ci-policy
   `tests/test_lens_workflow.py` runs in the same environment with `OS_OPTICS_KIT_REQUIRE_LENS=1`. The artifact
   `development-mains` keeps `run-mains/` (`sources.json`, `lens-workflow.json`, `lens-workflow/` with every
   command's output and `transcript.jsonl`, the test report), also when a step fails. No other job installs Lens.
-- **Engine jobs** of `ci.yml` check ordinary Kit pull requests and pushes to `main` against a wheel built from
-  Engine `main`, also when a compatible Engine is already on PyPI. A change to the verified Engine or catalog baseline
+- **Engine jobs** of `ci.yml` check the Kit against a wheel built from Engine `main`, also when a compatible Engine is
+  already on PyPI. A branch whose verified Engine or catalog baseline differs from its merge base with `main`
   selects the published Engine and its release-tag fixtures instead. "Engine candidate gate" reads `baseline.json`;
   "Engine under test" checks out Engine once (`main`, or the release tag), records the commit and, for `main`, builds
-  one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. Each job below except
+  one wheel, shared with every Engine job as the artifact `engine-wheel` with its SHA-256. The prescription fixtures
+  of that checkout reach "Kit distributions" as the artifact `engine-fixtures`. Each job below except
   "Kit distributions" installs that wheel (or the published version, from PyPI) into a new environment with the
   alignment runner and fails unless `scripts/engine_gate.py installed` finds exactly the selected version and
   SHA-256; the step "Installed engine" writes both to the job summary. "Kit distributions" compares the same
@@ -234,30 +242,26 @@ queue. The cost the jobs are designed for is in [CI policy and budget](ci-policy
     group runs), with one pytest worker per core. `TEST_GROUPS` in `scripts/ci_plan.py` assigns files, or single
     classes of a long file, to groups by measured duration; the last group holds every other file, so each test runs in
     exactly one group and a new file needs no entry. The tests in `SERIAL_TESTS`, which load every core or hold processes
-    to short limits, run alone afterwards. A change runs the groups holding the test files it reaches (for a Kit module:
-    the files that import it, run a command that imports it or load a script that does; on a pull request within two
-    imports), with only those files, and only files with tests that need the Engine (the others pass completely in the
-    unit job).
+    to short limits, run alone afterwards.
   - "Engine tests on Windows (design tree)": the same runner check `offline-tests` on `windows-latest` with the
-    selected Engine, for the selected `tests/test_tree_*.py` files (the design-tree store, its crash recovery and the
+    selected Engine, for the `tests/test_tree_*.py` files (the design-tree store, its crash recovery and the
     8-process x 300-commit stress), so the store's locking, no-clobber publication and atomic replacement are tested
     on Windows as well as in the Linux groups.
   - "Engine tools and pinned catalog": every other default check of the runner with the pinned catalog
     (`--skip offline-tests,cases-verify`), such as the catalog-dependent tests, the tool workflows and the installed
     command, with the report in the artifact `engine-checks`.
-  - "Verify cases": the runner's environment and catalog store (`--setup-only`), then the selected cases in one step,
-    `os-optics-kit cases verify ... --jobs 4`. The step writes `cases-verify.json` and one summary line (cases and
-    MATCH/MISMATCH/ERROR counts, or why nothing was verified); any case that is not MATCH fails the job. The step
+  - "Verify cases": the runner's environment and catalog store (`--setup-only`), then every case in one step,
+    `os-optics-kit cases verify --all --jobs 4`. The step writes `cases-verify.json` and one summary line (cases and
+    MATCH/MISMATCH/ERROR counts); any case that is not MATCH fails the job. The step
     fails on a non-zero `cases verify` exit code and also when the exit code is 0 but `cases-verify.json` is missing
     or its status is not MATCH.
   - "Browser, viewer and presentation": the render, local viewer and presentation tests (`tests/test_render_browser.py`,
     `tests/test_viewer_browser.py`, `tests/test_present*.py`; no test group runs them) with Chrome, the MP4 encoder
     and the CJK font required rather than skipped (`OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1`,
     `OS_OPTICS_KIT_REQUIRE_PRESENTATION=1`). `browser_shards` in `scripts/ci_plan.py` packs the selected tests into jobs
-    by measured duration, one test at a time in each. A job keeps its test report, and the pages, screenshots and logs
-    when it fails. A change to the presentation code, to the demo itself (its script, its step, its font) or to what it
-    runs (the case, the `edit`, `sweep` and `present` modules) and a release preparation also build the presentation
-    demo from the beam-expander case (`scripts/presentation_demo.py`, artifact `presentation-demo`).
+    by measured duration, one test at a time in each. A job keeps its test report, the pages, screenshots and
+    logs. The first job also builds the presentation demo from the beam-expander case
+    (`scripts/presentation_demo.py`, artifact `presentation-demo`).
   - "Kit distributions with the selected Engine": installs the built Kit wheel and source archive (from "Build and
     install the package") in separate empty environments and traces a real `.zmx`, `.len` and `.seq` through the
     installed commands. For each archive, pip installs the Engine through the Kit's dependency metadata, held to the
@@ -265,33 +269,11 @@ queue. The cost the jobs are designed for is in [CI policy and budget](ci-policy
     newer release of the Kit's range on PyPI is not installed. The job fails unless pip's install report has the
     selected version and SHA-256 (`--engine-version`, `--engine-sha256`). Run without these options, the script
     tests what pip takes from the Kit's range.
-  - Case selection (`scripts/changed_cases.py`, for pull requests and pushes alike): the case
-    directories the diff touches outside their Markdown pages, which `cases verify` does not read (a deleted case is
-    not verified), or every case when it changes a file that
-    `cases verify` or the selection depends on: `engine.verified_version` or `catalog` in `baseline.json`,
-    `pyproject.toml`, `alignment-checks.json`,
-    `.github/workflows/ci.yml`, `scripts/ci_plan.py`, `scripts/changed_cases.py`, `scripts/verified_tree.py`,
-    `scripts/check_alignment.py`, `scripts/engine_gate.py` and `scripts/requirements-alignment.txt` (they select the
-    engine and build the step's environment and catalog store), and `__init__.py`, `__main__.py`, `_version.py`,
-    `cli.py` (the command's entry point and exit code), `cases.py`, `case_taxonomy.py`, `_engine.py`,
-    `_frontmatter.py`, `_resources.py`, `result_summary.py`, `_filelock.py`, `_tempdir.py`, `_mplconfig.py`, and
-    `modulator_place.py`, `modulator.py`, `workflow_common.py` (they regenerate the modulator pattern files a case
-    binds) under `tools/os_optics_kit/`. A push whose base commit is unknown, or whose diff cannot be listed,
-    verifies every case.
-  - Once per tree (`scripts/verified_tree.py`), only when the Engine is the published release (a change to the Engine
-    baseline and the push that merges it), not for a wheel built from Engine `main`: a run that verified every case
-    with every case MATCH uploads the artifact `cases-verified-TREE` (TREE is `git rev-parse HEAD^{tree}` of the
-    checked-out commit; for a pull request that is the merge commit, the tree `main` gets when the up-to-date pull
-    request merges). Before verifying every case, a push to `main` looks for that artifact with
-    the job's read-only token (`actions: read`) and skips verification, naming the verifying run in its summary, only
-    when the artifact is not expired, comes from a run of this repository (not a fork), and its record names the same
-    tree, every case MATCH, and the engine under test and catalog SHA-256 of `baseline.json`. Anything else, an API or
-    download error included, means the cases are verified.
 - **Local checks beyond CI**: no workflow runs on a schedule. Another operating system, another Python version of
   `baseline.json` (the runner uses the interpreter that runs it), a newer engine release on PyPI as a candidate
   (`--engine latest` or `--engine VERSION`; `python scripts/engine_release.py --candidate latest` tells whether one is
   newer than the verified engine) and the optional checks (`--optional NAME|all`) are runs of
-  `python scripts/check_alignment.py` on a maintainer's machine when a change needs them
+  `python scripts/check_alignment.py` on your own machine when you choose them
   ([Run the checks](#run-the-checks)). `python scripts/report_alignment.py REPORT...` renders their reports.
 
 - **Release** (`.github/workflows/release.yml`, only for a published GitHub release):
@@ -319,7 +301,7 @@ A new engine minor moves the supported range; the next section is that procedure
 
 ## Move the kit to a new engine minor
 
-A Kit release supports one Engine minor. Feature PRs can merge into both repositories throughout development. When Kit needs new Engine functionality, merge the Engine change first and let Kit CI build the current Engine `main`. Keep `engine.verified_version` at the last verified public release until release preparation.
+A Kit release supports one Engine minor. Feature PRs can merge into both repositories throughout development. Kit development uses the current Engine `main`, and so does Kit CI when you request it. Keep `engine.verified_version` at the last verified public release until release preparation.
 
 ### Files that move together
 
@@ -361,9 +343,9 @@ changed with the pull request.
 
 ### Merge features and publish a release
 
-1. Merge reviewed features into the two `main` branches as their CI passes. If a new Engine minor is needed, set the Kit dependency range and `candidate_version` in the development PR. Multiple features can accumulate for one release.
+1. Merge features into the two `main` branches as they are ready. If a new Engine minor is needed, set the Kit dependency range and `candidate_version` in the development PR. Multiple features can accumulate for one release.
 2. At the release window, select the Engine and Kit commits to ship. Publish Engine first if the Kit needs a new Engine release. A Kit-only release can use an existing compatible Engine.
-3. In a release-preparation PR, set `engine.verified_version` to the published version, clear `candidate_version`, stamp the unreleased version-history entries, and update the verified case records and indexes. When this PR moves `engine.verified_version` or the `catalog` in `baseline.json`, its CI tests the Kit against that published Engine: it resolves the public Engine wheel, checks its identity and runs all cases. Otherwise its CI tests Engine `main`, as for any PR. CI also installs the Kit wheel and source archive in clean environments. Merge the baseline update after these checks pass.
+3. In a release-preparation PR, set `engine.verified_version` to the published version, clear `candidate_version`, stamp the unreleased version-history entries, and update the verified case records and indexes. While the branch moves `engine.verified_version` or the `catalog` in `baseline.json`, a `full` run of `ci.yml` requested for that branch tests the Kit against that published Engine: it resolves the public Engine wheel, checks its identity and runs all cases. For any other branch, and for `main` after the merge, it tests Engine `main`. The run also installs the Kit wheel and source archive in clean environments. Judge the release by these results and by relevant earlier evidence.
 4. Tag the selected Kit release commit on `main` and publish its GitHub Release. That starts the release workflow, which runs its built-in checks (**Release** under [In CI](#in-ci)) and publishes; confirm that the run succeeded. The release repeats no integration testing. Ordinary merges leave the public packages at their previous versions. Guides already describe the released source, so a release needs no wording-only follow-up pull request.
 
 ### Study evaluation

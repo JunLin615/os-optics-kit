@@ -1,4 +1,4 @@
-"""Cases CI verifies: the cases a change touches, or every case.
+"""Cases to verify for a change: the cases it touches, or every case. A requested CI run verifies every case.
 
 python scripts/changed_cases.py --event pull_request BASE HEAD
 python scripts/changed_cases.py --event push BASE HEAD
