@@ -567,7 +567,7 @@
 
   // the origin of a seat whose case is another conversation's (scoped), or ''
   Panels.prototype.seatOrigin = function (seat) {
-    var cases = this.seatCases(seat);
+    var cases = this.ctx.caseOrigin ? this.seatCases(seat) : [];
     return cases.length ? this.caseOrigin(cases[cases.length - 1]) : '';
   };
   Panels.prototype.renderSeat = function (S, t, featuredId) {
