@@ -42,9 +42,9 @@ member it does not know. For the statement:
 1. **First statement.** When a requirement gets its first non-empty statement, on creation or later, write
    `"original": {"requirement": <the full statement>, "by": <author>}`. Never change or drop `original` afterwards.
 2. **Changed statement.** Append `{"at": <now>, "requirement": <the statement being replaced>, "by": <who makes this
-   change>}` to `revisions`, keep the newest 20, and keep `by` on the entries already there. `by` belongs to the change
-   made at `at`, so it names the author of the statement that comes next, not of the text in the same entry. Clearing
-   a statement and stating it again are two changes: the second entry has an empty `requirement`.
+   change>}` to `revisions`, keep the newest 20, and leave the entries already there as they are, `by` included. `by`
+   belongs to the change made at `at`, so it names the author of the statement that comes next, not of the text in the
+   same entry. Clearing a statement and stating it again are two changes: the second entry has an empty `requirement`.
 3. **Author.** `"user"` when the person entered the text in the host's own interface, `"assistant"` when a tool call or
    a command of the assistant did. Leave `by` out when the host cannot tell.
 4. **Earlier records.** Add no `by` to entries that lack it. A record without `original` still shows its first

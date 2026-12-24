@@ -544,13 +544,15 @@ def update_requirement(workspace: str | os.PathLike, design: str, *, name: str |
     if statement is not None:
         new, old = check_statement(statement), requirement_statement(record)
         if new != old:
-            revisions, original = requirement_revisions(record), requirement_original(record)
+            original, found = requirement_original(record), record.get("revisions")
+            # entries stay as they are, also one this Kit cannot read: without it a later statement looks like the first
+            revisions = list(found) if isinstance(found, list) else []
             if old or revisions:  # a cleared statement is a revision too: its successor has another author
                 revisions.append({"at": at, "requirement": old, "by": by})
-            elif not record.get("revisions"):
+            else:
                 original = {"requirement": new, "by": by}
             updated["revisions"] = revisions[-REVISIONS_MAX:]
-            if original is not None and "original" not in record:
+            if original is not None and record.get("original") is None:
                 updated["original"] = original
         updated["requirement"], updated["spec"] = new, _spec(new)
     if updated != record:

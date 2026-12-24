@@ -279,6 +279,21 @@ class RequirementCommandTests(RequirementCase):
         requirement_tool.set_requirement(made, statement="next", workspace=self.ws)
         self.assertNotIn("original", ds.read_design(self.ws, made))
 
+    def test_a_revision_that_cannot_be_read_is_kept_and_no_later_statement_becomes_the_first(self):
+        made = requirement_tool.new("Expander", statement="now", workspace=self.ws)["requirement"]["id"]
+        path = ds.design_dir(self.ws, made) / "design.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        del record["original"]
+        earlier = ["damaged", {"at": "2026-12-02T00:00:00Z", "requirement": "older", "by": "user", "session": "s-1"}]
+        path.write_text(json.dumps({**record, "revisions": earlier}), encoding="utf-8")
+        for statement in ("next", "last"):
+            requirement_tool.set_requirement(made, statement=statement, workspace=self.ws)
+        record = ds.read_design(self.ws, made)
+        self.assertEqual(record["revisions"][:2], earlier)
+        self.assertEqual([r["requirement"] for r in ds.requirement_revisions(record)], ["older", "now", "next"])
+        self.assertNotIn("original", record)
+        self.assertIsNone(ds.requirement_original(record))
+
     def test_set_keeps_what_a_host_wrote(self):
         """A registration the host wrote (``workdir``, its own ``created_by``, no ``name``) keeps every member the
         Kit does not edit."""
