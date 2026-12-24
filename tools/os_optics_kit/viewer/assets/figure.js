@@ -284,8 +284,9 @@
   select('plane',v => {
     const other = state.choose(cuts,v,locale);
     // Only what belongs to the cut comes back with it. The use and its settings stay as they are.
-    const {plane,basis,offset_mm,labels,frame_mm,detail,wavelength_nm} = lastPlane.get(v) || state.defaults(other);
-    change({plane,basis,offset_mm,labels,frame_mm,detail,wavelength_nm});
+    const {plane,basis,offset_mm,labels,frame_mm,detail,magnification,wavelength_nm} = lastPlane.get(v) ||
+      {...state.defaults(other),magnification:layout.magnification};
+    change({plane,basis,offset_mm,labels,frame_mm,detail,magnification,wavelength_nm});
   });
   select('layer',v => {
     if (v==='labels' && !layout.annotate && !layout.scale) notify(t('unlabelled'));
@@ -482,7 +483,7 @@
   wire('export-layers','click',() => busy(async () => {
     const shot = sheet, stem = filename('');
     const empty = render.layers.filter(k => !shot.visible.includes(k));
-    const note = empty.length ? '  '+t('skipped')+empty.map(k => t(k==='labels' ? 'notes' : k)).join(', ') : '';
+    const note = empty.length ? '\n'+t('skipped')+empty.map(k => t(k==='labels' ? 'notes' : k)).join(', ') : '';
     const files = [];
     for (const part of ['',...shot.visible]) {
       files.push({name:stem+'_'+(part || 'composite')+'.png',blob:await render.png(shot,part)});

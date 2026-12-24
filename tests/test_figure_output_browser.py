@@ -190,12 +190,20 @@ def test_a_section_change_keeps_the_use_and_its_settings(executable, tmp_path):
         second = next(v for v in ("XZ", "YZ") if v != first)
         page.locator("#label").fill("first cut")
         page.locator("#label").press("Enter")
+        detail, magnify = page.locator("#detail"), page.locator("#magnify")
+        detail.select_option(index=2)
+        magnify.select_option("16")
+        enlarged = detail.input_value()
         plane.select_option(second)
+        detail.select_option(index=2)
+        assert magnify.input_value() == "16"
+        magnify.select_option("2")
         stroke.fill("138")
         use.select_option("video")
         plane.select_option(first)
         assert use.input_value() == "video"
         assert _layout(page)["labels"][0]["name"] == "first cut"
+        assert (detail.input_value(), magnify.input_value()) == (enlarged, "16")
         use.select_option("paper")
         assert stroke.input_value() == "138"
         plane.select_option(second)
@@ -257,6 +265,7 @@ def test_export_all_layers_writes_one_archive_of_registered_plates(studio):
     with page.expect_download() as result:
         page.locator("#export-layers").click()
     page.locator("#message", has_text="Skipped empty layers: Annotations").wait_for()
+    assert page.locator("#message").inner_text() == "Download requested\nSkipped empty layers: Annotations"
     with zipfile.ZipFile(result.value.path()) as archive:
         assert archive.testzip() is None
         assert [n.rsplit("_", 1)[1] for n in archive.namelist()] == ["composite.png", "optics.png", "rays.png"]
