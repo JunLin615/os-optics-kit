@@ -9,7 +9,7 @@ Prefix commands with `os-optics-kit`.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — published lenses.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len to Projects.
-- `tools/export.md` — `export zmx|tolerance-report` — .zmx; tolerance budget.
+- `tools/export.md` — `export zmx|compare|manufacturing` — .zmx, check, lens table.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL parts.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — STEP, ISO 10110.
 - `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT and pose checks.
