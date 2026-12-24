@@ -61,7 +61,8 @@ samples, `pass_fraction_among_evaluable` by PASS + FAIL; tolerance fractions cou
 `UNDETERMINED` with reasons (`PHYSICS_CHANGED`, ...); a historical result describes the earlier design.
 
 Exit codes: 0 completed or PASS; 1 FAIL, `NO_FEASIBLE`, `NO_MATCH` or a case mismatch; 2 UNKNOWN or
-`INCOMPLETE`; 3 OUT_OF_MODEL, or any `PARTIAL` run; 4 refused input (JSON error on stderr); 130
+`INCOMPLETE`; 3 OUT_OF_MODEL, or any `PARTIAL` run; 4 refused input (JSON error on stderr) or a
+sweep or candidate study without any evaluated sample (`NO_RESULT`); 130
 cancelled (`study run DIR --resume` continues). Stdout is compact JSON; details stay in files.
 
 ## Inputs and recovery

@@ -69,7 +69,8 @@ os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 超出边界的 nominal、在 nominal 处无法施加的操作（例如 `instance_id` 拼写错误）、Project 中不存在的观察面、组件或成员、
 引擎不接受的成像请求、`trf` 的三个容差全都低于机器精度，都以 `SPEC_INVALID` 拒绝，给出出错字段的 `path`（退出码 4），
 并且不写任何文件；字段间不一致的
-nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Project 为 `CONFIGURATION_REQUIRED`。
+nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Project 为 `CONFIGURATION_REQUIRED`，
+Project 未声明的 `configuration` 为 `CONFIGURATION_UNKNOWN`。命令行用法错误为 `BAD_ARGUMENT`。
 
 ## 方法
 

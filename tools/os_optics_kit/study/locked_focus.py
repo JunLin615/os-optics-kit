@@ -171,7 +171,7 @@ def _station(document, condition, plan):
     return project
 
 
-def check_conditions(plan, base, samples):
+def check_conditions(plan, base, samples, pattern_dir=None):
     """A distance is evidence metadata. Require actual edits for different distances, and keep sampled errors."""
     if "imaging" in plan:
         from os_optics.contracts.imaging import ImagingRequestV1
@@ -183,7 +183,7 @@ def check_conditions(plan, base, samples):
     documents = {}
     for condition in plan["conditions"]:
         project = _station(base, condition, plan)
-        check = wc.check(project)
+        check = wc.check(project, pattern_dir)
         if not check.get("ok"):
             raise wc.WorkflowError("SPEC_INVALID", f"condition {condition['name']!r} has an invalid Project",
                                    error=check.get("error"))
@@ -257,7 +257,8 @@ def _measure(request, project, components, imaging, run, folder, limits, session
     """Read the declared components only. Additional Project targets never become operands."""
     selected = [c["target"] for c in components if "mtf" not in c]
     sub = {"sample_id": request["sample_id"], "project": project, "selected_targets": selected or None,
-           "outputs": {"run_directory": False, "ray_data": "summary"}}
+           "outputs": {"run_directory": False, "ray_data": "summary"},
+           "pattern_files": request.get("pattern_files")}
     if run is None or run is evaluators.run_session or run is evaluators.run_project:
         def read(results):
             return _mtf_readings(results, components, imaging, project)

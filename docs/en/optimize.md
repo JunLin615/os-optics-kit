@@ -76,7 +76,8 @@ with an aggregation other than `sum_squares`, a nominal outside its bounds, an o
 nominals (a misspelled `instance_id`, for example), an observation, component or member the Project does not have, an
 imaging request the engine does not accept, or `trf` tolerances that are all below machine epsilon is refused with
 `SPEC_INVALID` and the `path` of the offending field (exit 4), and nothing is written; a nominal whose fields disagree is
-`NOMINAL_AMBIGUOUS`, a Project with configurations and no `configuration` is `CONFIGURATION_REQUIRED`.
+`NOMINAL_AMBIGUOUS`, a Project with configurations and no `configuration` is `CONFIGURATION_REQUIRED`,
+a `configuration` the Project does not declare is `CONFIGURATION_UNKNOWN`. A command-line usage error is `BAD_ARGUMENT`.
 
 ## Method
 

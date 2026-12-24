@@ -89,7 +89,8 @@ the search.
 Status / exit: CONVERGED 0 (the solver converged; best feasible Project written), NO_FEASIBLE 1 (no feasible
 candidate; no best-project.json, every candidate's margins in history.jsonl), STOPPED 2 (budget, iteration cap or a
 solver stop with a feasible best), INTERRUPTED 130 (Ctrl-C; files written so far kept), errors 4 (JSON on stderr:
-SPEC_INVALID, NOMINAL_AMBIGUOUS, CONFIGURATION_REQUIRED, PROJECT_REJECTED, OUTPUT_EXISTS, ...).
+BAD_ARGUMENT, SPEC_INVALID, NOMINAL_AMBIGUOUS, CONFIGURATION_REQUIRED, CONFIGURATION_UNKNOWN, PROJECT_REJECTED,
+OUTPUT_EXISTS, ...).
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from . import workflow_common as wc
+from . import pattern_files, workflow_common as wc
 from .study import solvers
 from .study.solvers import Settings, SettingsError, solve
 
@@ -158,31 +159,15 @@ def _numbers(item: dict[str, Any], path: str, names: tuple[str, ...]) -> None:
 
 # --------------------------------------------------------------------------------------------- spec
 
-def _base_identity(document: dict[str, Any]) -> dict[str, Any]:
+def _base_identity(document: dict[str, Any], pattern_dir: Path | None = None) -> dict[str, Any]:
     """The Engine's check of the base Project: ``project_hash``, ``engine_input_hash``, ``catalog_version``; refuses a
-    Project the Engine does not accept (PROJECT_REJECTED)."""
-    checked = wc.check(document)
+    Project the Engine does not accept (PROJECT_REJECTED). ``pattern_dir``: the folder of its modulator pattern
+    files."""
+    checked = wc.check(document, pattern_dir)
     if not checked.get("ok"):
         raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the base Project; nothing was evaluated",
                                problems=(checked.get("error") or {}).get("problems", []))
     return {key: checked.get(key) for key in ("project_hash", "engine_input_hash", "catalog_version")}
-
-
-def _configured(document: dict[str, Any], configuration_id: Any) -> dict[str, Any]:
-    configurations = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
-    if not configurations:
-        if configuration_id is not None:
-            raise _invalid("the Project declares no configurations", "configuration")
-        return document
-    if configuration_id is None:
-        raise wc.WorkflowError("CONFIGURATION_REQUIRED", "the Project declares configurations: name one with "
-                               "\"configuration\" (it is flattened into a Project of that state)",
-                               configurations=configurations)
-    if configuration_id not in configurations:
-        raise _invalid(f"unknown configuration {configuration_id!r}", "configuration", configurations=configurations)
-    from os_optics.local.configurations import configured_project
-
-    return configured_project(document, configuration_id).payload()
 
 
 def _project(spec: dict[str, Any], spec_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -430,7 +415,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
               max_evaluations: int | None = None, edit: Callable[..., Any] | None = None,
               workers: int | None = None) -> dict[str, Any]:
     """The validated spec, resolved: ``{"spec": <spec as run>, "problem": Problem, "settings": Settings, "verify",
-    "base": <base Project>, "project": <its origin>, "spec_sha256"}``. ``spec``: a path or the parsed object
+    "base": <base Project>, "project": <its origin>, "pattern_dir": <the folder of its modulator pattern files>,
+    "spec_sha256"}``. ``spec``: a path or the parsed object
     (relative paths then resolve against ``spec_dir``, default the working directory). Raises ``WorkflowError``
     before any evaluation (module docstring)."""
     from .study import evaluation_adapter as ea
@@ -452,7 +438,9 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     if "description" in document and not isinstance(document["description"], str):
         raise _invalid("must be text", "description")
     base, origin = _project(document, Path(spec_dir))
-    base = _configured(base, document.get("configuration"))
+    pattern_dir = Path(origin["file"]).parent if origin["file"] else Path(spec_dir)
+    base = wc.configured(base, document.get("configuration"), option='"configuration" in the spec',
+                         path="configuration")
     variables = document.get("variables")
     if not isinstance(variables, list) or not variables:
         raise _invalid("give at least one variable", "variables")
@@ -512,7 +500,7 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
         from dataclasses import replace
         from .study import robust
 
-        compiled = robust.compile_spec(document["robust"], problem, verify)
+        compiled = robust.compile_spec(document["robust"], problem, verify, pattern_dir)
         if compiled is not None:
             problem = replace(problem, robust=compiled)
             derived = ("table", "sample_sha256", "basis_sha256", "conditions_sha256")
@@ -525,7 +513,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     _check_imaging(problem, imaging, "imaging")
     _check_imaging(problem, {**imaging, **verify["imaging"]}, "verify.imaging")
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
-            "project": {**origin, "configuration": document.get("configuration")}, "spec_sha256": digest,
+            "project": {**origin, "configuration": document.get("configuration")}, "pattern_dir": pattern_dir,
+            "spec_sha256": digest,
             "active_margin": run_spec["active_margin"], "variables": variables_used,
             "geometry_profile": geometry_profile, **({"policy_inputs": policy_inputs} if policy_inputs else {})}
 
@@ -856,15 +845,17 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
     loaded = load_spec(spec, spec_dir=spec_dir, method=method, max_evaluations=max_evaluations,
                        edit=adapter_options.get("edit"), workers=workers)
     pool_size, refs = _pool_plan(loaded, session_factory, adapter_options)
-    base_identity = _base_identity(loaded["base"])
+    base_identity = _base_identity(loaded["base"], loaded["pattern_dir"])
     inputs = (Path(spec) if isinstance(spec, (str, Path)) else None, loaded["project"].get("file"),
               *loaded.get("policy_inputs", ()))
     wc.prepare_output(out, overwrite, FILES, keep=inputs)  # a stale best-project.json must not outlive a rerun
+    # beside spec.json and best-project.json, where the sessions below read them
+    pattern_files.carry(loaded["base"], loaded["pattern_dir"], out, overwrite=True)
     if session_factory is None:
         def session_factory() -> Any:
             from os_optics.local import EvaluationSession
 
-            return EvaluationSession()
+            return EvaluationSession(pattern_dir=out)
     problem, settings = loaded["problem"], loaded["settings"]
     adapter = ea.Adapter(problem, session=session if session is not None else session_factory(), **adapter_options)
     wc.write_json(out / "spec.json", loaded["spec"])
@@ -1042,7 +1033,7 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
 # --------------------------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
-    parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("spec", type=Path, help="optimize spec (os-optics-kit.optimize-spec v1)")
     parser.add_argument("--out", type=Path, required=True, help="output directory (new or empty)")
     parser.add_argument("--method", choices=solvers.METHODS, help="solver (overrides the spec's solver.method)")

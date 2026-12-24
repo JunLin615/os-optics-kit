@@ -329,7 +329,7 @@ os-optics-kit live case style expander auto --project expander.json
 
 ## 设计树（`--tree`）
 
-`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面。省略 `DIR` 时：在宿主内用所绑定的工作区；否则从所查看文件所在的文件夹向上寻找最近的、其 `.os-optics/` 含有 `current.json`、`VERSION` 或 `designs/` 的文件夹；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。查看器打开的树是当前需求的树（`current.json`，需已有节点），没有时是早先套件那棵整个工作区共用的树，再没有时是最新的、已有节点的需求的树；只有需求树的工作区与其他工作区一样可以打开。独立的查看器始终使用启动时打开的那棵树，页面上也没有切换它的控件。因此在含有整个工作区共用的树（历史）的旧工作区中，若查看器在当前需求的第一个节点之前（或在 `requirement use` 选定另一个需求之前）启动，它会一直显示历史，而不显示该需求的运行，直到重新启动：请在该需求有了第一个节点之后重新启动查看器。一棵树都没有的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），并给出产生第一个节点的步骤（"run its Project ('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
+`os-optics-kit view ... --tree [DIR]`（可与 `--live` 同用，也可单独使用）会把工作区 `DIR` 的[设计树](design-tree.md)加入两个页面。省略 `DIR` 时：在宿主内用所绑定的工作区；否则从所查看文件所在的文件夹向上寻找最近的、其 `.os-optics/` 含有 `current.json`、`VERSION` 或 `designs/` 的文件夹；找不到时再从当前目录向上寻找，仍找不到则使用当前目录本身。查看器打开的树是当前需求的树（`current.json`，需已有节点），没有时是早先套件那棵整个工作区共用的树，再没有时是最新的、已有节点的需求的树；只有需求树的工作区与其他工作区一样可以打开。运行中的查看器会跟随当前需求：新需求有了第一个节点，或 `requirement use` 选定了另一个已有节点的需求时，页面会在大约两秒内换成该需求的树，无需重启查看器或刷新页面。在第一个节点出现之前，页面保持原来显示的树（在旧工作区中是整个工作区共用的树，页面上称为"历史"）。一棵树都没有的文件夹会被拒绝（`TREE_NOT_FOUND`，退出码 4），并给出产生第一个节点的步骤（"run its Project ('os-optics-kit live run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"），`--tree` 也不能与 `--once` 同用。就绪记录会写明工作区及其 `tree_seq`。未使用 `--tree` 启动的查看器对 `/audit?node=…` 与 `/api/tree/…` 返回 `404`（`TREE_NOT_ENABLED`），也不会绘制 ◆ 节点链接。
 
 ```bash
 os-optics-kit view designs/lens.json --live --tree          # 带设计树的指挥中心
@@ -386,7 +386,7 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 
 未知节点与分支返回 `404`（`NODE_NOT_FOUND`、`BRANCH_NOT_FOUND`），错误的查询参数返回 `400`。已存节点中若有字段不符合设计树契约（哈希不是 64 位十六进制、附件扩展名不符合 `[a-z0-9]{1,16}`、附件角色不符合存储的规则 `[a-z][a-z0-9_.-]{0,63}`、字段类型错误），返回 `422`（`TREE_OBJECT_CORRUPT`），并从 `nodes` 中略去；查看器绝不会用这样的值拼接路径。不是普通文件的存储文件一律不读取（`ARTIFACT_UNREADABLE`）。
 
-**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "tree_seq"}`。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）、`unreadable`（日志无法读取）和 `checked`（大树的后台读取器已读完每个节点文件，摘要已完整）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。那里的设计案例、版本和尝试也写明所属的 `solution`（运行没有注明方案时为 null；早先套件只写了 `variant` 的记录，读作那个方案），设计案例还按从新到旧列出它的尝试所注明的各个 `solutions`。使用 `--tree` 时，`/api/live/state` 还在 `designs` 下列出工作区的需求：`id`、`name`、`statement`（以及登记信息中原有的 `title`、`spec`）。
+**实时更新。** 页面自身的事件流（`/api/events`）在 `state` 与 `live` 之外还携带 `tree` 事件。第一个是 `{"kind": "hello", "store", "tree_seq"}`（`store` 是这棵树所属的需求，整个工作区共用的树为 `~`）。日志每新增一段，就发送 `{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}`：持有 `from_seq` 的客户端应用它，并用 `/api/tree/nodes?after_seq=from_seq` 读取新节点。`{"kind": "resync", "reason", "tree_seq"}`，以及与客户端所持序号不同的任何 `from_seq`，都表示客户端应重新读取 `/api/tree/state` 与全部节点分页；每次重新连接时也一样。原因包括：`rotation`（日志轮转了一个分段）、`gap`（读到的序号不恰好是 `from_seq + 1` 到 `tree_seq`；查看器不认识的事件类型也计入）、`refs`（引用或 `HEAD` 的移动使本段中没有任何提交新增的节点重新可达，按 `after_seq` 翻页会漏掉它们），这三种紧跟在该段的 `events` 之后发送；以及单独发送的 `reset`（日志回退，例如工作区被恢复）、`unreadable`（日志无法读取）、`tree`（查看器改为显示当前需求的树，`tree_seq` 是新树的序号）和 `checked`（大树的后台读取器已读完每个节点文件，摘要已完整）。`/api/live/state` 在 `tree` 下给出设计树的状态，若尝试的记录写明了节点，其中的尝试也会给出 `node_id`。那里的设计案例、版本和尝试也写明所属的 `solution`（运行没有注明方案时为 null；早先套件只写了 `variant` 的记录，读作那个方案），设计案例还按从新到旧列出它的尝试所注明的各个 `solutions`。使用 `--tree` 时，`/api/live/state` 还在 `designs` 下列出工作区的需求：`id`、`name`、`statement`（以及登记信息中原有的 `title`、`spec`）。
 
 ## 页面展示内容
 
@@ -411,16 +411,16 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 
 页面以两种方式说明当前显示的内容，二者都与 `GET /api/snapshot`（其信封中的 `snapshot`）一致：
 
-- **`#app` 上的属性**（对应屏幕上的快照）：`data-revision`、`data-snapshot-id`、`data-status`（`ok`、`waiting`、`error`）、`data-result-mode`（`computed_run`、`stale_run`、`geometry_preview`）、`data-computed`、`data-freshness`（`CURRENT`、`HISTORICAL`、`UNDETERMINED`、`RUN_ONLY`，未检查时为空）、`data-project-hash`、`data-execution-outcome`、`data-requirement-outcome`、`data-power-available`、`data-power-conserved`（`true`、`false`，账本被隐去时为空）、`data-branch-count`、`data-geometry-only` 与 `data-drawable-ray-count`。每个属性都是快照中同名字段的值，字段为 null 时为空。
+- **`#app` 上的属性**（对应屏幕上的快照）：`data-revision`、`data-snapshot-id`、`data-status`（`ok`、`waiting`、`error`）、`data-result-mode`（`computed_run`、`stale_run`、`geometry_preview`）、`data-computed`、`data-freshness`（`CURRENT`、`HISTORICAL`、`UNDETERMINED`、`RUN_ONLY`，未检查时为空）、`data-project-hash`、`data-execution-outcome`、`data-requirement-outcome`、`data-power-available`、`data-power-conserved`（`true`、`false`，账本被隐去时为空）、`data-branch-count`、`data-geometry-only` 与 `data-drawable-ray-count`。每个属性都是快照中同名字段的值，字段为 null 时为空。`data-requirement-outcome` 取 `execution.requirement_outcome`；快照没有 execution 时（过期运行或几何预览）取 `target_summary.requirement_outcome`。
 - **可见文本**：不适用的徽标会被隐藏**并清空**（`aria-hidden="true"`），页面文本中不会残留早先快照的结论。例如在过期运行上，DOM 中任何地方都没有「功率守恒」。
 
 当前的 3D 画面（`iframe.engine-frame.active`）带有相同的 `data-snapshot-id`，`data-camera` 说明它沿用了上一画面的相机（`carried`）还是从引擎默认取景开始（`default`）。
 
 ## 在浏览器中检查已发布版本
 
-在本仓库的检出目录中运行 `python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0`：它把已发布的 wheel 安装到检出目录之外的全新环境，核对其 SHA-256 与 PyPI 一致，并在本地 Chrome 的同一页面中跟随已保存的运行、一次 Project 编辑和一次重新运行，每一步比对页面、`/api/snapshot` 与引擎 `results` 命令的结果。`OUT_DIR` 中保存每项检查的 JSON 记录（`released-viewer-check.json`）、每个修订的截图、引擎输出与查看器日志；`--kit-source .` 改为检查本检出目录的构建。没有工作流运行它：发布后在需要检查的每个操作系统上（例如 Linux 与 Windows）手动运行。
+在本仓库的检出目录中运行 `python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0`：它把已发布的 wheel 安装到检出目录之外的全新环境，核对其 SHA-256 与 PyPI 一致，并在本地 Chrome 的同一页面中跟随已保存的运行、一次 Project 编辑和一次重新运行，每一步比对页面、`/api/snapshot` 与引擎 `results` 命令的结果，并要求页面把相机从一个修订沿用到下一个修订。`OUT_DIR` 中保存每项检查的 JSON 记录（`released-viewer-check.json`）、每个修订的截图、引擎输出与查看器日志；`--kit-source .` 改为检查本检出目录的构建。没有工作流运行它：发布后在需要检查的每个操作系统上（例如 Linux 与 Windows）手动运行。
 
-脚本从不删除或覆盖不是它自己写入的内容。`OUT_DIR` 与 `--work-dir` 既不能是检出目录（或 `--kit-source`），也不能包含它或位于其中；二者不能相同，也不能一个位于另一个之中。比较前会解析 `..`、符号链接、目录联接（junction）以及 Windows 上的大小写；尚不存在的目录通过其最深的已存在上级目录比较，因此同一位置的其他写法（`\\?\` 前缀、管理共享）也能识别。`OUT_DIR` 必须是新目录或空目录，或者是本脚本此前写入的目录：脚本把它在其中写入的每个文件和目录记录在 `released-viewer-check-files.json` 中，之后再写入该目录时只删除这些条目。含有其他任何内容的目录，以及已存在且非空的 `--work-dir`，都会在删除或写入任何内容之前以退出码 4 拒绝。未给出 `--work-dir` 时，环境放在一个新的临时目录中，结束时删除（`--keep-work` 时保留）。
+脚本从不删除或覆盖不是它自己写入的内容。`OUT_DIR` 与 `--work-dir` 既不能是检出目录（或 `--kit-source`），也不能包含它或位于其中；二者不能相同，也不能一个位于另一个之中。比较前会解析 `..`、符号链接、目录联接（junction）以及 Windows 上的大小写；尚不存在的目录通过其最深的已存在上级目录比较，因此同一位置的其他写法（`\\?\` 前缀、管理共享）也能识别。`OUT_DIR` 必须是新目录或空目录，或者是本脚本此前写入的目录：脚本把它在其中写入的每个文件和目录记录在 `released-viewer-check-files.json` 中，之后再写入该目录时只删除这些条目。含有其他任何内容的目录，以及已存在且非空的 `--work-dir`，都会在删除或写入任何内容之前以退出码 4 拒绝。记录无法写入时（例如检查期间该清单被损坏）同样以退出码 4（`SETUP_ERROR`）结束。未给出 `--work-dir` 时，环境放在一个新的临时目录中，结束时删除（`--keep-work` 时保留）。
 
 ## 与其他命令的分工
 

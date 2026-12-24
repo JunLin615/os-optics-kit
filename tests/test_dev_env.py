@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -164,6 +165,39 @@ class DevEnv(unittest.TestCase):
                 self.assertEqual(dev_env.require_engine(self.tmp, version), {"declared": declared, "built": built})
                 self.assertEqual((self.tmp / "pyproject.toml").read_text(encoding="utf-8"),
                                  text.replace(declared, built))
+
+    def test_the_kit_version_names_an_engine_outside_the_published_range(self):
+        """Wheels of one Kit commit that differ in the Engine they require differ in version."""
+        made = {}
+
+        def build(name, folder, out, commit):
+            version = dev_env.VERSION_LINE.search((folder / dev_env.VERSION_FILES[name][0]).read_text(encoding="utf-8"))
+            made[name] = version["version"]
+            return {"commit": commit, "version": version["version"]}
+
+        def kit(engine, *options):
+            self.version_file.write_text(f'__version__ = "{engine}"\n', encoding="utf-8")
+            git(self.engine, "commit", "-qam", engine)
+            with patch.object(dev_env, "build", side_effect=build), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(dev_env.main(["--engine", str(self.engine), "--revision", "HEAD", "--wheel-only",
+                                               "--out", str(self.tmp / "out"), *options]), 0)
+            return json.loads(out.getvalue())["builds"][dev_env.KIT]
+
+        declared = kit("9.0.0")["requirement"]["declared"]
+        plain = dev_env.Source(dev_env.KIT, dev_env.ROOT, "HEAD", {"commit": git(dev_env.ROOT, "rev-parse", "HEAD")}).suffix()
+        seen = set()
+        for engine in ("9.0.1", "9.0.2rc1"):
+            built = kit(engine)
+            self.assertEqual(built["requirement"]["built"], f"os-optics=={made[dev_env.ENGINE]}")
+            self.assertTrue(built["version"].endswith(
+                f"{plain}.engine.{made[dev_env.ENGINE].replace('+', '.')}"), built["version"])
+            self.assertEqual(dev_env.normal_version(built["version"]), built["version"])
+            seen.add(built["version"])
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(kit("9.0.3", "--version", "1.2.3")["version"], "1.2.3")
+        inside = kit(re.search(r">=([0-9.]+)", declared)[1] + ".7")  # an Engine the published range admits
+        self.assertEqual(inside["requirement"]["built"], declared)
+        self.assertTrue(inside["version"].endswith(plain), inside["version"])
 
     def test_stated_versions_give_a_pair_without_local_versions(self):
         (self.version_file).write_text('__version__ = "9.0.0"\n', encoding="utf-8")

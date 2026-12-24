@@ -1,8 +1,8 @@
 name: Release
 
 # A published GitHub release checks and builds the distributions and publishes them to PyPI through Trusted Publishing
-# (environment "pypi"). Publishing is the only trigger: the routine checks of a change run in ci.yml on its pull
-# request and after its merge, never here.
+# (environment "pypi"). Publishing is the only trigger: the checks of a change run in ci.yml, which starts on request,
+# never here.
 on:
   release:
     types: [published]

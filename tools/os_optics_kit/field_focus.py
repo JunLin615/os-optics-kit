@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from . import field_aberrations as fa
 from . import field_geometry as fg
 from . import field_pupil as pupil
+from . import pattern_files
 from . import workflow_common as wc
 
 if TYPE_CHECKING:
@@ -153,7 +154,7 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool, session: Any)
     assert schedule is not None
     document, identity = fp.read_input(Path(request.project))
     identity["configuration_id"] = request.configuration
-    base = fp.configured(document, request.configuration)
+    base = wc.configured(document, request.configuration)
     if not any(o["observation_id"] == request.plane for o in base["observations"]):
         raise fp.FieldPointsError("PLANE_NOT_FOUND", f"no observation plane {request.plane!r}")
     source = fp.reference_source(base, request.source)
@@ -163,7 +164,8 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool, session: Any)
     outputs = ("focus-table.json", "focus-states")
     keep = (request.project, request.imaging_request_file, request.efno.path if request.efno else None)
     wc.check_output(out_dir, overwrite, outputs, keep=keep)
-    session = session or EvaluationSession()
+    pattern_dir = Path(request.project).parent
+    session = session or EvaluationSession(pattern_dir=pattern_dir)
     view = fp._evaluate(session, base, ("readings", "view")).optical_view
     stops = fa.scene_stops(view.model_dump(mode="json"))
     if len(stops) != 1 or stops[0]["centre_mm"] is None:
@@ -192,6 +194,7 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool, session: Any)
             row["nominal"] = nominal
             directory = out / "focus-states" / f"{i:04d}"
             path = directory / "project.json"
+            pattern_files.carry(state, pattern_dir, directory, overwrite=True)
             wc.write_json(path, state)
             child = replace(request, project=path, configuration=None, focus=None)
             fields = fp.run(child, directory / "fields", session=session, nominal_shift_mm=nominal["focus_mm"])

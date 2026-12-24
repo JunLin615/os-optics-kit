@@ -400,7 +400,7 @@ class EngineTests(unittest.TestCase):
         cases = [("MONITOR_NOT_FOUND", [self.run_dir, "--monitor", "nope"]),
                  ("ANALYSIS_REFUSED", [self.run_dir, "--monitor", "image", "--request", bad]),
                  ("RUN_UNREADABLE", [self.root, "--monitor", "image"]),
-                 ("BAD_ARGUMENT", [self.run_dir, "--monitor", "image", "--configuration", "f0"])]
+                 ("CONFIGURATION_UNKNOWN", [self.run_dir, "--monitor", "image", "--configuration", "f0"])]
         for index, (code_name, argv) in enumerate(cases):
             with self.subTest(code=code_name):
                 code, _out, err = run_mtf(*argv, "--out", self.root / f"refused-{index}", "--no-figures")
@@ -418,10 +418,10 @@ class EngineTests(unittest.TestCase):
                                        {"configuration_id": "f2", "directory": "configurations/f2",
                                         "manifest_sha256": "x"}]}
         (top / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        for argv, ids in (([], ["f0", "f2"]), (["--configuration", "f9"], ["f0", "f2"])):
+        for argv, expected in (([], "CONFIGURATION_REQUIRED"), (["--configuration", "f9"], "CONFIGURATION_UNKNOWN")):
             code, _out, err = run_mtf(top, "--monitor", "image", *argv, "--out", self.root / "c", "--no-figures")
             error = json.loads(err)["error"]
-            self.assertEqual((code, error["code"], error["configurations"]), (4, "CONFIGURATION_REQUIRED", ids))
+            self.assertEqual((code, error["code"], error["configurations"]), (4, expected, ["f0", "f2"]))
         self.assertEqual(mtf.resolve_run(top, "f2"), top / "configurations/f2")
 
 
