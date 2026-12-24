@@ -7,6 +7,12 @@ that are not in a release yet come first, under "Unreleased".
 
 ## Unreleased
 
+### Added
+
+- `optimize` reports the thinnest glass and the closest air gaps of its best candidate in `best.geometry`, with optional
+  limits of a DFX profile (`geometry`). They never change the search or the ranking. `dfx check` measures
+  `min_air_gap_mm`.
+
 ### Changed
 
 - `field-points`, `optimize` and `mtf` refuse a missing configuration with `CONFIGURATION_REQUIRED` and an unknown one
@@ -45,6 +51,9 @@ that are not in a release yet come first, under "Unreleased".
   image height beyond the field ends with the reason its chief ray was lost and the largest height reached.
   `evaluated.derivation` records the spectrum of the copies. `--overwrite` removes the run and imaging documents that an
   earlier `field-points` left when the new request writes none.
+- `optimize` refuses a spec that cannot work before it evaluates anything, with `SPEC_INVALID` and the path: an op that
+  cannot be applied, an unknown observation, component, source or member, an imaging request the Engine rejects, or
+  `trf` tolerances that are all below machine epsilon. Derivatives near a bound divide by the displacement applied.
 
 ## 0.10.0
 

@@ -11,7 +11,8 @@ read-only sources.
    ``OPTICAL_BODIES_CONTACT_UNDETERMINED`` finding (Engines that state it: tessellated facets whose chord deviation
    leaves overlap and clearance open) makes the count an interval ``[n, n + 1]``, never a 0. Within a sequence,
    ``SURFACES_INTERSECT`` on an AIR or VACUUM gap counts as overlap of its bounding faces. Findings about an
-   element's own glass belong to DFM.
+   element's own glass belong to DFM. ``min_air_gap_mm`` measures the air itself, between neighbouring glass bodies
+   (``air_gaps``).
 2. **An assembly plan revision** (``load_plan``; ``os-optics assembly plan``): the findings **recorded** in that
    revision. They are part of the revision document the plan's digest chain and ``verify`` cover, they need no catalog
    and they are deterministic; a fresh ``plan.check`` would depend on the mechanical catalog supplied now and is what
@@ -44,8 +45,12 @@ from typing import Any
 
 from .. import workflow_common as wc
 from ..cad import lens_source
+from ..cad.lens_model import GlassBody
+from . import air_gaps, dfm
+from . import surface_metrics as sm
+from . import thickness as th
 from .model import (
-    BODY_PAIR, BOUNDED, EXACT, MISSING_INPUT, NOT_APPLICABLE, PLAN, PLAN_ITEM, UNIT, Measurement, MetricDef, Subject,
+    BODY_PAIR, BOUNDED, EXACT, MISSING_INPUT, NOT_APPLICABLE, PLAN, PLAN_ITEM, UNIT, UNRESOLVED, Measurement, MetricDef, Subject,
     number_text, to_decimal,
 )
 
@@ -113,6 +118,17 @@ SOLID_METRICS: tuple[MetricDef, ...] = (
         "it BOUNDED [n, n + 1]. A unit without a declared envelope has nothing to check and counts 0.",
         (), (_COUNT, _INTERVAL)),
 )
+
+AIR_GAP = "min_air_gap_mm"
+AIR_GAP_DEF = MetricDef(
+    AIR_GAP, FAMILY, BODY_PAIR, "mm", "Smallest air gap",
+    "Smallest air gap between the facing surfaces of two neighbouring glass bodies (a singlet or a cemented group), "
+    "within a sequence, a compound unit or between components. Coaxial faces: the smallest axial distance over the "
+    "outline both share, flat annuli beyond own edges included; negative where the surfaces cross. Certified as the "
+    "glass thickness is: EXACT when the certified lower bound meets the attained value to rounding level, else BOUNDED "
+    "(NOT_TIGHT). Other placements (tilted, decentred, unlike outlines, differing arrays): the distance between the "
+    "faces, BOUNDED between a certified lower bound and the distance of the vertices; UNRESOLVED when the lower bound "
+    "is not positive.", (), (("location", "r_mm, or x_mm/y_mm, from the first body's axis"),))
 
 # --------------------------------------------------------------------------------------------- the plan's findings
 
@@ -242,7 +258,7 @@ PLAN_ERROR_DEF = MetricDef(
     (), (("source", "the revision's recorded findings (findings_basis RECORDED; details.checked_with)"),
          ("severity", "only severity ERROR counts; WARNING, UNKNOWN and INFO findings are in the category metrics")))
 
-METRICS: tuple[MetricDef, ...] = SOLID_METRICS + PLAN_METRIC_DEFS + (PLAN_ERROR_DEF,)
+METRICS: tuple[MetricDef, ...] = SOLID_METRICS + (AIR_GAP_DEF,) + PLAN_METRIC_DEFS + (PLAN_ERROR_DEF,)
 
 
 # --------------------------------------------------------------------------------------------- plan facts
@@ -721,13 +737,47 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
     return out
 
 
+# --------------------------------------------------------------------------------------------- air gaps
+
+def gap_measurement(gap: air_gaps.AirGap, found: th.Minimum | air_gaps.Bounds | None) -> Measurement:
+    """``min_air_gap_mm`` of one gap from ``air_gaps.measure``'s result."""
+
+    subject = _pair_subject(*("/".join(end) for end in gap.ends))
+    if isinstance(found, th.Minimum):
+        assert gap.space is not None
+        return dfm.thickness_measurement(AIR_GAP, "Smallest air gap", gap.space, subject, {}, found)
+    if found is None:
+        return Measurement(AIR_GAP, subject, UNRESOLVED, reason=gap.reason,
+                           message=f"The air gap {gap.name} is not decided ({gap.reason}).")
+    lower, upper = Decimal(repr(found.lower)), Decimal(repr(found.upper))
+    return Measurement(AIR_GAP, subject, BOUNDED, value=upper, lower=lower, upper=upper, reason=gap.reason,
+                       message=f"The air gap {gap.name} lies between {found.lower:.6g} and {found.upper:.6g} mm "
+                               f"({gap.reason}).")
+
+
+def air_gap_measurements(bodies: Sequence[GlassBody]) -> list[Measurement]:
+    gaps = air_gaps.between(bodies)
+    if not gaps:
+        return [Measurement(AIR_GAP, Subject(BODY_PAIR, "project", label="the Project's glass bodies"), NOT_APPLICABLE,
+                            reason="NO_AIR_GAP", message="No two glass bodies of the Project face each other.")]
+    out = []
+    for gap in gaps:
+        try:
+            out.append(gap_measurement(gap, air_gaps.measure(gap)))
+        except sm.Unsupported as exc:
+            out.append(Measurement(AIR_GAP, _pair_subject(*("/".join(end) for end in gap.ends)), UNRESOLVED,
+                                   reason=exc.code, message=exc.message))
+    return out
+
+
 # --------------------------------------------------------------------------------------------- entry point
 
 def measure(selection: Any, plan_facts: PlanFacts | None = None) -> list[Measurement]:
     """Every DFA measurement: the body pairs and unit envelopes of ``selection`` (a ``lens_source.Selection``: its
-    ``solids`` report) and the plan metrics of ``plan_facts`` (``load_plan``; ``None``: placeholders)."""
+    ``solids`` report), the air gaps between its ``bodies`` and the plan metrics of ``plan_facts`` (``load_plan``; ``None``: placeholders)."""
 
     project: Mapping[str, Any] = getattr(selection, "project", None) or {}
     return (solid_measurements(getattr(selection, "solids", None))
+            + air_gap_measurements(getattr(selection, "bodies", ()))
             + plan_measurements(plan_facts, configuration=project.get("configuration")))
 

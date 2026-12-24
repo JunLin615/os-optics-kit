@@ -44,8 +44,11 @@ class MetricDeclarationTests(unittest.TestCase):
     def test_metrics_are_dfa_counts_with_unique_ids(self):
         ids = [m.metric_id for m in dfa.METRICS]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(len(ids), 4 + len(dfa.PLAN_METRICS) + 1)  # + plan_error_finding_count
+        self.assertEqual(len(ids), 5 + len(dfa.PLAN_METRICS) + 1)  # + plan_error_finding_count
+        self.assertEqual(dfa.AIR_GAP_DEF.unit, "mm")
         for metric in dfa.METRICS:
+            if metric is dfa.AIR_GAP_DEF:  # a length, every other metric counts findings
+                continue
             self.assertEqual(metric.family, "DFA")
             self.assertEqual(metric.unit, "count")
             self.assertEqual(metric.dimension, "count")
