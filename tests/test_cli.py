@@ -64,6 +64,15 @@ class DispatcherTests(unittest.TestCase):
         code, out, _err = call(["--version"])
         self.assertEqual((code, out.strip()), (0, f"os-optics-kit {cli.__version__}"))
 
+    def test_the_kits_pages_print_as_utf8_whatever_the_console_codec_is(self):
+        """The pages hold Chinese words; the codec of piped output on a Western Windows (cp1252) has none."""
+        for argv in (["skills", "list"], ["skills", "show"], ["cases", "show", "beam-expander"]):
+            with self.subTest(argv=argv):
+                run = subprocess.run([sys.executable, "-m", "os_optics_kit", *argv], capture_output=True, timeout=120,
+                                     env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+                self.assertEqual((run.returncode, run.stderr), (0, b""))
+                self.assertFalse(run.stdout.decode("utf-8").isascii())
+
     def test_unknown_command_exits_4(self):
         code, out, err = call(["no-such-command"])
         self.assertEqual((code, out), (4, ""))
