@@ -251,7 +251,7 @@ def profile_validate(args: Any) -> dict[str, Any]:
         raise pf.refusal(problems, f"{target.name} does not validate")
     return {"status": "VALID", "problems": [], "kind": document.get("kind"), "profile_id": document.get("profile_id"),
             "profile_version": document.get("profile_version"), "effective_digest": profile.effective_digest,
-            "layers": list(profile.layers)}
+            "layers": list(profile.layers), "warnings": profile.uncertainty_warnings()}
 
 
 def _md_cell(value: Any) -> str:
@@ -328,8 +328,9 @@ def profile_export(args: Any) -> dict[str, Any]:
         # the merged result is one document: carry the notices of every surviving public-screening layer into its
         # statement, so a reader of the exported table still sees them whatever the last layer's status
         own = pf.PUBLIC_NOTICE.format(profile_id=profile.profile_id, profile_version=profile.profile_version)
-        extra = [n for n in profile.notices()[1 if profile.statement else 0:]
-                 if not (profile.status == pf.PUBLIC_SCREENING and n == own) and n not in profile.statement]
+        warnings = profile.uncertainty_warnings()  # not carried: the exported profile gives them again
+        extra = [n for n in profile.notices()[1 if profile.statement else 0:] if n not in warnings
+                 and not (profile.status == pf.PUBLIC_SCREENING and n == own) and n not in profile.statement]
         if extra:
             document = {**document, "statement": " ".join([profile.statement, *extra]).strip()}
     files = table.export_tables(document, effective=len(profile.layers) > 1)
