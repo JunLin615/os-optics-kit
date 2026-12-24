@@ -561,11 +561,11 @@ workspace `DIR` to both pages. Without `DIR`: inside a host the bound workspace;
 viewed file's folder upward whose `.os-optics/` holds `current.json`, `VERSION` or `designs/`, else the nearest
 from the current directory upward, else the current directory itself. The tree the viewer opens is the current
 requirement's (`current.json`) once it has a node, else the workspace-wide tree of an earlier kit, else the newest
-requirement's that has a node; a workspace with requirement trees only is served like any other. A standalone
-viewer keeps the tree it opened at start, and its page has no control to change it. So in an older workspace with
-a workspace-wide tree (History), a viewer started before the current requirement's first node (or before
-`requirement use` chose another requirement) shows History, not that requirement's runs, until it is restarted:
-start the viewer again after the requirement's first node. A folder with no tree at all is
+requirement's that has a node; a workspace with requirement trees only is served like any other. A
+running viewer follows the current requirement: when a new requirement gets its first node, or `requirement use`
+chooses another one that has a node, the page changes to that requirement's tree within about two seconds, without a
+restart or a reload. Until that first node the page keeps the tree it shows (in an older workspace, the
+workspace-wide tree, named History). A folder with no tree at all is
 refused (`TREE_NOT_FOUND`, exit 4) with the step that makes the first node ("run its Project ('os-optics-kit live
 run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"),
 and `--tree` does not combine with `--once`. The ready record names the workspace and its `tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`
@@ -687,7 +687,8 @@ the wrong type) is `422` (`TREE_OBJECT_CORRUPT`) and left out of
 (`ARTIFACT_UNREADABLE`).
 
 **Live updates.** The page's own stream (`/api/events`) carries `tree` events next to `state` and `live`. The first
-is `{"kind": "hello", "tree_seq"}`. Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
+is `{"kind": "hello", "store", "tree_seq"}` (`store`: the requirement whose tree it is, `~` for the workspace-wide
+tree). Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
 "events", "refs", "head"}`: a client that holds `from_seq` applies it and reads the new nodes with
 `/api/tree/nodes?after_seq=from_seq`. `{"kind": "resync", "reason", "tree_seq"}` and any `from_seq` other than the
 one it holds tell the client to read `/api/tree/state` and every page of the nodes again; so does every reconnect.
@@ -695,7 +696,8 @@ The reasons: `rotation` (the journal rotated a segment), `gap` (the seqs read ar
 `tree_seq`; events of types this viewer does not know still count), `refs` (a ref or `HEAD` move made nodes
 reachable again that no commit in the stretch added, which `after_seq` paging would miss), each sent right after
 that stretch's `events`; and, alone, `reset` (the journal went back, as when a workspace is restored),
-`unreadable` (the journal could not be read) and `checked` (a big tree's background reader has read every node
+`unreadable` (the journal could not be read), `tree` (the viewer now shows the tree of the current requirement
+instead of the one before; `tree_seq` is the new tree's) and `checked` (a big tree's background reader has read every node
 file, so the summaries are complete). `/api/live/state` holds the tree's state under `tree`, and an attempt there names its
 node (`node_id`) when its records do. A case, a version and an attempt there also name their `solution` (null when
 the run names none; a record of an earlier kit that names a `variant` reads as that solution), and a case lists
@@ -725,16 +727,16 @@ requirements under `designs`: `id`, `name`, `statement` (and `title`, `spec` as 
 
 The page states what it shows twice, and both agree with `GET /api/snapshot` (the `snapshot` of its envelope):
 
-- **Attributes of `#app`** for the snapshot on screen: `data-revision`, `data-snapshot-id`, `data-status` (`ok`, `waiting`, `error`), `data-result-mode` (`computed_run`, `stale_run`, `geometry_preview`), `data-computed`, `data-freshness` (`CURRENT`, `HISTORICAL`, `UNDETERMINED`, `RUN_ONLY`, or empty when not checked), `data-project-hash`, `data-execution-outcome`, `data-requirement-outcome`, `data-power-available`, `data-power-conserved` (`true`, `false`, or empty when the ledger is withheld), `data-branch-count`, `data-geometry-only` and `data-drawable-ray-count`. Each is the value of the same field of the snapshot, empty where that field is null.
+- **Attributes of `#app`** for the snapshot on screen: `data-revision`, `data-snapshot-id`, `data-status` (`ok`, `waiting`, `error`), `data-result-mode` (`computed_run`, `stale_run`, `geometry_preview`), `data-computed`, `data-freshness` (`CURRENT`, `HISTORICAL`, `UNDETERMINED`, `RUN_ONLY`, or empty when not checked), `data-project-hash`, `data-execution-outcome`, `data-requirement-outcome`, `data-power-available`, `data-power-conserved` (`true`, `false`, or empty when the ledger is withheld), `data-branch-count`, `data-geometry-only` and `data-drawable-ray-count`. Each is the value of the same field of the snapshot, empty where that field is null. `data-requirement-outcome` is `execution.requirement_outcome`, or `target_summary.requirement_outcome` when the snapshot has no execution (a stale run or a geometry preview).
 - **The visible text**: a badge that does not apply is hidden **and empty** (`aria-hidden="true"`), so the page's text never holds the verdict of an earlier snapshot. On a stale run, for example, there is no "Power conserved" anywhere in the DOM.
 
 The active 3D frame (`iframe.engine-frame.active`) carries the same `data-snapshot-id`, and `data-camera` says whether it took over the previous frame's camera (`carried`) or starts on the engine's framing (`default`).
 
 ## Checking a release in a browser
 
-`python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0` (in a checkout of this repository) installs the published wheels into a fresh environment outside the checkout, checks their SHA-256 against PyPI, and follows a saved run, a Project edit and a re-run in one page of a local Chrome, comparing the page, `/api/snapshot` and the engine's `results` commands at each step. `OUT_DIR` receives a JSON record of every check (`released-viewer-check.json`), a screenshot per revision, the engine outputs and the viewer's log; `--kit-source .` checks a build of the checkout instead. No workflow runs it: run it by hand after a release, on each operating system to check (for example Linux and Windows).
+`python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0` (in a checkout of this repository) installs the published wheels into a fresh environment outside the checkout, checks their SHA-256 against PyPI, and follows a saved run, a Project edit and a re-run in one page of a local Chrome, comparing the page, `/api/snapshot` and the engine's `results` commands at each step, and requires that the page carries its camera from one revision to the next. `OUT_DIR` receives a JSON record of every check (`released-viewer-check.json`), a screenshot per revision, the engine outputs and the viewer's log; `--kit-source .` checks a build of the checkout instead. No workflow runs it: run it by hand after a release, on each operating system to check (for example Linux and Windows).
 
-The script never removes or overwrites anything it did not write. `OUT_DIR` and `--work-dir` must not be, contain or lie inside the checkout (or `--kit-source`), and neither may be the other or inside it; paths are compared after resolving `..`, links, junctions and, on Windows, letter case, and a directory that does not exist yet is compared through its deepest existing ancestor, so another spelling of the same place (a `\\?\` prefix, an administrative share) is recognised too. `OUT_DIR` must be new or empty, or a directory the script wrote before: it lists every file and directory it writes there in `released-viewer-check-files.json`, and a later run into that directory removes exactly those entries. A directory holding anything else, and a `--work-dir` that exists and is not empty, are refused with exit status 4 before anything is removed or written. Without `--work-dir` the environments go to a new temporary directory, removed at the end unless `--keep-work`.
+The script never removes or overwrites anything it did not write. `OUT_DIR` and `--work-dir` must not be, contain or lie inside the checkout (or `--kit-source`), and neither may be the other or inside it; paths are compared after resolving `..`, links, junctions and, on Windows, letter case, and a directory that does not exist yet is compared through its deepest existing ancestor, so another spelling of the same place (a `\\?\` prefix, an administrative share) is recognised too. `OUT_DIR` must be new or empty, or a directory the script wrote before: it lists every file and directory it writes there in `released-viewer-check-files.json`, and a later run into that directory removes exactly those entries. A directory holding anything else, and a `--work-dir` that exists and is not empty, are refused with exit status 4 before anything is removed or written. A record that cannot be written, for example because that list was damaged during the check, also gives exit status 4 (`SETUP_ERROR`). Without `--work-dir` the environments go to a new temporary directory, removed at the end unless `--keep-work`.
 
 ## Relation to other commands
 

@@ -87,7 +87,7 @@ def _spec(**changes):
 @pytest.fixture
 def fake(monkeypatch):
     """``optimize.run`` on the fake session: no Engine check of the base Project."""
-    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h", "engine_input_hash": "i",
+    monkeypatch.setattr(optimize, "_base_identity", lambda *_: {"project_hash": "h", "engine_input_hash": "i",
                                                                       "catalog_version": None})
     sessions = []
 
@@ -241,7 +241,7 @@ def test_the_budget_is_a_hard_cap_and_a_feasible_best_is_stopped(fake, tmp_path)
 
 @scipy_needed
 def test_ctrl_c_keeps_the_files_and_exits_130(monkeypatch, tmp_path):
-    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h"})
+    monkeypatch.setattr(optimize, "_base_identity", lambda *_: {"project_hash": "h"})
 
     class Interrupted(QuadraticSession):
         def evaluate(self, document, outputs=(), targets=None):
@@ -440,6 +440,16 @@ def test_a_configurations_project_needs_a_configuration():
     with pytest.raises(wc.WorkflowError) as caught:
         optimize.load_spec(_spec(project=project), edit=_set)
     assert caught.value.code == "CONFIGURATION_REQUIRED" and caught.value.details["configurations"] == ["wide", "tele"]
+    for named, ids in ((project, ["wide", "tele"]), (PROJECT, [])):
+        with pytest.raises(wc.WorkflowError) as unknown:
+            optimize.load_spec(_spec(project=named, configuration="nope"), edit=_set)
+        assert unknown.value.code == "CONFIGURATION_UNKNOWN"
+        assert (unknown.value.details["configurations"], unknown.value.details["path"]) == (ids, "configuration")
+
+
+def test_a_usage_error_is_a_bad_argument(capsys):
+    assert optimize.main(["spec.json", "--out", "o", "--method", "nope"]) == 4
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "BAD_ARGUMENT"
 
 
 def test_help_runs_without_the_engine(capsys):
@@ -733,7 +743,7 @@ def _normalized(out):
 @pytest.fixture
 def named(monkeypatch):
     """``optimize.run`` on fakes worker processes can import by name (``fake`` uses a closure as session factory)."""
-    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h", "engine_input_hash": "i",
+    monkeypatch.setattr(optimize, "_base_identity", lambda *_: {"project_hash": "h", "engine_input_hash": "i",
                                                                       "catalog_version": None})
 
     def run(spec, out, *, session_factory=QuadraticSession, **kw):
@@ -1001,7 +1011,7 @@ def test_worker_functions_go_by_name():
 def test_workers_are_refused_before_anything_is_evaluated_or_written(monkeypatch, tmp_path, change, code):
     from os_optics_kit.study import probe_pool
 
-    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h"})
+    monkeypatch.setattr(optimize, "_base_identity", lambda *_: {"project_hash": "h"})
     monkeypatch.setattr(probe_pool.ProbePool, "start", lambda self: pytest.fail("no pool may start"))
     session = QuadraticSession()
     kw = {"session": session, "session_factory": QuadraticSession, "adapter_options": {"edit": _set}, **change}
@@ -1287,7 +1297,7 @@ def test_refresh_every_one_is_no_lag(named, tmp_path, method):
     ({"sources": ["target"], "refresh_every": 2, "method": "slsqp"}, "solver.lagged.sources"),  # an objective reads it
 ])
 def test_lagged_specs_are_refused_before_any_evaluation(monkeypatch, tmp_path, lagged, path):
-    monkeypatch.setattr(optimize, "_base_identity", lambda document: {"project_hash": "h"})
+    monkeypatch.setattr(optimize, "_base_identity", lambda *_: {"project_hash": "h"})
     lagged = copy.deepcopy(lagged)
     method = lagged.pop("method", "trf") if isinstance(lagged, dict) else "trf"
     session = MtfSession()

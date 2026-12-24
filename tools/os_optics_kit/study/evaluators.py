@@ -4,9 +4,11 @@ An evaluator is ``evaluator(request, sample_dir, limits) -> record``. ``request`
 (``requests.py``); ``sample_dir`` is the sample's own directory, written only by the evaluating process: the
 executor keeps its attempt marker ``attempt.json`` there during the evaluation and writes ``sample.json`` after it
 (an evaluator may empty the directory first); ``limits`` is
-``{"time_limit_s", "max_memory_mib"}`` (either may be None). The record holds at least ``outcome`` (``ERROR``,
-``OUT_OF_MODEL``, ``UNKNOWN``, ``FAIL``, ``PASS`` or ``NOT_APPLICABLE``); ``empty_record`` gives every other key its
-default. An evaluator never raises for a refused design: it returns a record with ``error``.
+``{"time_limit_s", "max_memory_mib"}`` (either may be None). A request whose Project binds modulator pattern files has
+``pattern_files``, ``{file name: path}``, in memory only: an evaluator puts them beside the Project it writes. The
+record holds at least ``outcome`` (``ERROR``, ``OUT_OF_MODEL``, ``UNKNOWN``, ``FAIL``, ``PASS`` or
+``NOT_APPLICABLE``); ``empty_record`` gives every other key its default. An evaluator never raises for a refused
+design: it returns a record with ``error``.
 
 ``run_project`` is the default: one in-process ``os_optics.local.run_optical_project`` call through
 ``workflow_common.run_sample``, monitored by an ``os_optics.run_monitor.RunMonitor``. The monitor enforces the memory
@@ -40,7 +42,7 @@ from pathlib import Path
 import shutil
 import time
 
-from .. import workflow_common as wc
+from .. import pattern_files, workflow_common as wc
 from ..design_scope import guard_delivery
 
 DEFAULT_EVALUATOR = "os_optics_kit.study.evaluators:run_project"
@@ -178,7 +180,8 @@ def run_project(request, sample_dir, limits=None):
     stop = {"code": None}
     monitor = _monitor(limits, started, stop)
     record = wc.run_sample(request["project"], sample_dir, targets=request["selected_targets"],
-                           write_run=outputs["run_directory"], monitor=monitor, ray_data=outputs["ray_data"])
+                           write_run=outputs["run_directory"], monitor=monitor, ray_data=outputs["ray_data"],
+                           pattern_files=request.get("pattern_files"))
     _settle_stop(record, stop)
     progress = monitor.summary()
     record["timing"] = {"run_s": record["seconds"], "phase_seconds": progress["phase_seconds"]}
@@ -233,10 +236,12 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
 
     limits = normalize_limits(limits)
     selected = request["selected_targets"]
+    patterns = request.get("pattern_files") or {}
     if sample_dir is not None:
         sample_dir = Path(sample_dir)
         sample_dir.mkdir(parents=True, exist_ok=True)
         _clear_run(sample_dir)
+        pattern_files.place(patterns, sample_dir, overwrite=True)
     started = time.monotonic()
     clock = time.perf_counter()
     stop = {"code": None}
@@ -253,6 +258,8 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
     outputs = SESSION_OUTPUTS
     extended = []
     session = worker_session() if session is None else session
+    if patterns:
+        session.pattern_files = {name: Path(path).read_bytes() for name, path in patterns.items()}
     try:
         evaluation = session.evaluate(project, outputs=outputs, monitor=monitor)
         if evaluation.optical_solids is None or evaluation.optical_solids.valid:
@@ -288,7 +295,8 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
         if sample_dir is None:
             return _finish(wc.error_record("run", "OPTICAL_SOLIDS_INVALID", [], selected=selected,
                                            seconds=time.perf_counter() - clock), monitor, stop)
-        record = wc.run_sample(request["project"], sample_dir, targets=selected, write_run=False, monitor=monitor)
+        record = wc.run_sample(request["project"], sample_dir, targets=selected, write_run=False, monitor=monitor,
+                               pattern_files=patterns)
         record["evaluation"] = {"evaluator": "session", "outputs": list(outputs), "extended": [], "complete": False,
                                 "not_computed": [], "fallback": "run_optical_project",
                                 "reason": "OPTICAL_SOLIDS_INVALID"}

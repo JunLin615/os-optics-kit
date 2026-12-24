@@ -38,7 +38,8 @@ share these (`--evaluator run_project|session`) and `--plan-only`.
 `study.json` (identity, execution), `plan.jsonl`, `requests/`, `samples/<id>/{project.json, run/,
 sample.json}`, `journal.jsonl`, then `table.csv` and `summary.json` in plan order. Each record has
 `state` (`COMPLETED`, `REFUSED`, `FAILED`, `CANCELLED`, `NOT_RUN`), outcome, `timing`,
-`peak_memory_bytes`, `worker`, `evaluator`. Exit codes of the planning tool; 130 cancelled (running
+`peak_memory_bytes`, `worker`, `evaluator`. Exit codes of the planning tool; 4 `NO_RESULT`
+(all `ERROR`); 130 cancelled (running
 samples `CANCELLED`, the rest `NOT_RUN`). `study run` stdout: `node` when the finished study became a node
 (`tools/node/runs.md`).
 

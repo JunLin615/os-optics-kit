@@ -44,10 +44,10 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | `cad inspect`, `cad import` | `INSPECTED`, `IMPORTED` | | `INCOMPLETE` (a body not imported, listed in `not_imported`) | | refused file, role, material or output (`NOTHING_IMPORTED`, `MATERIAL_REQUIRED`, `ROLE_REQUIRED`, `STL_ACCURACY_REQUIRED`, `PROJECT_REJECTED`, ...) |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |
-| `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused |
+| `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused; `NO_RESULT` (every sample ended in `ERROR`) |
 | `sensitivity` | `COMPLETED`, `PLANNED` | | `INCOMPLETE` (a derivative unavailable) | | refused |
 | `tolerance` | `COMPLETED` (at least one PASS), `DRAWN`, `PLANNED`, `REPRODUCED` | `NO_FEASIBLE` (no PASS), `MISMATCH` | | | refused |
-| `study run`, `study aggregate` | as the planning tool (candidates: `COMPLETED`) | as the planning tool | as the planning tool; `INCOMPLETE` (`study aggregate` of a study executed in part) | | refused |
+| `study run`, `study aggregate` | as the planning tool (candidates: `COMPLETED`) | as the planning tool | as the planning tool; `INCOMPLETE` (`study aggregate` of a study executed in part) | | refused; `NO_RESULT` (sweep, candidates) |
 | `study status`, `study bench` | `DESCRIBED`, `BENCHMARKED` | | | | refused |
 | `compare`, `plot`, `report` | `COMPLETED` | | | | invalid input, a study with nothing to read (`STUDY_NOT_RUN`, ...) |
 | `present build` | `COMPLETED` | | `INCOMPLETE` (an asset has a missing input or could not be drawn) | | refused |
@@ -640,7 +640,7 @@ on-axis hit, `angle_deg` to the plane normal, `stop_offset_mm`, `aim`),
 (`NO_ARRIVAL`, `OUTSIDE_PLANE`, `STOP_NOT_REACHED`, `CHIEF_RAY_PATH_DIFFERS`,
 `AIM_NOT_CONVERGED`, `HEIGHT_NOT_REACHED`, `TRACE_BUDGET_EXHAUSTED`). Refusals:
 `FIELD_KIND_MIXED`, `FIELD_KIND_MISMATCH`, `OBJECT_AT_INFINITY`, `CONJUGATE_UNDETERMINED`,
-`NO_APERTURE_STOP`, `SOURCE_REQUIRED`, `CONFIGURATION_REQUIRED`. `os-optics-kit mtf
+`NO_APERTURE_STOP`, `SOURCE_REQUIRED`, `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN`. `os-optics-kit mtf
 --imaging` draws `imaging.json`; `--write-run` writes `DIR/run` for `field`, `fans` and
 `mtf`. See [Field points](en/field-points.md).
 
@@ -750,6 +750,7 @@ worker processes. Output: `DIR/workflow.json`, `DIR/nominal/`,
 | `RUN_REFUSED` (`run.status`) | the edit was written but the Engine refused the run | read `run.problems`; adjust geometry or models |
 | `BUDGET_EXCEEDED` | more evaluations than a stated `max_evaluations` | fewer values, a larger cap, or no cap |
 | `SPEC_INVALID`, `TARGET_UNKNOWN`, `COLUMN_UNKNOWN`, `NOMINAL_MISMATCH`, `NOMINAL_AMBIGUOUS`, `STEP_REQUIRED` | spec structure, unknown target, objective / constraint / derived column the spec cannot produce, a stated `nominal` that is not the base value, `set_*` fields with different base values, relative step at nominal 0 | fix the spec as the message states; `known` lists the valid ids or columns |
+| `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN` | the Project (or run) declares configurations and none was named, or the named id is not one of them (`configurations` lists them) | name one with `--configuration`, or `configuration` in an optimize spec |
 | `INPUT_INVALID` | a workflow input cannot build the nominal design (a study value that cannot be built is one `ERROR` sample with `error_stage` `build`; the other values run) | change the named input |
 | `HOST_NOT_LOOPBACK` | `view --host` was given a non-loopback address | use `127.0.0.1`, `localhost` or `::1` |
 | `CATALOG_NOT_AVAILABLE` | no catalog release installed | `os-optics catalog sync` (or `catalog import FILE`) |

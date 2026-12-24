@@ -423,7 +423,9 @@ class EndpointFileTests(unittest.TestCase):
                 endpoint.protect_dir(run, managed=True)
             self.assertIn("writable by other users", str(caught.exception))
             os.chmod(workspace, 0o1777)  # sticky: accepted whatever the group
-            with _group_lookup(workspace, members=("someone-else",)):
+            at = os.stat(workspace)
+            # (the folders above are not what is tested: the temporary directory may itself be group-writable)
+            with mock.patch.object(endpoint, "_is_private_group", lambda st: not os.path.samestat(st, at)):
                 endpoint.protect_dir(run, managed=True)
 
     @requires_posix

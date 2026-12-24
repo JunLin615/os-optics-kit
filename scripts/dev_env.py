@@ -12,6 +12,8 @@ copied from its commit into a temporary folder and built there with the version 
 for uncommitted changes, which are taken only with ``--working-tree``). The Kit's published range ``os-optics>=A,<B``
 stays in the Kit wheel when it admits the Engine; otherwise the copy requires exactly that Engine
 (``os-optics==VERSION``), so pip resolves and checks the installation as usual and the Kit accepts that one Engine.
+The Kit's version then names it too (``X.Y.Z+git.COMMIT.engine.VERSION``, with ``.`` for the ``+`` of that version):
+wheels of one commit that require different Engines have different versions and file names.
 
 The environment (``OUT/venv``, or ``--venv DIR``, which may be an earlier one) must hold exactly the selected wheels
 and pass ``pip check``. A source that cannot be read and a wheel that differs from its recorded SHA-256 are refused;
@@ -388,8 +390,11 @@ def develop(args: argparse.Namespace, scratch: Path) -> dict:
         if name != KIT:
             set_version(name, folders[name], suffix(name))
             builds[name] = make(name)
-    set_version(KIT, folders[KIT], suffix(KIT), version)
     requirement = require_engine(folders[KIT], builds[ENGINE]["version"])
+    kit_suffix = suffix(KIT)
+    if kit_suffix and requirement["built"] != requirement["declared"]:
+        kit_suffix += ".engine." + re.sub(r"[^0-9a-z]+", ".", builds[ENGINE]["version"])
+    set_version(KIT, folders[KIT], kit_suffix, version)
     builds[KIT] = {**make(KIT), "requirement": requirement}
     if args.sdist:
         builds[KIT]["sdist"] = build_sdist(folders[KIT], args.out)
@@ -417,7 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     what.add_argument("--working-tree", action="store_true",
                       help="take the uncommitted changes of this checkout and of those --engine and --lens name")
     named = parser.add_mutually_exclusive_group()
-    named.add_argument("--version", help="the Kit wheel's whole version, instead of X.Y.Z+git.COMMIT")
+    named.add_argument("--version", help="the Kit wheel's whole version, instead of X.Y.Z+git.COMMIT"
+                       "[.engine.VERSION]")
     named.add_argument("--stated-versions", action="store_true", help="build with the versions the sources state")
     args = parser.parse_args(argv)
     if args.stated_versions and args.working_tree:
