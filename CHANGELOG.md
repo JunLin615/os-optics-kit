@@ -73,6 +73,7 @@ that are not in a release yet come first, under "Unreleased".
 - A recorded run that cannot be shown gets the state `not-current` with its reason (`result_reasons`) instead of staying pending. An attempt with no Project left answers 404 `PROJECT_UNAVAILABLE` instead of an endless 503, and a verified result that fails a later check is withdrawn (#147).
 - The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
 - `os-optics-kit dfx check` reports a surface extreme as `BOUNDED` instead of `EXACT` where rounding noise near a vertical tangent dominates it, and analyses each surface and domain radius once per check. (#125, #126)
+- Live page, light theme: a thin traced ray keeps a contrast of 3:1 along its path also where it crosses glass.
 
 ## 0.10.0
 
