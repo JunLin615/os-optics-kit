@@ -33,7 +33,8 @@ another spelling of the same place (a \\\\?\\ prefix, an administrative share) i
 OUT_DIR must be new or empty, or a directory this script wrote before: it keeps an index of every file and
 directory it writes there (released-viewer-check-files.json), and a later run into it removes exactly those entries
 and nothing else. A directory holding anything the index does not list is refused, as is a --work-dir that exists
-and is not empty. A refused path is reported with exit status 4 before anything is removed or written.
+and is not empty. A refused path is reported with exit status 4 before anything is removed or written; a directory
+made before a later step of the preparation fails is removed again while it is empty.
 
 Exit status: 0 when no check failed (known defects do not fail the record), 1 when one did, 4 for a setup error.
 The script needs only the standard library; it runs itself again inside the harness environment for the browser part.
@@ -42,6 +43,7 @@ The script needs only the standard library; it runs itself again inside the harn
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -285,6 +287,21 @@ def validate_paths(out: Path, work: Path | None, checkout: Path, kit_source: Pat
     return inspect_evidence_dir(out)
 
 
+def make_dirs(path: Path, made: list[Path]) -> None:
+    """Create PATH with its missing parents; every directory created here is added to MADE, parents first."""
+    if path.is_dir():
+        return
+    if path.parent != path:
+        make_dirs(path.parent, made)
+    try:
+        path.mkdir()
+    except FileExistsError:
+        if not path.is_dir():
+            raise
+    else:
+        made.append(path)
+
+
 class Evidence:
     """The evidence directory: every file (and new directory) is entered in its index before it is written."""
 
@@ -296,16 +313,14 @@ class Evidence:
 
     @classmethod
     def prepare(cls, out: Path, plan: dict) -> Evidence:
-        """Create (new), adopt (empty) or clear (reuse: exactly the indexed entries) OUT; then a fresh index."""
+        """Adopt (new or empty) or clear (reuse: exactly the indexed entries) the directory OUT; then a fresh index."""
         if plan["state"] == "reuse":
             for rel in plan["files"]:
                 (out / rel).unlink()
             for rel in plan["dirs"]:
                 (out / rel).rmdir()  # empty: only indexed files were below it
-        else:
-            out.mkdir(parents=True, exist_ok=True)
-            if any(os.scandir(out)):  # populated by something else since it was inspected
-                raise PathRefused(f"OUT_DIR {out} is no longer empty")
+        elif any(os.scandir(out)):  # populated by something else since it was inspected
+            raise PathRefused(f"OUT_DIR {out} is no longer empty")
         cls._write_index(out, set(), set())
         return cls(out)
 
@@ -484,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("OUT_DIR is required")
 
     # Every path is resolved and validated before anything is removed or written (validate_paths).
+    made: list[Path] = []
     try:
         out = real_path(args.out_dir)
         kit_source = real_path(args.kit_source) if args.kit_source else None
@@ -491,15 +507,16 @@ def main(argv: list[str] | None = None) -> int:
         out_plan = validate_paths(out, work, real_path(REPO_ROOT), kit_source)
         if work is None:
             work = real_path(tempfile.mkdtemp(prefix="released-viewer-"))
-            try:
-                validate_paths(out, work, real_path(REPO_ROOT), kit_source)
-            except PathRefused:
-                work.rmdir()  # the new, empty directory just made
-                raise
+            made.append(work)
+            validate_paths(out, work, real_path(REPO_ROOT), kit_source)
         else:
-            work.mkdir(parents=True, exist_ok=True)
+            make_dirs(work, made)
+        make_dirs(out, made)
         evidence = Evidence.prepare(out, out_plan)
     except (PathRefused, OSError) as exc:
+        for directory in reversed(made):
+            with contextlib.suppress(OSError):  # it holds something by now
+                directory.rmdir()
         print(json.dumps({"status": "SETUP_ERROR", "message": str(exc)}, ensure_ascii=False))
         return SETUP_ERROR
     if args.no_known_defects:
@@ -524,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
                         if os.environ.get("GITHUB_RUN_ID") else None},
     }
     status = SETUP_ERROR
+    unwritten = None
     try:
         browser = find_browser(args.browser)
         if not browser:
@@ -552,12 +570,21 @@ def main(argv: list[str] | None = None) -> int:
         record["setup_error"] = str(exc)
         record["verdict"] = {"outcome": "setup_error"}
     finally:
-        evidence.path("released-viewer-check.json").write_text(
-            json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:
+            evidence.path("released-viewer-check.json").write_text(
+                json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        except (SetupError, OSError) as exc:
+            unwritten = str(exc)
         if not args.keep_work and not args.work_dir:
             shutil.rmtree(work, ignore_errors=True)
+    checks = [(c["id"], c["outcome"]) for c in record.get("checks", [])]
+    if unwritten is not None:
+        print(json.dumps({"status": "SETUP_ERROR", "message": f"the record was not written: {unwritten}",
+                          "setup_error": record.get("setup_error"), "verdict": record.get("verdict"),
+                          "checks": checks}, ensure_ascii=False))
+        return SETUP_ERROR
     print(json.dumps({"verdict": record.get("verdict"), "record": (out / "released-viewer-check.json").as_posix(),
-                      "checks": [(c["id"], c["outcome"]) for c in record.get("checks", [])]}, ensure_ascii=False))
+                      "checks": checks}, ensure_ascii=False))
     return status
 
 
