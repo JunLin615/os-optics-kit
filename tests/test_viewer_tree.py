@@ -500,6 +500,44 @@ class TreeReadTests(unittest.TestCase):
                 source.artifact(first["sha256"])
             self.assertNotEqual(one, two)
 
+    def test_an_artifact_is_served_before_a_big_tree_was_read(self):
+        """While a big tree's node files wait for the background reader, an artifact request reads and checks the node
+        that names it and no other. An artifact that no node names stays refused, also when a node's text holds its
+        hash, and so does one named only by a damaged node."""
+        with TempDir() as tmp:
+            syn = Synthetic(tmp)
+            named = [syn.artifact(f"artifact {i}".encode(), name=f"{i}.txt") for i in range(12)]
+            unnamed = syn.artifact(b"no node names this", name="unnamed.txt")
+            mentioned = syn.artifact(b"a message mentions this", name="mentioned.txt")
+            lost = syn.artifact(b"a damaged node names this", name="lost.txt")
+            store, parent, ids = st.open_store(tmp), None, []
+            for index, ref in enumerate(named):
+                node_id = syn.node(f"n{index}", [parent] if parent else [], artifacts=[ref],
+                                   message=f"see {mentioned['sha256']}" if index == 5 else None)
+                _commit_event(store, node_id, parent)
+                parent = node_id
+                ids.append(node_id)
+            damaged = Path(tmp) / ".os-optics" / "nodes" / f"{syn.node('damaged', ids[:1], artifacts=[lost])}.json"
+            damaged.write_text(damaged.read_text(encoding="utf-8").replace("damaged", "changed"), encoding="utf-8")
+            with mock.patch.object(ts, "LAZY_NODES", 4), mock.patch.object(ts.TreeSource, "_read_pending"):
+                source = ts.TreeSource(tmp, poll_interval=60)
+                self.addCleanup(source.close)
+                self.assertEqual(source.pending_nodes(), 12)
+                data, ref = source.artifact(named[7]["sha256"])
+                self.assertEqual((data, ref["name"]), (b"artifact 7", "7.txt"))
+                self.assertEqual(source.artifact(named[7]["sha256"])[0], b"artifact 7")
+                self.assertEqual(source.pending_nodes(), 11)
+                self.assertEqual(source.artifact(named[0]["sha256"])[0], b"artifact 0")
+                self.assertEqual(source.pending_nodes(), 10)
+                # a client that read the node: no other node file is opened
+                source.read_node(ids[3])
+                with mock.patch.object(source.store, "_read", side_effect=AssertionError("a node file was read")):
+                    self.assertEqual(source.artifact(named[3]["sha256"])[0], b"artifact 3")
+                for ref in (unnamed, mentioned, lost, {"sha256": "f" * 64}):
+                    with self.assertRaises(ts.TreeSourceError) as caught:
+                        source.artifact(ref["sha256"])
+                    self.assertEqual((caught.exception.code, caught.exception.status), ("ARTIFACT_NOT_FOUND", 404), ref)
+
     def test_malformed_nodes_are_refused_before_any_path_is_built(self):
         """Nodes whose identity passes the digest check but breaks the fields read here: TREE_OBJECT_CORRUPT (422),
         left out of ``nodes``, never a path outside the store; archived decodes run one at a time."""

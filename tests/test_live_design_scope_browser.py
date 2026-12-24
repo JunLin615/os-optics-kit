@@ -875,6 +875,40 @@ def test_tree_panel_shows_the_requirement_its_solutions_and_milestones_first(tmp
             browser.close()
 
 
+def test_standalone_tree_panel_follows_a_requirement_whose_first_node_comes_later(tmp_path, monkeypatch):
+    """Standalone, an older workspace: the page opened before the current requirement's first node shows History, then
+    that requirement's tree when the node is there, without a reload; its node link selects the node."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit import design_scope
+    from tests import viewer_tree_fixtures as vf
+
+    ws = tmp_path / "ws"
+    shutil.copytree(ROOT / "docs" / "design-tree" / "fixture", ws)
+    root = vf.register(ws, A, name="New lens", statement="a new requirement")
+    design_scope.write_current(ws, A, None)
+    with vb._live_server(tmp_path / "channel", tree=ws) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = vb._live_page(browser, server.url, width=900, height=800)
+            page.wait_for_function("() => window.OSOpticsTree && window.OSOpticsTree.state().nodes === 20", timeout=20000)
+            _open_tree(page)
+            assert [r["name"] for r in _panel(page, "S.rows.length === 20")["roots"]] == ["History"]
+            page.evaluate("() => { window.__samePage = true; }")
+            tree = vf.HandTree(root, head="s1")
+            node = tree.commit("s1", "first")
+            tree.write()
+            p = _panel(page, "S.rows.length === 1")
+            assert [(r["name"], r["history"]) for r in p["roots"]] == [("New lens", False)], p["roots"]
+            assert page.evaluate("([id, store]) => window.OSOpticsTree.select(id, store)", [node, A]) is True
+            assert page.evaluate("() => window.OSOpticsTree.state().selected") == node
+            assert page.evaluate("() => window.__samePage") is True
+            assert errors == [], errors
+        finally:
+            browser.close()
+
+
 def test_tree_panel_reads_an_earlier_kit_s_tree_and_a_large_tree(tmp_path, monkeypatch):
     """Standalone. The tree of an earlier kit (the shared fixture: no requirement, no solution record, no mark) has
     the root "History" and its branches as solutions, each node a milestone named by its solution; no conversation is

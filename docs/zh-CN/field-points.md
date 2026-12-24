@@ -26,13 +26,16 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   保留原功率。改用另一组波长时，各谱线平分总功率。若需要保持主光线波长，请用
   `--chief-ray-wavelength-nm` 指定它，默认取第一条谱线。
 - **配置**：声明了配置的 Project 需要 `--configuration ID`（`CONFIGURATION_REQUIRED` 会列出可选
-  的配置）；所选配置用 Engine 的配置展开 Project 处理。
+  的配置，不在其中的 ID 以 `CONFIGURATION_UNKNOWN` 拒绝）；所选配置用 Engine 的配置展开 Project 处理。
 - **MTF**：`--mtf-frequencies F,..`（周/毫米）在评估用 Project 上运行一次成像分析（每次调用最多
   32 个视场点）。`--launch-grid`、`--no-convergence` 和 `--imaging-request FILE`（`os-optics schema
   imaging-request` 中的其他字段）设定光瞳采样；视场、谱线、频率和主光线的穿越序号由本命令自行设定。
   成像分析是最耗时的一步：对 30 个面的 Yutong P2b 镜头，默认发射网格（64，细化到 128）下一条非偏振谱线
   在本机约需 13 分钟，而十一个视场点的几何计算只需 2 分钟。
-- **文件**：`--out DIR` 须为新目录或空目录（`--overwrite` 会替换本命令写出的文件）。`--write-run`
+- **文件**：`--out DIR` 须为新目录或空目录（`--overwrite` 会替换本命令写出的文件）。即使新请求不写运行或
+  成像文件，`--overwrite` 也会删除先前 `field-points` 留在该目录中的运行和成像文件，因此 `mtf DIR/run`
+  不会读到旧请求的结果。这些文件按先前报告或评估用 Project 的记录识别；其他文件一律保留，包括您自己的
+  `run/`、`imaging.json` 以及 `DIR/run` 中的笔记。`--write-run`
   另写出评估运行 `DIR/run`，供 `os-optics-kit field`、`fans` 和 `mtf` 读取；这是一次完整运行，
   大型镜头需要数分钟。
 
@@ -105,8 +108,10 @@ os-optics-kit field-points objective.json --source SRC --plane sensor --out tabl
   孔径光阑时，可用 `--pivot-mm X,Y,Z` 让视场点绕该点转动（`aim: NOT_AIMED`）；两者都没有时命令拒绝
   （`NO_APERTURE_STOP`）。
 - **像高**在像面上从轴上主光线的落点量起。IMAGE_HEIGHT 请求从一阶估计出发，求解视场角（物在无穷远）
-  或物高（有限远物），直到像高误差不超过 `--height-tolerance-mm`（默认 1e-4 mm）。轴上视场点总会被
-  追迹（请求中的零值，或 `FP_AXIS`）。
+  或物高（有限远物），直到像高误差不超过 `--height-tolerance-mm`（默认 1e-4 mm）。如果求解中的主光线
+  没有沿轴上主光线经过的表面到达像面，求解会退向上一个能到达的值。所求像高超出视场时求解到此为止：
+  `reason` 给出主光线丢失的原因（`NO_ARRIVAL`、`CHIEF_RAY_PATH_DIFFERS`），`message` 给出达到的最大
+  像高及其角度或物高。轴上视场点总会被追迹（请求中的零值，或 `FP_AXIS`）。
 - **像面孔径**：瞄准时临时放大像面的有效区域，以读到每个落点；评估用 Project 保留声明的孔径，只有
   当某个视场点落在其外时才放大（位姿不变，`plane.widened`）。`within_declared_aperture` 逐点说明
   声明的像面是否容纳该点。
@@ -115,21 +120,29 @@ os-optics-kit field-points objective.json --source SRC --plane sensor --out tabl
   这些视场点的反射光之前先追迹全部视场点。`evaluated.execution` 是 Engine 的执行记录；若某条谱线仍因
   预算耗尽而未被追迹，会标为 `TRACE_BUDGET_EXHAUSTED`。
 - **一阶比较**（`FIRST_ORDER_COMPARISON`，不是畸变数值）：物在无穷远时为 `f tan(theta)`，其中 EFL
-  取自 Engine 对参考轴上元件在主光线波长处的近轴分析，并给出近轴焦点到像面的距离；有限远物时为
-  `|m| h`，`m` 是从物面到像面的近轴 ABCD 矩阵的 A 元素。近轴分析被拒绝时，参考值为 null 并附原因。
+  取自 Engine 对参考轴上元件在主光线波长处的近轴分析，并给出近轴焦点到像面的距离；有限远物时为近轴
+  主光线的高度 `|chief_ray_magnification| h`，即 `A + B u`，其中 A、B 取自从物面到像面的近轴 ABCD 矩阵，
+  `u` 是经过入瞳的主光线在每毫米物高下的斜率，因此在离焦的像面上同样成立。`magnification`（仅 A）只在
+  物的近轴像面上与它相等；`paraxial_image_from_plane_mm` 给出近轴像到像面的距离（正值：在像面之后；
+  null：在无穷远）。入瞳未知（某条探测主光线没有穿过光阑）且像面不是近轴像面时没有参考值
+  （`PLANE_NOT_CONJUGATE`）。近轴分析被拒绝时，参考值为 null 并附原因。
 - **MTF**：按视场点、谱线、方向和频率，经 kit 的成像读取器读出，从不插值：`value`、`status`、
   `value_kind`、`reason`、`converged`、`model_basis`。只有 `EXACT` 值（状态 `KNOWN`、已收敛、在模型
   范围内）才算得到确认。
 
 ## 读取结果
 
+stdout 是一份紧凑的 JSON；其中的 `files`（以及焦表每行的 `fields`）是包含 `--out` 的路径，可直接从当前工作目录
+打开。`field-points.json` 内的文件名则相对于它所在的目录。
+
 `field-points.json`（模式 `os-optics-kit.field-points` v1）：
 
 - `input`：`path`、按读入字节计算的 `sha256`、`sha256_lf`（CRLF 换成 LF 之后）、Engine 的
   `project_hash`、`engine_input_hash`、`catalog_version` 以及 `configuration_id`。
 - `evaluated`：`evaluated-project.json` 及其哈希、Engine 的 `execution` 执行记录和 `derivation`
-  （去掉的光源和目标、加入的光源及其位姿、像面声明的孔径与评估时的孔径、计算预算）；`engine` 给出版本
-  和构建号。
+  （去掉的光源和目标、加入的光源及其位姿、`spectrum`：参考光源声明的发射光谱、副本实际采用的光谱及规则
+  `REFERENCE_LINES` 或 `EQUAL_SHARES`、像面声明的孔径与评估时的孔径、计算预算）；`engine` 给出版本和
+  构建号。
 - `conditions`：视场类型和单位、方位角和视场方向、`requested`（按请求顺序）、共轭、参考光源的事实
   （其光轴、像面法线、其主光线的落点和光阑偏移）、主光线波长、各谱线及其功率、频率、成像请求、瞄准
   （`pupil_magnification`、`entrance_pupil_from_stop_mm`）和一阶参考。

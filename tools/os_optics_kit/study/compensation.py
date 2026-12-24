@@ -238,6 +238,16 @@ def engine_runs(labels):
 
 # --------------------------------------------------------------------------------------------- plan-time checks
 
+def _content_hash(document):
+    """The Engine's content identity of a Project, read without its pattern files; None when it refuses the document."""
+    from os_optics.local import LocalRunError, load_project
+
+    try:
+        return load_project(document).content_hash()
+    except LocalRunError:
+        return None
+
+
 def _changed_fields(before, after):
     """``{field: (before, after)}`` of the numbers ``after`` changes beyond round-off (``SAME_FIELD_TOLERANCE``);
     ``{"document": ...}`` when the documents differ otherwise; ``{}`` for the same document."""
@@ -250,8 +260,8 @@ def _changed_fields(before, after):
         # A zero transform may normalize numeric spelling (0 to 0.0, or an optical decimal "5.0" to "5").
         # Compare the Engine's content identity before reporting a non-numeric change.
         if before.get("schema") == after.get("schema") == "opensci.project":
-            digest = wc.check(before).get("project_hash")
-            if digest and digest == wc.check(after).get("project_hash"):
+            digest = _content_hash(before)
+            if digest and digest == _content_hash(after):
                 return {}
         return {"document": ("differs", "differs")}
     out = {}
@@ -263,17 +273,18 @@ def _changed_fields(before, after):
     return out
 
 
-def check_documents(plan, base, samples, parameters=()):
+def check_documents(plan, base, samples, parameters=(), pattern_dir=None):
     """Refuse, before any run, compensators whose offset 0 is not the as-built state (module docstring).
 
     ``base``: the base Project; ``samples``: ``[(sample_id, as-built Project)]`` (refused samples left out);
-    ``parameters``: the normalized tolerance parameters (named in a ``COMPENSATOR_OVERLAP`` refusal). Raises
+    ``parameters``: the normalized tolerance parameters (named in a ``COMPENSATOR_OVERLAP`` refusal);
+    ``pattern_dir``: the folder of the base Project's modulator pattern files. Raises
     ``SPEC_INVALID`` (ops refused at offset 0 or a bound), ``NOMINAL_MISMATCH`` or ``COMPENSATOR_OVERLAP``."""
     from . import parameters as params
 
     if "conditions" in plan:
         from . import locked_focus
-        locked_focus.check_conditions(plan, base, samples)
+        locked_focus.check_conditions(plan, base, samples, pattern_dir)
     compensators = plan["compensators"]
     for comp in compensators:
         for offset in (0.0, *comp["bounds"]):
@@ -507,7 +518,7 @@ def compensated_document(document, compensators, offsets):
 
 def _sub_request(request, project, outputs):
     return {"sample_id": request["sample_id"], "project": project, "selected_targets": request["selected_targets"],
-            "outputs": outputs}
+            "outputs": outputs, "pattern_files": request.get("pattern_files")}
 
 
 def _stage_record(record, stage, sample_id, folder_name):

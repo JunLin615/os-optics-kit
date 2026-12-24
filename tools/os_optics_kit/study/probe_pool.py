@@ -120,7 +120,8 @@ def _build(job: dict[str, Any]) -> None:
         if factory is None:
             from os_optics.local import EvaluationSession
 
-            factory = EvaluationSession
+            def factory():
+                return EvaluationSession(pattern_dir=Path(job["spec"]).parent)
         options = {key: loaded_refs[key] for key in ("edit", "paraxial") if loaded_refs[key] is not None}
         adapter = ea.Adapter(loaded["problem"], session=factory(), **options)
     except Exception as exc:  # noqa: BLE001

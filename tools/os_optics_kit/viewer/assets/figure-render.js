@@ -165,6 +165,15 @@
       background: layout.transparent ? null : a.paper};
   }
 
+  function crc32(bytes) {
+    let crc = -1;
+    for (const byte of bytes) {
+      crc ^= byte;
+      for (let i=0; i<8; i++) crc = (crc>>>1)^((crc&1) ? 0xedb88320 : 0);
+    }
+    return (crc^-1)>>>0;
+  }
+
   // Canvas uses its own density tag. Replace it with one pHYs after IHDR,
   // keeping the original pixel stream (including alpha) intact.
   function density(buffer, dpi) {
@@ -175,12 +184,7 @@
     v.setUint32(8,ppm);
     v.setUint32(12,ppm);
     data[16] = 1;
-    let crc = -1;
-    for (let j=4; j<17; j++) {
-      crc ^= data[j];
-      for (let i=0; i<8; i++) crc = (crc>>>1)^((crc&1) ? 0xedb88320 : 0);
-    }
-    v.setUint32(17,(crc^-1)>>>0);
+    v.setUint32(17,crc32(data.subarray(4,17)));
     for (let i=8; i+12<=input.length;) {
       const len = view.getUint32(i), type = String.fromCharCode(...input.subarray(i+4,i+8));
       if (type!=='pHYs') out.push(input.slice(i,i+len+12));
@@ -221,6 +225,39 @@
     }
   }
 
+  // Little-endian [value, bytes] fields of a ZIP record.
+  function record(...fields) {
+    const v = new DataView(new ArrayBuffer(fields.reduce((n,f) => n+f[1],0)));
+    let at = 0;
+    for (const [value,size] of fields) {
+      if (size === 4) v.setUint32(at,value,true);
+      else v.setUint16(at,value,true);
+      at += size;
+    }
+    return v.buffer;
+  }
+
+  // PNG data is already compressed, so the archive stores each file as it is.
+  async function zip(files) {
+    const now = new Date(), encoder = new TextEncoder();
+    const time = now.getHours()<<11 | now.getMinutes()<<5 | now.getSeconds()>>1;
+    const date = now.getFullYear()-1980<<9 | now.getMonth()+1<<5 | now.getDate();
+    const out = [], directory = [];
+    let offset = 0;
+    for (const file of files) {
+      const name = encoder.encode(file.name), data = new Uint8Array(await file.blob.arrayBuffer());
+      // Version 2.0, UTF-8 name, stored.
+      const entry = [[20,2],[0x800,2],[0,2],[time,2],[date,2],[crc32(data),4],[data.length,4],[data.length,4],
+        [name.length,2],[0,2]];
+      out.push(record([0x04034b50,4],...entry),name,data);
+      directory.push(record([0x02014b50,4],[20,2],...entry,[0,2],[0,2],[0,2],[0,4],[offset,4]),name);
+      offset += 30+name.length+data.length;
+    }
+    const index = new Blob(directory);
+    return new Blob([...out,index,record([0x06054b50,4],[0,2],[0,2],[files.length,2],[files.length,2],
+      [index.size,4],[offset,4],[0,2])],{type:'application/zip'});
+  }
+
   // Batch uses the identical compositor, page fonts and PNG encoder as the editor.
   function prepare({scene, layout, options, locale='en'}) {
     const state = scope.OSOFigureState;
@@ -228,5 +265,5 @@
     const sheet = composition(resolved.view,resolved.layout,locale);
     return {sheet, layout:resolved.layout};
   }
-  scope.OSOFigureRender = {composition, prepare, layers, png, svgBlob};
+  scope.OSOFigureRender = {composition, prepare, layers, png, svgBlob, zip};
 })(window);

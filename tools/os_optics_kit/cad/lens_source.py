@@ -34,7 +34,6 @@ as a component named ``D1:G1`` next to the cemented ``D1``) and ``BAD_ARGUMENT``
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import math
@@ -107,24 +106,11 @@ def _read_source(source: Path) -> tuple[dict, str, str | None]:
 
 
 def _configured(document: dict, configuration: str | None) -> dict:
-    """The Project of one configuration, or the Project itself when it declares none (``field_points.configured``)."""
-
-    ids = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
-    if not ids:
-        if configuration is not None:
-            raise wc.WorkflowError("CONFIGURATION_UNKNOWN", f"the Project declares no configurations, so there is no "
-                                   f"{configuration!r}", configurations=[])
-        return copy.deepcopy(document)
-    if configuration is None:
-        raise wc.WorkflowError("CONFIGURATION_REQUIRED", "the Project declares configurations: choose one with "
-                               "--configuration", configurations=ids)
-    if configuration not in ids:
-        raise wc.WorkflowError("CONFIGURATION_UNKNOWN", f"no configuration {configuration!r}", configurations=ids)
+    """``wc.configured``, with the Engine's refusal of the Project as ``PROJECT_INVALID``."""
     from os_optics.local import LocalRunError
-    from os_optics.local.configurations import configured_project
 
     try:
-        return configured_project(document, configuration).payload()
+        return wc.configured(document, configuration)
     except LocalRunError as exc:
         raise wc.WorkflowError("PROJECT_INVALID", f"the Engine refuses the Project: {exc}",
                                problems=_problems(exc)) from None

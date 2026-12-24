@@ -30,7 +30,7 @@ os-optics-kit mtf --imaging imaging.json --run run --out mtf
 ```
 
 带配置（configurations）的 Project 的运行，每个配置各有一个运行目录：用 `--configuration ID`
-指定（不指定时命令列出所有配置 id，代码 `CONFIGURATION_REQUIRED`）。`--no-figures` 只写表和文档，
+指定（不指定时命令列出所有配置 id，代码 `CONFIGURATION_REQUIRED`；运行中没有的 id 为 `CONFIGURATION_UNKNOWN`）。`--no-figures` 只写表和文档，
 不需要 matplotlib。`--theme presentation|report|FILE` 和 `--set KEY=VALUE`（例如
 `--set language=zh-CN`）按[演示](presentation.md)中的方式设置图的样式。输出目录必须是新的或空的；
 `--overwrite` 会替换其中本命令自己写的文件。
@@ -142,7 +142,7 @@ print(ir.spectral_sampling(doc, "SRC#poly")["absolute_difference"])
 
 当每条谱线的子午和弧矢 MTF 都是 `KNOWN` 且没有遗漏时，状态为 `COMPLETED`（退出码 0），否则为
 `INCOMPLETE`（退出码 2，文件照常写出）。拒绝时退出码为 4，stderr 上给出 JSON 错误：
-`BAD_ARGUMENT`、`OUTPUT_EXISTS`、`IMAGING_INVALID`、`MONITOR_NOT_FOUND`、`CONFIGURATION_REQUIRED`、
+`BAD_ARGUMENT`、`OUTPUT_EXISTS`、`IMAGING_INVALID`、`MONITOR_NOT_FOUND`、`CONFIGURATION_REQUIRED`、`CONFIGURATION_UNKNOWN`、
 `IMAGING_RUN_MISMATCH`、`RUN_UNREADABLE`、`ANALYSIS_REFUSED`（附引擎的 `engine_code`）、
 `PLOT_EXTRA_MISSING`。
 

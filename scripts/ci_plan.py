@@ -2,7 +2,7 @@
 
 The workflow runs on request: its suites choose among JOBS, and each selected job runs all its tests.
 
-python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the plan for a diff (also push)
+python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the plan for a diff (push: see LANDING_JOBS)
 python scripts/ci_plan.py paths [--base REV] PATH [PATH ...]      # the plan for changed paths (vs HEAD), as JSON
 python scripts/ci_plan.py pytest-args --group N [--files all|"tests/test_a.py tests/test_b.py"]
 python scripts/ci_plan.py pytest-args --files "tests/test_a.py tests/test_b.py"   # exactly these files (Windows job)
@@ -212,11 +212,11 @@ RELEASE_PREPARATION = PACKAGE + "_version.py"
 WINDOWS_TESTS = ("tests/test_tree_*.py",)
 WINDOWS_PACKAGE = "tree"
 # How many imports may lie between a changed Kit module and the modules a test imports or the commands it runs for a
-# pull request to run that test. The push that merges the change runs every test file that reaches it, at any distance.
+# "pull_request" plan to run that test. A "push" plan runs every test file that reaches the change, at any distance.
 NEAR = 2
-# What the push that merges a pull request runs. Its tree passed "CI result" (main takes only branches that are up to
-# date), so the run does not repeat the pull request: it widens the Engine tests to every file that reaches the change
-# and keeps a smoke of the pages. A push whose diff cannot be listed runs everything.
+# The jobs of a "push" plan, for a change that already passed its "pull_request" plan: it widens the Engine tests to
+# every file that reaches the change and keeps a smoke of the pages. A diff that cannot be listed selects everything. No
+# workflow asks for either plan (ci.yml runs whole suites on request): `plan` and `paths` print them for a local choice.
 LANDING_JOBS = frozenset({"unit", "repository", "package", "engine", "tests", "cases", "browser"})
 # The live feed of an analysis is off unless asked for, swallows its own failures and has its own tests: what it imports
 # is not part of what a command needs to give its result.

@@ -270,7 +270,8 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
         document = build({p["name"]: p["nominal"] for p in parameters})
         if "physical_groups" in normalized:
             document = deepcopy(document)  # a builder may reuse and mutate one Project for each call
-    checked = sa.check_base(document, parameters, build=build)
+    pattern_dir = sa.pattern_dir(base_info)
+    checked = sa.check_base(document, parameters, build=build, pattern_dir=pattern_dir)
     targets = sa.selected_targets(document, normalized["targets"])
     units = sa.target_units(document)
     raw_plan = spec.get("compensation")
@@ -294,7 +295,7 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     if plan is not None:
         normalized["compensation"] = plan
         documents = _sample_documents(document, parameters, drawn, build, fixed=physical is not None)
-        comp_mod.check_documents(plan, document, list(documents), parameters)
+        comp_mod.check_documents(plan, document, list(documents), parameters, pattern_dir)
         budget["runs_max"] = comp_mod.runs_max(plan, normalized["samples"])
         compensated["evaluator"] = comp_mod.EVALUATOR
     if evaluator == "session":  # a session study records its evaluator (the compensated one with a plan)
@@ -355,7 +356,8 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
             groups.check_assessment(document, request["project"], sample_id)
         requests.append(request)
     study_dir, resuming = sa.prepare_dir(study_dir, overwrite, resume)
-    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project",
+                     pattern_dir=sa.pattern_dir(header["base_project"]))
     digest = write_samples(study_dir, normalized, drawn, physical)
     return study_dir, normalized, digest
 

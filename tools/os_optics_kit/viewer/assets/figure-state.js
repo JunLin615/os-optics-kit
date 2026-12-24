@@ -57,6 +57,11 @@
     };
   }
 
+  // The settings a use owns in a layout. The rest of the layout carries over to another use.
+  function usage(layout) {
+    return Object.fromEntries(Object.keys(preset(layout.preset)).map(k => [k, layout[k]]));
+  }
+
   function defaults(view, name = 'paper') {
     return {
       schema, version: 2, plane: view.pl.name, wavelength_nm: defaultWave(view), ...preset(name),
@@ -190,5 +195,5 @@
     return resolved;
   }
 
-  scope.OSOFigureState = {views, choose, preset, defaults, setup, restore, frame, detailId, validLabel};
+  scope.OSOFigureState = {views, choose, preset, usage, defaults, setup, restore, frame, detailId, validLabel};
 })(window);

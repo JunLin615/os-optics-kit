@@ -985,6 +985,8 @@ def _expected_attrs(snap: dict) -> dict:
         "data-freshness": str(fresh.get("state") or "") if fresh.get("checked") else "",
         "data-project-hash": snap["identity"].get("project_hash") or "",
         "data-execution-outcome": execution.get("outcome") or "",
+        "data-requirement-outcome": (execution.get("requirement_outcome")
+                                     or snap["target_summary"]["requirement_outcome"] or ""),
         "data-power-available": flag(power["available"] is True),
         "data-power-conserved": flag(power["conserved"]) if power["available"] else "",
         "data-branch-count": str(len(snap["branches"])),
