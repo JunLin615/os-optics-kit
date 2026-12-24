@@ -19,6 +19,8 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit live case style CASE [auto|optical|bench]` reads or sets how the Live page draws one design: as optics alone, or on a laboratory bench. Open pages follow in place. No Project, hash, run or design node changes. (#264)
 - `os-optics-kit dfx check` reads an optional `chamfer` and `polishing_overrun_mm` per surface from the requirements file. A chamfer (the width of its face and its angle to the surface, as on the `cad export` drawing) is deducted from the edge and minimum thickness of round parts. An overrun adds the `OVERRUN` domain to the surface metrics; the bundled profile sets no limits for it. A chamfer in `--spec` is now deducted too, and `export manufacturing` prefers the requirements file's chamfer to the spec's. (#120)
 - `os-optics-kit dfx profile validate` (`warnings`) and the DFX report (`notices`) name a test uncertainty whose `applies_to` excludes no surface. (#124)
+- `os-optics-kit team status` shows `mandate_changes_since_review` beside `commits_since_review`, so a changed requirement is visible without a new design commit. Each review also reports `head_is_reviewed_project`, which is true again when a changed design was restored. (#190, #228)
+- A requirement's record says who changed its statement (`by`, `requirement set --by user|assistant`) and keeps the first statement in `original`, which the limit of 20 revisions never drops. Earlier records stay valid without an author. (#209)
 
 ### Changed
 
@@ -27,6 +29,7 @@ that are not in a release yet come first, under "Unreleased".
   open from the working directory.
 - Development tools: `scripts/dev_env.py` names the Engine in the Kit version when the wheel requires exactly that Engine (`X.Y.Z+git.COMMIT.engine.VERSION`), so Kit wheels of one commit built for different Engines no longer share a file name (#253).
 - The Live page draws a lens design as optics alone, without a table, posts or a body for each field source, and frames its optics and rays. Interferometers and other laboratory layouts keep the bench. (#264)
+- The design-team and optical-review skill pages say what a review covers, when delegated work can close and that a change of depth supersedes the strategy entry. The tolerance page suggests separate rows for traced and budget-conditioned yield. (#222)
 
 ### Fixed
 
@@ -74,6 +77,8 @@ that are not in a release yet come first, under "Unreleased".
 - The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
 - `os-optics-kit dfx check` reports a surface extreme as `BOUNDED` instead of `EXACT` where rounding noise near a vertical tangent dominates it, and analyses each surface and domain radius once per check. (#125, #126)
 - Live page, light theme: a thin traced ray keeps a contrast of 3:1 along its path also where it crosses glass.
+- `project_changes_since_start` of a team review stays known when a node that a branch or HEAD moved through was collected: the design tree's `ref` and `head` events now record the Project. (#228)
+- `os-optics-kit requirement set` keeps earlier revisions exactly as they are, including members a host added and entries the Kit cannot read. (#209)
 
 ## 0.10.0
 
