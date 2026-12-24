@@ -184,8 +184,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/edit.md",
       "pages": [],
-      "tokens": 852,
-      "sha256": "3d889b19c4ec6d5ac1c7d8b948aedd15ae62971790f29ac46c579d831a4d0a1f"
+      "tokens": 863,
+      "sha256": "7dd67f39920934ef3d656bf0739dcb5d4ea1599595eb06ae0812e9db5ac013dd"
     },
     {
       "name": "export",
@@ -574,8 +574,8 @@
         "tools/study/recipe.md",
         "tools/study/session.md"
       ],
-      "tokens": 893,
-      "sha256": "ab7f607f5708b6c0db7ef2ad65559ca0a43c5974c54883abd2409f84c0f3d50d"
+      "tokens": 900,
+      "sha256": "0a7ca46740c01bf59efd3f891c19a5f1b9d56c2cb76688ff284ca6a0ecb9e7e9"
     },
     {
       "name": "summary",
@@ -598,8 +598,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/sweep.md",
       "pages": [],
-      "tokens": 816,
-      "sha256": "9eaa7bd04b8c49d52c783f4d21cecaeee94c7731101ea01565dce80d3c18a03e"
+      "tokens": 831,
+      "sha256": "01c765b983002edce78b0758fd2ea10c92b0f2ed0e2e88cbaca96e5c7c5172f5"
     },
     {
       "name": "team",
@@ -765,8 +765,8 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "3d889b19c4ec6d5ac1c7d8b948aedd15ae62971790f29ac46c579d831a4d0a1f",
-      "tokens": 852
+      "sha256": "7dd67f39920934ef3d656bf0739dcb5d4ea1599595eb06ae0812e9db5ac013dd",
+      "tokens": 863
     },
     {
       "path": "tools/export.md",
@@ -980,8 +980,8 @@
     },
     {
       "path": "tools/study.md",
-      "sha256": "ab7f607f5708b6c0db7ef2ad65559ca0a43c5974c54883abd2409f84c0f3d50d",
-      "tokens": 893
+      "sha256": "0a7ca46740c01bf59efd3f891c19a5f1b9d56c2cb76688ff284ca6a0ecb9e7e9",
+      "tokens": 900
     },
     {
       "path": "tools/study/budget.md",
@@ -1005,8 +1005,8 @@
     },
     {
       "path": "tools/sweep.md",
-      "sha256": "9eaa7bd04b8c49d52c783f4d21cecaeee94c7731101ea01565dce80d3c18a03e",
-      "tokens": 816
+      "sha256": "01c765b983002edce78b0758fd2ea10c92b0f2ed0e2e88cbaca96e5c7c5172f5",
+      "tokens": 831
     },
     {
       "path": "tools/team.md",

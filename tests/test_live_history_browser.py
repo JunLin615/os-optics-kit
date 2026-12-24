@@ -313,7 +313,7 @@ def test_result_labels_follow_the_language_but_case_titles_do_not(tmp_path):
             page, errors = vb._live_page(browser, server.url + "?camera=wide", width=1030, height=800)
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_function("""() => document.querySelectorAll('.lr.result').length === 2
-                                      && document.querySelectorAll('.seat-act.met, .seat-act.unmet').length === 2""",
+                                      && document.querySelectorAll('.seat-act.met, .seat-act.neutral').length === 2""",
                                    timeout=30000)
             for locale, expected in (("zh-CN", ["4/4 达标", "已完成"]), ("en", ["4/4 met", "completed"])):
                 page.evaluate("l => window.OSOPrefs.locale.set(l)", locale)

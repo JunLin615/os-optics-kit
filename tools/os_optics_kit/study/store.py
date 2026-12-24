@@ -6,6 +6,7 @@ Layout (``samples/``, ``table.csv`` and ``summary.json`` are what the plot, repo
       study.json           the planning tool's keys + "schema", "schema_version", "identity", "execution"
       plan.jsonl           one line per request in plan order: {sample_id, request_hash, labels, role}
       requests/<id>.json   the full request (requests.py)
+      patterns/<sha256>.npy   the modulator pattern files the requests' Projects bind (pattern_files.py)
       samples/<id>/        project.json, run/ (Engine run directory), sample.json (the sample record)
       journal.jsonl        append-only events: planned, started, finished, failed, cancelled, reused, aggregated, ...
       owner.json           while an execution runs: its process (pid, host, process start), start time and id
@@ -43,7 +44,7 @@ import sys
 import time
 import uuid
 
-from .. import workflow_common as wc
+from .. import pattern_files as pf, workflow_common as wc
 from ..design_scope import guard_delivery
 # the shared byte lock (_filelock); kept under these module names, which live/ imports and tests patch
 from .._filelock import WriteDenied, open_lock
@@ -51,7 +52,7 @@ from .._filelock import sharing_retry as _sharing_retry, try_lock as _try_lock, 
 from .._version import __version__
 from . import result_binding
 from .evaluators import COMPENSATED_EVALUATORS, DEFAULT_EVALUATOR, MODES as EVALUATOR_MODES
-from .requests import valid_sample_id, validate_request
+from .requests import make_request, valid_sample_id, validate_request
 
 STUDY_SCHEMA = "os-optics-kit.study"
 STUDY_SCHEMA_VERSION = 1
@@ -59,12 +60,12 @@ STATES = ("COMPLETED", "REFUSED", "FAILED", "CANCELLED", "NOT_RUN")
 #: States whose record is final for its request: reused on resume, never run again.
 REUSABLE_STATES = ("COMPLETED", "REFUSED")
 STUDY_FILE, PLAN_FILE, JOURNAL_FILE = "study.json", "plan.jsonl", "journal.jsonl"
-REQUESTS_DIR, SAMPLES_DIR = "requests", "samples"
+REQUESTS_DIR, PATTERNS_DIR, SAMPLES_DIR = "requests", "patterns", "samples"
 SAMPLE_FILE, ATTEMPT_FILE = "sample.json", "attempt.json"
 OWNER_FILE, OWNER_LOCK = "owner.json", "owner.lock"
 #: What a plan owns in a study directory (removed by an overwrite, next to the planning tool's own files).
 PLAN_FILES = (PLAN_FILE, JOURNAL_FILE)
-PLAN_DIRS = (REQUESTS_DIR,)
+PLAN_DIRS = (REQUESTS_DIR, PATTERNS_DIR)
 #: Journal event of an aggregation (``aggregate.finish_study``): a table written after the last ``planned`` and
 #: ``execution_started`` event describes the current records.
 AGGREGATED_EVENT = "aggregated"
@@ -416,7 +417,35 @@ def prepare_study_dir(study_dir, *, overwrite=False, resume=False, files=(), dir
     return study_dir, False
 
 
-def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_project"):
+def _bind_patterns(requests, pattern_dir):
+    """``(requests, {file name in patterns/: source path})``: the pattern files every request's Project binds, from
+    ``pattern_dir`` (``plan_study``). A request whose file is missing or changed becomes a refusal naming it."""
+    bound, stored, found = [], {}, {}
+    for request in requests:
+        folder = pattern_dir.get(request["sample_id"]) if isinstance(pattern_dir, dict) else pattern_dir
+        stated = tuple(pf.references(request["project"])) if folder is not None else ()
+        if stated:
+            key = (folder, stated)
+            files, problems = found[key] = found.get(key) or pf.find(request["project"], folder)
+            if problems:
+                request = make_request(request["sample_id"], None, labels=request["labels"], seed=request["seed"],
+                                       selected_targets=request["selected_targets"], outputs=request["outputs"],
+                                       refusal={"stage": "pattern", "code": problems[0]["code"], "problems": problems})
+            else:
+                stored.update({f"{sha256}.npy": files[name] for _component, name, sha256 in stated})
+        bound.append(request)
+    return bound, stored
+
+
+def pattern_files(study_dir, request):
+    """``{file name: path}`` of the pattern files a request's Project binds, in the study's ``patterns/``. A file the
+    plan did not store is left out: the Engine refuses the sample that needs it."""
+    folder = Path(study_dir) / PATTERNS_DIR
+    return {name: folder / f"{sha256}.npy" for _component, name, sha256 in pf.references(request["project"])
+            if (folder / f"{sha256}.npy").is_file()}
+
+
+def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_project", pattern_dir=None):
     """Write a planned study: ``study.json`` (``header`` + schema, identity, execution), requests and plan.
 
     ``header``: the planning tool's own ``study.json`` keys; it must hold ``engine`` (``wc.engine_identity()``) and
@@ -425,9 +454,12 @@ def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_proj
     the saved ``kind`` must equal the header's; the plan is replaced, and samples whose request is unchanged are
     reused by the next execution. Refused (``STUDY_RUNNING``) while an execution runs: it holds the study's
     ownership while it writes. ``evaluator``: the evaluator mode (``run_project`` or ``session``) the identity
-    records; a resume refuses the other one. Returns ``(study, entries)``."""
+    records; a resume refuses the other one. ``pattern_dir``: the folder of the Project the requests come from (or
+    ``{sample id: folder}``): the modulator pattern files they bind are copied into the study. Returns
+    ``(study, entries)``."""
     guard_delivery("plan_study")
     study_dir = Path(study_dir)
+    requests, patterns = _bind_patterns(requests, pattern_dir)
     entries = [plan_entry(validate_request(request)) for request in requests]
     identity = study_identity(entries, header.get("engine") or {}, header.get("installed_catalog") or {},
                               evaluator=evaluator)
@@ -449,6 +481,8 @@ def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_proj
             if isinstance(previous.get("execution"), dict):
                 study["execution"] = {**previous["execution"], "state": "PLANNED"}
         write_study(study_dir, study)
+        if patterns:
+            pf.place(patterns, study_dir / PATTERNS_DIR, overwrite=True)
         entries = write_plan(study_dir, requests)
         append_journal(study_dir, "planned", samples=len(entries), plan_hash=identity["plan_hash"],
                        replaced_plan=bool(previous is not None
@@ -515,7 +549,10 @@ def _matches_builtin(folder, request, record):
         return False
     # Session attachments are checked separately by keep.after_execution.
     session = EVALUATOR_MODES[record["evaluator"]] == "session"
-    refused = (record.get("error") or {}).get("code") in ("PROJECT_REFUSED", "RUN_REFUSED")
+    error = record.get("error") or {}
+    if any(problem.get("code") in (pf.MISSING, pf.MISMATCH) for problem in error.get("problems") or []):
+        return False  # refused for a file outside the request, which may be there now
+    refused = error.get("code") in ("PROJECT_REFUSED", "RUN_REFUSED")
     if session or refused or not request["outputs"]["run_directory"]:
         if not record.get("error") and not result_binding.required(request):
             from os_optics.local import load_project

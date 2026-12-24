@@ -44,7 +44,7 @@ RESULT_MAX_BYTES = 2 * 1024 * 1024
 #: Lists longer than this are left out of a summary that is too large.
 LIST_MAX = 20
 #: Statuses of a study command that did not finish a study (planned only, sample set only, cancelled, interrupted).
-UNFINISHED = ("PLANNED", "DRAWN", "CANCELLED", "INTERRUPTED")
+UNFINISHED = ("PLANNED", "DRAWN", "CANCELLED", "INTERRUPTED", "NO_RESULT")
 _LABELS = {"sweep": "Sweep", "sensitivity": "Sensitivity study", "tolerance": "Tolerance study",
            "candidates": "Candidate comparison", "zoom": "Zoom study", "optimize": "Optimization", "study": "Study"}
 #: The kind a planned study's ``study.json`` records -> the study's short name here.

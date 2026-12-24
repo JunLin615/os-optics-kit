@@ -160,9 +160,10 @@ def offset_document(base, parameters, offsets, *, build=None):
     return apply_edits(base, ops, validate=False)["project"]
 
 
-def check_base(document, parameters, *, build=None):
-    """Refuse an invalid base Project, unknown units in any op, and ops that change the base at zero offset."""
-    checked = wc.check(document)
+def check_base(document, parameters, *, build=None, pattern_dir=None):
+    """Refuse an invalid base Project, unknown units in any op, and ops that change the base at zero offset.
+    ``pattern_dir``: the folder of the base Project's modulator pattern files."""
+    checked = wc.check(document, pattern_dir)
     if not checked.get("ok"):
         problems = checked["error"].get("problems", [])
         raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the base Project; nothing was run",
@@ -178,7 +179,7 @@ def check_base(document, parameters, *, build=None):
                                    parameter=parameter["name"], error=exc.as_dict()) from None
         if parameter.get("nominal_source") == "base":
             continue  # the nominal was read from the base: the zero-offset ops write the base values back
-        if wc.check(zero).get("project_hash") != checked["project_hash"]:
+        if wc.check(zero, pattern_dir).get("project_hash") != checked["project_hash"]:
             mismatched.append(parameter["name"])
     if mismatched:
         base_values = {}

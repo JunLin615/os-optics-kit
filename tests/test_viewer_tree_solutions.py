@@ -29,7 +29,7 @@ from os_optics_kit.viewer import LocalViewerServer, ViewerSession, resolve_targe
 from os_optics_kit.viewer import tree_source as ts
 from tests import viewer_tree_fixtures as vf
 from tests.test_live_viewer import _Case
-from tests.test_viewer import _http_get_status_json
+from tests.test_viewer import _http_get_status_json, _SSEClient
 from tests.workflow_fixtures import ROOT, TempDir, quiet_environment, requires_engine
 
 FIXTURE = ROOT / "docs" / "design-tree" / "fixture"
@@ -542,6 +542,99 @@ class WorkspaceTreeTests(unittest.TestCase):
         wide = scoped.source(ts.HISTORY)
         self.assertIsNot(wide, base)
         self.assertEqual(wide.node(old)["node_id"], old)
+
+    def older(self) -> str:
+        """A workspace-wide tree of an earlier kit, one node."""
+        history = vf.HandTree(self.ws / ".os-optics", head="main")
+        old = history.commit("main", "before requirements")
+        history.write()
+        return old
+
+    def test_an_open_viewer_follows_the_current_requirement_once_it_has_a_node(self) -> None:
+        from os_optics_kit import design_scope
+
+        old = self.older()
+        self.requirement(A, current=True, nodes=0)
+        base = self.opened()
+        attempts = [{"attempt_key": "a/1", "design": None}, {"attempt_key": "b/1", "design": B}]
+        base.attempts = lambda _node_id: list(attempts)
+        scoped = ts.ScopedTrees(base)
+        self.addCleanup(lambda: scoped.base.close())
+        self.addCleanup(scoped.close)
+        sub: queue.Queue = queue.Queue()
+        scoped.subscribe(sub)
+        self.assertEqual(scoped.hello()["store"], ts.HISTORY)
+        # registered, and its tree made but empty: History stays
+        self.assertFalse(scoped.follow())
+        vf.HandTree(self.ws / ".os-optics" / "designs" / A).write()
+        self.assertFalse(scoped.follow())
+        self.assertIs(scoped.base, base)
+        self.assertTrue(sub.empty())
+        # its first node
+        tree = vf.HandTree(self.ws / ".os-optics" / "designs" / A, head="s1")
+        first = tree.commit("s1", "first")
+        tree.write()
+        self.assertTrue(scoped.follow())
+        self.assertEqual((scoped.base.design, scoped.hello()["store"]), (A, A))
+        self.assertEqual([n["node_id"] for n in scoped.base.nodes()["nodes"]], [first])
+        name, message = sub.get_nowait()
+        self.assertEqual((name, message["kind"], message["reason"], message["tree_seq"]), ("tree", "resync", "tree", 1))
+        self.assertEqual(len(scoped.base.linked_attempts(first)), 2)
+        self.assertFalse(scoped.follow())  # settled
+        # the stream goes on with the new tree
+        second = tree.commit("s1", "second")
+        tree.write()
+        scoped.base.poll_once()
+        name, message = sub.get_nowait()
+        self.assertEqual((message["kind"], message["events"][0]["node_id"]), ("events", second))
+        # History is another tree of the workspace now: the same open source, with its own attempts only
+        self.assertIs(scoped.source(ts.HISTORY), base)
+        self.assertEqual(base.node(old)["node_id"], old)
+        self.assertEqual([a["attempt_key"] for a in base.linked_attempts(old)], ["a/1"])
+        doc = scoped.document(ts.Scope("workspace", None, ()))
+        self.assertEqual([(g["store"], g["node_count"]) for g in doc["groups"]], [(A, 2), (ts.HISTORY, 1)])
+        # another requirement is chosen: its tree once it has a node, and back; no current one: what is open stays
+        self.requirement(B, current=True, nodes=0)
+        self.assertFalse(scoped.follow())
+        self.requirement(B, nodes=1)
+        self.assertTrue(scoped.follow())
+        self.assertEqual(scoped.base.design, B)
+        design_scope.write_current(self.ws, A, None)
+        self.assertTrue(scoped.follow())
+        self.assertEqual(scoped.base.design, A)
+        (self.ws / ".os-optics" / "current.json").unlink()
+        self.assertFalse(scoped.follow())
+        scoped.unsubscribe(sub)
+        while not sub.empty():
+            sub.get_nowait()
+        tree.commit("s1", "third")
+        tree.write()
+        scoped.base.poll_once()
+        self.assertTrue(sub.empty())  # unsubscribed from the tree its subscription moved to
+
+    @requires_engine
+    def test_the_server_shows_a_requirement_whose_first_node_comes_after_the_start(self) -> None:
+        quiet_environment()
+        old = self.older()
+        self.requirement(A, current=True, nodes=0)
+        with ViewerSession(resolve_target(HOME_PROJECT), poll_interval=0.2) as session:
+            session.load_initial()
+            with LocalViewerServer(session, host="127.0.0.1", port=0, tree=self.ws) as server:
+                _status, state, _h = _http_get_status_json(f"{server.url}api/tree/state")
+                self.assertEqual((state["requirement"], state["node_count"]), (None, 1))
+                sse = _SSEClient(server.host, server.port, "/api/events")
+                self.addCleanup(sse.close)
+                self.assertEqual(sse.events.get(timeout=10)[0], "state")
+                self.assertEqual(sse.events.get(timeout=10)[1]["store"], ts.HISTORY)
+                ids = self.requirement(A, nodes=2)
+                name, message = sse.events.get(timeout=10)
+                self.assertEqual((name, message["kind"], message["reason"]), ("tree", "resync", "tree"))
+                _status, state, _h = _http_get_status_json(f"{server.url}api/tree/state")
+                self.assertEqual((state["requirement"]["id"], state["node_count"]), (A, 2))
+                status, _node, _h = _http_get_status_json(f"{server.url}api/tree/node/{ids[0]}")
+                self.assertEqual(status, 200)
+                status, _node, _h = _http_get_status_json(f"{server.url}api/tree/node/{old}?store=~")
+                self.assertEqual(status, 200)
 
     def test_a_workspace_without_a_tree_is_refused_with_what_makes_its_first_node(self) -> None:
         with self.assertRaises(wc.WorkflowError) as caught:

@@ -33,7 +33,7 @@ kind: tool
 
 ## Outputs
 
-`NEW.json` (normalized, engine-checked) and `NEW.changes.json` (operations as given and normalized,
+`NEW.json` (normalized, engine-checked, its modulator pattern files copied beside it) and `NEW.changes.json` (operations as given and normalized,
 before/after values, base and output hashes). Each changed value is one field, inside lists too:
 `path` `model.surfaces[S2].radius_mm` (list elements by `*_id`, else by index), `pointer`
 `/model/surfaces/1/radius_mm` (the index, as `set_optical_model_value` takes it), `before`, `after`; a
