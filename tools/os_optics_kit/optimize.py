@@ -38,7 +38,9 @@ constraint is optional):
 
 The whole spec is checked before any evaluation: an unknown key, a source the adapter does not read, MTF as an
 objective, trf with an aggregation other than sum_squares, a nominal outside its bounds or ambiguous
-(NOMINAL_AMBIGUOUS) is refused (SPEC_INVALID with ``path``; exit 4). Each candidate is evaluated by
+(NOMINAL_AMBIGUOUS), an op that cannot be applied at the nominals, an observation, component or member the Project of
+the start does not have, an imaging request the Engine does not accept or trf tolerances that are all below machine
+epsilon is refused (SPEC_INVALID with ``path``; exit 4). Each candidate is evaluated by
 ``os_optics_kit.study.evaluation_adapter`` on one Engine session; the solvers are ``os_optics_kit.study.solvers``
 (trf: SciPy least_squares on the residual vector; slsqp: SciPy SLSQP with every constraint margin >= 0).
 
@@ -274,7 +276,97 @@ def _settings(spec: dict[str, Any], method: str | None, max_evaluations: int | N
     try:
         return Settings(**values)
     except SettingsError as exc:
-        raise _invalid(str(exc), "solver") from None
+        raise _invalid(str(exc), f"solver.{exc.path}" if exc.path else "solver") from None
+
+
+def _start_project(base: dict[str, Any], variables: list[dict[str, Any]], edit: Callable[..., Any]) -> dict[str, Any]:
+    """The Project of the start: every variable's ops applied at its nominal, in order."""
+    from .sweep_parameters import substitute
+
+    document = base
+    for index, variable in enumerate(variables):
+        try:
+            document = edit(document, substitute(copy.deepcopy(variable["ops"]), variable["nominal"], variable["unit"]))
+        except Exception as exc:  # noqa: BLE001 - an op the edit refuses fails for every candidate
+            raise _invalid(f"the ops cannot be applied at the nominal {variable['nominal']:.12g}: {exc}",
+                           f"variables[{index}].ops", variable=variable["name"],
+                           error=getattr(exc, "as_dict", lambda: None)()) from None
+    return document
+
+
+def _member_ids(document: dict[str, Any], component: dict[str, Any]) -> list[str] | None:
+    """The member ids of a component's declared COMPOUND model as the solid check names them (one per array cell), empty
+    for another declared model; ``None`` when the Project does not state the model (a catalog unit)."""
+    from os_optics.project_document import parse_project_document
+
+    try:
+        models = parse_project_document(copy.deepcopy(document)).optical_models or ()
+    except ValueError:  # an invalid Project: the Engine's check of the base Project states its problems
+        return None
+    model = next((m.model for m in models if m.model_id == component.get("optical_model_id")), None)
+    if model is None:
+        return None
+    return [cell for member in getattr(model, "members", None) or () for cell in member.cell_ids()]
+
+
+def _check_references(document: dict[str, Any], items: dict[str, list[dict[str, Any]]], active: set[str]) -> None:
+    """Refuse an active objective or constraint whose source names an observation, component or member that ``document``
+    (the start's Project) does not have."""
+    components = {c.get("instance_id"): c for c in document.get("components") or [] if isinstance(c, dict)}
+    observations = [o.get("observation_id") for o in document.get("observations") or [] if isinstance(o, dict)]
+
+    def known(value: Any, ids: Any, what: str, path: str) -> None:
+        if value not in ids:
+            raise _invalid(f"the Project has no {what} {value!r}", path, known=sorted(str(i) for i in ids)[:50])
+
+    for group, terms in items.items():
+        for index, term in enumerate(terms):
+            if term["name"] not in active:
+                continue
+            kind, spec = next(iter(term["source"].items()))
+            path = f"{group}[{index}].source.{kind}"
+            if kind == "mtf":
+                known(spec["observation"], observations, "observation", f"{path}.observation")
+            elif kind == "paraxial":
+                for at, component in enumerate(spec["components"]):
+                    known(component, components, "component", f"{path}.components[{at}]")
+                if "source_id" in spec:
+                    known(spec["source_id"], components, "source", f"{path}.source_id")
+            elif kind == "solids":
+                if "component" in spec:
+                    known(spec["component"], components, "component", f"{path}.component")
+                if "member" in spec:
+                    chosen = [components[spec["component"]]] if "component" in spec else list(components.values())
+                    members = [_member_ids(document, component) for component in chosen]
+                    if None not in members:
+                        known(spec["member"], {m for ids in members for m in ids or ()}, "member", f"{path}.member")
+
+
+def _check_imaging(problem: Any, imaging: dict[str, Any], path: str) -> None:
+    """Refuse an ``imaging`` object the Engine's request does not accept, as each MTF constraint asks for it."""
+    from dataclasses import replace
+
+    observations = problem.mtf_observations()
+    if not imaging and not observations:
+        return
+    try:
+        from os_optics.contracts.imaging import ImagingRequestV1
+    except ImportError:  # no Engine: only its own request model can judge the object
+        return
+
+    asked = replace(problem, imaging=imaging)
+    for observation in observations or [None]:
+        try:
+            request = asked.imaging_request(observation)
+            lines = [spec.get("wavelength_nm") for spec in asked.mtf_specs(observation)]
+            if "wavelengths_nm" not in request and lines and None not in lines:
+                request["wavelengths_nm"] = sorted(set(lines))  # the search asks for the run's lines nearest to them
+            ImagingRequestV1.model_validate(request)
+        except (TypeError, ValueError) as exc:
+            errors = getattr(exc, "errors", None)
+            problems = [f"{'.'.join(str(p) for p in e['loc']) or 'request'}: {e['msg']}" for e in errors()] if errors \
+                else [str(exc)]
+            raise _invalid(f"the Engine does not accept the imaging request: {'; '.join(problems)}", path) from None
 
 
 def _verify(spec: dict[str, Any], base: dict[str, Any], edit: Callable[..., Any]) -> dict[str, Any]:
@@ -389,6 +481,10 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     refusal = solvers.lag_refusal(problem, settings)
     if refusal is not None:
         raise _invalid(refusal, "solver.lagged.sources", method=settings.method)
+    _check_references(_start_project(base, resolved, edit or _apply_ops),
+                      {"objectives": objectives, "constraints": constraints}, {t.name for t in problem.sourced()})
+    _check_imaging(problem, imaging, "imaging")
+    _check_imaging(problem, {**imaging, **verify["imaging"]}, "verify.imaging")
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
             "project": {**origin, "configuration": document.get("configuration")}, "spec_sha256": digest,
             "active_margin": run_spec["active_margin"], "variables": variables_used,

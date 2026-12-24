@@ -71,8 +71,10 @@ for example `/surfaces/1/radius_mm`, `/surfaces/0/conic` or `/surfaces/0/aspheri
 stays a string. It works in `os-optics-kit edit` and in variable templates, and an omitted `nominal` is read from it.
 
 The whole spec is checked before any evaluation. An unknown key, a malformed source, MTF as an objective, `trf`
-with an aggregation other than `sum_squares`, a nominal outside its bounds, or an op that cannot apply is refused
-with `SPEC_INVALID` and the `path` of the offending field (exit 4); a nominal whose fields disagree is
+with an aggregation other than `sum_squares`, a nominal outside its bounds, an op that cannot be applied at the
+nominals (a misspelled `instance_id`, for example), an observation, component or member the Project does not have, an
+imaging request the engine does not accept, or `trf` tolerances that are all below machine epsilon is refused with
+`SPEC_INVALID` and the `path` of the offending field (exit 4), and nothing is written; a nominal whose fields disagree is
 `NOMINAL_AMBIGUOUS`, a Project with configurations and no `configuration` is `CONFIGURATION_REQUIRED`.
 
 ## Method
@@ -82,8 +84,8 @@ with `SPEC_INVALID` and the `path` of the offending field (exit 4); a nominal wh
   each constraint's violation `max(0, -margin)` as a quadratic penalty. It needs `aggregation: sum_squares`.
 - `slsqp` is `scipy.optimize.minimize(method="SLSQP")` on the adapter's objective, with every constraint margin
   `>= 0` as an inequality constraint. It uses `ftol` only.
-- Derivatives are central differences with the step `diff_step` in variable scales, one-sided at a bound. Every
-  probe is an engine evaluation: counted, cached by the exact candidate vector (a repeat costs nothing), written to
+- Derivatives are central differences with the step `diff_step` in variable scales, one-sided at a bound, and taken
+  between the two bounds when they are too close for one step on either side. Every probe is an engine evaluation: counted, cached by the exact candidate vector (a repeat costs nothing), written to
   the history, and never outside the bounds.
 - `max_evaluations` is a hard cap on engine evaluations, the start and every probe included: the evaluation that
   would exceed it is not run.

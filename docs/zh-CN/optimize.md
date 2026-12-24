@@ -65,7 +65,9 @@ os-optics-kit optimize studies/optimize-expander-infeasible.json --out strict
 它可用于 `os-optics-kit edit` 和变量模板，省略的 `nominal` 也从它读取。
 
 整个规格在任何计算之前检查。未知键、格式错误的来源、把 MTF 作为目标量、`trf` 配合 `sum_squares` 以外的聚合方式、
-超出边界的 nominal、无法施加的操作，都以 `SPEC_INVALID` 拒绝，并给出出错字段的 `path`（退出码 4）；字段间不一致的
+超出边界的 nominal、在 nominal 处无法施加的操作（例如 `instance_id` 拼写错误）、Project 中不存在的观察面、组件或成员、
+引擎不接受的成像请求、`trf` 的三个容差全都低于机器精度，都以 `SPEC_INVALID` 拒绝，给出出错字段的 `path`（退出码 4），
+并且不写任何文件；字段间不一致的
 nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Project 为 `CONFIGURATION_REQUIRED`。
 
 ## 方法
@@ -75,7 +77,8 @@ nominal 为 `NOMINAL_AMBIGUOUS`，带配置却未给出 `configuration` 的 Proj
   `max(0, -margin)`，作为二次罚项。它要求 `aggregation: sum_squares`。
 - `slsqp` 是对适配器目标函数做 `scipy.optimize.minimize(method="SLSQP")`，每个约束裕量 `>= 0` 作为不等式约束。
   它只使用 `ftol`。
-- 导数用中心差分，步长为 `diff_step` 个变量尺度，在边界处改用单侧差分。每次探测都是一次引擎计算：计数、按精确的
+- 导数用中心差分，步长为 `diff_step` 个变量尺度，在边界处改用单侧差分；上下界太近、两侧都放不下一步时，
+  在两个边界之间取差分。每次探测都是一次引擎计算：计数、按精确的
   候选向量缓存（重复的点不再计算）、写入历史，并且从不越出边界。
 - `max_evaluations` 是引擎计算次数的硬上限，起点与每次探测都计入：会超出上限的那次计算不运行。
 - 可行性取自适配器：每个约束都成立，并且在 `ray_loss: infeasible` 下，没有目标量或约束读到丢失了光瞳光线的目标。

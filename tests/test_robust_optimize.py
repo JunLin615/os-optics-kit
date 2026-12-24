@@ -58,9 +58,9 @@ def test_robust_disabled_is_the_nominal_spec():
     spec = _spec()
     spec["variables"][0]["nominal"] = 200
     spec["robust"]["enabled"] = False
-    off = optimize.load_spec(spec, edit=lambda *_: None)
+    off = optimize.load_spec(spec, edit=lambda document, ops: document)
     del spec["robust"]
-    nominal = optimize.load_spec(spec, edit=lambda *_: None)
+    nominal = optimize.load_spec(spec, edit=lambda document, ops: document)
     assert off == nominal
     assert off["problem"].residual_names == ["objective:divergence"]
 
@@ -76,7 +76,7 @@ def test_invalid_robust_input_is_refused_before_sampling(update, path):
     spec["variables"][0]["nominal"] = 200
     spec["robust"].update(update)
     with pytest.raises(wc.WorkflowError) as error:
-        optimize.load_spec(spec, edit=lambda *_: None)
+        optimize.load_spec(spec, edit=lambda document, ops: document)
     assert error.value.code == "SPEC_INVALID" and error.value.details["path"] == path
 
 
