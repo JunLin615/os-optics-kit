@@ -313,10 +313,10 @@ class Measurement:
 class Extremum:
     """An extreme value of a function over a radial domain and where it is: ``r_mm`` (the radial coordinate),
     ``region`` ``"VERTEX"`` (r = 0), ``"INTERIOR"`` or ``"RIM"`` (the domain's outer end). ``value`` in the unit
-    the field that holds it names: attained at ``r_mm`` (a real point evaluation). ``bound``: a certified value at or
-    beyond the true extremum on the conservative side (above a largest value; below a smallest radius), the true
-    extremum lying between ``value`` and ``bound``; ``None`` when the extremum is exact (certified to rounding
-    level)."""
+    the field that holds it names: attained at ``r_mm`` (a real point evaluation, or beside a ``bound`` the certified
+    end of one). ``bound``: a certified value at or beyond the true extremum on the conservative side (above a largest
+    value; below a smallest radius), the true extremum lying between ``value`` and ``bound``; ``None`` when the
+    extremum is exact (certified to rounding level)."""
 
     value: float
     r_mm: float

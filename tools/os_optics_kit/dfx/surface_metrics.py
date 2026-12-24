@@ -32,9 +32,10 @@ facts state.
   starts) and then certified by branch and bound (``interval.certified_max``): the attained value is a real point
   evaluation, the bound is an upper bound no value over the domain exceeds. When the two agree within the tolerance
   (``interval.RTOL`` of the value, or the rounding noise of evaluating the function if larger) the fact is exact;
-  otherwise it carries the certified bound (``Extremum.bound``; ``SurfaceFacts.sag_range_bound_mm``) and
-  ``SurfaceAnalysis.bounded`` names it (``NOT_TIGHT``: the budget ran out first). A smallest value is the largest of
-  its negative.
+  otherwise it carries the certified bound (``Extremum.bound``; ``SurfaceFacts.sag_range_bound_mm``), its value is a
+  certified lower end, and ``SurfaceAnalysis.bounded`` names it (``NOT_TIGHT``: the budget ran out first, or rounding
+  noise alone exceeds ``interval.NOISE_LIMIT``, as next to a vertical tangent). A smallest value is the largest of its
+  negative.
 * Inflections are the certified sign changes of ``N2`` inside ``(0, R)`` (``interval.sign_changes``): each reported
   radius holds exactly one sign change, and ``SurfaceFacts.inflection_count`` bounds the number when a sub-interval
   could not be decided (``INFLECTION_UNDECIDED``). Planes, spheres and conics have ``N2 = c``: no inflection.
@@ -83,7 +84,7 @@ NON_FINITE_DERIVATIVE = "NON_FINITE_DERIVATIVE"
 REFERENCE_BEYOND_HEMISPHERE = "REFERENCE_BEYOND_HEMISPHERE"
 #: Whether the surface is concave (convex) somewhere is not decided: its curvature bound straddles zero.
 CURVATURE_SIGN_UNDECIDED = "CURVATURE_SIGN_UNDECIDED"
-#: Reason codes of a bounded quantity: the certified bound is not tight to rounding level within the budget ...
+#: Reason codes of a bounded quantity: the certified bound is not tight to rounding level ...
 NOT_TIGHT = "NOT_TIGHT"
 #: ... or a sub-interval may hold a sign change of the tangential curvature that could not be decided.
 INFLECTION_UNDECIDED = "INFLECTION_UNDECIDED"
@@ -545,11 +546,11 @@ class _Facts:
         """``found`` (times ``factor``, a positive unit conversion) as an ``Extremum``: exact when tight, else with
         its bound (``name`` bounded)."""
 
-        bound = None
+        value, bound = found.value * factor, None
         if not found.tight:
             self.bounded[name] = NOT_TIGHT
-            bound = _up(found.bound * factor)
-        return Extremum(found.value * factor, found.r, region(found.r, 0.0, self.radius), bound)
+            value, bound = (value if factor == 1.0 else _down(value)), _up(found.bound * factor)
+        return Extremum(value, found.r, region(found.r, 0.0, self.radius), bound)
 
 
 def _curvature_extreme(facts: _Facts, profile: _Profile, sign: int,
@@ -581,7 +582,7 @@ def _curvature_extreme(facts: _Facts, profile: _Profile, sign: int,
     extremum = Extremum(1.0 / best.value, best.r, region(best.r, 0.0, facts.radius))
     if bound - best.value > max(m.tolerance for m, _ in found):
         facts.bounded[name] = NOT_TIGHT
-        extremum = Extremum(extremum.value, extremum.r_mm, extremum.region, _down(1.0 / bound))
+        extremum = Extremum(_up(extremum.value), extremum.r_mm, extremum.region, _down(1.0 / bound))
     return extremum, kind, True
 
 
@@ -643,7 +644,7 @@ def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_m
         sag_range = top.value + bottom.value
         if not (top.tight and bottom.tight):
             facts.bounded["sag_range_mm"] = NOT_TIGHT
-            sag_range_bound = _up(top.bound + bottom.bound)
+            sag_range, sag_range_bound = _down(sag_range), _up(top.bound + bottom.bound)
     reference_radius: float | None = None
     departure: Extremum | None = None
     departure_slope: Extremum | None = None
