@@ -346,6 +346,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .tab .st { font: 600 10px/1 var(--mono); color: var(--dim); flex: 0 0 auto; letter-spacing: 0; }
 .tab.finished .st { color: var(--met); }
 .tab.finished.unmet .st { color: var(--unmet); }
+.tab.finished.neutral .st { color: var(--dim); }
 .tab.failed .st { color: var(--bad); }
 /* the receiver: where a background stream's strands land (its seat colour), brightening with its records */
 .tab .rx {
@@ -473,6 +474,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .vt-b.air { color: var(--onair); box-shadow: inset 0 0 0 1px rgba(255, 77, 94, 0.65); }
 .vt-score { flex: 0 0 auto; font: 600 11px/1 var(--mono); color: var(--met); }
 .vt-score.unmet { color: var(--unmet); }
+.vt-score.neutral { color: var(--dim); }
 .vt-score.bad { color: var(--bad); }
 .vt-agent { flex: 0 0 auto; font: 500 10px/1 var(--mono); color: var(--dim); }
 .vt-note { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: 11px; }
@@ -488,7 +490,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .vt-att.failed { color: var(--bad); }
 .vt-att.running { color: var(--acc); }
 .vt-att.late { opacity: 0.75; }
-.vt-att.lost, .vt-att.cancelled, .vt-att.pending { color: var(--dim); }
+.vt-att.neutral, .vt-att.lost, .vt-att.cancelled, .vt-att.pending { color: var(--dim); }
 .vt-att.stale { color: var(--dim); opacity: 0.75; border-style: dashed; }
 .vt-att.air { border-color: var(--seat); box-shadow: 0 0 8px color-mix(in srgb, var(--seat) 45%, transparent); }
 .vt-att.pin { background: color-mix(in srgb, var(--seat) 18%, transparent); }
@@ -606,6 +608,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .seat-act.edit .t { color: var(--edit); }
 .seat-act.met .t { color: var(--met); }
 .seat-act.unmet .t { color: var(--unmet); }
+.seat-act.neutral .t { color: var(--ink-2); }
 .seat-act.bad .v, .seat-act.bad .t { color: var(--bad); }
 .seat.pulse .seat-dot { animation: seatpulse 0.9s ease-out; }
 @keyframes seatpulse { 0% { box-shadow: 0 0 0 0 var(--seat); } 30% { box-shadow: 0 0 14px 4px var(--seat); } 100% { box-shadow: 0 0 8px var(--seat); } }
@@ -626,6 +629,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .run .ra { font: 500 10px/1 var(--mono); opacity: 0.8; }
 .run .rs { margin-left: auto; font: 600 10px/1 var(--mono); color: var(--met); padding-left: 4px; }
 .run.unmet .rs { color: var(--unmet); }
+.run.neutral .rs { color: var(--dim); }
 .run.failed .rs { color: var(--bad); }
 .run.lost .rs, .run.superseded .rs { color: var(--dim); font-weight: 500; }
 .run.stale .pip { border-style: dashed; }
@@ -676,6 +680,9 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-score b.paths { color: var(--ink-hi2); font-weight: 200; text-shadow: 0 0 18px rgba(170, 210, 240, 0.25); font-variant-numeric: tabular-nums; }
 .f-score b.unmet { color: var(--unmet); text-shadow: 0 0 18px rgba(255, 173, 92, 0.3); }
 .prior .f-score b { opacity: 0.45; text-shadow: none; }
+/* a result without declared targets: that it was computed, in a tone neither met nor unmet */
+.f-none { flex: 1 1 0; min-width: 0; font: 500 13px/1.35 var(--sans); color: var(--ink-2); }
+.prior .f-none { color: var(--dim); }
 .feat.hist .f-att { color: var(--edit); }
 .f-unit { font: 600 10px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--dim); }
 .f-phase { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font: 500 12px/1 var(--sans); color: var(--ink-3); white-space: nowrap; min-width: 0; overflow: hidden; }
@@ -688,6 +695,23 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-ticks i.u { background: var(--unmet); }
 .f-ticks i.o { background: var(--tick-off); }
 .prior .f-ticks i { opacity: 0.35; }
+/* what the Engine says of the model, apart from the targets */
+.f-model { width: fit-content; max-width: 100%; margin-top: 10px; font: 500 11px/1.35 var(--sans); color: var(--dim); }
+.f-model.out { padding: 3px 7px; border: 1px solid var(--line); border-left: 2px solid var(--ink-2); color: var(--ink-2); }
+.prior .f-model { color: var(--dim); }
+/* why the beam is missing and the command that brings it back: readable, selectable text */
+.f-help { margin-top: 10px; font: 400 12px/1.45 var(--sans); color: var(--ink-3); pointer-events: auto; }
+.f-help p { margin: 0 0 6px; }
+.f-help code {
+  display: block; max-height: 9em; overflow-y: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 3px;
+  font: 500 11px/1.4 var(--mono); color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text;
+}
+.f-help button {
+  margin-top: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 3px; background: none; cursor: pointer;
+  font: 500 12px/1 var(--sans); color: var(--ink-2);
+}
+.f-help button:hover { border-color: currentColor; }
+.f-help button:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
 .f-spots { display: flex; gap: 6px; margin-top: 14px; }
 .f-spots .cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .f-spots canvas { border-radius: 50%; background: var(--spot-bg); }
@@ -705,6 +729,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-trail .h { display: flex; flex-direction: column; align-items: center; gap: 3px; font: 500 9px/1 var(--mono); color: var(--dim); }
 .f-trail .h b { font-weight: 600; color: var(--met); opacity: 0.8; }
 .f-trail .h.unmet b { color: var(--unmet); }
+.f-trail .h.neutral b { color: var(--dim); }
 .f-trail canvas { opacity: 0.85; }
 .feat.landed { animation: landed 1.8s ease-out; }
 @keyframes landed { 0% { filter: brightness(1); } 12% { filter: brightness(1.9); } 100% { filter: brightness(1); } }
@@ -721,6 +746,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .rrow .ra { font: 500 10px/1 var(--mono); }
 .rrow b { font: 600 11px/1 var(--mono); color: var(--met); min-width: 30px; text-align: right; }
 .rrow.unmet b { color: var(--unmet); }
+.rrow.neutral b { color: var(--dim); }
 .rrow canvas { flex: 0 0 auto; }
 
 /* ---------------------------------------------------------------- the instrument deck (bottom) */
@@ -785,8 +811,10 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .lr.result .lv { color: var(--met); }
 .lr.result .lx { color: var(--met); }
 .lr.result.unmet .lv, .lr.result.unmet .lx { color: var(--unmet); }
+.lr.result.neutral .lv, .lr.result.neutral .lx { color: var(--ink-2); }
 .lr.result::before { background: var(--met); }
 .lr.result.unmet::before { background: var(--unmet); }
+.lr.result.neutral::before { background: var(--dim); }
 .lr.bad .lv, .lr.bad .lx { color: var(--bad); }
 .lr:nth-child(n+5) { opacity: 0.82; }
 .lr:nth-child(n+9) { opacity: 0.62; }
@@ -830,9 +858,9 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .seat.thinking .seat-think { animation: thinkfade 1.8s ease-in-out infinite; }
 /* While a result is on the seat, give its score or outcome the available line. The thinking pulse remains
    beside Activity. Embedded seats have their own wrapping layout. */
-:root:not([data-os-optics-embedded]) .seat-head.acting:has(.seat-act:is(.met, .unmet)) { gap: 6px; }
-:root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet).show { flex: 1 0 auto; gap: 5px; }
-:root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet).show ~ .seat-think { display: none; }
+:root:not([data-os-optics-embedded]) .seat-head.acting:has(.seat-act:is(.met, .unmet, .neutral)) { gap: 6px; }
+:root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet, .neutral).show { flex: 1 0 auto; gap: 5px; }
+:root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet, .neutral).show ~ .seat-think { display: none; }
 @keyframes thinkfade { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
 /* 04 history: the whole session, scaled to fit (live-history.js): every seat's activity as one smoothed curve (high
@@ -924,8 +952,8 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 }
 @media (max-width: 1100px) {
   :root { --seats-w: 150px; --results-w: 210px; }
-  :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet).show { font-size: 11px; gap: 4px; }
-  :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet) .v { letter-spacing: 0; font-size: 9px; }
+  :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet, .neutral).show { font-size: 11px; gap: 4px; }
+  :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet, .neutral) .v { letter-spacing: 0; font-size: 9px; }
   :root:not([data-os-optics-embedded]) .seat-head.acting .seat-name { min-width: 2em; }
   .tab { max-width: 180px; padding: 0 9px 0 8px; gap: 6px; }
   .run .rp { display: none; }

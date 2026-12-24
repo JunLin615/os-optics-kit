@@ -639,8 +639,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/view.md",
       "pages": [],
-      "tokens": 885,
-      "sha256": "73639a1ea654fad2c40a53fd946d6b987880d3b92f57720e527b5f1fe3c7cbf5"
+      "tokens": 897,
+      "sha256": "544b41f8e63c6ef0f2c01b441d18f6e004e0202de5b06c967c94726d4b16bdab"
     },
     {
       "name": "zoom",
@@ -1035,8 +1035,8 @@
     },
     {
       "path": "tools/view.md",
-      "sha256": "73639a1ea654fad2c40a53fd946d6b987880d3b92f57720e527b5f1fe3c7cbf5",
-      "tokens": 885
+      "sha256": "544b41f8e63c6ef0f2c01b441d18f6e004e0202de5b06c967c94726d4b16bdab",
+      "tokens": 897
     },
     {
       "path": "tools/zoom.md",

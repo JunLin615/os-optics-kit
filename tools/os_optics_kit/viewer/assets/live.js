@@ -29,7 +29,7 @@
   // a featured attempt without a view (snapshot) of its own is asked for at once and this often (the request pins it in
   // the hub, which builds its session); the stage stays curtained for it this long at most, then shows what it can with
   // a note
-  var VIEW_ASK_S = 3, VIEW_WAIT_S = 15;
+  var VIEW_ASK_S = 1, VIEW_WAIT_S = 15;
   // case colours: categorical, by a hash of the case key with linear probing against earlier cases (stable across
   // reloads; the 3D light keeps its wavelengths)
   var SEAT_COLORS = ['#5fd4ff', '#ffb24a', '#c39bff', '#6ff0a8', '#ff7d9f', '#e6e15c', '#7f9dff', '#ff9a62',
@@ -302,7 +302,7 @@
       versionId: null, label: '', agent: null, session: null, design: null, variant: null, solution: null, status: 'running', liveness: null, superseded: false, phase: null,
       last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
       snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
-      attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none',
+      attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none', resultReasons: [],
       // the session history (bumpSec) and a script's evaluations (evaluatedRec)
       secs: Object.create(null), lastT: null, evaluations: 0, best: null, bests: [], targetsAssessed: null
     };
@@ -312,11 +312,12 @@
     if (end.exit_code === 130) return 'cancelled';
     return end.exit_code >= 0 && end.exit_code <= 3 ? 'finished' : 'failed';
   }
-  // the integrity rule as the page applies it: the hub's verdict on this attempt's own result, after its end; a run of
-  // other Project content than its version's is never its result, whatever a snapshot says
+  // the integrity rule as the page applies it: the hub's verdict on this attempt's own result, after its end; an
+  // attempt the hub says has no result has none, whatever a snapshot says
   function isCurrent(a) {
-    return !!(a && a.snapshot && a.snapshot.is_current_result === true && a.end && a.resultState !== 'other-input');
+    return !!(a && a.snapshot && a.snapshot.is_current_result === true && a.end && !NO_RESULT[a.resultState]);
   }
+  var NO_RESULT = { 'replaced': true, 'not-current': true, 'other-input': true };
   // running for the broadcast: it runs, is not lost and no retry of its version replaced it (a quiet, late run is)
   function isRunning(a) {
     return !!a && a.status === 'running' && a.liveness !== 'lost' && !a.superseded;
@@ -383,6 +384,7 @@
     if (num(d.last_t) !== null && a.activeAt === null) a.activeAt = pageTime(d.last_t, null);
     a.beatT = num(d.beat_t);
     a.resultState = d.result_state || a.resultState || 'none';
+    a.resultReasons = Array.isArray(d.result_reasons) ? d.result_reasons.map(String) : [];
     // a script's evaluations (live.provider), as the hub counted them
     if (num(d.evaluations) !== null) a.evaluations = Math.max(a.evaluations, d.evaluations);
     if (d.best && typeof d.best === 'object' && targetsAssessed(d.best.targets) !== false) a.best = d.best;
@@ -528,8 +530,12 @@
 
   function fetchJSON(url) {
     return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
-      if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
-      return r.json();
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return null; }).then(function (doc) {
+        var e = new Error('HTTP ' + r.status);
+        e.status = r.status; e.code = doc && doc.error ? doc.error.code : null;
+        throw e;
+      });
     });
   }
 
@@ -1378,8 +1384,9 @@
   // the featured attempt's own view. Without one it is asked for at once and every VIEW_ASK_S (then PIN_KEEP_S): the
   // request pins the attempt in the hub, which builds its session, and the snapshot follows as a live message. A pinned
   // attempt is asked for every PIN_KEEP_S (the hub keeps a pinned session alive). The reply says when there is none to
-  // come: the hub has no such attempt (404), or its session has nothing to show and says why (its Project cannot be
-  // read as one; the session keeps waiting for the file, and a snapshot it builds later still comes as a message)
+  // come: the hub has no such attempt or no Project of it (404), or its session has nothing to show and says why (its
+  // Project cannot be read as one; the session keeps waiting for the file, and a snapshot it builds later still comes
+  // as a message). `gone` is the note's words for it
   function keepView(t) {
     var a = featured();
     if (!a) { show.view = null; return; }
@@ -1395,18 +1402,21 @@
       v.inflight = false;
       if (gen !== scopeGen) return;   // the view of the previous scope's featured attempt
       var snap = env && (env.snapshot || env.last_valid_snapshot);
-      v.gone = !snap && env && env.error ? 'error' : null;
+      v.gone = snap || !env || !env.error ? null
+        : /^PROJECT_/.test(env.error.code) ? 'its Project cannot be shown' : 'its run cannot be shown';
     }, function (e) {
       v.inflight = false;
       if (gen !== scopeGen) return;
-      if (e && e.status === 404) v.gone = 'gone';   // else (503): still being prepared
+      if (e && e.status === 404) {   // else (503): still being prepared
+        v.gone = e.code === 'PROJECT_UNAVAILABLE' ? 'its Project is no longer available' : 'no longer in the channel';
+      }
     });
   }
   // why the featured attempt has no view of its own and will not get one soon (null: it has one, or it may still come)
   function viewMissing(a) {
     var v = show.view;
     if (!a || a.snapshot || !v || v.key !== a.id) return null;
-    return v.gone || (now() - v.since >= VIEW_WAIT_S ? 'wait' : null);
+    return v.gone || (now() - v.since >= VIEW_WAIT_S ? 'no view yet' : null);
   }
   // the bench of a case most recently on stage that is still built (another attempt's geometry of the same design)
   function caseBench(ck) {
@@ -1475,14 +1485,17 @@
     window.OSOFigure?.check?.();
     var lang = LT.lang(), zh = lang === 'zh-CN';
     var disabled = figureButton.hidden || !figureModel();
-    if (figureButton.lang === lang && figureButton.disabled === disabled) return;
+    // closed, it says why, as the card beside it does
+    var title = !disabled ? (zh ? '用当前结果制作论文插图' : 'Create a figure from the displayed result')
+      : (example.state === 'off' && LP.resultHelp(featured(), isCurrent)) ||
+        (zh ? '有已计算结果后可制图' : 'A computed result is required to create a figure');
+    if (figureButton.lang === lang && figureButton.disabled === disabled && figureButton.title === title) return;
     figureButton.lang = lang;
     figureButton.disabled = disabled;
     var label = zh ? '制图' : 'Figure';
     figureButton.querySelector('span').textContent = label;
     figureButton.setAttribute('aria-label', label);
-    figureButton.title = disabled ? (zh ? '有已计算结果后可制图' : 'A computed result is required to create a figure')
-      : (zh ? '用当前结果制作论文插图' : 'Create a figure from the displayed result');
+    figureButton.title = title;
   }
   function figureResult() {
     var m = figureModel(), a = featured();
@@ -1507,8 +1520,7 @@
     if (own !== show.ownBench) { show.ownBench = own; $('curtain').classList.toggle('hold', !own); }
     var note = '';
     if (miss && m && m.attemptKey !== a.id) {
-      note = titleOf(a) + ' · ' + vtag(a) + ': ' + LT(miss === 'gone' ? 'no longer in the channel' : miss === 'error'
-        ? 'its Project cannot be shown' : 'no view yet') + ' · ' + (m.owner === a.caseKey
+      note = titleOf(a) + ' · ' + vtag(a) + ': ' + LT(miss) + ' · ' + (m.owner === a.caseKey
         ? (m.versionId ? LT("showing {v}'s bench", { v: m.versionId }) : LT("showing its case's bench"))
         : LT('showing the home bench'));
     }
@@ -1941,8 +1953,8 @@
     if (!a) return { status: 'idle', txt: C.current || '', st: '' };
     var v = a.versionId || 'a' + a.n;
     if (isCurrent(a)) {
-      var sc = LP.score(a.snapshot.targets);
-      return { status: 'finished', txt: v, st: sc.total ? sc.met + '/' + sc.total : '✓', unmet: !sc.all };
+      var res = LP.resultMark(a.snapshot);
+      return { status: 'finished', txt: v, st: res.text, tone: res.tone, about: LP.resultAbout(a.snapshot) };
     }
     var word = LP.resultWord(a, isCurrent);
     if (word === 'pending') return { status: 'finished', txt: v, st: '', pending: true };
@@ -2070,7 +2082,7 @@
       var line = groupLine(G, C);
       var on = onG === G;
       var origin = caseOrigin(C);
-      var cls = 'tab ' + line.status + (line.unmet ? ' unmet' : '') + (line.pending ? ' pending' : '') + (line.stale ? ' stale' : '') +
+      var cls = 'tab ' + line.status + (line.tone && line.tone !== 'met' ? ' ' + line.tone : '') + (line.pending ? ' pending' : '') + (line.stale ? ' stale' : '') +
         (origin ? ' foreign' : '');
       if (on) cls += ' on';
       if (on && !selector.auto) cls += ' held';
@@ -2106,7 +2118,7 @@
         (convText ? ' · ' + convText : '') + ' · ' +
         LT(all.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
         (info && info.status === 'abandoned' && nameOf(info.reason) ? ' · ' + info.reason : '') +
-        (line.why ? ' · ' + line.txt + ': ' + line.why : '');
+        (line.about ? ' · ' + line.about : '') + (line.why ? ' · ' + line.txt + ': ' + line.why : '');
       if (E.org.textContent !== orgText) E.org.textContent = orgText;
       if (origin) E.tab.setAttribute('data-origin', origin); else E.tab.removeAttribute('data-origin');
       var group = scope.mode === 'workspace' ? (C.design || C.designs[0] || '~') : null;
@@ -2414,6 +2426,7 @@
     },
     isCurrent: isCurrent, isRunning: isRunning, featuredId: function () { return show.attemptKey; },
     pinned: function () { return show.pinned; }, caseOf: caseOf, vtag: vtag, prior: priorResult, trail: trailOf,
+    recompute: function (a) { return fetchJSON(attemptPath(a) + '/recompute'); },
     newestResult: newestResult, newestAgent: newestAgent, U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB },
     // scope: this design's cases and attempts (everything when not scoped), and why another one is not
     mine: aired, mineCase: ownCase, counts: counts, origin: function (a) { return originText(originOf(a)); },
@@ -2432,6 +2445,7 @@
   var histStrip = window.LiveHistory ? new window.LiveHistory({
     serverNow: serverNow, attempts: historyAttempts, commands: function () { return live.commands.filter(ownCommand); },
     marks: historyMarks, select: function (a) { pinAttempt(a.id); }, isCurrent: isCurrent, score: LP.score,
+    resultAbout: LP.resultAbout,
     version: function () { return live.histSeq + '|' + scopeGen + '|' + live.caseOrder.length + '|' + (onlyOn() ? 1 : 0); }
   }) : null;
   var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
@@ -2580,7 +2594,7 @@
                 flows.ring('H:' + a.seat.key);
                 var sc = LP.score(a.snapshot.targets);
                 panels.action(a, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(a.snapshot.execution_outcome || 'done').toLowerCase(),
-                  sc.all ? 'met' : 'unmet');
+                  LP.resultMark(a.snapshot).tone);
               }
             }));
         }

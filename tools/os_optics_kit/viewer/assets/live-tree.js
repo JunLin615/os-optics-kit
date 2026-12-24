@@ -633,7 +633,10 @@
   function score(n) {
     var m = n.metrics;
     if (!m) return { text: '', cls: '' };
-    if (!m.items) return { text: '✓', cls: 'met' };
+    // (a run without targets: computed, nothing to meet or miss)
+    if (!m.items) return { text: LT.word('done'), cls: 'neutral', title: LT('Computation finished') + ' · ' + LT('no acceptance target set') };
+    // (metrics nobody judged against a target, such as an analysis' own numbers, are no "0 of N")
+    if (!m.met && !m.unmet && !m.indeterminate) return { text: '', cls: '' };
     return { text: m.met + '/' + m.items, cls: m.met === m.items ? 'met' : 'unmet' };
   }
   var wasEnabled = null;
@@ -805,7 +808,7 @@
     if (!n.label && !said) line.appendChild(el('span', 'vt-id rt-label', short(r.id)));
     if ((n.marks || []).indexOf('delivery') >= 0) line.appendChild(el('b', 'rt-badge rt-b-delivery', LT('Delivered')));
     var sc = score(n);
-    if (sc.text) line.appendChild(el('span', 'vt-score ' + sc.cls, sc.text));
+    if (sc.text) { var sm = el('span', 'vt-score ' + sc.cls, sc.text); sm.title = sc.title || ''; line.appendChild(sm); }
     if (said) { var nt = el('span', 'vt-note', said); nt.title = said; line.appendChild(nt); }
     else if (n.auto === true) line.appendChild(el('span', 'vt-note rt-quiet', LT('automatic record')));   // a run's own node
     var a = el('a', 'vt-audit', '↗');
