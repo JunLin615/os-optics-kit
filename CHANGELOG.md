@@ -25,6 +25,7 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit export manufacturing` takes `--tolerance` and `--sensitivity` studies of the same Project and lists, per lens element, the perturbed parameters with their sensitivity, budget share and inverse tolerance. `--xlsx` also writes the tables as a workbook. The `export` commands accept a run directory as the Project. (#134)
 - `os-optics-kit barrel generate` puts a provisional, opaque barrel (straight or stepped, with optional lips and baffles) around a coaxial lens or lens group, as a separate derived Project. The size comes from the glass, a bore that does not take the glass is refused, and the source Project is not changed. (#271)
 - `os-optics-kit barrel compare` traces the same rays without and with the barrel and states, per field and wavelength, how much light is lost and at which wall. `barrel check` says whether the barrel still fits its lenses and configuration. (#271)
+- `os-optics-kit summary --configuration ID` reads one configuration of a run, and `fans` reports the zones available in each fan (`fan_zones_available`). (#45)
 
 ### Changed
 
@@ -36,6 +37,7 @@ that are not in a release yet come first, under "Unreleased".
 - The design-team and optical-review skill pages say what a review covers, when delegated work can close and that a change of depth supersedes the strategy entry. The tolerance page suggests separate rows for traced and budget-conditioned yield. (#222)
 - `os-optics-kit study imaging focus --measure` measures the missing sensor positions of one pupil density in one Engine request, up to 8 at a time. On the public probe this took about 30% less CPU time for three positions and 25 to 40% less for eight. Each position keeps its own receipt and request hash, and saved receipts stay valid. In Python: `acquire.measure_positions` and `focus(..., together=True)`. (#239)
 - `render`, `present` and `figure` on Windows also find a Chrome installed for one user, and use Edge when there is no Chrome or Chromium. (#197)
+- `os-optics-kit present init --animate` plays back the first target that varies over the study, and a missing matplotlib or Pillow is reported as `PLOT_EXTRA_MISSING`. (#45)
 
 ### Fixed
 
@@ -90,6 +92,10 @@ that are not in a release yet come first, under "Unreleased".
 - The embedded Viewer on Windows: a start no longer asks the port of a Viewer whose process has ended, and asks a port that refuses only once. Ctrl-Break stops a serving Viewer cleanly, so its descriptor and temporary folders are removed. (#197)
 - A `view --live` that fails to start no longer marks the folder's live channel, which sent later runs there instead of to the workspace's channel. `view --tree` makes its temporary folder only for the first node preview. (#197)
 - `os-optics-kit skills list`, `skills show` and `contrib` print UTF-8 like `cases`. They ended in a `UnicodeEncodeError` where stdout uses a codec without Chinese characters, such as piped output on a Western Windows.
+- `os-optics-kit zoom` marches past an anchor that lies on another branch. When the next anchor agrees, the samples between are verified, and the anchor passed over stays `BRANCH_MISMATCH` with `confirmed_past`. (#51)
+- `fans --imaging` keeps the fans when the run cannot be described, `NO_FANS` carries the refused and unreached paths, and `field` tells a path that left the system from one that ended before the plane. (#45)
+- A compensated tolerance study refuses an evaluator that would skip the compensation before it writes a plan, an integer beyond the float range is `SPEC_INVALID`, and an exact curve below an MTF floor decides the constraint. (#45)
+- `compare --project` and `edit --run` treat a run whose edited record cannot be read as `HISTORICAL` with `RUN_UNVERIFIED`. (#45)
 
 ## 0.10.0
 
