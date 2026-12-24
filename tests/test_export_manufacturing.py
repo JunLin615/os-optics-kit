@@ -688,6 +688,14 @@ class ManufacturingTableTests(unittest.TestCase):
             self.assertEqual((code, json.loads(err)["error"]["code"]), (4, expected))
         self.assertFalse((self.temp / "never").exists())
 
+    def test_a_zero_tolerance_study_is_named(self):
+        tol, _ = self.studies("zero")
+        edit_json(tol / "summary.json", lambda s: s["sampling"].update(zero_tolerance=True))
+        out = self.temp / "zero-out"
+        code, reply, _ = _export(MANUFACTURING / "5000548a.json", out, "--tolerance", tol)
+        self.assertEqual((code, reply["status"]), (1, "REFUSED"))
+        self.assertEqual(_read(out)[1]["refused"], ["ZERO_TOLERANCE_STUDY"])
+
     def test_the_workbook_holds_the_same_cells(self):
         tol, sens = self.studies("book")
         args = ("--tolerance", tol, "--sensitivity", sens, "--spec", MANUFACTURING / "spec.json", "--xlsx")

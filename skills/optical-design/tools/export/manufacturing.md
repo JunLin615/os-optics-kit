@@ -18,21 +18,21 @@ coaxial Project, in sequence.
 - `DIR/manufacturing.json`: per element its id (`L1`; `L2:G1` for a glass of cemented component `L2`), glass (id, name,
   catalog provenance, n_d, V_d), centre and edge thickness, outline diameter, tolerances, `4/`, and per surface the
   radius (ISO text `R CX`/`CC`/`PL`), conic, asphere, clear and mechanical diameter, sags, form, slope error, `5/`, `6/`,
-  roughness, coating, chamfer. Aperture plates are apart.
+  roughness, coating, chamfer. Aperture plates apart.
 - Every field is `{value, unit, iso10110, source}`. `source` is the surface table entry
   (`surface_table:surfaces[2].radius_mm`), the kit's part (`lens_part:edge_thickness`), or the input entry
-  (`spec:defaults.centering`, `requirements:parts.L2.surfaces.S1.form`). Table numbers are its exact decimal texts;
-  edge thickness and sags are computed to 1e-6 mm.
+  (`spec:defaults.centering`, `requirements:parts.L2.surfaces.S1.form`). Table numbers are exact decimal
+  texts; edge thickness and sags hold to 1e-6 mm.
 - A field no input states is `null` and is listed in `missing`; `missing_required` holds those a production drawing
   needs.
 - n_d needs the d line and V_d the d, F and C lines inside the glass's declared `valid_band_nm`; else the field is
   `null` and its `SPEC_FIELD_MISSING` entry names the lines outside. A `CONSTANT_INDEX` glass has no V_d.
-- `DIR/manufacturing.csv` (one row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
-  one table per element with sources, missing fields): UTF-8, LF, the same bytes on every platform.
+- `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
+  one table per element with sources, missing fields): the same bytes on every platform.
 - With `--tolerance`: per element `tolerances` (the parameters that perturb it, their sampled offsets, contribution and
   RSS share per target) and `not_simulated`; `other_tolerances` belong to no element. Also
-  `DIR/manufacturing-tolerances.csv`. They are no drawing tolerances: `--spec` states those.
-- With `--xlsx`, `DIR/manufacturing.xlsx`: the tables and the loss log as sheets.
+  `DIR/manufacturing-tolerances.csv`. Drawing tolerances come from `--spec`.
+- With `--xlsx`, `DIR/manufacturing.xlsx`: tables and loss log as sheets.
 - `DIR/loss-log.json`: the `export zmx` loss log shape with `export: "manufacturing"`. It holds the Engine's table
   entries (`source: "engine"`) and the kit's (`source: "kit"`): `SPEC_FIELD_MISSING` (DEGRADED, one per element and
   field) and `COATING_PERFORMANCE_ONLY`.
@@ -42,13 +42,13 @@ coaxial Project, in sequence.
 - 0 `EXPORTED`.
 - 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a folded, decentred or
   tilted system (`NON_COAXIAL_POSE`, ...) or a lens the kit cannot build (`GLASS_BODY_INVALID`, ...).
-- 1 `REFUSED` with all files written: the sensitivity study does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...); its
-  quantities are null.
+- 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
+  quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
 - 4: an input error on stderr: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),
   `PROJECT_MISMATCH` (a study of another Project), `SPEC_INVALID`, `SPEC_PART_UNKNOWN`, `REQUIREMENTS_INVALID`,
   `OUTPUT_EXISTS`.
 
 ## Limits
 
-Rows are keyed by component instance id, so renumbering components renames rows. ISO 10110 texts are carried, not
+Rows are keyed by component id: renumbering components renames rows. ISO 10110 texts are carried, not
 interpreted. PDF is not written.

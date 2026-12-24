@@ -16,9 +16,10 @@ an unchanged solid: a lost flat rim keeps both.
 
 Surfaces are matched in sequence; element names may change. Per surface: radius, conic, aspheric terms, clear diameter,
 the diameter the curve ends at (`curved_diameter_mm`; a wider glass has a flat rim), mechanical diameter, side wall,
-coating, and the index of the glass at the source's wavelengths. Between surfaces: centre thickness or air gap, the
-smallest and edge thickness of the glass, the smallest air gap. For the system: stop, aperture, wavelengths, fields,
-object, image, environment.
+coating, and of the glass the index at the source's wavelengths (one wavelength: F and C lines too) and absorption,
+scattering and thermal data. Between surfaces: centre thickness or air gap, the smallest and edge thickness of the
+glass, the smallest air gap (across a stop too). For the system: stop, aperture, wavelengths, fields, object, image,
+environment.
 
 ## Outputs
 
@@ -29,7 +30,10 @@ object, image, environment.
 - `NOT_COMPARED`, with `reason`: only one side states it, or no search decides it.
 - `WITHIN_TOLERANCE`: a length within `--tolerance-mm`, or a number within 1e-9 of itself.
 
-`not_stated` lists what neither side states. `reader.warnings` holds what the Engine's reader said about FILE.
+`surfaces_cross` lists faces that cross on a side, also when both sides agree: `MATCH` says the file kept the design,
+not that the lens can be made. `not_in_table` lists what a Project holds beside its surface table (targets, detector
+data, mounts, a second spectrum): it is not compared and does not change the status. `not_stated` lists what neither
+side states. `reader.warnings` holds what the Engine's reader said about FILE.
 
 ## Exit codes
 

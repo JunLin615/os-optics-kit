@@ -12,13 +12,16 @@ names may change) and compared:
 * **spacing**: the centre thickness of each glass and each air gap at the axis, between surfaces both sides have;
 * **walls and gaps**: the smallest and the edge thickness of each glass, and the smallest air gap of each neighbouring
   pair, by the certified search of ``dfx.thickness``: the numbers that show a lost flat rim as a different solid;
-* **media** (the index at the source's wavelengths), **coatings**, and the **system**: stop, aperture, wavelengths,
-  fields, object, image and environment.
+* **media** (the index at the source's wavelengths, and at the F and C lines when it has only one; absorption,
+  scattering and thermal data),
+  **coatings**, and the **system**: stop, aperture, wavelengths, fields, object, image and environment.
 
 A length agrees within ``--tolerance-mm``; any number agrees within 1e-9 of itself (what a file's decimal conversion can
 move). Everything else is ``DIFFERENT``. A quantity only one side states, or one no search decides, is ``NOT_COMPARED``
-with its reason. A quantity neither side states is listed under ``not_stated``. An unchanged image quality is not looked
-at, and proves nothing about the solid.
+with its reason. A quantity neither side states is listed under ``not_stated``, and what a Project holds beside its surface
+table (targets, parts without optics, detector data, ...) under ``not_in_table``. Surfaces that cross are listed under
+``surfaces_cross`` even when both sides agree: two equal files can hold the same impossible lens. An unchanged image quality
+is not looked at, and proves nothing about the solid.
 
 The comparison is of two readings by the Engine: it does not show how another program reads the file.
 """
@@ -50,6 +53,8 @@ DEFAULT_TOLERANCE_MM = "0.000001"
 RELATIVE = Decimal("1e-9")
 #: Refractive indices this close agree: glass catalogues state an index to five or six decimals.
 INDEX_TOLERANCE = Decimal("1e-6")
+#: Entries of the surface table's report on data the table holds after all, and the comparison reads there.
+IN_TABLE = frozenset(("COATING_NOT_EXPORTED", "EDGE_AS_OPAQUE_RIM", "FRAME_ORIGIN"))
 #: Radii at which the heights of two differing profiles are compared.
 SAG_SAMPLES = 129
 #: Findings of each kind on stdout; the files hold all of them.
@@ -64,6 +69,8 @@ class _Side:
     rows: list[dict]
     table: dict
     materials: dict[str, Any]
+    #: what the Project holds and its surface table does not
+    left_out: list[dict]
     #: (component, front surface) of a glass -> its smallest and edge thickness (each a ``dfx.thickness.Minimum``, or
     #: the text saying why there is none)
     walls: dict[tuple[str, str], tuple[Any, Any]] = field(default_factory=dict)
@@ -76,6 +83,7 @@ class _Log:
     tolerance: Decimal
     findings: list[dict] = field(default_factory=list)
     not_stated: list[str] = field(default_factory=list)
+    crossings: list[dict] = field(default_factory=list)
     compared: int = 0
 
     def add(self, status: str, group: str, name: str, where: str | None, a: Any, b: Any, reason: str | None = None,
@@ -102,7 +110,7 @@ class _Log:
         if a is None and b is None:
             self.not_stated.append(name)
         elif a is None or b is None:
-            self.add(NOT_COMPARED, group, name, None, a, b, f"only the {'source' if b is None else 'reopened file'} states it")
+            self.add(NOT_COMPARED, group, name, None, a, b, _one_side(b))
         elif isinstance(a, str) and _is_number(a) and _is_number(str(b)):
             self.number(group, name, None, a, b, length=length)
         else:
@@ -172,7 +180,11 @@ def _side(role: str, document: dict, configuration: str | None, lens: str | None
             raise wc.WorkflowError("ELEMENT_NOT_FOUND", f"the {role} has no component {lens!r} in its surface table",
                                    elements=sorted({row["element"] for row in data["surfaces"]}))
     project = surface_table.load(document)
-    side = _Side(role, rows, data, {m.material_id: m for m in project.model_materials or ()})
+    # A lens compared alone is compared without the system, so what the system lacks is not listed.
+    left_out = [] if lens is not None else [
+        {"side": role, **{k: e[k] for k in ("code", "where", "field", "detail")}} for e in (x.as_dict() for x in entries)
+        if e["status"] == "DEGRADED" and e["code"] not in IN_TABLE]
+    side = _Side(role, rows, data, {m.material_id: m for m in project.model_materials or ()}, left_out)
     side.walls, side.gaps = _walls(wc.configured(document, configuration))
     return side, []
 
@@ -292,6 +304,53 @@ def _medium(log: _Log, source: _Side, reopened: _Side, a: dict, b: dict, where: 
         status, difference = _agreement(index[0], index[1], INDEX_TOLERANCE)
         log.add(status, "medium", "refractive_index", where, *(f"{n:.9f}" for n in index), difference=difference,
                 wavelength_vacuum_nm=wave, materials=names)
+    if len(waves) < 2:
+        _dispersion(log, first, second, where)
+    glasses = [next(m for m in side.table["materials"] if m["material_id"] == material)
+               for side, material in ((source, names[0]), (reopened, names[1]))]
+    for name in dict.fromkeys(glasses[0]["loss_fields"] + glasses[1]["loss_fields"]):
+        data = [g["definition"].get(name) if name in g["loss_fields"] else None for g in glasses]
+        shown = [v if v is None or not isinstance(v, (dict, list)) else "stated" for v in data]
+        if None in data:
+            log.add(NOT_COMPARED, "medium", name, where, shown[0], shown[1], reason=_one_side(data[1]))
+        elif all(_is_number(str(v)) for v in data):
+            log.number("medium", name, where, shown[0], shown[1])
+        else:
+            log.add(SAME if data[0] == data[1] else DIFFERENT, "medium", name, where, shown[0], shown[1])
+
+
+def _dispersion(log: _Log, a: Any, b: Any, where: str) -> None:
+    """The index at the F and C lines. A design at one wavelength does not tell a crown from a flint of the same index
+    there."""
+    from os_optics.native_library.materials import design_index
+
+    def index(material: Any, wave: Decimal) -> str | None:
+        try:
+            return f"{design_index(material, material.dispersion, wave):.9f}"
+        except (ValueError, ArithmeticError):
+            return None
+
+    names = [a.material_id, b.material_id]
+    known = "CONSTANT_INDEX" not in (a.dispersion.kind, b.dispersion.kind)
+    for line, _, wave in em.standard_lines():
+        if line == "d":
+            continue
+        first, second = index(a, wave), index(b, wave)
+        if first is None and second is None:
+            known = False
+        elif first is None or second is None:
+            log.add(NOT_COMPARED, "medium", "refractive_index", where, first, second, reason=f"at the {line} line: "
+                    f"{_one_side(second)}", wavelength_vacuum_nm=str(wave))
+        else:
+            status, difference = _agreement(Decimal(first), Decimal(second), INDEX_TOLERANCE)
+            log.add(status, "medium", "refractive_index", where, first, second, difference=difference,
+                    wavelength_vacuum_nm=str(wave), materials=names)
+    if not known:
+        log.not_stated.append(f"dispersion of {where} ({' and '.join(dict.fromkeys(names))})")
+
+
+def _one_side(reopened: Any) -> str:
+    return f"only the {'source' if reopened is None else 'reopened file'} states it"
 
 
 def _thickness(log: _Log, name: str, where: str, a: Any, b: Any) -> None:
@@ -304,6 +363,8 @@ def _thickness(log: _Log, name: str, where: str, a: Any, b: Any) -> None:
             reasons.append(f"{role}: {found}")
             continue
         values.append(f"{found.value:.9g}")
+        if found.value <= 0:
+            log.crossings.append({"side": role, "where": where, "smallest_mm": values[-1], "at": _place(found)})
         if not found.tight:
             reasons.append(f"{role}: known only to lie between {found.bound:.9g} and {found.value:.9g} mm")
     if reasons:
@@ -312,10 +373,8 @@ def _thickness(log: _Log, name: str, where: str, a: Any, b: Any) -> None:
     change = b.value - a.value
     noise = float(RELATIVE) * max(abs(a.value), abs(b.value))
     status = SAME if change == 0 else WITHIN if abs(change) <= max(float(log.tolerance), noise) else DIFFERENT
-    crossing = [role for role, m in (("source", a), ("reopened", b)) if m.value <= 0]
-    facts: dict[str, Any] = {"surfaces_cross": crossing} if crossing else {}
     log.add(status, "wall", name, where, values[0], values[1], difference=f"{change:.6g}", source_at=_place(a),
-            reopened_at=_place(b), **facts)
+            reopened_at=_place(b))
 
 
 def _place(found: Any) -> dict[str, Any]:
@@ -340,11 +399,14 @@ def _spacings(log: _Log, source: _Side, reopened: _Side, pairs: list[tuple[int, 
                 _thickness(log, name, where, x, y)
             continue
         log.number("spacing", "air_gap_mm", where, *lengths, length=True)
-        if "APERTURE" not in (a["kind"], a2["kind"]):
+    # Between lenses, whatever aperture stands in the gap.
+    lenses = [(source.rows[i], reopened.rows[j]) for i, j in pairs if source.rows[i]["kind"] == "REFRACTIVE"]
+    for (a, b), (a2, b2) in zip(lenses, lenses[1:]):
+        if a["material"] is None:
             first, second = (side.gaps.get(frozenset(((p["element"], p["element_surface"]),
                                                       (q["element"], q["element_surface"]))), none)
                              for side, p, q in ((source, a, a2), (reopened, b, b2)))
-            _thickness(log, "smallest_air_gap_mm", where, first, second)
+            _thickness(log, "smallest_air_gap_mm", f"{_name(a)} to {_name(a2)}", first, second)
 
 
 def _system(log: _Log, source: _Side, reopened: _Side, pairs: list[tuple[int, int]]) -> None:
@@ -397,7 +459,7 @@ def compare(source: dict, reopened: dict, *, configuration: str | None = None,
                             "lens": lens}
     if first is None or second is None:
         return {"status": REFUSED, **base, "refusals": refusals + more, "counts": None, "surfaces": [], "findings": [],
-                "not_stated": []}
+                "not_stated": [], "surfaces_cross": [], "not_in_table": []}
     log = _Log(tolerance)
     pairs, moved, missing, added = match(first.rows, second.rows)
     for i in missing:
@@ -425,7 +487,7 @@ def compare(source: dict, reopened: dict, *, configuration: str | None = None,
         "surfaces": [{"position": i + 1, "source": _name(first.rows[i]), "reopened_position": j + 1,
                       "reopened": _name(second.rows[j])} for i, j in sorted(pairs + moved)],
         "findings": sorted(log.findings, key=lambda f: rank[f["status"]]),
-        "not_stated": log.not_stated,
+        "not_stated": log.not_stated, "surfaces_cross": log.crossings, "not_in_table": first.left_out + second.left_out,
     }
 
 
@@ -478,11 +540,15 @@ def markdown_text(report: dict) -> str:
                 note = f"profiles up to {f['sag_difference_mm']:.3g} mm apart"
             if f.get("materials"):
                 note = f"{' and '.join(f['materials'])} at {f['wavelength_vacuum_nm']} nm in vacuum"
-            if f.get("surfaces_cross"):
-                note = f"surfaces cross ({', '.join(f['surfaces_cross'])})"
             cells = (f["where"] or "system", f["field"], _value(f["source"]), _value(f["reopened"]),
                      f.get("difference") or "", note)
             lines.append("| " + " | ".join(em._md(c) for c in cells) + " |")
+    if report["surfaces_cross"]:
+        lines += ["", "## Surfaces that cross", ""]
+        lines += [f"- {c['side']}, {em._md(c['where'])}: {c['smallest_mm']} mm" for c in report["surfaces_cross"]]
+    if report["not_in_table"]:
+        lines += ["", "## Not in the surface table, not compared", ""]
+        lines += [f"- {e['side']}, {_value(e['where'])}: {e['code']}, {em._md(e['detail'])}" for e in report["not_in_table"]]
     if report["not_stated"]:
         lines += ["", f"Neither side states: {', '.join(report['not_stated'])}."]
     reader = report["reader"]
@@ -534,6 +600,8 @@ def export_compare(args: Any) -> dict:
 
     return {"status": report["status"], "out": out.as_posix(), "files": {"json": JSON_NAME, "md": MD_NAME},
             "counts": report["counts"], "different": brief(DIFFERENT), "not_compared": brief(NOT_COMPARED),
+            "surfaces_cross": len(report["surfaces_cross"]),
+            "not_in_table": sorted({e["code"] for e in report["not_in_table"]}),
             "refused": wc.bounded([{k: r.get(k) for k in ("side", "code", "where")} for r in report["refusals"]], SHOWN),
             "reader_warnings": None if reader is None or reader["warnings"] is None
             else sorted({w["code"] for w in reader["warnings"]})}

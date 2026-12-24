@@ -588,9 +588,10 @@ def join_tolerances(body: dict, report: dict) -> None:
 
 
 def _table_entries(entries: list[dict]) -> list[dict]:
-    """The study's loss-log entries that concern the table: not its yield or compensators, which are not written."""
+    """The study's loss-log entries that concern the table: not its yield or compensators, which are not written. A
+    study run with every offset at zero is stated: it simulated none of the tolerances listed."""
     left_out = ("yield", "locked_focus", "compensator:")
-    return [e for e in entries if not str(e["where"]).startswith(left_out)]
+    return [e for e in entries if e["code"] == "ZERO_TOLERANCE_STUDY" or not str(e["where"]).startswith(left_out)]
 
 
 # --------------------------------------------------------------------------------------------- writers

@@ -776,13 +776,13 @@
     },
     {
       "path": "tools/export/compare.md",
-      "sha256": "e81b92e578cbb1ddedc2327c00fde2962cfcfb446c4d87b1e74c0565a59c4fad",
-      "tokens": 630
+      "sha256": "dd314b08188287ab77bd2cc5d4093488cc09e40ffc2347c2da7472fa000096f4",
+      "tokens": 735
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "d6754b7ca44331b4d2135e1b989a247ef6bb4a13d42e522c7557b74d3bd23740",
-      "tokens": 900
+      "sha256": "9a8e4679d0f59eb52e52b39fd29b5a86235722311d88c716fb022a8dbb3fcf0e",
+      "tokens": 899
     },
     {
       "path": "tools/export/pieces.md",

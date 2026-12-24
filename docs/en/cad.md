@@ -344,7 +344,8 @@ os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
 `handoff-check/comparison.md` lists the differences: per surface the shape, the clear diameter, the diameter the curve
 ends at and the mechanical diameter; between surfaces the centre thickness or air gap, the smallest and edge thickness of
 the glass and the smallest air gap; then glasses, coatings, order and system data. A quantity only one side states is
-listed as not compared. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2
+listed as not compared. Faces that cross are listed even when both sides agree, and so is what the surface table does not
+hold, such as targets, detector data and mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2
 `INCOMPLETE`: nothing differs, but something could not be compared. For a STEP file of one lens, import it with
 `cad import` and compare that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not
 show how another program reads the file.

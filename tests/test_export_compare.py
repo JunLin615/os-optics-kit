@@ -187,6 +187,74 @@ class ExportCompareTests(unittest.TestCase):
         self.assertEqual((found["where"], found["field"]), ("L1/S1", "refractive_index"))
         self.assertAlmostEqual(float(found["reopened"]) - float(found["source"]), 0.01, places=4)
 
+    def test_a_flat_rim_survives_the_zmx_export(self):
+        source = self.temp / "sk11.zmx"
+        source.write_text(FLAT_RIM.replace("___BLANK 1 0 1.5 60", "N-SK11 0 0 1.56384 60.8"), encoding="utf-8")
+        project, out = self.imported(source, "sk11.json", GLASSES), self.temp / "zmx"
+        for glass, expected in (("name", (0, "MATCH")), ("model", (1, "DIFFERENT"))):
+            code, _, err = invoke(cli.main, ["export", "zmx", str(project), "--catalog", str(GLASSES), "--glass", glass,
+                                             "--out", str(out), "--overwrite"])
+            self.assertEqual((code, err), (0, ""))
+            code, reply, report, _ = self.compare(project, out / "system.zmx", "--catalog", GLASSES)
+            self.assertEqual((code, reply["status"]), expected)
+        # a model glass is read back as a constant index, without the dispersion of the glass
+        self.assertEqual(set(self.differences(report)), {("L1/S1", "refractive_index")})
+        self.assertEqual(sum(f["status"] == "DIFFERENT" for f in report["findings"]), 3)  # 546 nm, F and C
+
+    def test_an_unknown_dispersion_is_stated(self):
+        """1.5/30 for 1.5/60 at the d line alone: neither Project keeps the dispersion, so the report names both glasses."""
+        text = FLAT_RIM.replace("0.546", "0.5875618")
+        source = self.file(text, "crown.zmx")
+        project = self.imported(source, "crown.json")
+        _, _, report, _ = self.compare(project, self.file(text.replace("1.5 60", "1.5 30"), "flint.zmx"))
+        self.assertEqual(report["findings"], [])
+        self.assertIn("dispersion of L1/S1 (MODEL-1.5-60 and MODEL-1.5-30)", report["not_stated"])
+
+    def test_lost_absorption_is_not_compared(self):
+        project, text = self.flat_rim()
+        document = json.loads(project.read_text(encoding="utf-8"))
+        document["model_materials"][0]["absorption_coefficient_per_mm"] = "0.5"
+        code, _, report, _ = self.compare(self.file(json.dumps(document), "absorbing.json"), self.file(text))
+        self.assertEqual(code, 2)
+        self.assertEqual(set(self.differences(report, "NOT_COMPARED")), {("L1/S1", "absorption_coefficient_per_mm")})
+
+    def test_the_smallest_gap_is_compared_across_a_stop(self):
+        project = self.imported(PRESCRIPTIONS / "US04384765-1.zmx", "source.json", GLASSES)
+        document = json.loads(project.read_text(encoding="utf-8"))
+        for component in document["components"]:
+            if component["instance_id"] in ("L4", "L5", "L6"):
+                component["nominal_pose"]["position_mm"][2] += 0.01
+        code, _, report, _ = self.compare(project, self.file(json.dumps(document), "moved.json"))
+        found = self.differences(report)
+        self.assertIn(("STOP/stop to L4/S1", "air_gap_mm"), found)
+        gap = found["L3/S3 to L4/S1", "smallest_air_gap_mm"]
+        self.assertAlmostEqual(float(gap["source"]), 0.5, places=9)
+        self.assertAlmostEqual(float(gap["reopened"]), 0.51, places=9)
+
+    def test_crossing_surfaces_are_listed_although_both_sides_agree(self):
+        project = self.imported(PRESCRIPTIONS / "5000548a.zmx", "source.json", GLASSES)
+        document = json.loads(project.read_text(encoding="utf-8"))
+        del document["system_aperture"]
+        first = next(c for c in document["components"] if c["instance_id"] == "L1")
+        first["nominal_pose"]["position_mm"][2] += 0.1  # the gap is 0.131 mm on the axis, 0.079 mm at the rim
+        crossing = self.file(json.dumps(document), "crossing.json")
+        code, reply, report, _ = self.compare(crossing, crossing)
+        self.assertEqual((code, reply["status"], reply["surfaces_cross"]), (0, "MATCH", 2))
+        self.assertEqual([(c["side"], c["where"]) for c in report["surfaces_cross"]],
+                         [("source", "L1/S2 to L2/S1"), ("reopened", "L1/S2 to L2/S1")])
+        self.assertAlmostEqual(float(report["surfaces_cross"][0]["smallest_mm"]), 0.07906969798655 - 0.1, places=9)
+        self.assertIn("## Surfaces that cross", (self.temp / "out" / "comparison.md").read_text(encoding="utf-8"))
+
+    def test_what_the_surface_table_leaves_out_is_listed(self):
+        project, text = self.flat_rim()
+        document = json.loads(project.read_text(encoding="utf-8"))
+        document["observations"][0]["acceptance_half_angle_deg"] = 10
+        code, reply, report, _ = self.compare(self.file(json.dumps(document), "detector.json"), self.file(text))
+        self.assertEqual((code, reply["not_in_table"]), (0, ["IMAGE_DETAIL_NOT_EXPORTED"]))
+        (entry,) = report["not_in_table"]
+        self.assertEqual((entry["side"], entry["where"]), ("source", document["observations"][0]["observation_id"]))
+        self.assertIn("acceptance_half_angle_deg", (self.temp / "out" / "comparison.md").read_text(encoding="utf-8"))
+
     def test_what_only_one_side_states_is_not_compared(self):
         project, _ = self.flat_rim()
         document = json.loads(project.read_text(encoding="utf-8"))
