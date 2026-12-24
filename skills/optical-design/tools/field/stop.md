@@ -1,6 +1,6 @@
-# field: aperture stop and reflected paths
+# field: aperture stop, missed elements and reflected paths
 
-Read this page when a row's `chief_ray` is not `WITHIN_STOP_TOLERANCE`, when the run has a decentred or sampled
+Read this page when a row's `chief_ray` is not `WITHIN_STOP_TOLERANCE`, when a `chief_ray_path` is not `AS_ON_AXIS`, when the run has a decentred or sampled
 stop, or when the command refuses with `REFLECTED_PATH_UNSUPPORTED`.
 
 ## Stop crossing
@@ -27,6 +27,18 @@ stop, or when the command refuses with `REFLECTED_PATH_UNSUPPORTED`.
 `CHIEF_RAY_STOP_UNRESOLVED` covers an `aperture_stop` event on a surface that is not a stop of the scene, an end
 point off the stop plane, an opening centre that is not two numbers, and a crossing without a surface id that
 matches no single stop plane.
+
+## Missed elements
+
+`chief_ray_path` compares the chief ray's surfaces and events up to the plane with those of the on-axis field
+(every path that lands on the plane origin, so each arm of a split system counts). `field`, `fans` and `mtf` report it.
+
+- `AS_ON_AXIS`: the same surfaces in the same order.
+- `CHIEF_RAY_PATH_DIFFERS`: `missed` names what it does not meet, e.g. a lens it passes beside; `other` what only it
+  meets. That angle is not a usable field of the lens, even when the light reaches the plane. `field` gives null
+  distortion and focus with this reason, unless `--allow-other-paths` states that the fields take different paths
+  by design. `fans` and `mtf` keep that path's own values. Stdout lists the paths in `path_differs`.
+- `NOT_CHECKED`: no on-axis path at that wavelength, or (`mtf --imaging`) no run to read it from.
 
 ## Reflected paths
 

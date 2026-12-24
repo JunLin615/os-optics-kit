@@ -5,6 +5,15 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
+## Unreleased
+
+### Fixed
+
+- `field`, `fans` and `mtf` compare each chief ray's surfaces with the on-axis field's (`chief_ray_path`). A ray that
+  passes beside a lens and still reaches the plane is named with the surfaces it missed (`CHIEF_RAY_PATH_DIFFERS`), and
+  `field` gives it no distortion or focus. `field --allow-other-paths` keeps the values for a system whose fields take
+  different paths by design.
+
 ## 0.10.0
 
 Released 2026-12-24. Kit requires `os-optics>=0.19,<0.20`, verified with os-optics 0.19.0 and catalog release

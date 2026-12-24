@@ -30,7 +30,9 @@ Writes (DIR new or empty, else OUTPUT_EXISTS unless --overwrite):
              geometric_mtf, geometric_mtf_status, unit (1: a modulation ratio). An empty value cell has a status
              saying why. Read it back with os_optics_kit.mtf.read_csv.
   mtf.json   schema os-optics-kit.mtf v1: input, identity, conventions, lines (curves, image point), not_analysed,
-             counts. A #poly entry also carries its spectrum, signed OTFs, sampling and absolute differences.
+             counts. chief_ray_path of a line compares its chief ray's surfaces with the on-axis field's (needs the
+             run): CHIEF_RAY_PATH_DIFFERS names a missed lens surface, and the summary lists the line in path_differs.
+             A #poly entry also carries its spectrum, signed OTFs, sampling and absolute differences.
   mtf-<source>-<index>.png   per line (unless --no-figures): T and S MTF, T and S diffraction limit (dashed);
              #poly uses dashed lines for the coarse grid when available. Missing curves are named in the figure. Needs matplotlib: python -m pip install "os-optics-kit[plot]".
   imaging.json   RUN mode only: the Engine's analysis.
@@ -58,6 +60,7 @@ import re
 from typing import Any
 
 from . import imaging_results as ir
+from . import ray_fans
 from . import workflow_common as wc
 from .design_scope import guard_delivery
 from .imaging_results import check_run as check_run
@@ -241,6 +244,18 @@ def clipped_fields(results_monitor: dict[str, Any], document: dict[str, Any]) ->
     return [out[key] for key in sorted(out)]
 
 
+def chief_ray_paths(results_monitor: dict[str, Any], document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """line id -> ``ray_fans.chief_ray_routes`` of the path the analysis read for the line, from the run's monitor.
+    A line read at a later crossing of the plane has none."""
+    routes = ray_fans.chief_ray_routes(results_monitor.get("arrivals") or [])
+    found = {}
+    for line in ir.lines(document):
+        rays = line.get("rays") or {}
+        if "spectrum" not in line and not rays.get("crossing_index") and rays.get("path_id") in routes:
+            found[line["line_id"]] = routes[rays["path_id"]]
+    return found
+
+
 # --------------------------------------------------------------------------------------------- table
 
 def _number(value: Any) -> float | None:
@@ -366,9 +381,11 @@ def figure_name(line_id: str) -> str:
 
 
 def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, Any] | None = None,
-          clipped: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+          clipped: list[dict[str, Any]] | None = None,
+          routes: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """The mtf.json document of an imaging analysis (figures not yet named). ``source``: the ``input`` record;
-    ``run``: ``RunResults.identity()`` of the run, when known; ``clipped``: :func:`clipped_fields`."""
+    ``run``: ``RunResults.identity()`` of the run, when known; ``clipped``: :func:`clipped_fields`;
+    ``routes``: :func:`chief_ray_paths`."""
     request = (document.get("settings") or {}).get("request") or {}
     reference = str(request.get("reference") or DEFAULT_REFERENCE)
     lines, counts = [], {"lines": 0, "curves": 0, "usable_curves": 0, "not_converged_curves": 0,
@@ -394,6 +411,9 @@ def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, An
                       "tangential_status": by[("mtf", "tangential")]["status"],
                       "sagittal_status": by[("mtf", "sagittal")]["status"],
                       "curves": [_curve_entry(c) for c in curves], "figure": None})
+        if "spectrum" not in line:
+            lines[-1]["chief_ray_path"] = (routes or {}).get(line["line_id"]) or {
+                "status": ray_fans.ROUTE_NOT_CHECKED, "missed": [], "other": []}
         if "spectrum" in line:
             transfer = ir.curves(document, kinds=("otf",), line_ids=[line["line_id"]])
             lines[-1].update(spectrum=line["spectrum"], otf=[_curve_entry(c) for c in transfer],
@@ -554,13 +574,14 @@ def _read_request(path: Path | None) -> dict[str, Any] | None:
 
 
 def write(document: dict[str, Any], out_dir: str | Path, *, source: dict[str, Any], imaging_path: Path,
-          run: dict[str, Any] | None = None, clipped: list[dict[str, Any]] | None = None, figures: bool = True,
+          run: dict[str, Any] | None = None, clipped: list[dict[str, Any]] | None = None,
+          routes: dict[str, dict[str, Any]] | None = None, figures: bool = True,
           theme: Any = None) -> dict[str, Any]:
     """Write mtf.csv, mtf.json and (with ``figures``) one figure per line for an imaging ``document`` whose JSON is
     ``imaging_path``; returns the mtf.json document."""
     guard_delivery("mtf")
     out_dir = Path(out_dir)
-    report = build(document, source=source, run=run, clipped=clipped)
+    report = build(document, source=source, run=run, clipped=clipped, routes=routes)
     out_dir.mkdir(parents=True, exist_ok=True)
     write_csv(out_dir / CSV_FILE, rows(document))
     if imaging_path.resolve().parent == out_dir.resolve():
@@ -576,7 +597,10 @@ def summary(report: dict[str, Any], out_dir: Path) -> dict[str, Any]:
              "imaging": (out_dir / report["files"]["imaging"]).as_posix() if report["files"]["imaging"]
              else report["input"].get("imaging_file"),
              "figures": [(out_dir / f["png"]).as_posix() for f in report["files"]["figures"]]}
+    differing = [line["line_id"] for line in report["lines"]
+                 if (line.get("chief_ray_path") or {}).get("status") == ray_fans.ROUTE_DIFFERS]
     return {"status": report["status"], "out": out_dir.as_posix(), "files": files,
+            **({"path_differs": differing} if differing else {}),
             "lines": [{"line": line["line_id"], "wavelength_nm": line["wavelength_nm"],
                        "tangential_status": line["tangential_status"], "sagittal_status": line["sagittal_status"]}
                       for line in report["lines"]],
@@ -603,7 +627,7 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
     inputs = (imaging_path, request_file)  # never removed; imaging.json is written only from a run
     wc.prepare_output(out_dir, overwrite, FILES, keep=inputs,
                       writes=FILES if imaging_path is None else tuple(f for f in FILES if f != IMAGING_FILE))
-    results = identity = run_dir = clipped = None
+    results = identity = run_dir = clipped = routes = None
     if run is not None:
         run_dir = resolve_run(run, configuration)
         results = _load(run_dir)
@@ -627,7 +651,8 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
     if results is not None and identity is not None and run_dir is not None:
         check_run(document, identity)
         if monitor is not None:
-            clipped = clipped_fields(_monitor(results, run_dir, monitor), document)
+            plane = _monitor(results, run_dir, monitor)
+            clipped, routes = clipped_fields(plane, document), chief_ray_paths(plane, document)
     source = {"mode": "imaging" if imaging is not None else "run",
               "run": Path(run).as_posix() if run is not None else None,
               "run_directory": run_dir.as_posix() if run_dir is not None else None,
@@ -637,7 +662,7 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
               "request_sha256": wc.sha256_file(request_file) if request_file is not None else None,
               "outside_active_area_checked": clipped is not None}
     report = write(document, out_dir, source=source, imaging_path=imaging_path, run=identity, clipped=clipped,
-                   figures=figures, theme=theme)
+                   routes=routes, figures=figures, theme=theme)
     return summary(report, out_dir)
 
 
@@ -681,6 +706,6 @@ def main(argv: list[str] | None = None) -> int:
     return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 
 
-__all__ = ["CONVENTIONS", "CSV_COLUMNS", "EXIT_CODES", "SCHEMA", "analyse", "build", "check_run", "clipped_fields",
+__all__ = ["CONVENTIONS", "CSV_COLUMNS", "EXIT_CODES", "SCHEMA", "analyse", "build", "check_run", "chief_ray_paths", "clipped_fields",
            "figure_name", "imaging_of", "main", "not_analysed", "plot_line", "read_csv", "resolve_run", "rows",
            "run_identity", "run_imaging", "summary", "write", "write_csv"]
