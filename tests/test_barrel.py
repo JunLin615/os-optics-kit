@@ -331,6 +331,67 @@ def test_a_pupil_that_follows_the_stop_is_resolved_without_the_barrel_and_used_o
     assert housed["system_aperture"] == project["system_aperture"]
 
 
+def test_a_plane_before_the_last_wall_does_not_hide_what_that_wall_takes():
+    project = two_lenses(field("AXIS", 0), aperture=16.0)
+    project["observations"] += [fx.observation("within", 36.5, 20.0), fx.observation("between", 18.0, 20.0)]
+    ring = {"back_extension": 3.0, "back_lip": (1.0, 1.0)}
+    one = compare_module.compare(house(project, **ring)[0], rays=RAYS)
+    assert one["fields"][0]["monitors"] == ["image"]  # "within" stands between the last lens and the lip
+    assert one["fields"][0]["wavelengths"][0]["lost_fraction"] > 0.1
+    two, _ = house(house(project, "L1", name="FIRST")[0], "L2", name="SECOND", **ring)
+    pair = compare_module.compare(two, rays=RAYS)
+    assert pair["fields"][0]["monitors"] == ["image"]
+    assert pair["fields"][0]["wavelengths"][0]["lost_fraction"] == one["fields"][0]["wavelengths"][0]["lost_fraction"]
+    # a plane named by the user is measured where it stands: every ray reached it before the lip
+    named = compared(house(project, **ring)[0], monitors=["within"])["AXIS"]
+    assert named["lost_fraction"] == 0.0 and "blocked_by" not in named
+
+
+def test_unpolarized_light_is_counted_ray_by_ray():
+    lines = []
+    for polarization in ({"kind": "LINEAR", "angle_deg": 0.0}, {"kind": "UNPOLARIZED"}):
+        project = two_lenses(field("AXIS", 0))
+        project["components"][0]["source_model"]["polarization"] = polarization
+        lines.append(compared(house(project, front_lip=(4.0, 1.0))[0])["AXIS"])
+    assert lines[0]["classes"] == lines[1]["classes"]
+    blocked = [sum(b["rays"] for b in line["blocked_by"]) for line in lines]
+    assert blocked[0] == blocked[1] == lines[0]["classes"]["newly_blocked"] > 0
+    assert lines[1]["lost_fraction"] == pytest.approx(lines[0]["lost_fraction"], rel=1e-9)
+
+
+def test_a_diverging_beam_with_a_continuous_spectrum_is_not_taken_for_a_parallel_one():
+    project = two_lenses(field("WIDE", 0, waist=0.01), aperture=None)
+    model = project["components"][0]["source_model"]
+    del model["wavelength_nm"]
+    model["spectral_density"] = {"shape": {"kind": "GAUSSIAN", "center_nm": 590.0, "fwhm_nm": 10.0},
+                                 "band_nm": [570.0, 610.0], "line_count": 2}
+    report = compare_module.compare(house(project)[0], rays=8)
+    assert [(f["status"], f["code"]) for f in report["fields"]] == [("UNAVAILABLE", "PUPIL_NOT_DECLARED")]
+
+
+@pytest.mark.parametrize("facing, lip", [(1.0, "back"), (-1.0, "front")])
+def test_light_turned_onto_the_lens_by_a_mirror_is_counted_behind_the_lens(facing, lip):
+    """The source shines along +Z and a mirror turns the light towards -X; the lens's own axis is +X (against it) or -X."""
+
+    half = math.sqrt(0.5)
+    mirror = fx.sequence("FOLD", "Fold mirror", [fx.surface("S1", "0", clear="20")], [], edge="22")
+    mirror["model"]["surfaces"][0]["traced"] = "REFLECTED"
+    project = fx.project([field("AXIS", 0), fx.component("FOLD", "FOLD", 0.0, role="mirror"), fx.component("L1", "L1", 0.0)],
+                         [mirror, fx.biconvex("L1")], [fx.observation("image", 0.0, 60.0), fx.observation("before", 0.0, 60.0)])
+    a = math.radians(135.0) / 2.0  # the mirror's normal: (-1, 0, -1) / sqrt 2
+    project["components"][1]["nominal_pose"]["quaternion_wxyz"] = [math.cos(a), 0.0, -math.sin(a), 0.0]
+    project["components"][2]["nominal_pose"] = {"position_mm": [-45.0, 0.0, 0.0], "quaternion_wxyz": [half, 0.0, facing * half, 0.0]}
+    for plane, x in zip(project["observations"], (-90.0, -30.0), strict=True):
+        plane["pose"] = {"position_mm": [x, 0.0, 0.0], "quaternion_wxyz": [half, 0.0, -half, 0.0]}
+    project["system_aperture"] = {**pupil(12.0), "entrance_pupil_z_mm": -20.0}
+    housed, _ = house(project, "L1", **{f"{lip}_extension": 5.0, f"{lip}_lip": (4.0, 1.0)})
+    report = compare_module.compare(housed, rays=RAYS)
+    assert report["fields"][0]["monitors"] == ["image"]
+    line = report["fields"][0]["wavelengths"][0]
+    assert line["classes"]["newly_blocked"] == sum(math.hypot(*p) > 4.0 for p in _pupil_points(RAYS, 6.0))
+    assert [b["zone"] for b in line["blocked_by"]] == [f"{lip}_face"]
+
+
 def test_different_launches_are_never_compared(monkeypatch):
     import os_optics.local as local
 

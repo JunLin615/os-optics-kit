@@ -77,6 +77,7 @@ For each source and wavelength:
 
 | Entry | Meaning |
 | --- | --- |
+| `monitors` | the observation planes counted: those behind the lenses and the barrel. A plane inside the barrel is used only when no other is left; losses at later walls do not show on it |
 | `bare_fraction`, `housed_fraction` | power that reaches an observation plane behind the lenses, as a share of the launched power |
 | `lost_fraction` | their difference; `fraction_step` is the share of one ray |
 | `lost_share_of_bare` | the loss as a share of what arrived without the barrel |

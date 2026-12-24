@@ -68,6 +68,7 @@ os-optics-kit barrel check housed.json --project lens.json
 
 | 条目 | 含义 |
 | --- | --- |
+| `monitors` | 计入的观察面：位于透镜和镜筒之后的那些。只有没有其他观察面时，才使用镜筒内部的观察面；它之后的壁面造成的损失不会在它上面体现 |
 | `bare_fraction`、`housed_fraction` | 到达透镜后方观察面的功率占发射功率的比例 |
 | `lost_fraction` | 两者之差；`fraction_step` 是一条光线所占的比例 |
 | `lost_share_of_bare` | 损失占无镜筒时到达功率的比例 |

@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     com.add_argument("--out", type=Path, required=True, metavar="COMPARE.json", help="the comparison to write")
     com.add_argument("--project", type=Path, metavar="PROJECT.json", help="the source Project: also refuse a barrel it has outgrown")
     com.add_argument("--monitor", action="append", default=[], metavar="ID",
-                     help="count light on this observation plane only (default: every plane behind the housed lenses)")
+                     help="count light on this observation plane only (default: every plane behind the lenses and the barrel)")
     com.add_argument("--source", action="append", default=[], metavar="ID", help="compare this light source only; repeatable")
     com.add_argument("--beam-diameter", type=_length, metavar="MM",
                      help="fill a parallel beam of this diameter along each source's axis, for a Project that declares no "
