@@ -9,9 +9,13 @@ import doctest
 import io
 import json
 import math
+import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import os_optics_kit.render_views as helper
 from os_optics_kit.cli import COMMANDS
@@ -209,6 +213,35 @@ class InjectionTests(unittest.TestCase):
 
     def test_explicit_browser_wins_when_it_exists(self):
         self.assertEqual(helper.find_browser(sys.executable), sys.executable)
+
+    def test_windows_finds_a_users_own_chrome_and_then_edge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folders = {"PROGRAMFILES": Path(tmp, "pf"), "PROGRAMFILES(X86)": Path(tmp, "pf86"),
+                       "LOCALAPPDATA": Path(tmp, "local")}
+            edge = folders["PROGRAMFILES(X86)"].joinpath(*helper.WINDOWS_EDGE)
+            chrome = folders["LOCALAPPDATA"].joinpath(*helper.WINDOWS_CHROME)
+            on_path = Path(tmp, "bin", "chromium.exe")
+            for program in (edge, chrome, on_path):
+                program.parent.mkdir(parents=True)
+                program.write_bytes(b"")
+            searched: dict = {"chromium": str(on_path)}
+
+            def found(platform="win32"):
+                with mock.patch.dict(os.environ, {name: str(path) for name, path in folders.items()}), \
+                        mock.patch.object(helper, "CHROME_CANDIDATES", ()), \
+                        mock.patch.object(helper.shutil, "which", searched.get), \
+                        mock.patch.object(helper.sys, "platform", platform):
+                    return helper.find_browser(None)
+
+            self.assertEqual(found(), str(chrome))
+            self.assertEqual(found("linux"), str(on_path))  # the folders are Windows' own
+            chrome.unlink()
+            self.assertEqual(found(), str(on_path))  # a Chromium on PATH before Edge
+            searched.clear()
+            self.assertEqual(found(), str(edge))
+            self.assertIsNone(found("linux"))
+            edge.unlink()
+            self.assertIsNone(found())
 
 
 if __name__ == "__main__":
