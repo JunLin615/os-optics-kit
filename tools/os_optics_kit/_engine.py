@@ -80,6 +80,20 @@ def engine_version():
         return None
 
 
+def engine_supported(installed):
+    """Whether the kit runs with an installed engine version: it meets ``ENGINE_REQUIREMENT``, or this installation is
+    a development build for exactly that engine source (scripts/dev_env.py: the installed kit's own metadata requires
+    ``os-optics==VERSION``; a released kit requires the range)."""
+    from importlib.metadata import PackageNotFoundError, requires
+
+    if satisfies(installed):
+        return True
+    try:
+        return installed is not None and f"{ENGINE_DISTRIBUTION}=={installed}" in (requires("os-optics-kit") or ())
+    except PackageNotFoundError:
+        return False
+
+
 def install_hint():
     return f"python -m pip install \"{ENGINE_DISTRIBUTION}{ENGINE_REQUIREMENT}\""
 
@@ -97,13 +111,13 @@ class DependencyError(RuntimeError):
 
 
 def require_engine():
-    """Return the installed engine version; raise ``DependencyError`` unless it meets ``ENGINE_REQUIREMENT``."""
+    """Return the installed engine version; raise ``DependencyError`` unless it is supported."""
     installed = engine_version()
     if installed is None:
         raise DependencyError("ENGINE_NOT_INSTALLED",
                               f"this command needs {ENGINE_DISTRIBUTION}{ENGINE_REQUIREMENT}: {install_hint()}",
                               requirement=f"{ENGINE_DISTRIBUTION}{ENGINE_REQUIREMENT}", installed=None)
-    if not satisfies(installed):
+    if not engine_supported(installed):
         raise DependencyError("ENGINE_UNSUPPORTED",
                               f"this kit supports {ENGINE_DISTRIBUTION}{ENGINE_REQUIREMENT}; installed: {installed} "
                               f"({install_hint()})",

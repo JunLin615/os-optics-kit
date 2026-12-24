@@ -72,6 +72,11 @@ class ReleaseSelectionTests(unittest.TestCase):
                                    ("os_optics-0.12.0+local-py3-none-any.whl", "os-optics")):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 alignment.wheel_version(name, distribution)
+        # built from source: only when the run asks for development wheels
+        self.assertEqual(alignment.wheel_version("os_optics-0.12.0+git.0123abc-py3-none-any.whl", "os-optics",
+                                                 development=True), "0.12.0+git.0123abc")
+        with self.assertRaises(ValueError):
+            alignment.wheel_version("os_optics-main-py3-none-any.whl", "os-optics", development=True)
 
 
 class BaselineTests(unittest.TestCase):

@@ -47,6 +47,36 @@ Development and release are separate tracks.
   and the release-baseline path of CI check published packages for that track. See
   [Merge features and publish a release](#merge-features-and-publish-a-release).
 
+### Develop against an Engine source
+
+`scripts/dev_env.py` builds an environment with this Kit and the Engine source you name, whatever version that source
+states. It needs no edit of `pyproject.toml`, `baseline.json` or a version, and it is not a release check.
+
+```bash
+python scripts/dev_env.py --engine ../os-optics --out run-dev                  # the commit of a checkout
+python scripts/dev_env.py --engine main --lens main --out run-dev              # GitHub main, with Lens
+python scripts/dev_env.py --engine ../os-optics --working-tree --out run-dev   # with uncommitted changes
+python scripts/dev_env.py --sources sources.json --out run-dev                 # commits and wheels already selected
+run-dev/venv/bin/os-optics-kit cases verify ideal-lens-focus --out run-dev-case
+```
+
+Each package is built from a copy of its source with a local version such as `X.Y.Z+git.0123abc`. When that Engine
+lies outside the published range, the Kit wheel requires exactly that Engine version instead, and the Kit accepts that
+Engine only; `pip check` passes either way. `run-dev/os-optics-kit.build.json` records the commits, the uncommitted
+files, the wheels with their SHA-256 and both requirements. A source that is missing, has changed or has uncommitted
+changes you did not ask for is refused; a published package never replaces it.
+
+Run the command again after a change (`--venv DIR` updates an environment you keep), or run the code of the checkout in
+that environment with `PYTHONPATH=tools`. For the checks and cases of the alignment runner, pass it the two wheels:
+
+```bash
+python scripts/check_alignment.py --development --engine-wheel run-dev/os_optics-VERSION-py3-none-any.whl \
+  --kit-wheel run-dev/os_optics_kit-VERSION-py3-none-any.whl --only kit-cli --out run-dev-checks
+```
+
+`baseline.json` and the case records keep naming the published Engine and catalog they were verified with: they are
+the record of a verification, not the choice of a development Engine.
+
 ### When a development build changes the input hash
 
 A new Engine request schema can change the input hashes of unchanged Projects before the package version
