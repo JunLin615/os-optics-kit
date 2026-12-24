@@ -28,7 +28,7 @@ Only an eligible run is published; every other one is SKIPPED with its reason:
     scratch            RUN_DIR lies inside a ``.os-optics`` store folder (the Kit's own working files)
     busy               another publication or ``live run`` holds RUN_DIR for longer than BUSY_WAIT_S
     channel            the live channel cannot be written
-    refused:<CODE>     the channel refused the registration (BASE_NOT_REGISTERED, an invalid binding, ...)
+    refused:<CODE>     the channel refused the registration (an invalid binding, a finished design, ...)
 
 Idempotent by the manifest's identity (``channel.file_identity``: digest, size and time): a run already published, by
 an earlier adoption or by the ``live run`` that wrote it, is ALREADY with its case and attempt. A later run in the same
@@ -111,18 +111,18 @@ def _has_scene(run_dir: Path, manifest: dict[str, Any]) -> bool:
 
 def _published(channel: Path, run_dir: Path, identity: dict[str, Any]) -> tuple[str, int, dict[str, Any]] | None:
     """``(case_id, attempt, start document)`` of an attempt whose end names exactly this manifest of this run
-    directory: published already (by an adoption or by the ``live run`` that wrote it)."""
-    for case_id in registry.list_case_ids(channel):
-        for n in reversed(registry.attempt_numbers(channel, case_id)):
-            end = registry.read_end(channel, case_id, n)
-            if not isinstance(end, dict) or end.get("run_manifest") != identity:
-                continue
-            try:
-                same = isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir
-            except (OSError, ValueError):
-                same = False
-            if same:
-                return case_id, n, registry.read_attempt(channel, case_id, n) or {}
+    directory: published already (by an adoption or by the ``live run`` that wrote it). An end record is written
+    after its run's manifest, so only the end files not older than this one are read."""
+    for case_id, n in registry.ends_since(channel, identity["mtime_ns"]):
+        end = registry.read_end(channel, case_id, n)
+        if not isinstance(end, dict) or end.get("run_manifest") != identity:
+            continue
+        try:
+            same = isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir
+        except (OSError, ValueError):
+            same = False
+        if same and registry.read_case(channel, case_id) is not None:
+            return case_id, n, registry.read_attempt(channel, case_id, n) or {}
     return None
 
 
@@ -292,7 +292,7 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
             channel, case_id, project_path, data, default_title=capture.fitted_name(default_label(project_path)),
             agent=agent, changes=changes, session=session, design=design, variant=variant,
             solution=scope.solution,
-            solution_case=capture._solution_case(project_path, case_id, design, scope.solution))
+            solution_case=capture._solution_case(project_path, case_id, design, scope.solution), require_base=False)
         case_id = registration.case_id
     except registry.LiveRunError as exc:
         return _skipped(f"refused:{exc.code}", **tagged)

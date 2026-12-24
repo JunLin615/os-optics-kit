@@ -6,6 +6,7 @@ folders (the user's cache is a temporary folder too)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import sys
 
 import pytest
 
-from os_optics_kit.live import auto
+from os_optics_kit.live import auto, registry
 from os_optics_kit.live.adopt import adopt_run
 from os_optics_kit.live.capture import SESSION_ENVS
 from os_optics_kit.live.channel import CHANNEL_ENV
@@ -105,8 +106,7 @@ def test_a_wrapped_run_returns_the_engines_exit_code_and_starts_no_second_engine
 
 
 def test_a_feed_that_refuses_before_anything_started_leaves_the_run_to_the_engine(calls, monkeypatch, tmp_path):
-    """A missing Project is the Engine's error to report; a busy run directory or a lost edit base must not cost the
-    run. ``run_stream`` raises LiveRunError for each before it starts anything."""
+    """A missing Project is the Engine's error to report; a busy run directory must not cost the run. ``run_stream`` raises LiveRunError for each before it starts anything."""
     monkeypatch.setenv(auto.AUTO_ENV, "1")
     argv = ["project", "run", str(tmp_path / "missing.json"), "--out-dir", str(tmp_path / "run")]
     assert auto.main(argv) == 7  # INPUT_NOT_FOUND from the real run_stream
@@ -163,6 +163,25 @@ def test_an_ordinary_run_is_fed_live_and_reads_like_the_engines(tmp_path):
     found = adopt_run(ws / "runs" / "fed", ws / "p.json",
                       environ={CHANNEL_ENV: str(channel), "DSH_OSO_ROOT_SESSION_ID": "conversation-a"})
     assert found["status"] == "ALREADY", found
+
+
+def test_an_edit_whose_base_is_gone_is_still_fed(tmp_path):
+    """kit#205: the run was dropped from the Live page without a word. It is an attempt of a version of unknown
+    ancestry, and still reads like the Engine's."""
+    pytest.importorskip("os_optics")
+    shutil.copyfile(PROJECT, tmp_path / "p.json")
+    (tmp_path / "p.changes.json").write_text(json.dumps({
+        "kind": "os-optics-kit.edit", "ops": [], "base": {"document_sha256": "0" * 64, "file": "gone.json"},
+        "output": {"sha256": hashlib.sha256((tmp_path / "p.json").read_bytes()).hexdigest()}}), encoding="utf-8")
+    channel = tmp_path / "channel"
+    done = _module(["project", "run", "p.json", "--out-dir", "run"], tmp_path,
+                   {**os.environ, CHANNEL_ENV: str(channel), auto.AUTO_ENV: "1"})
+    assert done.returncode in (0, 1, 2, 3) and '"warning"' not in done.stderr, done.stderr[-2000:]
+    [case_id] = registry.list_case_ids(channel)
+    [version] = registry.read_versions(channel, case_id).values()
+    assert (version["parent"], version["parent_basis"]) == (None, "unknown")
+    assert version["changes"]["base_document_sha256"] == "0" * 64
+    assert registry.read_end(channel, case_id, 1)["events"] > 0
 
 
 def test_other_commands_pass_through_unchanged(tmp_path):
