@@ -521,7 +521,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         return True
 
     def _handle_case_route(self, hub: LiveHub, rest: str, query: str, *, head: bool) -> None:
-        """``<case_key>``, ``<case_key>/attempts/<n>/scene|snapshot``, ``<case_key>/versions/<version_id>/project``."""
+        """``<case_key>``, ``<case_key>/attempts/<n>/scene|snapshot|recompute``,
+        ``<case_key>/versions/<version_id>/project``."""
         parts = [unquote(part) for part in rest.split("/")]  # split before unquoting: %2F never makes a segment
         case_key = parts[0]
         if len(parts) == 1:
@@ -531,10 +532,17 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(HTTPStatus.OK, doc, head=head)
             return
-        if len(parts) == 4 and parts[1] == "attempts" and parts[3] in ("scene", "snapshot"):
+        if len(parts) == 4 and parts[1] == "attempts" and parts[3] in ("scene", "snapshot", "recompute"):
             number = parts[2]
             if not (number.isascii() and number.isdigit() and not number.startswith("0") and len(number) <= 9):
                 self._send_not_found("ATTEMPT_NOT_FOUND", f"no attempt {number[:20]!r}", head=head)
+                return
+            if parts[3] == "recompute":
+                found, answer = hub.recompute(case_key, int(number))
+                if answer is None:
+                    self._send_not_found(found, f"no Project to run again for {case_key[:200]}/{number}", head=head)
+                else:
+                    self._send_json(HTTPStatus.OK, answer, head=head)
                 return
             self._serve_attempt(hub, case_key, int(number), parts[3], query, head=head)
             return
@@ -551,7 +559,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
     def _serve_attempt(self, hub: LiveHub, case_key: str, n: int, leaf: str, query: str, *, head: bool) -> None:
         """``scene``, ``snapshot`` or ``events`` of one attempt's session (the request pins the attempt)."""
         found, session, session_key = hub.attempt_session(case_key, n)
-        if found != "ok":
+        if found == "PROJECT_UNAVAILABLE" and leaf == "snapshot":  # for good, unlike STREAM_SESSION_PENDING below
+            self._send_not_found(found, f"no Project of {case_key[:200]}/{n} is left to show", head=head)
+            return
+        if found not in ("ok", "PROJECT_UNAVAILABLE"):
             self._send_not_found(found, f"no live attempt {case_key[:200]}/{n}", head=head)
             return
         if leaf == "events":

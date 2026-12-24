@@ -61,6 +61,8 @@
   // claims no more than it knows: no text of the agent's, no progress, only the time since the last call (D7).
   var THINK_S = 3;            // the pulse shows from this many seconds after the last event
   var WAIT_S = 180;           // and reads "waiting" from this many on
+  var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
+  var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
   var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
 
@@ -138,6 +140,59 @@
     'analysis done': 'an analysis of this version: it wrote no run to show'
   };
   function resultWhy(word) { return RESULT_WHY[word] || ''; }
+  // what it means for the stage, on the card and on the closed Figure button; the hub's result_reasons follow it
+  var RESULT_HELP = {
+    'pending': 'This result is still being checked. Its beam appears once it passes.',
+    'replaced': "Another run has taken this run's folder, so its beam is not shown.",
+    'not current': 'The old result did not pass the current check, so its beam is not shown.',
+    'other input': 'The run folder holds a run of a different Project, so its beam is not shown.'
+  };
+  var RUN_GONE = "This run's folder has been deleted or moved, so its beam is not shown.";
+  var REASON = {
+    'ENGINE_CHANGED': 'the Engine has changed since the run',
+    'CATALOG_CHANGED': 'the catalog has changed since the run',
+    'PHYSICS_CHANGED': 'the optical inputs no longer match the run',
+    'TARGETS_CHANGED': 'the targets no longer match the run',
+    'OTHER_PROJECT_CHANGED': 'the Project no longer matches the run',
+    'CONFIGURATIONS_CHANGED': 'the configurations no longer match the run',
+    'CONFIGURATION_NOT_IN_RUN': 'the run does not include this configuration',
+    'PROJECT_NOT_CHECKED': 'the Project does not pass the current Engine check',
+    'ENGINE_REQUEST_NOT_AVAILABLE': 'the Project does not pass the current Engine check',
+    'PROJECT_SCHEMA_UNSUPPORTED': 'the recorded file is not an OS Optics Project',
+    'PROJECT_UNAVAILABLE': 'its Project file is missing',
+    'RUN_INTEGRITY_FAILED': 'the run files are damaged or were changed',
+    'RUN_INCONSISTENT_SNAPSHOT': 'the run files are damaged or were changed',
+    'RUN_PROJECT_HASH_MISMATCH': 'the run files are damaged or were changed',
+    'RUN_UNREADABLE': 'the run files cannot be read',
+    'SCENE_UNREADABLE': 'the run files cannot be read',
+    'FILE_READ_FAILED': 'the run files cannot be read',
+    'RUN_MISSING': 'the run folder is missing',
+    'RUN_INCOMPLETE': 'the run files are incomplete'
+  };
+  function resultHelp(a, isCurrent) {
+    var word = resultWord(a, isCurrent), help = RESULT_HELP[word];
+    if (!help) return '';
+    if (word === 'replaced' && (a.resultReasons || []).indexOf('RUN_MISSING') >= 0) return LT(RUN_GONE);
+    var why = (a.resultReasons || []).map(function (code) { return REASON[code] ? LT(REASON[code]) : code; });
+    return why.length ? LT('{help} Reason: {reason}.', { help: LT(help), reason: why.join(LT(', ')) }) : LT(help);
+  }
+  // the same Project would fail again: the Project itself is what the check could not read
+  function projectAtFault(a) {
+    return (a.resultReasons || []).some(function (code) { return /^PROJECT_/.test(code) && code !== 'PROJECT_UNAVAILABLE'; });
+  }
+  // Copies the text of `code`. An embedded page may not write to the clipboard: the text is then selected and copied
+  // as a selection, else it stays selected for the keyboard. done(true | false)
+  function copyText(code, done) {
+    var select = function () {
+      var range = document.createRange(), sel = window.getSelection(), ok = false;
+      range.selectNodeContents(code);
+      sel.removeAllRanges(); sel.addRange(range);
+      try { ok = document.execCommand('copy'); } catch (e) { /* left selected */ }
+      done(ok);
+    };
+    if (!(navigator.clipboard && navigator.clipboard.writeText)) { select(); return; }
+    navigator.clipboard.writeText(code.textContent).then(function () { done(true); }, select);
+  }
   function shortProject(name) {
     name = String(name || '');
     if (name.length <= 12) return name;
@@ -257,7 +312,8 @@
   // ------------------------------------------------------------------------------------------------ Panels
   function Panels(ctx) {
     this.ctx = ctx;           // {live, seats(), isCurrent(a), isRunning(a), featuredId(), pinned(), caseOf(a), vtag(a),
-                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers; optional,
+                              //  prior(a), trail(a), newestResult(case), newestAgent(case), U: helpers,
+                              //  recompute(a) -> a promise of {command} that runs its recorded Project again; optional,
                               //  the page's scope (live.js): mine(a), mineCase(case), counts(case, a), origin(a),
                               //  caseOrigin(case) -> the label of another conversation's attempt or case, or '';
                               //  optional, the page's groups: seatCases(seat) -> the cases a seat stands for
@@ -599,6 +655,34 @@
     return { mode: 'wait' };
   };
 
+  // the command that recomputes an attempt, asked for again every RERUN_ASK_S while the card shows it: the Project file
+  // may be edited meanwhile, or the folder it names be taken
+  Panels.prototype.rerunOf = function (a, t) {
+    var R = this.rerun;
+    if (!R || R.id !== a.id) R = this.rerun = { id: a.id, askedAt: -Infinity, state: 'asked', command: '' };
+    if (t - R.askedAt < RERUN_ASK_S) return R;
+    R.askedAt = t;
+    this.ctx.recompute(a).then(function (doc) { R.command = doc.command; R.state = 'ready'; }, function (e) {
+      if (e && e.status === 404) R.state = 'none';   // else a lost connection: asked again
+    });
+    return R;
+  };
+  // beside a finished attempt without a current result: why its beam is missing, and how to get it back
+  Panels.prototype.helpBox = function (help, action, rerun) {
+    var box = el('div', 'f-help');
+    box.appendChild(el('p', null, help));
+    if (action) box.appendChild(el('p', null, action));
+    if (!rerun || rerun.state !== 'ready') return box;
+    var code = el('code', null, rerun.command), copy = el('button', null, LT('Copy command'));
+    copy.type = 'button';
+    copy.addEventListener('click', function () {
+      copyText(code, function (ok) { copy.textContent = LT(ok ? 'Copied' : 'Press Ctrl+C to copy'); });
+    });
+    box.appendChild(code);
+    box.appendChild(copy);
+    return box;
+  };
+
   Panels.prototype.renderFeat = function (s, t) {
     var U = this.U, self = this, ctx = this.ctx;
     var st = this.featState(s);
@@ -608,11 +692,27 @@
     var narrow = w < 200;
     var pinned = !!s && ctx.pinned() === s.id;
     var word = resultWord(s, ctx.isCurrent);
+    // (a run that just ended is checked within a moment: nothing to explain yet)
+    var help = word === 'pending' && t - (s.endedAt || 0) < PENDING_S ? '' : resultHelp(s, ctx.isCurrent);
+    var action = '', rerun = null;
+    if (help && word !== 'pending') {
+      if (st.mode === 'prior' && s.versionId && st.att.versionId === s.versionId) {
+        action = LT('Run {a} of the same version has a current result.', { a: 'a' + st.att.n });
+      } else if (projectAtFault(s)) action = LT('Correct the Project, then run it again.');
+      else {
+        rerun = this.rerunOf(s, t);
+        if (rerun.state === 'ready') {
+          action = LT('Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. It makes a new run and keeps this record.');
+        } else if (rerun.state === 'none') {
+          action = LT('Its recorded Project is no longer available. Run the design again from your Project file.');
+        }
+      }
+    }
     // whose result it is (scoped): the shown one's origin (an earlier result may be another conversation's)
     var org = st.att ? this.origin(st.att) : s ? this.origin(s) : '';
     var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' + org + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
-      hist.map(function (x) { return x.id; }).join(',') + '|' + w;
+      hist.map(function (x) { return x.id; }).join(',') + '|' + w + '|' + help + '|' + action + '|' + (rerun ? rerun.command : '');
     if (key === this.feat.key) return;
     var wasMode = this.feat.mode, wasSid = this.feat.sid;
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
@@ -660,7 +760,7 @@
       row.appendChild(el('span', 'f-phase bad', LT.word(s.status)));
     } else if (word && word !== 'pending') {
       var why = el('span', 'f-phase stale', LT.word(word));   // why this finished attempt has no result to show
-      why.title = LT(resultWhy(word));
+      why.title = help || LT(resultWhy(word));
       row.appendChild(why);
     }
     f.appendChild(row);
@@ -677,6 +777,7 @@
       mn.title = model.why;
       f.appendChild(mn);
     }
+    if (help) f.appendChild(this.helpBox(help, action, rerun));
     // spot plots: fields side by side
     var fields = (st.spots || []).slice(0, 4);
     this.feat.spots = [];
@@ -2263,5 +2364,5 @@
 
   window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, Requirements: Requirements, score: score,
     resultMark: resultMark, resultAbout: resultAbout,
-    resultWord: resultWord, resultWhy: resultWhy, drawSpot: drawSpot, scaleOf: scaleOf };
+    resultWord: resultWord, resultWhy: resultWhy, resultHelp: resultHelp, drawSpot: drawSpot, scaleOf: scaleOf };
 })();

@@ -75,7 +75,8 @@ and each tab opens the case's version history. It is opt-in; nothing else change
 Optics workbench it opens as an engineering *workspace* instead:
 
 - one toolbar with the design cases' tabs (each name whole; the tabs wrap to further rows rather than being cut) and
-  the camera, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces and rules;
+  the camera, hold-view, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces
+  and rules;
 - the design cases (left) and the result (right) as docked columns beside the bench, never over it, each folding to
   a rail; in a narrow frame (a chat docked beside it) the cases start as a rail (their tabs name them) and the result
   becomes a strip under the bench;
@@ -367,7 +368,7 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Holding and history:** click a tab to keep that design case on screen (the camera keeps moving). Pick a version
   or attempt in the tree to inspect it: the page holds that attempt, marked `v2 · a1 · history`, and new activity
   never moves it. **AUTO** returns the choice to the director. Inspecting history never changes the case's current
-  version. Drag to look around; the director resumes after a pause.
+  version. Drag to look around; the director resumes after a pause, or press **HOLD VIEW** to keep your angle.
 - **Running, late or lost:** while `live run` lives it writes a heartbeat every 5 seconds, so a long run stays
   running however rarely the Engine reports progress. A heartbeat older than 20 seconds marks the run late (still
   running). A run whose `live run` process is gone, or whose heartbeat is older than 60 seconds, is lost and is never
@@ -420,14 +421,30 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   card says **Earlier run finished** instead. What the Engine says of the model stands on a line of its own
   under the target count: **Outside the model's scope**, with the light paths still shown, or **Engine status:
   undetermined**.
+- **A missing beam:** a finished attempt without a current result says why beside its result, and **Figure** stays
+  closed with the same reason. `pending`: the result is still being checked. `replaced`: another run has taken its run
+  directory, or the directory is gone. `other input`: that directory holds a run of other Project content. `not
+  current`: the run failed the current check, with the reason (the Engine or catalog has changed, the run files are
+  damaged, the Project cannot be read, ...). **Copy command** gives the `live run` command that recomputes the recorded
+  Project as a new attempt in a run directory of its own; run it in a terminal or give it to your assistant. The old
+  record stays. Should the Project file change before you run it, the command is refused (`VERSION_CONFLICT`); the page
+  then gives one that uses the channel's copy. The page itself starts nothing. Without the command it says what to do
+  instead: open the newer run of the same version, correct the Project, or run the design again from your own file.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
   choice is kept for the browser tab, including a trip to the audit page.
+- **Hold this view:** turn, pan or zoom to the framing you want, then press `H` or **HOLD VIEW** (a pin in a narrow
+  window). The camera stays there, still open to your own orbit, pan and zoom, until you press it again. Light,
+  results and panels go on, and newer versions of the same design appear under the same view. AUTO stays on that
+  design meanwhile. Releasing eases the camera back to the directed shots or the fixed wide view, whichever
+  **DIRECT** says. Going to another design releases it too, since its bench needs its own framing. The hold is off
+  when the page opens.
 - **Keys:** `A` opens the audit page of the attempt on air (the page described above, at `/audit?stream=CASE/N`, for
   example `/audit?stream=doublet/3`) inside the Live page, over the broadcast, with a **← Back to Live** control;
   that control or `Esc` returns to the broadcast exactly as it was (the camera, the case or attempt held, AUTO and
-  any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `F` toggles full screen.
+  any open tree stay; the page never reloads). `D` toggles the fixed wide camera. `H` holds or releases the view.
+  `F` toggles full screen.
 
 ### Any agent's work: scripts, runs and lookups
 

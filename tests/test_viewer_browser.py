@@ -1707,6 +1707,116 @@ def test_live_camera_direction_toggles_between_directed_and_fixed_wide(tmp_path)
     attempt.stop()
 
 
+# the camera exactly as it renders, and what the hold control says; the page clock moved on by `s` seconds, two frames each
+_LIVE_HOLD_JS = """() => { const L = window.__live, c = L.stage.camera, b = document.getElementById('holdview');
+  return {pose: [...c.position.toArray(), ...L.orbit.target.toArray(), c.fov, c.zoom], fitD: L.director.fitCur.D,
+          home: L.director.fitCur.eye.toArray(), pressed: b.getAttribute('aria-pressed'), on: b.classList.contains('on'),
+          caseKey: L.show.caseKey, attemptKey: L.show.attemptKey, bench: L.show.model.attemptKey,
+          owner: L.show.model.owner, auto: L.selector.auto, head: L.director.revealHead}; }"""
+_LIVE_PASS_JS = """async s => { const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  for (let t = 0; t < s; t += 5) { window.__live.advance(5); await frame(); } }"""
+
+
+def _assert_same_view(st: dict, ref: dict) -> None:
+    assert max(abs(a - b) for a, b in zip(st["pose"], ref["pose"])) < 1e-9 * ref["fitD"], (st, ref)
+
+
+def test_live_hold_keeps_the_viewers_framing_until_released(tmp_path):
+    """Kit #251: "Hold this view" keeps position, target and zoom exactly while time passes, a result of the design is
+    revealed and lands and its next version comes on air; orbit and zoom still work and stay; AUTO waits. Releasing
+    returns to the automatic camera. Going to another design ends the hold (its bench needs its own framing)."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    project = _live_project(tmp_path / "a" / "lens.json", 0.001)
+    run = _engine_run(project, tmp_path / "run-a")
+    beta = _LiveAttempt(channel, "beta", _live_project(tmp_path / "b" / "beta.json", 0.004), title="Beta")
+    alpha = _LiveAttempt(channel, "alpha", project, title="Alpha", run_dir=run)
+    newer = None
+
+    def orbit_and_zoom(page):
+        page.mouse.move(720, 400)
+        page.mouse.down()
+        page.mouse.move(860, 430, steps=5)
+        page.mouse.up()
+        page.mouse.wheel(0, -300)
+        page.evaluate(_TWO_FRAMES_JS)
+        return page.evaluate(_LIVE_HOLD_JS)
+
+    try:
+        with _live_server(channel) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+                try:
+                    page, errors = _live_page(browser, server.url)
+                    page.wait_for_function("() => window.__live.show.model && window.__live.show.model.owner === 'alpha'",
+                                           timeout=30000)
+                    before = page.evaluate(_LIVE_HOLD_JS)
+                    assert (before["pressed"], before["on"], before["auto"]) == ("false", False, True), before
+                    orbit_and_zoom(page)
+                    page.click("#holdview")
+                    held = page.evaluate(_LIVE_HOLD_JS)
+                    assert (held["pressed"], held["on"]) == ("true", True), held
+                    assert max(abs(a - b) for a, b in zip(held["pose"], before["pose"])) > 0.05 * held["fitD"], held
+
+                    # two minutes: past the resume delay, close-ups and AUTO's rotation to the other running design
+                    page.evaluate(_LIVE_PASS_JS, 120)
+                    st = page.evaluate(_LIVE_HOLD_JS)
+                    _assert_same_view(st, held)
+                    assert (st["caseKey"], st["auto"], st["pressed"]) == ("alpha", True, "true"), st
+
+                    # the viewer still orbits and zooms, and that framing stays
+                    moved = orbit_and_zoom(page)
+                    assert max(abs(a - b) for a, b in zip(moved["pose"], held["pose"])) > 0.05 * held["fitD"], moved
+                    page.evaluate(_LIVE_PASS_JS, 30)
+                    _assert_same_view(page.evaluate(_LIVE_HOLD_JS), moved)
+
+                    # the design's result is revealed and lands, then its next version is on air: the same view
+                    alpha.end(0, run_dir=run, manifest=True)
+                    _wait_atts(page, "A['alpha/1'].landed && L.director.revealHead === 1.2", 60000)
+                    _assert_same_view(page.evaluate(_LIVE_HOLD_JS), moved)
+                    newer = _LiveAttempt(channel, "alpha", _live_project(tmp_path / "a2" / "lens.json", 0.002))
+                    _wait_atts(page, "A['alpha/2'] && A['alpha/2'].snapshot")
+                    page.evaluate(_LIVE_PASS_JS, 40)
+                    page.wait_for_function("() => window.__live.show.model.attemptKey === 'alpha/2'", timeout=30000)
+                    st = page.evaluate(_LIVE_HOLD_JS)
+                    _assert_same_view(st, moved)
+                    assert (st["caseKey"], st["pressed"]) == ("alpha", "true"), st
+
+                    # released from the keyboard: back to the wide shot, then the director's close-ups
+                    page.evaluate("() => document.getElementById('auto').focus()")
+                    page.keyboard.press("h")
+                    assert page.evaluate(_LIVE_HOLD_JS)["pressed"] == "false"
+                    page.wait_for_function("() => { const d = window.__live.director; return !d.from && d.shot.kind === 'home'; }",
+                                           timeout=15000)
+                    st = page.evaluate(_LIVE_HOLD_JS)
+                    assert max(abs(a - b) for a, b in zip(st["pose"], st["home"])) < 0.15 * st["fitD"], st
+                    page.wait_for_function("() => { const L = window.__live; L.advance(1); return L.director.layoutK > 0.5; }",
+                                           timeout=30000)
+
+                    # held again (Space on the control), then the other design's tab: its bench, framed whole
+                    page.focus("#holdview")
+                    page.keyboard.press("Space")
+                    orbit_and_zoom(page)
+                    st = page.evaluate(_LIVE_HOLD_JS)
+                    assert st["pressed"] == "true" and st["owner"] == st["caseKey"], st
+                    other = {"alpha": "beta", "beta": "alpha"}[st["caseKey"]]
+                    page.click(f"#tabs-track .tab:has-text('{other.title()}')")
+                    page.wait_for_function("o => window.__live.show.model.owner === o", arg=other, timeout=30000)
+                    page.evaluate(_TWO_FRAMES_JS)
+                    st = page.evaluate(_LIVE_HOLD_JS)
+                    assert (st["pressed"], st["on"], st["caseKey"]) == ("false", False, other), st
+                    assert max(abs(a - b) for a, b in zip(st["pose"], st["home"])) < 0.15 * st["fitD"], st
+                    assert not errors, errors
+                finally:
+                    browser.close()
+    finally:
+        for attempt in (alpha, beta, newer):
+            if attempt is not None:
+                attempt.stop()
+
+
 # ------------------------------------------------------------------------------------------------- live rate instrument
 _LIVE_DECK_JS = """() => { const L = window.__live, d = L.panels.debug().deck;
   return {events: d.events, commands: d.commands, rows: d.rows, big: document.querySelector('#rate-v b').textContent,
@@ -2698,7 +2808,7 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
 def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_stage_curtained(tmp_path):
     """A featured attempt with no snapshot is asked for at once (a version-tree pin, a held tab) and again while it has
     none, so its view comes in seconds, not at the next keep-alive. An attempt that cannot get one (its Project is no
-    Project; no Project at all, past the wait) never keeps the stage curtained: the stage shows the home bench and a note
+    Project) or does not get one within the wait never keeps the stage curtained: the stage shows the home bench and a note
     says why."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
@@ -2751,8 +2861,10 @@ def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_st
                     assert (st["caseKey"], st["attemptKey"], st["owner"]) == ("gamma", "gamma/1", "~home"), st
                     assert st["note"] == "Gamma · v1 · a1: its Project cannot be shown · showing the home bench", st
 
-                    # no Project at all (the hub keeps preparing): dark while it may still come, asked for again, then
-                    # the home bench with a note
+                    # a hub that keeps preparing: dark while the view may still come, asked for again, then the home
+                    # bench with a note
+                    page.route("**/cases/delta/attempts/1/snapshot", lambda route: route.fulfill(
+                        status=503, json={"error": {"code": "STREAM_SESSION_PENDING", "message": "preparing"}}))
                     page.evaluate("() => window.__live.hold('delta')")
                     page.wait_for_function("() => document.getElementById('curtain').classList.contains('hold')",
                                            timeout=5000)
@@ -3012,7 +3124,8 @@ def test_live_attempt_whose_run_holds_other_input_says_so_and_is_never_its_resul
                 assert (got["act"], got["st"]) == ("v1 other input", ""), got
                 assert got["tabTitle"].endswith("v1 other input: " + why), got
                 assert "stale" in got["row"][0].split() and got["row"][1].endswith(" · other input: " + why), got
-                assert got["card"] == ["other input", why], got
+                assert got["card"] == [
+                    "other input", "The run folder holds a run of a different Project, so its beam is not shown."], got
                 assert (got["sel"]["id"], got["sel"]["atts"], got["sel"]["resultAt"]) == ("mixed", {}, None), got
                 assert got["met"] == "—", got
                 page.click("#tabs-track .tabw:first-child .vt-toggle")
@@ -4893,7 +5006,8 @@ _LIVE_PREFS_LAYOUT_JS = """() => {
     const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && e.contains(t); };
   const ctl = id => { const e = document.getElementById(id); return shown(e) ? {box: box(e), hit: hit(e)} : null; };
   const others = {};
-  for (const [name, sel] of [['tree', '#treebtn'], ['auto', '#auto'], ['camdir', '#camdir'], ['onair', '#onair'],
+  for (const [name, sel] of [['tree', '#treebtn'], ['auto', '#auto'], ['camdir', '#camdir'], ['hold', '#holdview'],
+      ['onair', '#onair'],
       ['earlier', '#earlier'], ['brand', '#brand'], ['tabs', '#tabs'], ['note', '#note'], ['seats', '#seats'],
       ['results', '#results'], ['deck', '#status'], ['tag', '#tag'], ['dtree', '#dtree']]) {
     const e = document.querySelector(sel);
@@ -4934,8 +5048,8 @@ def _inside(a: dict, vw: float, vh: float) -> bool:
 
 def _assert_live_prefs_reachable(st: dict, width: int) -> None:
     """At 900 px or less the gear, else the language button and the appearance select: shown, inside the window, the
-    element at their own centre, and clear of every other control, status mark and panel; the TREE button, AUTO and
-    the on-air mark stay inside the window too."""
+    element at their own centre, and clear of every other control, status mark and panel; the TREE button, AUTO, the
+    hold control and the on-air mark stay inside the window too."""
     where = f"Live page at {width} px: {st}"
     if width <= 900:
         assert st["gear"] and st["lang"] is None and st["theme"] is None, where
@@ -4943,7 +5057,7 @@ def _assert_live_prefs_reachable(st: dict, width: int) -> None:
     else:
         assert st["lang"] and st["theme"] and st["gear"] is None, where
         controls = {"lang": st["lang"], "theme": st["theme"]}
-    for name in ("tree", "auto", "onair"):
+    for name in ("tree", "auto", "hold", "onair"):
         assert name in st["others"] and _inside(st["others"][name], st["vw"], st["vh"]), (name, where)
     names = list(controls)
     for name, c in controls.items():

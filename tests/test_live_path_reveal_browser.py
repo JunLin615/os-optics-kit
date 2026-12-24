@@ -186,6 +186,36 @@ def test_director_keeps_moving_through_folds_and_resumes_after_a_drag(scene):
     assert stats["kind"] == "image" and stats["head"] == 1.2
 
 
+def test_held_view_leaves_the_camera_alone_and_hands_a_result_over(scene):
+    """On hold the director gives no pose at all, whichever direction is chosen; a result still lights in place and is
+    handed to the page. Releasing eases from the held pose to HOME, directed or fixed wide."""
+    runs = scene.evaluate("""() => [true, false].map(directed => {
+      const d = new LiveDirector.Camera(), handed = [];
+      d.onReturnHome = r => handed.push(r);
+      d.now = 100; d.setModel(model); if (!directed) d.setDirected(false); d.update(100); d.update(103);
+      const home = d.pose, eye = home.eye.clone().multiplyScalar(0.5), target = home.target.clone().addScalar(3);
+      d.userActive(true); d.observe(eye, target, home.fov); d.userActive(false);
+      d.setHeld(true);
+      let poses = 0;
+      for (let t = 103; t < 140; t += 0.25) if (d.update(t)) poses++;
+      d.onResult(false);
+      const light = [];
+      for (let t = 140; t < 180; t += 0.25) { if (d.update(t)) poses++; light.push(d.revealHead); }
+      const layoutK = d.layoutK, busy = d.isBusy(180);
+      d.setHeld(false);
+      const first = d.update(d.now), off = first.eye.distanceTo(eye) + first.target.distanceTo(target);
+      for (let t = 180; t <= 183; t += 0.25) d.update(t);
+      const back = d.shot.pose(0);
+      return {poses, handed, start: light[0], end: light[light.length - 1], layoutK, busy, off,
+              kind: d.shot.kind, home: d.pose.eye.distanceTo(back.eye), directed: d.directed};
+    })""")
+    for run, directed in zip(runs, (True, False)):
+        assert run["poses"] == 0 and run["handed"] == ["result"], run
+        assert run["start"] < 0.1 and run["end"] == 1.2 and run["layoutK"] == 0 and not run["busy"], run
+        assert run["off"] < 1e-9 and run["home"] < 1e-9 and run["kind"] == "home", run
+        assert run["directed"] is directed
+
+
 def test_portrait_follow_keeps_both_arriving_fronts_in_frame(scene):
     original = scene.viewport_size
     try:
