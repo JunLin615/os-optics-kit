@@ -485,6 +485,29 @@ def test_one_unusable_curve_makes_the_mtf_reading_unavailable():
     assert _adapter(_mtf_problem(_mtf("mtf20", source_id="SRC0")), analysis=analysis).evaluate({}).valid
 
 
+@pytest.mark.parametrize("value_use", ["exact", "reported"])
+def test_an_exact_curve_below_the_floor_decides_it_whatever_the_unusable_curve_says(value_use):
+    analysis = _analysis([("SRC0#0.mtf_tangential", "SRC0", 500.0, "KNOWN", [1.0, 0.9, 0.8]),
+                          ("SRC1#0.mtf_tangential", "SRC1", 500.0, "OUT_OF_MODEL_SCOPE", None),
+                          ("SRC2#0.mtf_tangential", "SRC2", 500.0, "KNOWN", [1.0, 0.5, 0.1])])
+    r = _adapter(_mtf_problem(_mtf("mtf20"), value_use=value_use), analysis=analysis).evaluate({})
+    assert r.valid and r.feasible is False and r.infeasible == ["CONSTRAINT_VIOLATED"]
+    entry = r.constraints[0]
+    assert entry["satisfied"] is False and (entry["source_id"], entry["value_kind"]) == ("SRC2", "NO_VALUE")
+    assert entry["value"] == pytest.approx(0.1) and r.residuals == pytest.approx([0.2])
+    assert [m["source_id"] for m in entry["members"]] == ["SRC0", "SRC1", "SRC2"]
+    assert [m["margin"] for m in entry["members"]] == [pytest.approx(0.5), None, pytest.approx(-0.2)]
+    json.dumps(r.as_dict(), allow_nan=False)
+
+
+def test_a_curve_that_is_not_exact_does_not_decide_a_floor_under_exact():
+    # the curve below the floor is outside the model, and the exact one holds: not established, so still refused
+    analysis = _analysis([("SRC0#0.mtf_tangential", "SRC0", 500.0, "KNOWN", [1.0, 0.9, 0.8]),
+                          ("SRC1#0.mtf_tangential", "SRC1", 500.0, "OUT_OF_MODEL_SCOPE", [1.0, 0.5, 0.1])])
+    r = _adapter(_mtf_problem(_mtf("mtf20")), analysis=analysis).evaluate({})
+    assert not r.valid and r.reason["code"] == "QUANTITY_UNAVAILABLE"
+
+
 @pytest.mark.parametrize("direction", ["tangential", "sagittal"])
 def test_a_declined_field_stays_in_an_mtf_selection(direction):
     name = f"mtf_{direction}"

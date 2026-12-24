@@ -70,8 +70,10 @@ not PASS / WARNING / FAIL; ``NO_VALUE`` without a finite number; else ``EXACT``.
 ``BOUNDED`` -> ``BOUNDED``, ``UNKNOWN`` or an unconverged curve -> ``QUANTITY_UNKNOWN``, ``KNOWN`` / ``KNOWN_ZERO``
 with no qualifying ``value_basis`` -> ``EXACT``); a curve's ``value_basis`` or ``basis_note`` says where its number
 was read. Under ``Problem.value_use = "exact"`` (the default) only ``EXACT`` values are used and any other reading is
-``QUANTITY_UNAVAILABLE``. Under ``"reported"`` every finite value is used for the residuals and its kind recorded; a
-constraint read from a value that is not ``EXACT`` has ``satisfied`` null unless an exact member violates it, and
+``QUANTITY_UNAVAILABLE``, except in an MTF constraint over several curves that one of its ``EXACT`` curves already
+violates: the unused curves cannot change that, so the constraint is violated (its margin is that of the used curves;
+an unused member has ``margin`` null). Under ``"reported"`` every finite value is used for the residuals and its kind
+recorded; a constraint read from a value that is not ``EXACT`` has ``satisfied`` null unless an exact member violates it, and
 ``feasible`` is false when a constraint is violated, else null when any constraint is not established.
 
 MTF is refused as an objective in both forms: an ``{"mtf": ...}`` source, and a ``{"target": ID}`` whose declared
@@ -846,12 +848,19 @@ class Adapter:
                                    "imaging_request": copy.deepcopy(request)}
         return out
 
-    def _reading(self, readings: dict[str, dict[str, Any]], key: str, name: str) -> dict[str, Any]:
+    def _used(self, member: dict[str, Any]) -> bool:
+        return value_usable(member.get("value_kind"), self.problem.value_use) and _finite(member.get("value"))
+
+    def _reading(self, readings: dict[str, dict[str, Any]], key: str, name: str,
+                 constraint: Constraint | None = None) -> dict[str, Any]:
+        """The reading of a source, refused when a value of it is not used, unless an exact member violates
+        ``constraint``: the values not used cannot change that verdict."""
         reading = readings[key]
         members = reading.get("members") or [reading]
-        unusable = [m for m in members
-                    if not value_usable(m.get("value_kind"), self.problem.value_use) or not _finite(m.get("value"))]
-        if unusable:
+        unusable = [m for m in members if not self._used(m)]
+        if unusable and not (constraint is not None and any(
+                self._used(m) and m["value_kind"] == "EXACT" and margin_of(m["value"], constraint) < 0
+                for m in members)):
             first = unusable[0]
             raise _Refused("QUANTITY_UNAVAILABLE", "results",
                            f"{name}: {first.get('quantity_id') or key} is not used under value_use "
@@ -888,9 +897,10 @@ class Adapter:
                                            "maximum": c.maximum, "margin": None, "satisfied": None, "lagged": True})
                 continue
             key = _reading_key(c.source, index)
-            reading = self._reading(readings, key, c.name)
+            reading = self._reading(readings, key, c.name, c)
             ray_loss.extend(_lost(c.name, c.source, reading))
-            members = reading.get("members") or [reading]
+            listed = reading.get("members") or [reading]
+            members = [m for m in listed if self._used(m)]
             margins = [margin_of(m["value"], c) for m in members]
             if not all(math.isfinite(m) for m in margins):
                 raise _Refused("RESIDUAL_NOT_FINITE", "results", f"{c.name}: the margin is not a finite number",
@@ -905,7 +915,8 @@ class Adapter:
             if "members" in reading:
                 entry["value_kind"] = reading["value_kind"]
                 entry["selector"] = reading["selector"]
-                entry["members"] = [{**m, "margin": margin} for m, margin in zip(members, margins)]
+                entry["members"] = [{**m, "margin": margin_of(m["value"], c) if self._used(m) else None}
+                                    for m in listed]
                 entry["imaging_request"] = reading["imaging_request"]
             result.constraints.append(entry)
         computed = [r for r in residuals if r is not None]

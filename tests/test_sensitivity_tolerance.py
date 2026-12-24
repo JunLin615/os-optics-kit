@@ -133,6 +133,13 @@ class QuantityTests(unittest.TestCase):
                 self.assertIn(caught.exception.code, ("SPEC_INVALID", "BAD_ARGUMENT"))
                 self.assertIn("finite number", str(caught.exception))
 
+    def test_an_integer_beyond_the_float_range_is_refused(self):
+        for value, unit in ((10 ** 400, "mm"), ({"value": -10 ** 400, "unit": "um"}, "mm"),
+                            ({"value": 10 ** 400, "unit": "1"}, None)):
+            with self.subTest(unit=unit), self.assertRaises(wc.WorkflowError) as caught:
+                sa.quantity(value, unit, "resolution t")
+            self.assertEqual((caught.exception.code, caught.exception.details["path"]), ("SPEC_INVALID", "resolution t"))
+
     def test_finite_values_are_converted(self):
         self.assertEqual(sa.quantity({"value": 2, "unit": ""}, None, "p"), 2.0)
         self.assertEqual(sa.quantity({"value": -0.5, "unit": "1"}, "", "p"), -0.5)

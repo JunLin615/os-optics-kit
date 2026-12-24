@@ -203,10 +203,10 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 0 和两个边界处应用一次；未通过的规格被拒绝（`SPEC_INVALID`、`NOMINAL_MISMATCH`、`COMPENSATOR_OVERLAP`），不写出
 研究。`--no-compensation` 只按装配后的状态运行同样的样本。
 
-求解在评估器 `os_optics_kit.study.compensation:run_compensated` 中进行，`study.json` 记录了它。`--plan-only` 给出的
-`next` 命令包含它；用 `study run` 运行或续跑该研究时，请以 `--evaluator` 传入它。`tolerance SPEC --resume` 会使用
-它。使用 `--evaluator session` 时，求解在 `os_optics_kit.study.compensation:run_compensated_session` 中进行，它用[会话评估器](#会话评估器与保留的运行)评估每个装配后、求解过程中和补偿后的 Project。未经两者之一执行的样本报告为
-`NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
+求解在评估器 `os_optics_kit.study.compensation:run_compensated` 中进行，`study.json` 记录了它。
+`study run` 和 `tolerance SPEC --resume` 都使用所记录的评估器，`--plan-only` 给出的 `next` 命令包含它；指定其他评估器会在
+写入任何内容之前被拒绝（`EVALUATOR_MISMATCH`）。使用 `--evaluator session` 时，求解在 `os_optics_kit.study.compensation:run_compensated_session` 中进行，它用[会话评估器](#会话评估器与保留的运行)评估每个装配后、求解过程中和补偿后的 Project。由其他评估器写出的样本记录
+（例如研究尚未记录评估器时留下的记录）报告为 `NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
 `os-optics-kit skills show tolerance compensation.md`。
 
 若要为每件产品在各物距上分别锁焦，见[分工况锁焦与逐件验收](locked-focus.md)。
