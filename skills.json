@@ -491,8 +491,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
-      "tokens": 880,
-      "sha256": "7b7c9499dc49065371a2a3b5a38742ad3190357f7f6f9ad81e5cfaac01c8df71"
+      "tokens": 895,
+      "sha256": "5acb22d1ce88a2c6c1e66bc004f17713f3af1b24a190aa9eac380ff51aeff4c4"
     },
     {
       "name": "report",
@@ -940,8 +940,8 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "7b7c9499dc49065371a2a3b5a38742ad3190357f7f6f9ad81e5cfaac01c8df71",
-      "tokens": 880
+      "sha256": "5acb22d1ce88a2c6c1e66bc004f17713f3af1b24a190aa9eac380ff51aeff4c4",
+      "tokens": 895
     },
     {
       "path": "tools/report.md",
