@@ -12,6 +12,7 @@ Prefix commands with `os-optics-kit`.
 - `tools/export.md` — `export zmx|compare|manufacturing` — .zmx, check, lens table.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — STEP, ISO 10110.
+- `tools/barrel.md` — `barrel generate` — optional.
 - `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT, pose.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts.
 
@@ -19,14 +20,14 @@ Prefix commands with `os-optics-kit`.
 
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
 - `tools/summary.md` — `summary RUN` — targets, power, integrity.
-- `tools/compare.md` — `compare A B` — what an edit changed.
+- `tools/compare.md` — `compare A B` — an edit's effect.
 - `workflows/design-tree.md` — `node` — requirement, solutions, nodes: the steps.
 - `tools/node.md` — `node status|commit|solution|mark` — the design tree.
 - `tools/requirement.md` — `requirement list|new|use|set` — outside a host.
 - `tools/mode.md` — `mode` — design mode.
 - `workflows/design-team.md` — `team` — coordinated design and review, `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
-- `guides/context-budget.md` — none — keep output small. `guides/project-schema.md` — Project fields.
+- `guides/context-budget.md` — none — small output. `guides/project-schema.md` — Project fields.
 - `tools/view.md` — `view P.json|RUN` — 3D viewer; `--live`.
 - `tools/live.md` — `live run P.json` — feed, scene style.
 
@@ -43,9 +44,9 @@ Prefix commands with `os-optics-kit`.
 ## Imaging analysis
 
 - `tools/zos.md` — `zos` — OpticStudio reports and local jobs.
-- `tools/mtf.md` — `mtf RUN --monitor PLANE` — per-line or polychromatic MTF.
+- `tools/mtf.md` — `mtf RUN --monitor PLANE` — per line, polychromatic.
 - `tools/field.md` — `field RUN` — field curvature and distortion.
-- `tools/field-points.md` — `field-points P.json` — stop-aimed field points, MTF.
+- `tools/field-points.md` — `field-points P.json` — field points, MTF.
 - `tools/fans.md` — `fans RUN` — ray fans and OPD.
 - `tools/image.md` — `image simulate RUN IMG` — field PSFs.
 - `tools/sfr.md` — `sfr IMG` — slanted-edge SFR vs MTF.
