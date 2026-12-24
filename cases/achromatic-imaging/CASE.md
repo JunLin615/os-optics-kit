@@ -53,5 +53,6 @@ Sensitivity uses four stated perturbation scales; tolerance uses 16 draws, seed 
 
 `project.json`, `expected.json`: baseline. `data/`: prescription and numerical snapshot.
 `analysis.py`: native calculations and derived checks; `workflow.py`: bounded studies; `figures.py`: gallery
-imaging panels from saved data. `studies/`: declared perturbations. `README.md`, `README.zh-CN.md`: the
-illustrated pages; `images.json` records the system views in `images/`.
+imaging panels from saved data. `studies/`: declared perturbations; `sensitivity_imaging.json` runs
+only through `workflow.py`. `README.md`, `README.zh-CN.md`: the illustrated pages; `images.json` records the
+system views in `images/`.

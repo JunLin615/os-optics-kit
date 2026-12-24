@@ -28,15 +28,15 @@ coating where the model coats. Anything missing: `QUOTATION_DRAFT`, drawing mark
 
 - Element `status`: `EXPORTED`, `QUOTATION_DRAFT`, `UNSUPPORTED` (`problems` codes, no files): thin lens,
   Zernike/XY/biconic/toroid surface, shaped clear aperture, reflecting surface, GRIN or birefringent glass,
-  rectangular own edge.
+  rectangular own edge. `INCOMPLETE`: checked STEP only, `missing_files` names the drawing; never a production set.
 - Overall: `EXPORTED` exit 0; `QUOTATION_DRAFT`, `INCOMPLETE`, `NOTHING_EXPORTED` exit 2; refusal exit 4.
 - STEP: part frame (+Z = model axis from S1, S1 vertex at origin); planes, spheres, cylinders, pure conics, axicons exact;
   aspheres as B-splines within `--max-deviation` (default 0.0001 mm, `geometry.approximations`). Read back before
   writing: `geometry.step_check`. No chamfers in the solid.
 - Drawing callouts: `drawing.callouts` (feature, text, exact `nominal`, tolerance, `limits_mm`). Model values print
   exactly on PDF and DXF, never rounded, so limits hold the STEP nominal; only the reference edge thickness rounds to
-  4 decimals (its `nominal` is null). `DIMENSION_NOT_EXACT` / `DRAWING_DOES_NOT_FIT`: that element gets no files;
-  `details.layout` says what does not fit.
+  4 decimals (its `nominal` is null). `DIMENSION_NOT_EXACT` / `DRAWING_DOES_NOT_FIT`: that element is
+  `INCOMPLETE`; `details.layout` says what does not fit (shorten the spec's notes).
   A tolerance leaving a lower limit <= 0: `SPEC_INVALID`.
 
 Guide: `docs/en/cad.md` ("Export lens parts").
