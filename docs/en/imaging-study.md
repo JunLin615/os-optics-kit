@@ -187,7 +187,10 @@ describes the supplied fixture.
 
 Kit checks the reported magnitude against `abs(sum(w D H) / sum(w D))` on each axis. For
 `w=(.25,.5,.25)`, `D=(1,.5,1)` and `H=(.6,-.2,.6)` expect 1/3. Equal DCs give .2.
-A dark line can have null transfer. Zero total flux has no normalized measurement.
+A dark line can have null transfer. A wavelength of incident weight 0 can be left out of `lines`, as the installed Engine
+does not measure it. Zero total flux has no normalized measurement.
+At frequencies near zero the sum over pupil samples can give a color a modulus slightly above 1. Up to 1.0001 is accepted,
+and `mtf` is then 1.
 For a passive system in air, `dc` is between 0 and 1 and `projected_sr` between 0 and π sr.
 
 Keep `UNSUPPORTED`, `UNKNOWN` and `EXECUTION_ERROR` separate and include a reason.
@@ -210,6 +213,12 @@ os-optics-kit study imaging evaluate run-bench/lens.json --producer run-bench/pr
 every installed file with the wheel. Add `--wheel FILE` when the Engine was not installed from a local wheel. `measure`
 answers one request. `--measure` on `evaluate` or `focus` measures only the receipts that are missing and keeps
 the others, so an interrupted search continues. In Python use `acquire.installed_producer` and `acquire.measure`.
+
+`focus` asks the Engine for all missing positions of one density together, up to 32 in one request, so the lens is not
+traced again for each. On the public probe this took about 30% less time for three positions and 40% less for nine. Every
+position still gets its own receipt under its own request hash, with an equal share of the time in `seconds`. Its values
+agree to about 1e−11 with a measurement of that position alone. In Python pass `acquire.measure_positions` and
+`together=True` to `focus`.
 
 Kit sends one density per request without a convergence tolerance and compares densities itself. The Engine traces the rays,
 the pupils and the glass and surface losses. Kit renames its results, checks frames, fields, wavelengths and losses, and

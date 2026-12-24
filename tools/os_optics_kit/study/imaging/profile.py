@@ -44,7 +44,11 @@ def require(test: Any, message: str, *, code: str = "IMAGING_INVALID", **details
 
 
 def finite(value: Any) -> bool:
-    return type(value) in (float, int) and math.isfinite(value)
+    """Whether this is a number that a float can hold. JSON sets no such limit on an integer."""
+    try:
+        return type(value) in (float, int) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def positive(value: Any) -> bool:

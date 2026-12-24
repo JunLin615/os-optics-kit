@@ -167,7 +167,8 @@ os-optics-kit study imaging focus run-optical/unit.json --n 1 --producer run-opt
 
 Kit 在两个方向上都按 `abs(sum(w D H) / sum(w D))` 核对所报模值。
 当 `w=(.25,.5,.25)`、`D=(1,.5,1)`、`H=(.6,-.2,.6)` 时，预期为 1/3。等直流权重时为 .2。
-暗谱线的传递函数可为空。总通量为零时没有可归一化的测量值。
+暗谱线的传递函数可为空。入射权重为 0 的波长可以不列入 `lines`，已安装的 Engine 也不测量它。总通量为零时没有可归一化的测量值。
+频率接近零时，对光瞳采样求和可能使某个颜色的模略大于 1。不超过 1.0001 时予以接受，此时 `mtf` 记为 1。
 对于空气中的无源系统，`dc` 在 0 到 1 之间，`projected_sr` 在 0 到 π sr 之间。
 
 分别保留 `UNSUPPORTED`、`UNKNOWN` 和 `EXECUTION_ERROR` 并附上原因。
@@ -189,6 +190,10 @@ os-optics-kit study imaging evaluate run-bench/lens.json --producer run-bench/pr
 Engine 不是从本地 wheel 安装时，用 `--wheel FILE` 指定文件。`measure` 回答一个请求。`evaluate` 和 `focus` 加上
 `--measure` 时只测量缺少的回执，已有回执保持不变，因此中断的搜索可以继续。在 Python 中使用
 `acquire.installed_producer` 和 `acquire.measure`。
+
+`focus` 把同一采样密度下缺少的位置合并成一个 Engine 请求，每个请求最多 32 个位置。不必为每个位置重新追迹镜头。
+对公开的示例镜头，三个位置约省时 30%，九个位置约省时 40%。每个位置仍有自己的回执，以自己的请求哈希命名，`seconds` 为平均分摊的时间。
+其数值与单独测量该位置的结果相差约 1e−11。在 Python 中把 `acquire.measure_positions` 和 `together=True` 传给 `focus`。
 
 Kit 每个请求只发送一个采样密度，不附收敛误差限，密度之间的比较由 Kit 完成。Engine 负责光线、光瞳以及玻璃和表面损耗。
 Kit 对结果改名，检查坐标系、视场、波长和损耗设置，并用各颜色的数据重新计算多色 MTF。
