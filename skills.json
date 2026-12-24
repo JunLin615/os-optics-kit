@@ -394,8 +394,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[plot] for figures",
       "path": "tools/mtf.md",
       "pages": [],
-      "tokens": 831,
-      "sha256": "e51cbd02ad035287ccab9579bf3bcd5802c9f84d7f4ea627455d7beb86e18cd4"
+      "tokens": 854,
+      "sha256": "c704fe6e4224c62c4096d3fff46340639f2ac06f3c224a830ca9a64d3b158fcb"
     },
     {
       "name": "node",
@@ -875,8 +875,8 @@
     },
     {
       "path": "tools/mtf.md",
-      "sha256": "e51cbd02ad035287ccab9579bf3bcd5802c9f84d7f4ea627455d7beb86e18cd4",
-      "tokens": 831
+      "sha256": "c704fe6e4224c62c4096d3fff46340639f2ac06f3c224a830ca9a64d3b158fcb",
+      "tokens": 854
     },
     {
       "path": "tools/node.md",
