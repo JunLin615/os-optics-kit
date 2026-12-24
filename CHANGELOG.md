@@ -38,6 +38,7 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit study imaging focus --measure` measures the missing sensor positions of one pupil density in one Engine request, up to 8 at a time. On the public probe this took about 30% less CPU time for three positions and 25 to 40% less for eight. Each position keeps its own receipt and request hash, and saved receipts stay valid. In Python: `acquire.measure_positions` and `focus(..., together=True)`. (#239)
 - `render`, `present` and `figure` on Windows also find a Chrome installed for one user, and use Edge when there is no Chrome or Chromium. (#197)
 - `os-optics-kit present init --animate` plays back the first target that varies over the study, and a missing matplotlib or Pillow is reported as `PLOT_EXTRA_MISSING`. (#45)
+- The external comparisons of the four interop cases were rerun with os-optics 0.19.0, and the case pages and guides name the versions used. The agreement figures are unchanged, except that the metasurface pages give 5.8 % as the largest spot-radius deviation of the test set: the earlier 4.3 % left out the 1.5 degree case. (#54)
 
 ### Fixed
 
@@ -98,6 +99,7 @@ that are not in a release yet come first, under "Unreleased".
 - `compare --project` and `edit --run` treat a run whose edited record cannot be read as `HISTORICAL` with `RUN_UNVERIFIED`. (#45)
 - Live: a workspace that was moved or imported keeps its results. Its runs are found where the workspace lies now, a run that was really replaced still shows as replaced, and the older folder is only read. (#184)
 - Live feed: a script's attempt ends after a minute without an evaluation, or with the exit code of its process. The `multiprocessing` workers of a script share its one attempt, which counts their evaluations also when a `Pool` stops them. A folder's channel takes the work of that folder and the folders directly in it only, and `commands.jsonl` is bounded: at 1 MiB it becomes `commands.1.jsonl`. (#220)
+- The `interop-quantum` case runs again. Its window glass now states that it is assumed lossless in bulk, which the Engine's network export needs; its four layouts with a window were refused as `OUT_OF_MODEL_SCOPE`. (#86)
 
 ## 0.10.0
 
