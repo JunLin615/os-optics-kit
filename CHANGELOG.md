@@ -19,6 +19,8 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit live case style CASE [auto|optical|bench]` reads or sets how the Live page draws one design: as optics alone, or on a laboratory bench. Open pages follow in place. No Project, hash, run or design node changes. (#264)
 - `os-optics-kit dfx check` reads an optional `chamfer` and `polishing_overrun_mm` per surface from the requirements file. A chamfer (the width of its face and its angle to the surface, as on the `cad export` drawing) is deducted from the edge and minimum thickness of round parts. An overrun adds the `OVERRUN` domain to the surface metrics; the bundled profile sets no limits for it. A chamfer in `--spec` is now deducted too, and `export manufacturing` prefers the requirements file's chamfer to the spec's. (#120)
 - `os-optics-kit dfx profile validate` (`warnings`) and the DFX report (`notices`) name a test uncertainty whose `applies_to` excludes no surface. (#124)
+- `os-optics-kit export compare PROJECT FILE` compares an exported or re-imported file with its source Project: order, radii, diameters, thickness, air gaps, glass data, coatings, stop and aperture. It lists every difference, every value that could not be compared, faces that cross, and what the surface table does not hold. (#192, #134)
+- `os-optics-kit export manufacturing` takes `--tolerance` and `--sensitivity` studies of the same Project and lists, per lens element, the perturbed parameters with their sensitivity, budget share and inverse tolerance. `--xlsx` also writes the tables as a workbook. The `export` commands accept a run directory as the Project. (#134)
 
 ### Changed
 
