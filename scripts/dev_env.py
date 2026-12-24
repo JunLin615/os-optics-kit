@@ -406,7 +406,9 @@ def main(argv: list[str] | None = None) -> int:
     args.venv = Path(os.path.abspath(args.venv)) if args.venv else None
     try:
         args.out.mkdir(parents=True, exist_ok=True)
-        (args.out / RECORD).unlink(missing_ok=True)  # a run that fails leaves no earlier record
+        record = args.out / RECORD
+        if not (args.sources and record.exists() and record.samefile(args.sources)):
+            record.unlink(missing_ok=True)  # a run that fails leaves no earlier record, except the one it was given
         with tempfile.TemporaryDirectory(prefix="kit-dev-") as scratch:
             document = develop(args, Path(scratch))
     except (Refused, Failed) as exc:
@@ -414,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": {"code": code, "message": str(exc)}}), file=sys.stderr)
         return 4 if isinstance(exc, Refused) else 1
     text = json.dumps(document, indent=2) + "\n"
-    (args.out / RECORD).write_text(text, encoding="utf-8", newline="\n")
+    record.write_text(text, encoding="utf-8", newline="\n")
     print(text, end="")
     return 0
 

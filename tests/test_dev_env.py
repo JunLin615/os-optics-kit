@@ -88,6 +88,17 @@ class DevEnv(unittest.TestCase):
             code = dev_env.main(["--engine", str(self.engine), "--version", "next", "--out", str(self.tmp / "out")])
         self.assertEqual((code, json.loads(err.getvalue())["error"]["code"]), (4, "VERSION_INVALID"))
 
+    def test_a_run_removes_an_earlier_record_but_not_the_one_it_reads(self):
+        record = self.tmp / dev_env.RECORD
+        other = self.tmp / "sources.json"
+        other.write_text("{}", encoding="utf-8")
+        for sources, kept in ((record, True), (other, False)):
+            record.write_text("{}", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                code = dev_env.main(["--sources", str(sources), "--out", str(self.tmp), "--revision", "HEAD"])
+            self.assertEqual((code, json.loads(err.getvalue())["error"]["code"]), (4, "SOURCE_MISSING"))
+            self.assertEqual(record.exists(), kept)
+
     def test_the_indexes_of_the_kit_wheel_state_its_version(self):
         for name in dev_env.VERSION_FILES[dev_env.KIT]:
             (self.tmp / name).parent.mkdir(parents=True, exist_ok=True)
