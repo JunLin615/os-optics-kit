@@ -7,7 +7,7 @@
 
 | 步骤 | 写出 | 命令 |
 | --- | --- | --- |
-| 规划 | `study.json`、`plan.jsonl`、`requests/<id>.json`（运行前写好每个样本的 Project） | `sweep` / `sensitivity` / `tolerance` 加 `--plan-only`，`study candidates ... --plan-only` |
+| 规划 | `study.json`、`plan.jsonl`、`requests/<id>.json`（运行前写好每个样本的 Project）、`patterns/`（这些 Project 绑定的[图案文件](modulator.md)） | `sweep` / `sensitivity` / `tolerance` 加 `--plan-only`，`study candidates ... --plan-only` |
 | 执行 | `samples/<id>/{project.json, run/, sample.json}`、`journal.jsonl`（`--evaluator session` 时没有 `run/`，见下文） | `study run STUDY [--workers N]` |
 | 汇总 | `table.csv`、`summary.json`（以及工具自己的分析、图和报告） | `study aggregate STUDY` |
 | 展示 | 结果图、报告、比较和演示材料 | `plot`、`report`、`compare`、`present` |
@@ -66,6 +66,8 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
   `samples/<sample_id>/sample.json` 中完整的 `error.problems`。简表中的 `execution.refused` 只计本次执行时规划器拒绝的样本。
   `refusals.total` 统计当前所有样本记录中的规划器拒绝和引擎拒算，也包含复用的记录。
   仅凭 `run_dir` 为空无法判定拒算，session 评估器可以算完但不保存运行目录。
+  扫描或候选研究的样本若全部为 `ERROR`，就没有算出任何结果：状态为 `NO_RESULT`（退出码 4），`no_result` 按错误代码计数，
+  并给出第一个样本的错误。
 - **样本。** 候选研究输出统计所有拒算样本，包含前十行以外的样本。`table.csv` 和 `summary.json`
   的每一行都保留 `state`、`refused`、`execution_outcome`、逐项目标状态和判定，以及按观测面 ID
   记录的功率状态 `observation_power_states`。命令输出中的 `observations_by_power_state` 按所有样本
@@ -111,6 +113,11 @@ os-optics-kit study run study --resume         # 只运行没有完成记录的�
 自行抽取随机数的评估器可用 `sample_seed(study_seed, sample_id)` 得到请求种子，它与执行顺序无关。用其他引擎构建
 或目录版本规划的研究，`study run` 无论是否加 `--resume` 都会拒绝（`STUDY_IDENTITY_CHANGED` 指出变化的
 字段）：用其规划命令加 `--overwrite` 重新规划。
+
+规划时，工具把 Project 绑定的调制器图案文件从 Project 所在文件夹复制到 `patterns/`；每次评估再把它们放在样本的
+`project.json` 旁边，因此每个样本都可以就地检查和运行。图案文件缺失，或其 SHA-256 与 Project 所写不符时，该样本记为
+`REFUSED`，代码为 `MODULATOR_PATTERN_MISSING` 或 `MODULATOR_PATTERN_HASH_MISMATCH`，并写明文件名和查找的文件夹。
+恢复文件后，用 `--resume` 重新执行规划命令即可。
 
 续跑时，即使已有结果，工具也会核对磁盘请求与规划。内置评估器还会核对样本的 `project.json` 与请求内容，
 并在样本记录仍存在时比较文件摘要。对已保存的 `run_project` 结果，工具还会验证引擎文件清单，

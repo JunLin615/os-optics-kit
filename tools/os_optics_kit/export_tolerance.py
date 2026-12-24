@@ -237,7 +237,7 @@ def _project(argument, tolerance):
     from . import export_tool
 
     if argument is not None:
-        path, source = Path(argument).absolute(), "argument"
+        path, source = export_tool.project_file(argument), "argument"
     else:
         path, source = tolerance["dir"].absolute() / "samples" / NOMINAL_SAMPLE / "project.json", "study nominal sample"
         if not path.is_file():
@@ -251,6 +251,26 @@ def _project(argument, tolerance):
                                project=path.as_posix(), digest=digest, expected=expected)
     return document, {"path": path.as_posix(), "source": source, "sha256": wc.sha256_bytes(data),
                       "document_sha256": digest, "checked_against_study": expected is not None}
+
+
+def report_for(document, configuration, tolerance_dir, sensitivity_dir=None):
+    """``(report, entries)`` of saved studies for a Project already in memory (``export manufacturing``): ``document``
+    in its ``configuration`` must be the tolerance study's base Project (``PROJECT_MISMATCH``)."""
+    from .study.tolerance_results import check_grouped_summary
+
+    tolerance = _study(Path(tolerance_dir), TOLERANCE_KIND, "--tolerance")
+    sensitivity = None if sensitivity_dir is None else _study(Path(sensitivity_dir), SENSITIVITY_KIND, "--sensitivity")
+    expected = (tolerance["study"].get("base_project") or {}).get("document_sha256")
+    candidates = [document]
+    if configuration is not None:
+        candidates.append(wc.configured(document, configuration))
+    base = next((d for d in candidates if expected in (None, wc.canonical_digest(d))), None)
+    if base is None:
+        raise wc.WorkflowError("PROJECT_MISMATCH", "the Project is not the tolerance study's base Project (its "
+                               "canonical digest differs from base_project.document_sha256 in study.json)",
+                               study_dir=Path(tolerance_dir).as_posix(), expected=expected)
+    check_grouped_summary(tolerance["study"], tolerance["summary"])
+    return build_report(tolerance, sensitivity, base, None, None)
 
 
 def _nominal_rows(tolerance):
@@ -930,7 +950,7 @@ def add_parser(commands):
         "(a REFUSED entry; the files are still written, the refused quantities null), 4 invalid input (nothing "
         "written).")
     parser.add_argument("project", type=Path, nargs="?",
-                        help="the study's base Project JSON (default: the study's samples/s0000/project.json)")
+                        help="the study's base Project JSON or a run directory of it (default: the study's samples/s0000/project.json)")
     parser.add_argument("--tolerance", type=Path, required=True, metavar="STUDY_DIR",
                         help="an aggregated os-optics-kit tolerance study")
     parser.add_argument("--sensitivity", type=Path, metavar="STUDY_DIR",

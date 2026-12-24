@@ -67,11 +67,13 @@ nav { min-width: 0; padding: 5px 13px; border-bottom: 1px solid var(--line); }
 #artboard { margin: auto; flex: none; background: #fff; box-shadow: var(--shadow); line-height: 1; }
 #artboard[data-profile="video"] { background: #0d1c2b; }
 #artboard[data-alpha="true"] {
-  background-image: repeating-conic-gradient(#22354f09 0% 25%,transparent 0% 50%); background-size: 20px 20px;
+  background-image: repeating-conic-gradient(#22354f12 0% 25%,transparent 0% 50%); background-size: 20px 20px;
 }
 #artboard[data-profile="video"][data-alpha="true"] {
-  background-image: repeating-conic-gradient(#ffffff08 0% 25%,transparent 0% 50%);
+  background-image: repeating-conic-gradient(#ffffff0e 0% 25%,transparent 0% 50%);
 }
+#artboard[data-alpha="true"][data-backdrop="white"] { background: #fff; }
+#artboard[data-alpha="true"][data-backdrop="dark"] { background: #0d1c2b; }
 #artboard svg { display: block; width: 100%; height: 100%; user-select: none; }
 #artboard [data-label] { cursor: grab; touch-action: none; pointer-events: all; }
 #artboard [data-label]:hover, #artboard[data-moving="true"] [data-label] { fill: #0a82ce; }
@@ -82,7 +84,7 @@ nav { min-width: 0; padding: 5px 13px; border-bottom: 1px solid var(--line); }
 #use-current:not([hidden]) + #hint { display: none; }
 #message {
   position: absolute; bottom: 48px; left: 50%; transform: translateX(-50%); padding: 9px 15px; border-radius: 8px;
-  width: max-content; max-width: 91%; max-height: 48%; overflow: auto; word-break: break-word;
+  width: max-content; max-width: 91%; max-height: 48%; overflow: auto; word-break: break-word; white-space: pre-line;
   color: var(--ink); background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line);
 }
 #message[data-error="true"], #overlap { color: var(--warn); }

@@ -74,6 +74,7 @@ seconds, timing, worker, peak memory and the execution block.
 Stdout is one compact JSON document. "exit_code" belongs to the command. Read "refusals" and individual sample
 outcomes even when the command completes successfully. Runs return their planning tool's status (sweep 0/1,
 sensitivity 0/2, tolerance 0/1). Aggregate exits 2 for partial execution. Status, candidates and bench exit 0.
+A sweep or candidate study in which every sample ended in ERROR has status NO_RESULT and exits 4.
 Budget exits 0 when described, 1 over quota or 2 for outstanding jobs, missing predecessors or unmetered
 worker attempts. Refused input exits 4 and cancellation exits 130.
 """
@@ -163,6 +164,7 @@ def compact_generic(summary, limit=TOP_ROWS):
     rows = [{k: row.get(k) for k in keep if row.get(k) is not None or k in ("run_dir", "execution_outcome")}
             for row in summary["rows"][:limit]]
     return {"status": summary["status"], "kind": summary["kind"], "counts": summary["counts"],
+            **({"no_result": summary["no_result"]} if "no_result" in summary else {}),
             "states": summary["states"], **_sample_diagnostics(summary["rows"]),
             "samples_with_warnings": wc.warning_summary(summary["rows"]),
             "targets": summary["targets"], "rows": rows, "rows_omitted": max(0, len(summary["rows"]) - limit),
@@ -208,7 +210,8 @@ def plan_candidates(projects, study_dir, *, targets=None, overwrite=False, resum
         parameters=[{"name": "candidate", "unit": ""}], row_labels=["candidate"], candidates=candidates,
         base_project=None, seed=None, sampling="candidate list",
         budget={"max_evaluations": None, "samples": len(items)}, stop_on=[], **opts.session_keys(evaluator, keep_runs))
-    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project",
+                     pattern_dir={c["sample_id"]: Path(c["file"]).parent for c in candidates if c["file"]})
     return study_dir
 
 

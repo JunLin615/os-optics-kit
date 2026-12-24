@@ -271,6 +271,23 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(sm.surface_facts(INTERIOR_EXAMPLE, "L1", "CLEAR", 18.0).state, EXACT)
 
 
+class VerticalTangentTests(unittest.TestCase):
+    """Just inside a conic's vertical tangent the profile's own evaluation noise decides what can be certified: the
+    departure slope is a certified interval, never a value stated to 12 digits (60-digit references from #125)."""
+
+    def test_a_noisy_departure_slope_is_bounded_and_holds_the_truth(self):
+        for s, k, margin, true in (
+                (surface("20", conic="0.5", coefficients=("-0.000003", "0.000000001")), 0.5, 1e-14, 5787642858.28),
+                (surface("30", conic="2"), 2.0, 1e-12, 408278263.10)):
+            limit = float(s.radius_text) / math.sqrt(1 + k)
+            analysis = sm.analyse_surface(s, "L1", "CLEAR", limit * (1 - margin))
+            slope = analysis.facts.max_abs_departure_slope_um_per_mm
+            self.assertEqual(analysis.bounded["max_abs_departure_slope_um_per_mm"], sm.NOT_TIGHT)
+            self.assertLessEqual(slope.value, true)
+            self.assertLessEqual(true, slope.bound)
+            self.assertLess(slope.bound / slope.value, 1.05)
+
+
 class DomainAndSupportTests(unittest.TestCase):
     def test_profile_undefined_in_domain(self):
         with self.assertRaises(sm.Unsupported) as caught:

@@ -29,6 +29,8 @@ v1 工作台在 Windows、Linux x86_64 和 macOS 上都需要 IPv4 回环地址�
 
 嵌入模式的查看器只应答 `Host` 头为其规范地址 `127.0.0.1:<port>` 的请求；其他主机名（包括 `localhost`）得到 `403 FORBIDDEN_HOST`。
 
+每个响应都请求浏览器为查看器分配独立进程（`Origin-Agent-Cluster: ?1`）。因此在 Chromium 中，由 `127.0.0.1` 提供的工作台在查看器绘制复杂场景时仍能及时响应点击和输入。
+
 ## 嵌入策略
 
 嵌入模式下的每个响应都不带 `X-Frame-Options`，并发送 `Content-Security-Policy: ... frame-ancestors 'self' <父页面来源>`。父页面来源属于该查看器实例，与其监听地址分开配置，用 `--parent-origin ORIGIN` 指定（可重复，指定后替换默认值）。默认值只有 `dsh-app://app`，即 DSH Desktop 提供工作台页面的来源。任何 `http(s)` 父页面来源都不会被默认允许：Web 工作台须显式给出自己的来源，通常是提供它的确切 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`，因为允许来源上的任何页面都能嵌入查看器，并在通过校验后接收其选择消息。端口按浏览器序列化来源的方式以规范十进制比较：`http://127.0.0.1:05173` 记为 `http://127.0.0.1:5173`，协议的默认端口会被省略。
@@ -61,7 +63,7 @@ Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环
 
 监听器绑定完成、校验路由可以应答之后，查看器发布描述文件，默认为工作区中的 `.os-optics/run/viewer.json`（`--endpoint-file FILE` 可指定其他位置）。给出 `--tree` 时，工作区就是查看器提供的设计树工作区（`--tree DIR`，或不带参数的 `--tree` 找到的工作区），因此描述文件总位于其所指的设计树中。未给出 `--tree` 时，工作区由 `PATH` 而非当前目录决定：`PATH` 所在目录（运行目录则为其自身）及其上级中最近的含 `.os-optics/VERSION` 的目录，否则为 Project 文件或运行目录所在的目录。文件为紧凑的 ASCII JSON（非 UTF-8 路径会被转义，读回时完全一致），成员包括：`schema`（`"os-optics-kit.viewer-endpoint"`）、`schema_version`（1）、`url`、`origin`、`host`、`port`、`pid`、公开随机标识 `instance_id`、`kit_version`、`workspace`、`tree_root`（查看器提供的设计树工作区（`--tree`），否则为 `null`）、`channel`、`input`（解析后的输入，非机密：`kind`、`path`、`project`、`run`、`configuration`、`live`、`evaluate`）、`embed`（`{"enabled": true, "parent_origins": [...]}`）、`started_at`（UTC），以及单独的每实例密钥 `secret`（32 字节密码学随机数，无填充 base64url）。
 
-每次启动都会一起生成新的 `instance_id` 和 `secret`。发布是原子的（同目录临时文件，刷盘后改名覆盖）。正常停止（Ctrl-C、SIGTERM）时，若描述文件仍指向本实例则将其删除；崩溃遗留的描述文件会被下文的健康检查识别。取得锁之后启动失败（没有 IPv4 回环、输入无法加载）时，会在仍持有锁的情况下删除其查看器未通过健康检查的描述文件，因此失败的启动不会留下过期描述文件。
+每次启动都会一起生成新的 `instance_id` 和 `secret`。发布是原子的（同目录临时文件，刷盘后改名覆盖）。正常停止（Ctrl-C、SIGTERM；Windows 上还有 Ctrl-Break）时，若描述文件仍指向本实例则将其删除；崩溃遗留的描述文件会被下文的健康检查识别。取得锁之后启动失败（没有 IPv4 回环、输入无法加载）时，会在仍持有锁的情况下删除其查看器未通过健康检查的描述文件，因此失败的启动不会留下过期描述文件。
 
 **保护。** 这些权限用于隔离操作系统用户；与查看器拥有相同文件权限的进程在此边界之内。
 
@@ -81,7 +83,7 @@ Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环
 
 嵌入模式下，查看器自身的页面（`/`、`/audit`）载入 `/assets/embed-bridge.js`，通过 `postMessage` 与父窗口通信；每条消息都含 `type` 和 `v: 1`：
 
-- 工作台 → 查看器 `os-optics.auth.challenge`：`nonce`（至少 32 字节随机数，无填充 base64url）、`instance_id`；
+- 工作台 → 查看器 `os-optics.auth.challenge`：`nonce`（至少 32 字节随机数，无填充 base64url）、`instance_id`，以及可选的 `downloads`（工作台能保存 ZIP 时为 `["zip"]`）；
 - 查看器 → 工作台 `os-optics.auth.proof`：`nonce`、`instance_id`、`proof`；随后发送 `os-optics.ready`（实时页面另带 `layout` 和 `example`）；
 - 工作台 → 查看器 `os-optics.select`、`os-optics.insets`、`os-optics.theme`（`theme`：`"light"` 或 `"dark"`）、`os-optics.locale`（`locale`：`"en"` 或 `"zh-CN"`）；查看器 → 工作台 `os-optics.selection`；
 - 工作台 → 查看器 `os-optics.example.show`（可选 `case`；仅当实时页面的 `ready` 带有 `capabilities: ["examples"]` 时，见下文“自带示例”）；
@@ -110,11 +112,15 @@ Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环
 
 **经由工作台保存文件。** 工作台嵌入查看器时不带 `allow-downloads`，因此页面自己发起的下载在那里什么也保存不了。为此，嵌入的查看器的每个页面都在 `capabilities` 中列出 `"download"`，并在通过校验后把下载交给工作台，而不是自行下载：例如审计页面 3D 视图的 **保存 PNG**，无论审计页面是被工作台直接嵌入，还是显示在实时页面的检查覆盖层中（覆盖层中的页面把文件交给实时页面，由实时页面发送）。消息为 `os-optics.download`，包含：
 
-- `filename`：文件自身的名称经过安全处理后的结果：取路径的最后一段，`[A-Za-z0-9._ ()-]` 之外的字符替换为 `_`，去掉开头的点和空格，连同扩展名最多 120 个字符。只发送扩展名为 `.png`、`.csv`、`.json` 和 `.txt` 的文件；
-- `mime`：该扩展名对应的类型（`image/png`、`text/csv`、`application/json`、`text/plain`）。文件自身的类型是其他类型（`application/octet-stream` 除外）时不发送；
+- `filename`：文件自身的名称经过安全处理后的结果：取路径的最后一段，`[A-Za-z0-9._ ()-]` 之外的字符替换为 `_`，去掉开头的点和空格，连同扩展名最多 120 个字符。只发送扩展名为 `.png`、`.csv`、`.json`、`.txt` 和 `.zip` 的文件；
+- `mime`：该扩展名对应的类型（`image/png`、`text/csv`、`application/json`、`text/plain`、`application/zip`）。文件自身的类型是其他类型（`application/octet-stream` 除外）时不发送；
 - `data`：文件字节的标准 base64 编码，解码后最多 25 MiB。
 
+只有工作台在校验请求的 `downloads` 中列出 `"zip"` 时，才发送 `.zip`（制图工作台的 **导出全部图层**）。否则制图工作台每隔 1.2 秒逐张发送 PNG，并在页面上说明。
+
 工作台在自己的页面中保存文件（走它的下载或保存流程）；它只接受来自已认证 iframe、且来源完全一致的消息，并再次检查名称、类型和大小。查看器不发送的文件（其他扩展名、更大的文件、校验通过之前）交给页面自己的下载，工作台的 iframe 可能拒绝。以 `Blob` 给出的文件当即按其类型和大小判断；以 `blob:` URL 给出的文件只能在点击之后读取，若读取后发现不是可发送的文件（或已失效），就在那时改由页面自己下载，如同从未发送。独立打开的页面（单独的浏览器标签页）照旧直接下载。
+
+**重新计算。** 查看器不启动运行，也没有请求工作台启动运行的消息。结果不再是当前结果时，Live 页面会显示用于重新计算的 `live run` 命令，可在终端运行或交给助手。即使 iframe 没有 `clipboard-write` 权限，复制按钮也能使用。
 
 在 Desktop 中，请让查看器位于与工作台不同的来源，并让 iframe 保留其实际来源（例如 `sandbox="allow-scripts allow-same-origin"`）。本身处于沙箱中的工作台文档（不透明的 `"null"` 来源）会被拒绝：查看器从不向它发送证明。工作台需在存活探测和 iframe 导航中都确保经重定向后仍停留在发布的目标地址。嵌入模式下，查看器的页面与重定向响应带有 `Cross-Origin-Resource-Policy: cross-origin`，使工作台对发布地址发起的无凭据 `no-cors` 存活探测不会被浏览器拒绝；JSON 接口与静态资源仍为 `same-origin`，能否嵌入页面仍由 `frame-ancestors` 决定。
 

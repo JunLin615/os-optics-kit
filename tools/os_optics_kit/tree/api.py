@@ -708,8 +708,9 @@ def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_d
         if store.current and store.variant is None and _set_current(store, solution, (None,)):
             value, wanted = store.read_head(), f"ref: refs/heads/{solution}"
             if value != wanted:
-                store.transaction(st.HEAD_REF, value, wanted, {"type": "head", "old": value, "new": wanted,
-                                                               "node_id": node_id})
+                store.transaction(st.HEAD_REF, value, wanted, {
+                    "type": "head", "old": value, "new": wanted, "node_id": node_id,
+                    "project_hash": store.project_hash(node_id)})
 
     def record(node_id: str, solution: str, note_message: bool = False) -> None:
         """Who committed, and the marks; under the lock."""
@@ -956,7 +957,8 @@ def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: Pat
             _protect(store, branch, old)
             store.require_closure(node_id)  # a concurrent gc may have removed it since it was resolved
             seq = store.transaction(f"refs/heads/{branch}", old, node_id, {
-                "type": "ref", "branch": branch, "old": old, "new": node_id, "node_id": node_id})
+                "type": "ref", "branch": branch, "old": old, "new": node_id, "node_id": node_id,
+                "project_hash": store.project_hash(node_id)})
     return _with_recovered({"status": "COMPLETED", "branch": branch, "old": old, "new": node_id, "node_id": node_id,
                             "ref_updated": seq is not None, "seq": seq, "workspace": store.workspace.as_posix()},
                            recovered)
@@ -968,8 +970,9 @@ def _move_head(store: st.TreeStore, value: str, node_id: str, lock_wait_s: float
         if old == value:
             return None, recovered
         store.require_closure(node_id)  # a concurrent gc may have removed it since it was resolved
-        return store.transaction(st.HEAD_REF, old, value, {"type": "head", "old": old, "new": value,
-                                                           "node_id": node_id}), recovered
+        return store.transaction(st.HEAD_REF, old, value, {
+            "type": "head", "old": old, "new": value, "node_id": node_id,
+            "project_hash": store.project_hash(node_id)}), recovered
 
 
 # --------------------------------------------------------------------------------------------- read side

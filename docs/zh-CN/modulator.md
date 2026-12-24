@@ -202,6 +202,10 @@ Project 之后才替换旧文件：被拒绝的编辑不改动任何文件。即
 运行 Project 时把图样文件放在它旁边：`os-optics project run project.json --out-dir run` 会在那里找到它们，也可以用
 `--pattern-dir DIR` 指定。运行会把它们复制进运行目录，所以 `run/project.json` 可以再次运行。
 
+套件的命令从所给 Project 的文件夹读取图案文件，并放到自己写出的每个 Project 旁边：`edit --out`、研究的各个样本、
+`field-points`、`optimize` 和 `architecture`。目标文件夹中若有同名但内容不同的文件，`edit` 会拒绝替换（`OUTPUT_EXISTS`），
+除非加上 `--overwrite`。
+
 ## 分析
 
 ```bash

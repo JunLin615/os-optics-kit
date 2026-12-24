@@ -245,6 +245,28 @@ def identity(study, rows, base_project_hash=None):
     return {"engine": study["engine"], **wc.run_catalog_identity(rows), "base_project_hash": base_project_hash}
 
 
+#: ``no_result.first`` shows at most this many of the sample's problems.
+ERROR_PROBLEMS_SHOWN = 5
+
+
+def no_result(pairs):
+    """``{"message", "errors": {code: samples}, "first": {sample_id, error}}`` of a study none of whose samples was
+    evaluated (every outcome is ``ERROR``: refused, failed or not run), else None. Such a study ends with status
+    ``NO_RESULT`` (exit 4), whatever its constraints."""
+    if any(record.get("outcome") != "ERROR" for _entry, record in pairs):
+        return None
+    errors = {}
+    for _entry, record in pairs:
+        code = (record.get("error") or {}).get("code")
+        errors[code] = errors.get(code, 0) + 1
+    entry, record = pairs[0]
+    error = record.get("error") or {}
+    return {"message": f"none of the {len(pairs)} samples was evaluated; every samples/<sample_id>/sample.json states "
+                       "its error. Correct the cause, then repeat the planning command with --resume",
+            "errors": errors, "first": {"sample_id": entry["sample_id"], "error": {
+                **error, "problems": list(error.get("problems") or [])[:ERROR_PROBLEMS_SHOWN]}}}
+
+
 def aggregate_generic(study_dir, *, plots=False, report=False):
     """Summary of a study without a tool-specific analysis (candidate studies, studies planned through Python):
     rows of every planned sample with the study's ``parameters`` (``[{name, unit}]``) and its ``row_labels``
@@ -261,8 +283,10 @@ def aggregate_generic(study_dir, *, plots=False, report=False):
     study = finish_study(study_dir, rows)  # first: refused while an execution owns the study
     table_columns = write_table(study_dir, rows)
     by_state = state_counts(pairs)
+    failed = no_result(pairs)
     summary = {
-        "status": "COMPLETED", "kind": f"{study.get('kind')}-summary", "counts": counts(rows),
+        "status": "NO_RESULT" if failed else "COMPLETED",
+        "kind": f"{study.get('kind')}-summary", "counts": counts(rows),
         "states": by_state, "feasible": None, "stopped_by": (study.get("execution") or {}).get("stopped_by"),
         "objective": None, "constraints": [], "best": None, "no_feasible": None,
         "parameters": [{"name": p["name"], "unit": p.get("unit"), "count": len(rows)} for p in parameters],
@@ -271,6 +295,8 @@ def aggregate_generic(study_dir, *, plots=False, report=False):
         "paths": {"study_dir": study_dir.as_posix(), "study": "study.json", "table": "table.csv",
                   "summary": "summary.json", "samples": "samples"},
     }
+    if failed:
+        summary["no_result"] = failed
     write_summary(study_dir, summary)
     return summary
 

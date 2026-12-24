@@ -172,6 +172,9 @@ def run_job(job, evaluator=None):
     store.write_attempt(study_dir, sample_id, request["request_hash"], job.get("attempt", 1),
                         evaluator=job.get("evaluator"), execution=job.get("execution"))
     function = evaluator if evaluator is not None else evaluators.load_evaluator(job["evaluator"])
+    patterns = store.pattern_files(study_dir, request)
+    if patterns:
+        request["pattern_files"] = patterns
     started = time.perf_counter()
     record = function(request, folder, job.get("limits"))
     # One occupied worker, including a compensated evaluator's inner trials, excluding the wait in the queue.
@@ -266,8 +269,11 @@ def resolve_catalog(requests):
         error = (checked or {}).get("error") or {}
         codes = [error.get("code")] + [problem.get("code") for problem in error.get("problems") or []
                                        if isinstance(problem, dict)]
-        if (checked or {}).get("ok") or any(str(code or "").startswith("CATALOG_") for code in codes):
-            seen.add(pins)  # the release was obtained, or the Engine says it cannot be: one attempt is enough
+        # the release was obtained (the Engine looks for a pattern file after it bound the catalog), or the Engine
+        # says it cannot be: one attempt is enough
+        if (checked or {}).get("ok") or any(str(code or "").startswith(("CATALOG_", "MODULATOR_PATTERN_"))
+                                            for code in codes):
+            seen.add(pins)
     return sorted(seen)
 
 

@@ -27,8 +27,9 @@ Changes: a poller reads the journal (``events.jsonl`` and rotated segments) and 
 SSE subscribers: ``{"kind": "events", "from_seq", "tree_seq", "events", "refs", "head"}``, then ``{"kind": "resync",
 "reason", "tree_seq"}`` when a client must re-read ``state``/``nodes``: ``rotation`` (a segment rotated), ``gap`` (the
 seqs read are not ``from_seq + 1 .. tree_seq``), ``refs`` (a ref or HEAD move made nodes reachable that no commit in
-the stretch added, so ``nodes?after_seq=`` would miss them); alone, ``reset`` (the journal went back) and
-``unreadable``.
+the stretch added, so ``nodes?after_seq=`` would miss them); alone, ``reset`` (the journal went back),
+``unreadable`` and ``tree`` (the viewer opened the current requirement's tree in place of the one it showed:
+``ScopedTrees.follow``).
 
 Node documents are checked for the fields used here (hashes, extensions, types) before any path is built from them; a
 node that breaks them is ``TREE_OBJECT_CORRUPT`` (422) and left out of ``nodes``.
@@ -558,6 +559,17 @@ def open_store_at(root: str | os.PathLike, workspace: str | os.PathLike, *, chec
     return store
 
 
+def current_requirement(workspace: str | os.PathLike) -> str | None:
+    """The requirement a host bound this process to (when the binding is of this workspace), else the workspace's
+    current one (``current.json``); None when neither is there."""
+    folder = Path(workspace)
+    binding = design_scope.current()
+    if binding is not None and (binding.workspace or folder).resolve() == folder.resolve():
+        return binding.design
+    current = design_scope.read_current(folder)
+    return current["requirement"] if current is not None else None
+
+
 def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | None]:
     """The tree a viewer of ``workspace`` opens first (``view --tree``; its unscoped panel): ``(store_root, design)``
     for ``TreeSource``, ``(None, None)`` for the workspace-wide tree. Read-only, as ``tree.store.open_tree`` chooses,
@@ -568,6 +580,8 @@ def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | Non
     2. else the workspace-wide tree ``.os-optics/`` when it exists (earlier kits, and a host that made it);
     3. else the newest registered requirement that has a tree.
 
+    A running viewer then follows the first of these (``ScopedTrees.follow``).
+
     A tree whose team delivery is closed to this session is passed over. ``TREE_NOT_FOUND`` when no tree is left,
     naming what makes the first node."""
     from ..delivery.portfolio import closed
@@ -576,10 +590,7 @@ def workspace_tree(workspace: str | os.PathLike) -> tuple[Path | None, str | Non
     current = design_scope.read_current(folder)
     trees = [doc["id"] for doc in design_scope.list_designs(folder)
              if (design_scope.design_dir(folder, doc["id"]) / "VERSION").is_file()]
-    binding = design_scope.current()
-    if binding is not None and (binding.workspace or folder).resolve() != folder.resolve():
-        binding = None
-    first = binding.design if binding is not None else current["requirement"] if current is not None else None
+    first = current_requirement(folder)
     choices: list[str | None] = [first] if first in trees else []
     if (folder / st.STORE_DIR / "VERSION").is_file():
         choices.append(None)
@@ -664,9 +675,7 @@ class TreeSource:
         self._head: dict[str, Any] = {"branch": None, "node_id": None, "detached": False}
         self._reachable: dict[str, list[str]] = {}  # node_id -> branches whose history holds it (HEAD as "HEAD")
         self._problems: list[str] = []
-        self._artifacts: dict[str, dict] = {}
-        self._artifact_nodes: frozenset[str] | None = None  # the node ids the artifact index was built from
-        self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+        self._temp_root: Path | None = None  # made for the first preview, removed by close()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._checked = 0.0
@@ -726,7 +735,8 @@ class TreeSource:
             view.close()
         for sub in subscribers:
             _offer(sub, None)
-        shutil.rmtree(self._temp_root, ignore_errors=True)
+        if self._temp_root is not None:
+            shutil.rmtree(self._temp_root, ignore_errors=True)
 
     def subscribe(self, sub: queue.Queue[Any]) -> None:
         with self._lock:
@@ -738,6 +748,14 @@ class TreeSource:
     def unsubscribe(self, sub: queue.Queue[Any]) -> None:
         with self._lock:
             self._subscribers.discard(sub)
+
+    def hand_over(self, to: "TreeSource") -> None:
+        """Move this tree's subscribers to the tree ``to``, telling them to read it whole."""
+        with self._lock:
+            moved, self._subscribers = self._subscribers, set()
+        with to._lock:
+            to._subscribers |= moved
+            to._emit_locked({"kind": "resync", "reason": "tree", "tree_seq": to._seq})
 
     def _emit_locked(self, payload: dict) -> None:
         payload = json_safe({"server_time": time.time(), **payload})
@@ -1079,9 +1097,10 @@ class TreeSource:
             return self._seq
 
     def hello(self) -> dict:
-        """The first ``tree`` message of an SSE connection: where the stream starts."""
+        """The first ``tree`` message of an SSE connection: which tree it is about and where the stream starts."""
         with self._lock:
-            return json_safe({"kind": "hello", "tree_seq": self._seq, "server_time": time.time()})
+            return json_safe({"kind": "hello", "store": self.design or self.store.design or HISTORY,
+                              "tree_seq": self._seq, "server_time": time.time()})
 
     def _refs_locked(self) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {}
@@ -1596,9 +1615,19 @@ class TreeSource:
                                              fingerprint=f"tree-archive:{snap_sha}"))
         return NodeView(node_id, "archived", state, key=key, label=_project_label("archived"), tried=tried)
 
+    def _preview_folder(self, node_id: str) -> Path:
+        """A new folder for a node's preview in this tree's temporary folder, which the first preview makes: a viewer
+        that is killed without one leaves nothing behind."""
+        with self._lock:
+            if self._closed:
+                raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
+            if self._temp_root is None:
+                self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+            return Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+
     def _preview_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView:
         identity = node["identity"]
-        folder = Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
+        folder = self._preview_folder(node_id)
         state: ViewerState
         session = None
         try:
@@ -1650,34 +1679,49 @@ class TreeSource:
                             "provenance": self.recorded(view.node_id)}
         return json_safe(envelope)
 
-    def _artifact_index(self) -> dict[str, dict]:
-        ids = frozenset(self.store.node_ids())  # node files are content-addressed: the same ids, the same index
+    @staticmethod
+    def _reference(node: dict, sha256: str) -> dict | None:
+        """How a node names the artifact (or the resource file) ``sha256``; None when it does not."""
+        identity = node["identity"]
+        for ref in identity.get("artifacts") or ():
+            if ref["sha256"] == sha256:
+                return ref
+        for ref in identity.get("resources") or ():
+            if ref["sha256"] == sha256:
+                return {"role": "resource", "sha256": sha256, "size": ref.get("size"),
+                        "ext": st.artifact_ext(ref["path"]), "name": ref["path"]}
+        return None
+
+    def _artifact_reference(self, sha256: str) -> dict | None:
+        """The reference of a stored, valid node that names the artifact ``sha256``; None when no node does. The nodes
+        read before are asked first (a client that read the node waits for no other), then the other files, newest
+        first, each parsed and checked only when it holds the hash at all."""
+        ids = self.store.node_ids()
         with self._lock:
-            if ids == self._artifact_nodes:
-                return self._artifacts
-        index: dict[str, dict] = {}
-        for node_id in sorted(ids):
+            unread = sorted((node_id for node_id in ids if node_id not in self._read),
+                            key=lambda node_id: self._first.get(node_id, (0, None))[0], reverse=True)
+            read = [node_id for node_id in ids if node_id in self._read]
+        for node_id in [*read, *unread]:
             try:
-                identity = self._node(node_id)["identity"]
-            except wc.WorkflowError:
-                continue
-            for ref in identity.get("artifacts") or ():
-                if isinstance(ref, dict) and valid_node_id(ref.get("sha256")):
-                    index.setdefault(ref["sha256"], ref)
-            for ref in identity.get("resources") or ():
-                if isinstance(ref, dict) and valid_node_id(ref.get("sha256")) and isinstance(ref.get("path"), str):
-                    index.setdefault(ref["sha256"], {"role": "resource", "sha256": ref["sha256"],
-                                                     "size": ref.get("size"), "ext": st.artifact_ext(ref["path"]),
-                                                     "name": ref["path"]})
-        with self._lock:
-            self._artifacts, self._artifact_nodes = index, ids
-        return index
+                if node_id not in self._read:
+                    data = self.store._read(self.store.node_path(node_id))
+                    if data is None or sha256.encode("ascii") not in data:
+                        continue
+                ref = self._reference(self._node(node_id), sha256)
+            except (OSError, wc.WorkflowError):
+                continue  # a node that cannot be read names nothing
+            if ref is not None:
+                return ref
+        return None
 
     def artifact(self, sha256: str) -> tuple[bytes, dict]:
         """The stored bytes of an artifact a node references (hash-verified, bounded) and its reference."""
         if not valid_node_id(sha256):
             raise TreeSourceError("ARTIFACT_NOT_FOUND", "not an artifact sha256", 404)
-        ref = self._artifact_index().get(sha256)
+        # nothing stored under the hash: refused without looking at a node
+        if not any(name.startswith(f"{sha256}.") for name in _names(self.store.artifact_path(sha256, "x").parent)):
+            raise TreeSourceError("ARTIFACT_NOT_FOUND", f"artifact {sha256} is not in the store", 404, sha256=sha256)
+        ref = self._artifact_reference(sha256)
         if ref is None:
             raise TreeSourceError("ARTIFACT_NOT_FOUND", f"no node references artifact {sha256}", 404, sha256=sha256)
         try:
@@ -1748,6 +1792,10 @@ class ScopedTrees:
     giving every live attempt's ``{"session", "design", "node_id"}`` (``LiveHub.links``), or None; the conversation
     scope does not use it (a node is a conversation's by its commit provenance alone).
 
+    ``base``, the tree a request that names no store or scope gets, follows the workspace's current requirement
+    (``follow``, checked by the thread ``start`` starts, which also polls ``base``). A page's stream subscribes here, so
+    it goes on with the tree that takes its place.
+
     ``running``: a callable giving the live attempts as the hub's documents (``status``, ``end``, ``design``,
     ``solution``, ``variant``, ...), from which the attempts in progress of each requirement are taken
     (``in_progress``); None: the hub behind ``links`` is asked for its state (``LiveHub.state``), and without a hub no
@@ -1767,10 +1815,69 @@ class ScopedTrees:
         self._closed = False
         self._provenance: dict[str, tuple[tuple[int, int] | None, dict[str, list[dict]]]] = {}
         self._running: tuple[float, list[dict]] | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
         if base.running is None:
             base.running = self._running_of(base.design or base.store.design or None)
 
+    # -- the tree shown without a scope -------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="os-optics-kit-view-tree", daemon=True)
+            self._thread.start()
+
+    def _loop(self) -> None:
+        followed = time.monotonic()
+        while not self._stop.wait(self.base.poll_interval):
+            try:
+                if time.monotonic() - followed >= CHECK_S:
+                    followed = time.monotonic()
+                    self.follow()
+                self.base.poll_once()
+            except Exception:  # noqa: BLE001 - a bad read must not end the stream; the next poll retries
+                continue
+
+    def follow(self) -> bool:
+        """Make the tree of the workspace's current requirement (``current_requirement``) ``base``; True when that
+        changed it. The open tree stays while that requirement has no node yet, while its tree cannot be read or its
+        team delivery is closed to this session, and when the workspace has no current requirement. The tree that was
+        ``base`` stays open as any other tree of the workspace, with the views its Inspect pages follow."""
+        design = current_requirement(self.workspace)
+        old = self.base
+        if design is None or design == (old.design or old.store.design):
+            return False
+        heads = design_scope.design_dir(self.workspace, design) / "refs" / "heads"
+        new = self.source(design) if _names(heads) and not self._closed_to_session(design) else None
+        if new is None:
+            return False
+        with self._lock:
+            if self._closed or self._sources.get(design) is not new:
+                return False  # stopping, or closed again to make room: the next check opens it
+            del self._sources[design]
+            new.poll_interval, new.attempts = old.poll_interval, old.attempts
+            old.attempts = self._design_attempts(old.design)
+            self._sources[old.design or HISTORY] = old
+            self.base = new
+            old.hand_over(new)
+        return True
+
+    def subscribe(self, sub: queue.Queue[Any]) -> None:
+        with self._lock:
+            self.base.subscribe(sub)
+
+    def unsubscribe(self, sub: queue.Queue[Any]) -> None:
+        with self._lock:
+            self.base.unsubscribe(sub)
+
+    def hello(self) -> dict:
+        return self.base.hello()
+
     def close(self) -> None:
+        """Close every tree but ``base`` (its owner closes it)."""
+        self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
         with self._lock:
             self._closed = True
             sources = list(self._sources.values())
@@ -1817,14 +1924,17 @@ class ScopedTrees:
     def source(self, store: str) -> TreeSource | None:
         """The tree of ``store`` (``HISTORY`` or a design id), read up to now; None while that design has no tree (or,
         when ``base`` is a requirement's tree, while the workspace has no workspace-wide tree)."""
-        if store == (self.base.design or HISTORY):
-            return self.base
+        base = self.base
+        if store == (base.design or HISTORY):
+            return base
         if store != HISTORY and (not isinstance(store, str) or not design_scope.DESIGN_ID.fullmatch(store)):
             raise TreeSourceError("STORE_NOT_FOUND", f"not a requirement id: {str(store)[:80]!r}", 404)
         evicted: list[TreeSource] = []
         with self._lock:
             if self._closed:
                 raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
+            if store == (self.base.design or HISTORY):  # it took the place of another one meanwhile (``follow``)
+                return self.base
             source = self._sources.pop(store, None)
             if source is None:
                 root = self._store_root(store)

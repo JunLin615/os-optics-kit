@@ -39,7 +39,10 @@ import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 from urllib.parse import urlsplit
+
+import pytest
 
 from tests import test_viewer_browser as vb
 
@@ -188,12 +191,13 @@ def _viewer(channel: Path, *, tree: Path | None = None, home: Path | None = None
 
 def _cases_channel(tmp_path: Path) -> tuple[Path, Path]:
     """A design-tree workspace with a lens, a beam expander and a second lens run into its Live channel (real Engine
-    results)."""
+    results), drawn on the bench."""
     ws = vb._tree_workspace(tmp_path)
     channel = ws / "channel"
     for key, title, agent, case in _STATES + _EXTRA:
         vb._live_run(channel, ROOT / "cases" / case / "project.json", tmp_path / f"run-{key}", case=key,
                      case_title=title, agent=agent)
+        vb._on_bench(channel, key)
     return ws, channel
 
 
@@ -1276,7 +1280,8 @@ def _stage_shot(s: "_Session", name: str | None = None) -> bytes:
     """A full-window screenshot that holds the 3D stage's drawing. A headless capture now and then holds a frame
     without it (the backdrop, floor and bench all missing, the canvases over it drawn: vb._StagePixels.measure); a
     capture where none of the bench's hardware points stands at 1.1:1 against the stage is taken again, two frames
-    later (kept as ``name``)."""
+    later (kept as ``name``). Three such captures in a row fail here, with the last one kept, so a later assertion
+    never judges the colours of a stage that was not drawn."""
     ox, oy, vw = s.page.evaluate("() => { const b = document.getElementById('viewer').getBoundingClientRect(); "
                                  "return [b.left, b.top, innerWidth]; }")
 
@@ -1293,8 +1298,32 @@ def _stage_shot(s: "_Session", name: str | None = None) -> bytes:
                                                 "rect": {**at(rect), "covers": [at(c) for c in rect["covers"]], "w": vw},
                                                 "hw": hw, "region": []})
         if not got["hardware"] or any(h["c"] >= 1.1 for h in got["hardware"]):
-            break
-    return png
+            return png
+    kept = s.shots / f"{name or 'stage'}-missing.png"
+    kept.write_bytes(png)
+    raise AssertionError(f"three captures in a row hold no 3D stage: the last one is {kept}")
+
+
+def test_a_stage_missing_from_every_capture_is_reported_with_the_last_picture(tmp_path):
+    """Three captures without the stage's drawing fail as such and keep the last one; one that holds it is returned."""
+    def session(contrasts):
+        pictures = iter([b"one", b"two", b"three"])
+        contrast = iter(contrasts)
+
+        def frame(js):
+            return {"covers": [], "x0": 0, "x1": 9, "y0": 0, "y1": 9} if js == vb._LIVE_STAGE_RECT_JS else {
+                "hardware": [[1, 1]]} if js == vb._LIVE_STAGE_POINTS_JS else None
+
+        return SimpleNamespace(
+            shots=tmp_path, frame=SimpleNamespace(evaluate=frame),
+            page=SimpleNamespace(evaluate=lambda _js: [0, 0, 9], screenshot=lambda: next(pictures)),
+            reader=SimpleNamespace(evaluate=lambda _js, _arg: {"hardware": [{"c": next(contrast)}]}))
+
+    assert _stage_shot(session([1.0, 1.4])) == b"two"
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(AssertionError, match="no 3D stage.*stage-missing.png"):
+        _stage_shot(session([1.0, 1.0, 1.0]))
+    assert (tmp_path / "stage-missing.png").read_bytes() == b"three"
 
 
 def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):

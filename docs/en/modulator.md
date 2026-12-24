@@ -225,6 +225,10 @@ Project still binds with other bytes (`OUTPUT_EXISTS`, `bound_by`); name another
 Project with the pattern files beside it: `os-optics project run project.json --out-dir run` finds them there, or
 give `--pattern-dir DIR`. The run copies them into the run directory, so `run/project.json` runs again.
 
+The kit's commands read the pattern files from the folder of the Project they are given and put them beside every
+Project they write: `edit --out`, the samples of a study, `field-points`, `optimize` and `architecture`. `edit` refuses
+to replace a file of the same name with other bytes (`OUTPUT_EXISTS`) unless you pass `--overwrite`.
+
 ## Analysis
 
 ```bash

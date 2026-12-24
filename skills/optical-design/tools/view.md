@@ -34,7 +34,7 @@ os-optics-kit view PATH [--host 127.0.0.1] [--port 0]
 `os-optics-kit live run` (`tools/live.md`) on the same channel (default: the workspace's `.os-optics/live`, else one per Project folder in the user's
 cache; `$OS_OPTICS_KIT_LIVE_CHANNEL` replaces it). Each tab opens its version tree; picking a version or attempt inspects
 history without changing the current version. An attempt whose run directory holds other Project content shows
-`other input`, no result. A case idle for the 12 hours before the viewer started is archived: no tab or seat, never
+`other input`, no result. A lost result shows the command to recompute it. A case idle for the 12 hours before the viewer started is archived: no tab or seat, never
 on air by AUTO, but **Earlier N** after the tabs lists it and opens its version tree. The audit page
 above moves to `/audit` (`/audit?stream=CASE/N` for attempt N). Nothing on the page is meant for an agent to read; use `summary RUN` and `live case show CASE`.
 

@@ -587,6 +587,13 @@ class ReviewProvenanceTests(ReviewCase):
             self.assertIs(facts["independent"], True)
             self.assertEqual((facts["mandate_changes_since_start"], facts["mandate_changes"]), (1, [change]))
             self.assertEqual(facts["commits_since_start"], 0)
+        compact = api.status(workspace=self.ws)["observations"]
+        self.assertEqual(compact["mandate_changes_since_review"], {"optical": 1, "mission": 1})
+        self.assertEqual(compact["commits_since_review"], {"optical": 0, "mission": 0}, "commits stay commits")
+        with self.as_agent("lead-1", **LEAD):
+            api.review_start("mission", workspace=self.ws)
+        self.assertEqual(api.status(workspace=self.ws)["observations"]["mandate_changes_since_review"],
+                         {"optical": 1, "mission": 0}, "counted since the last review of each kind")
 
     def test_what_counts_as_a_mandate_change(self):
         with self.as_agent("lead-1", **LEAD):

@@ -249,6 +249,30 @@ class Validation(fx.CatalogPatched):
         self.assertEqual(codes(with_uncertainty(subjects=["A1@CLEAR"])), {"BAD_ID"})
         self.assertEqual(codes(with_uncertainty(subjects="A1")), {"BAD_FIELD"})
 
+    def test_an_applies_to_that_excludes_nothing_is_warned_about(self) -> None:
+        def warnings(**fields) -> list[str]:
+            uncertainty = {"value": "150", "unit": "nm", "k": "2", "basis": "USER_QUALIFIED", "source_refs": ["S-1"],
+                           **fields}
+            doc = mutate(lambda d: d["methods"][0].update(expanded_uncertainty=uncertainty))
+            doc["status"] = pf.USER_DEFINED
+            profile = pf.build([pf.Layer(doc, "mine.json", "")])
+            self.assertEqual(profile.notices()[1:], profile.uncertainty_warnings())
+            return profile.uncertainty_warnings()
+
+        for applies_to in ({"characteristic": "SURFACE_FORM"}, {"test_diameter_mm": "[0,)"},
+                           {"test_diameter_mm": "(-1,)"}, {"surface_form": "CONVEX|CONCAVE|PLANO|MIXED"},
+                           {"domain": "CLEAR|MACHINED"}, {"characteristic": "SURFACE_FORM", "test_diameter_mm": "(0,)"}):
+            with self.subTest(applies_to=applies_to):
+                found = warnings(applies_to=applies_to)
+                self.assertEqual(len(found), 1)
+                self.assertIn("M-FIZ", found[0])
+                self.assertEqual(warnings(applies_to=applies_to, subjects=["A1"]), [], "subjects bind it")
+                self.assertEqual(warnings(applies_to={**applies_to, "surface_shape": "PLANE"}), [])
+        for applies_to in (None, {}, {"surface_form": "CONVEX|CONCAVE"}, {"test_diameter_mm": "[0,1000]"},
+                           {"test_diameter_mm": "[5,)"}, {"material": "N-BK7"}, {"domain": "CLEAR"}):
+            with self.subTest(applies_to=applies_to):
+                self.assertEqual(warnings(applies_to=applies_to), [])
+
     def test_ambiguous_default_process(self) -> None:
         doc = mutate(lambda d: d["processes"][1]["default_for_shapes"].append("SPHERE"))
         self.assertEqual(codes(doc), {"AMBIGUOUS_DEFAULT_PROCESS"})

@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .._output import emit as emit
+
 UPSTREAM = "JunLin615/os-optics-kit"
 UPSTREAM_BASE_BRANCH = "main"
 BUNDLE_SCHEMA = "os-optics-kit.contrib-bundle"
@@ -51,10 +53,6 @@ class ContribError(Exception):
             error["hint"] = self.hint
         error.update(self.details)
         return {"status": "ERROR", "error": error}
-
-
-def emit(document: dict) -> None:
-    print(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
 
 
 def dump_json(document: Any) -> str:

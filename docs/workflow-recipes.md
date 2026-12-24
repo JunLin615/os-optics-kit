@@ -39,15 +39,16 @@ walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 | `summary` | `PASS`, `NOT_APPLICABLE` | `FAIL` | `UNKNOWN` | `OUT_OF_MODEL`; a `PARTIAL` run | error, including a `FAILED` or `CANCELLED` run |
 | `import-prescription` | `IMPORTED` | | `INCOMPLETE` (a directory: some sources refused) | | refused file, material or output |
 | `export zmx` | `EXPORTED` (`export_status` `EXACT` or `DEGRADED`) | `REFUSED` (no `.zmx` written; the loss log names each code) | | | refused input or output, an invalid Project or configuration (loss log kept), `ENGINE_FEATURE_UNAVAILABLE` |
-| `export manufacturing` | `EXPORTED` (missing fields are `SPEC_FIELD_MISSING` entries) | `REFUSED` (only the loss log is written; it names each refused element or system feature) | | | refused input or output, an invalid Project, configuration, spec or requirements file, `ENGINE_FEATURE_UNAVAILABLE` |
+| `export manufacturing` | `EXPORTED` (missing fields are `SPEC_FIELD_MISSING` entries) | `REFUSED` (only the loss log is written; it names each refused element or system feature. A sensitivity study that does not fit: the tables are written with its quantities null. A tolerance study with every offset at zero) | | | refused input or output, an invalid Project, configuration, spec or requirements file, `ENGINE_FEATURE_UNAVAILABLE` |
+| `export compare` | `MATCH` | `DIFFERENT`; `REFUSED` (a side is not a coaxial sequence) | `INCOMPLETE` (nothing differs, something was not compared) | | refused file, configuration, component or output |
 | `export tolerance-report` | `EXPORTED` (`export_status` `EXACT` or `DEGRADED`) | `REFUSED` (report and loss log still written; refused quantities null) | | | invalid study, binding, Project or output (`STUDY_INVALID`, `BINDS_INVALID`, `PROJECT_MISMATCH`, `OUTPUT_EXISTS`, ...); nothing written |
 | `cad inspect`, `cad import` | `INSPECTED`, `IMPORTED` | | `INCOMPLETE` (a body not imported, listed in `not_imported`) | | refused file, role, material or output (`NOTHING_IMPORTED`, `MATERIAL_REQUIRED`, `ROLE_REQUIRED`, `STL_ACCURACY_REQUIRED`, `PROJECT_REJECTED`, ...) |
 | `view` | `READY` (clean stop) or `--once` snapshot | | | | refused input, non-loopback host (`HOST_NOT_LOOPBACK`), missing engine |
 | `edit` | `EDITED`, `ALREADY_APPLIED`, `DESCRIBED`; with `--run` outcome `PASS` or `NOT_APPLICABLE` | outcome `FAIL` | outcome `UNKNOWN` | outcome `OUT_OF_MODEL`; a `PARTIAL` run | refused, `RUN_REFUSED` |
-| `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused |
+| `sweep` | `COMPLETED`, `PLANNED` | `NO_FEASIBLE` (constraints given, none met) | | | refused; `NO_RESULT` (every sample ended in `ERROR`) |
 | `sensitivity` | `COMPLETED`, `PLANNED` | | `INCOMPLETE` (a derivative unavailable) | | refused |
 | `tolerance` | `COMPLETED` (at least one PASS), `DRAWN`, `PLANNED`, `REPRODUCED` | `NO_FEASIBLE` (no PASS), `MISMATCH` | | | refused |
-| `study run`, `study aggregate` | as the planning tool (candidates: `COMPLETED`) | as the planning tool | as the planning tool; `INCOMPLETE` (`study aggregate` of a study executed in part) | | refused |
+| `study run`, `study aggregate` | as the planning tool (candidates: `COMPLETED`) | as the planning tool | as the planning tool; `INCOMPLETE` (`study aggregate` of a study executed in part) | | refused; `NO_RESULT` (sweep, candidates) |
 | `study status`, `study bench` | `DESCRIBED`, `BENCHMARKED` | | | | refused |
 | `compare`, `plot`, `report` | `COMPLETED` | | | | invalid input, a study with nothing to read (`STUDY_NOT_RUN`, ...) |
 | `present build` | `COMPLETED` | | `INCOMPLETE` (an asset has a missing input or could not be drawn) | | refused |

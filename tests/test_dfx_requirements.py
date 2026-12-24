@@ -277,6 +277,30 @@ class SpecMergeTests(unittest.TestCase):
         self.assertIsNone(s2.form, "null in the requirements file hides the spec's 3/ text")
         self.assertEqual(s2.radius_tolerance.source, "spec:parts.L1.surfaces.S2.radius_tolerance")
 
+    def test_chamfer_and_overrun(self):
+        spec = json.loads(json.dumps(SPEC))
+        spec["defaults"]["surfaces"]["*"]["chamfer"] = {"width_mm": 0.3, "angle_deg": 45, "width_tolerance_mm": 0.1}
+        doc = parse(fx.requirements({"L1": {"surfaces": {
+            "S1": {"chamfer": {"width_mm": "0.50", "angle_deg": 30}, "polishing_overrun_mm": "1.5"}}}}))
+        req = rq.for_parts([self.part()], doc, spec_document(spec))["L1"]
+        s1, s2 = req.surface("S1"), req.surface("S2")
+        self.assertEqual((s1.chamfer.chamfer.text(), s1.chamfer.source),
+                         ("0.5 × 30°", "requirements:parts.L1.surfaces.S1.chamfer"))
+        self.assertEqual((s2.chamfer.chamfer.width_text, s2.chamfer.source), ("0.3", "spec:defaults.surfaces.*.chamfer"))
+        self.assertEqual((s1.polishing_overrun.width_mm, s2.polishing_overrun), (Decimal("1.5"), None))
+        json.dumps(req.as_dict())
+        hidden = parse(fx.requirements({"L1": {"surfaces": {"*": {"chamfer": None}}}}))
+        self.assertIsNone(rq.for_parts([self.part()], hidden, spec_document(spec))["L1"].surface("S1").chamfer)
+
+    def test_bad_chamfer_and_overrun(self):
+        found = problems(fx.requirements({"L1": {"surfaces": {
+            "S1": {"chamfer": {"width_mm": 0, "angle_deg": 90}, "polishing_overrun_mm": "-1"},
+            "S2": {"chamfer": {"width_mm": 1, "leg": 1}}, "S3": {"chamfer": "small"}}}}))
+        self.assertEqual({(p["path"].split("surfaces.")[1], p["code"]) for p in found},
+                         {("S1.chamfer.width_mm", "NOT_POSITIVE"), ("S1.chamfer.angle_deg", "BAD_NUMBER"),
+                          ("S1.polishing_overrun_mm", "NOT_POSITIVE"), ("S2.chamfer.leg", "UNKNOWN_FIELD"),
+                          ("S2.chamfer.angle_deg", "MISSING_FIELD"), ("S3.chamfer", "BAD_TYPE")})
+
     def test_spec_refusals_pass_through(self):
         bad = {"schema": "os-optics-kit.lens-spec", "schema_version": 1,
                "parts": {"L1": {"surfaces": {"S7": {"form": "3/ 1"}}}}}

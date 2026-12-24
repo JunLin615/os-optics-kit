@@ -71,6 +71,31 @@ def test_optimum_certainty_is_separate_from_pass_even_if_solver_exits():
     assert ruled_out["positions"][-1]["reason"] == "ttl"
 
 
+@engine
+def test_positions_measured_together_decide_like_single_ones_and_fail_alone():
+    a = assembly()
+    calls = []
+
+    def one(sample):
+        spec = sample["labels"]["imaging"]
+        if spec["shift_mm"] > 0:
+            raise BrokenPipeError("only this position fails")
+        # Before the last density the nominal plane reads another value, so it alone needs a third one.
+        change = spec["shift_mm"] == 0 and spec["pupil_samples"] == 129
+        return measured(sample, mtf=(.4, .4) if change else (.42, .42))
+
+    def many(samples):
+        calls.append([(s["labels"]["imaging"]["shift_mm"], s["labels"]["imaging"]["pupil_samples"]) for s in samples])
+        return [one(sample) for sample in samples]
+
+    together = focus(a, 1, SYNTHETIC, many, together=True)
+    assert together == focus(a, 1, SYNTHETIC, one)
+    assert [row["status"] for row in together["positions"]] == ["CONVERGED", "CONVERGED", "EXECUTION_ERROR"]
+    # One call per density for all undecided positions, and single ones only after the failure.
+    assert calls == [[(-.12, 129), (0, 129), (.12, 129)], [(-.12, 129)], [(0, 129)], [(.12, 129)],
+                     [(-.12, 257), (0, 257)], [(0, 513)]]
+
+
 def test_axial_denominator_exact_equalities_both_violations_missing_and_no_coverage():
     p = design()["profile"]
     rows = [{"sample_id": i, "shift_mm": 0, "ttl_mm": a, "rear_mm": b}

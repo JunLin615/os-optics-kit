@@ -188,6 +188,10 @@ def physical_key(document: dict, catalog: dict | None) -> str:
     Local ids, list order, unused definitions, stated Engine defaults, computation controls, targets and display
     text do not count. The order of the optics counts only where the Engine reads it, under a floating stop or an
     image f-number. Without the Engine, give a Project the Engine has normalized.
+
+    A model's ``approximations`` do count. The list says which model of the lens the Project declares, and the Engine reads
+    ``EDGE_AS_OPAQUE_RIM`` from it to trace a glass wall. The other names are statements only, but leaving them out now would
+    change the key of every saved delivery, imaging request and receipt.
     """
     # Only products depend on an external release. For a self-contained prescription the embedded
     # material data define the lens. The evaluator's comparison catalog belongs to each measurement.

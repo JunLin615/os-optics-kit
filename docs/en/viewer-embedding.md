@@ -37,6 +37,9 @@ Ordinary `view` (without `--embed`) is unchanged: it publishes nothing and keeps
 An embedded viewer answers only requests whose `Host` header is its canonical `127.0.0.1:<port>`; any other host
 name, including `localhost`, gets `403 FORBIDDEN_HOST`.
 
+Every response asks the browser for a process of its own (`Origin-Agent-Cluster: ?1`). In Chromium a workbench served
+from `127.0.0.1` therefore keeps answering clicks and typing while the viewer draws a heavy scene.
+
 ## Frame policy
 
 Every response of an embedded viewer omits `X-Frame-Options` and sends
@@ -118,9 +121,9 @@ file or the run directory. The file is compact ASCII JSON
 | `secret` | separate per-instance secret: 32 cryptographically random bytes, unpadded base64url |
 
 Every start draws a new `instance_id` and `secret` together. Publication is atomic (a temporary file in the same
-directory, flushed, then renamed over the old one). A clean stop (Ctrl-C, SIGTERM) removes the descriptor if it still
-names its own instance; a descriptor left by a crash is detected by the health check below. A start that fails after
-it has taken the lock (no IPv4 loopback, the input cannot be loaded) removes, still under the lock, a descriptor whose
+directory, flushed, then renamed over the old one). A clean stop (Ctrl-C, SIGTERM; on Windows also Ctrl-Break)
+removes the descriptor if it still names its own instance; a descriptor left by a crash is detected by the health
+check below. A start that fails after it has taken the lock (no IPv4 loopback, the input cannot be loaded) removes, still under the lock, a descriptor whose
 viewer fails its health check, so a failed start never leaves a stale descriptor behind.
 
 **Protection.** These permissions isolate operating-system users; a process with the same file privileges as the
@@ -181,7 +184,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 
 | Direction | `type` | Members |
 | --- | --- | --- |
-| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id` |
+| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id`, optional `downloads` (`["zip"]` when the workbench saves ZIP files) |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
 | viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`), `design` and `scope` (Live page, `capabilities: ["design-scope"]`) |
@@ -331,10 +334,14 @@ the Live page, which sends it). The message is `os-optics.download` with:
 
 - `filename`: the file's own name made safe: its last path part, every character outside `[A-Za-z0-9._ ()-]`
   replaced by `_`, leading dots and spaces removed, at most 120 characters with the extension kept. Only the
-  extensions `.png`, `.csv`, `.json` and `.txt` are sent;
-- `mime`: the type for that extension (`image/png`, `text/csv`, `application/json`, `text/plain`). A file whose own
+  extensions `.png`, `.csv`, `.json`, `.txt` and `.zip` are sent;
+- `mime`: the type for that extension (`image/png`, `text/csv`, `application/json`, `text/plain`,
+  `application/zip`). A file whose own
   type is another (other than `application/octet-stream`) is not sent;
 - `data`: the file's bytes in standard base64, at most 25 MiB decoded.
+
+A `.zip` (the figure studio's **Export all layers**) is sent only when the workbench listed `"zip"` in `downloads` of its
+challenge. Without it the studio sends the PNG files one by one, 1.2 seconds apart, and says so.
 
 The workbench saves the file from its own page (its download or save flow); it accepts the message only from the
 authenticated frame at its exact origin, and checks the name, the type and the size again. A file the viewer does not
@@ -343,6 +350,10 @@ frame may refuse. A file given as a `Blob` is judged by its type and size at onc
 be read after the click, so when it then turns out not to be such a file (or is gone), the page's own download is
 started for it then, as if it had not been sent. A standalone page (a browser tab of its own) downloads directly, as
 before.
+
+**Recomputing.** The viewer starts no run and has no message that asks the workbench for one. Where a result is no
+longer current, the Live page shows the `live run` command that recomputes it, for a terminal or the assistant. Its
+copy button also works in a frame without the `clipboard-write` permission.
 
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque

@@ -7,6 +7,7 @@ Usage:
   os-optics-kit live case list [--channel DIR | --project P.json]
   os-optics-kit live case show CASE [--channel DIR | --project P.json]
   os-optics-kit live case current CASE VERSION [--channel DIR | --project P.json] [--agent NAME]
+  os-optics-kit live case style CASE|P.json|RUN [auto|optical|bench] [--channel DIR | --project P.json]
   os-optics-kit live demo [DEMO ARGS]   (os-optics-kit live demo --help)
 
 ``live run`` runs ``os-optics project run PROJECT.json --out-dir RUN --progress json [EXTRA]`` and appends the
@@ -70,6 +71,14 @@ Examples (the stderr "live" line shows the version and attempt each run got):
     os-optics-kit live case show sonnar --project sonnar-1.json
     os-optics-kit live case current sonnar v1 --project sonnar-1.json
 
+How the page draws a design (``live case style``): ``optical`` shows its optics, stops, light, planes and modelled
+equipment alone; ``bench`` adds a table, rail, posts, holders and source housings, which no Project declares; ``auto``
+(the setting of a design nobody chose one for) takes one of the two from the design's title, requirement and layout.
+The command sets one design, named by its case, its Project file (also before its first run) or a run directory;
+without a style it only reads. It prints {"case_id", "setting", "style", "why"} (``style``: the one drawn; ``why``: what
+decided it), with "previous" (the setting before) when it set one. Pages that are open follow within a second. No
+Project, hash, run or design node changes, and nothing is computed.
+
 The channel: ``--channel DIR``; else the OS_OPTICS_KIT_LIVE_CHANNEL environment variable; else, for a Project in a
 workspace (the nearest folder from the Project's folder up holding a workspace's records: ``.os-optics/current.json``,
 ``.os-optics/VERSION`` or ``.os-optics/designs/``), the
@@ -85,7 +94,7 @@ any two Projects of one workspace. ``live case`` reads ``--channel DIR``, else t
 Exit codes: ``live run``: the run's (0-3 and 130 as ``os-optics project run``); 4 refused input before anything
 started (missing Project, invalid id or name, SESSION_INVALID, --out-dir and the channel nested, PARENT_NOT_FOUND, PARENT_IS_SELF,
 VERSION_CONFLICT, BASE_NOT_REGISTERED, RUN_DIR_BUSY, USAGE, missing Engine), as a JSON error on stderr. ``live case``: 0, or 4 (CASE_NOT_FOUND,
-VERSION_NOT_FOUND, VERSION_ID_INVALID, USAGE, DELIVERY_DENIED: a team delivery closes the case to this session).
+VERSION_NOT_FOUND, VERSION_ID_INVALID, SCENE_STYLE_INVALID, USAGE, DELIVERY_DENIED: a team delivery closes the case to this session).
 """
 
 from __future__ import annotations
@@ -137,9 +146,10 @@ def build_parser() -> argparse.ArgumentParser:
                      "$OS_OPTICS_KIT_LIVE_AGENT)")
     run.add_argument("--session", default=None, help="the conversation publishing it (default: "
                      "$OS_OPTICS_KIT_LIVE_SESSION, else $DSH_OSO_ROOT_SESSION_ID, else $DSH_SESSION_ID)")
-    case = sub.add_parser("case", help="list a channel's design cases, show one's versions, set its current version",
+    case = sub.add_parser("case", help="list a channel's design cases, show one's versions, set its current version "
+                          "or how the page draws it",
                           description="Design cases of a live channel (one JSON document on stdout).")
-    case_sub = case.add_subparsers(dest="case_action", metavar="{list,show,current}")
+    case_sub = case.add_subparsers(dest="case_action", metavar="{list,show,current,style}")
     listing = case_sub.add_parser("list", help="every case of the channel")
     show = case_sub.add_parser("show", help="one case's versions, parents and attempts")
     show.add_argument("case", help="case id (~ID: a stream an earlier kit wrote)")
@@ -147,7 +157,11 @@ def build_parser() -> argparse.ArgumentParser:
     current.add_argument("case", help="case id")
     current.add_argument("version", help="version id or vN")
     current.add_argument("--agent", default=None, help="who sets it (default: $OS_OPTICS_KIT_LIVE_AGENT)")
-    for each in (listing, show, current):
+    style = case_sub.add_parser("style", help="read or set how the page draws a design: as optics alone or on a bench")
+    style.add_argument("case", help="case id, else a Project file or run directory of the design")
+    style.add_argument("style", nargs="?", default=None, metavar="{auto,optical,bench}",
+                       help="the setting to give it (default: only read it)")
+    for each in (listing, show, current, style):
         each.add_argument("--channel", type=Path, default=None, help="live channel folder")
         each.add_argument("--project", type=Path, default=None, help="the channel 'live run' uses for this Project")
     sub.add_parser("demo", help="a demo broadcast of several live runs (os-optics-kit live demo --help)",
@@ -191,12 +205,40 @@ def _case_channel(args: argparse.Namespace) -> Path:
     return configured
 
 
+def _no_case(channel: Path, case: str) -> LiveRunError:
+    from .live import registry
+
+    known = [row["case_id"] for row in registry.case_list(channel)["cases"] if not row["legacy"]]
+    return LiveRunError("CASE_NOT_FOUND", f"the channel has no case {case!r}", case=case, channel=channel.as_posix(),
+                        cases=known[:50])
+
+
+def _style(channel: Path, design: str, setting: str | None) -> dict[str, Any]:
+    """Read or set the scene style of ``design``: a case of the channel, else a Project file or run directory."""
+    from .live import registry, scene_style
+    from .live.access import Access
+    from .live.follow import valid_case_key
+
+    path = None if valid_case_key(design) and registry._case_meta(channel, design) else Path(design)
+    if path is not None and not path.exists():
+        raise _no_case(channel, design)
+    key = design if path is None else scene_style.design_key(channel, path)
+    Access(channel).require(key)
+    found = scene_style.describe(channel, key, path)
+    if setting is None:
+        return found
+    scene_style.write_setting(channel, key, setting)
+    return {**scene_style.describe(channel, key, path), "previous": found["setting"]}
+
+
 def _case(args: argparse.Namespace) -> int:
     from .live import registry
     from .live.channel import earlier_channel
 
     if args.case_action is None:
-        raise LiveRunError("USAGE", "choose an action: list, show or current (os-optics-kit live case --help)")
+        raise LiveRunError("USAGE", "choose an action: list, show, current or style (os-optics-kit live case --help)")
+    if args.case_action == "style" and args.channel is None and args.project is None and os.path.exists(args.case):
+        args.project = Path(args.case)  # a design named by its file: the channel that file's runs use
     channel = _case_channel(args)
     document: dict[str, Any] | None
     if args.case_action == "list":
@@ -209,9 +251,9 @@ def _case(args: argparse.Namespace) -> int:
         if document is None and not args.case.startswith("~") and registry.legacy_stream(channel, args.case):
             document = registry.case_tree(channel, f"~{args.case}")  # a stream an earlier kit wrote
         if document is None:
-            known = [row["case_id"] for row in registry.case_list(channel)["cases"] if not row["legacy"]]
-            raise LiveRunError("CASE_NOT_FOUND", f"the channel has no case {args.case!r}", case=args.case,
-                               channel=channel.as_posix(), cases=known[:50])
+            raise _no_case(channel, args.case)
+    elif args.case_action == "style":
+        document = _style(channel, args.case, args.style)
     else:
         agent = clean_name(args.agent, "--agent")
         if agent is None and (os.environ.get(AGENT_ENV) or "").strip():

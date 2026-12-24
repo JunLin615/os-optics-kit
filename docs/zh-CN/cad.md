@@ -268,12 +268,17 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 ```
 
 它写出 `manufacturing.json`、`manufacturing.csv` 和 `manufacturing.md`：每个玻璃元件一行，包含 Engine 面表的数值（半径、
-中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高，以及规格文件中的公差和 ISO 10110 代码。每个字段都注
-明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
+中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高（倒角前），以及规格文件中的公差和 ISO 10110 代码。要求
+文件中的倒角会替换规格文件的倒角。每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
 谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返或偏心的系统只写出损失日志并
-以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。不写出 XLSX 和 PDF；CSV 可以用电
-子表格程序打开。
+以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。加 `--xlsx` 会把这些表和
+损失日志另存为 `manufacturing.xlsx`。不写出 PDF。
+
+加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的
+[公差研究](studies.md#公差报告)中扰动它的参数：采样的偏移范围、对每个目标的贡献，以及在预算中的占比。同样的行写在
+`manufacturing-tolerances.csv` 中。研究中保持标称值的字段列为未模拟；不属于任何元件的参数单独列出并注明原因。这些是模拟
+过的偏移量，不是图纸公差：图纸公差仍要在规格文件中给出，在此之前显示为缺失。
 
 ## 与光学处方核对
 
@@ -282,10 +287,28 @@ d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波�
 ```bash
 os-optics-kit import-prescription lens.zmx --out lens-zmx.json
 os-optics-kit cad import lens.step --material N-BK7 --out lens-cad.json
+os-optics-kit export compare lens-zmx.json lens-cad.json --lens L1 --tolerance-mm 0.01 --out check
 ```
 
-CAD 报告中的 `elements[].surfaces[].radius_mm` 与处方中的曲率半径应在厂商公差内一致；两个 Project 的近轴焦点显示
-这一差异对设计的影响。
+`export compare` 列出差异超过容差的每个曲率半径、厚度和直径；玻璃折射率不同时也会列出。两个 Project 的近轴焦点显示这一
+差异对设计的影响。
+
+## 核对导出的文件
+
+一种文件格式可能保留了所有曲率半径和厚度，却丢失了边缘定义：原本是平边的地方，曲面会继续延伸，玻璃的最小厚度随之改变，
+而光学结果不变。交付文件之前，或在其他程序保存过它之后，请重新读取并核对：
+
+```bash
+os-optics-kit export zmx design.json --out handoff
+os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
+```
+
+`handoff-check/comparison.md` 列出差异。每个面：面形、通光直径、曲面终止处的直径和机械直径；面与面之间：中心厚度或空气
+间隔、玻璃的最小厚度和边缘厚度、最小空气间隙；此外还有玻璃、镀膜、顺序和系统数据。只有一侧给出的量列为未比较。相交的面
+即使两侧一致也会列出；面表不包含的内容（例如目标、探测器数据和机械件）同样会列出。退出码 0 为
+`MATCH`，1 为 `DIFFERENT`（折返或偏心系统为 `REFUSED`），2 为 `INCOMPLETE`：没有差异，但有的量无法比较。对只含一个透镜的
+STEP 文件，先用 `cad import` 导入，再用 `--lens ID` 比较得到的 Project。两侧都由同一个引擎读取，因此结果不能说明其他程序
+如何读取该文件。
 
 ## 限制
 
