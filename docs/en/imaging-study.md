@@ -215,7 +215,7 @@ answers one request. `--measure` on `evaluate` or `focus` measures only the rece
 the others, so an interrupted search continues. In Python use `acquire.installed_producer` and `acquire.measure`.
 
 `focus` asks the Engine for all missing positions of one density together, up to 8 in one request, so the lens is not
-traced again for each. On the public probe this took about 30% less time for three positions and 40% less for nine. Every
+traced again for each. On the public probe this took about 30% less time for three positions and 25 to 40% less for eight. Every
 position still gets its own receipt under its own request hash, with an equal share of the time in `seconds`. Its values
 agree to about 1e−10 with a measurement of that position alone. In Python pass `acquire.measure_positions` and
 `together=True` to `focus`.
