@@ -1522,6 +1522,55 @@ def test_engine_the_cases_own_member_and_imaging_references_are_accepted():
 
 
 @engine
+def test_engine_geometry_findings_are_reported_once_and_change_nothing_else(tmp_path, monkeypatch):
+    from os_optics_kit.dfx import clearance
+    from tests import lens_export_fixtures as fx
+    from tests.test_dfx_clearance import wall_profile
+
+    calls = []
+    check = clearance.check
+    monkeypatch.setattr(clearance, "check", lambda *a, **k: calls.append(1) or check(*a, **k))
+    spec = {
+        "project": fx.project([fx.source(), fx.component("L1", "L1", 0.0)], [fx.biconvex()],
+                              [fx.observation("image", 80.0)]),
+        "variables": [{"name": "r", "unit": "mm", "bounds": [40, 60], "ops": [
+            {"op": "set_optical_model_value", "model_id": "L1", "path": "/surfaces/0/radius_mm", "value": "$value"}]}],
+        "objectives": [{"name": "efl", "goal": 52, "source": {
+            "paraxial": {"components": ["L1"], "wavelength_nm": 587.5618, "quantity": "efl_mm"}}}]}
+    runs = {}
+    for name, extra in (("plain", {}), ("strict", {"geometry": {"profile": wall_profile("100", "1000")}})):
+        result = optimize.run({**spec, **extra}, tmp_path / name)
+        assert len(calls) == 1 and result["counts"]["evaluations"] > 1  # the promoted candidate, not each evaluation
+        calls.clear()
+        runs[name] = result, [{k: v for k, v in line.items() if k != "seconds"} for line in _history(tmp_path / name)]
+    (plain, history), (strict, strict_history) = runs["plain"], runs["strict"]
+    assert plain["status"] == "CONVERGED" and plain["best"]["geometry"]["status"] == "OK"
+    assert history == strict_history
+    for key in ("status", "feasible_count", "infeasible_reasons"):
+        assert plain[key] == strict[key]
+    assert {k: v for k, v in plain["best"].items() if k != "geometry"} == {
+        k: v for k, v in strict["best"].items() if k != "geometry"}
+    limited = strict["best"]["geometry"]
+    assert plain["best"]["geometry"]["profile"] is None and limited["status"] == "LIMIT_NOT_MET"
+    wall = next(f for f in limited["findings"] if f["check"] == "GLASS_WALL")
+    assert wall["limits"][0]["limit"]["value"] == "100" and wall["minimum_mm"] < 100 and wall["surface_ids"]
+    # the saved spec replays with its profile inlined
+    replay = json.loads((tmp_path / "strict" / "spec.json").read_text("utf-8"))
+    assert optimize.load_spec(replay)["geometry_profile"].profile_id == limited["profile"]["profile_id"]
+    assert "geometry" not in json.loads((tmp_path / "plain" / "spec.json").read_text("utf-8"))
+
+
+@engine
+@pytest.mark.parametrize("block, path", [
+    ({"profile": 3}, "geometry.profile"), ({"process": 3}, "geometry.process"), ({"limits": 3}, "geometry")])
+def test_engine_an_invalid_geometry_block_is_refused(block, path):
+    spec = json.loads((EXPANDER / "optimize-expander.json").read_text("utf-8"))
+    with pytest.raises(wc.WorkflowError) as caught:
+        optimize.load_spec({**spec, "geometry": block}, spec_dir=EXPANDER)
+    assert caught.value.code == "SPEC_INVALID" and caught.value.details["path"] == path
+
+
+@engine
 def test_engine_expander_infeasible_divergence_is_no_feasible(tmp_path):
     from tests.workflow_fixtures import invoke
 

@@ -59,6 +59,7 @@ os-optics.
 | `active_margin` | a constraint is active when its \|margin\| is at most this (default 1e-3) |
 | `solver` | `method` (`trf`, `slsqp`), `max_evaluations` (default 200), `max_iterations`, `tolerances` (`ftol`, `xtol`, `gtol`; default 1e-8), `diff_step` (default 1e-3 variable scales), `difference` (`central`, `forward`), `x_scale` (`variables`, `jac`), `workers` (default 1; see [Parallel probes](#parallel-probes)), `lagged` (`sources`, `refresh_every`; see [Expensive constraint sources](#expensive-constraint-sources)) |
 | `verify` | `ops` and `imaging` applied to the best Project for a second check (for example denser pupil sampling), `tolerances` (`relative` 1e-9, `absolute` 1e-12) of the reproduction |
+| `geometry` | a DFX profile (`profile`: a bundled name, a file or inline; `overlays`; `process`) whose limits on wall thickness and air gaps are reported for the promoted candidate (see [Walls and air gaps](#walls-and-air-gaps)) |
 
 Quantity sources: `{"target": ID}` (a declared target), `{"rays": {"target": ID}}` (the share of a spot target's
 pupil rays that reach its plane), `{"paraxial": {"components", "wavelength_nm", "quantity"}}` (EFL, BFL, ... of the
@@ -266,6 +267,35 @@ itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`star
   value, margin and residual (`REPRODUCED` or `MISMATCH`); `dense` evaluates it again with the `verify` ops and
   imaging and lists each value before and after and whether feasibility changed;
 - `identity`: engine version and build, catalog, base Project hash, `start_reproduces_base`, spec digests.
+
+### Walls and air gaps
+
+A centre and an edge of sound thickness can enclose a point where the two surfaces almost meet, and two lenses can
+close up at their rims while the vertices stay apart. `best.geometry` measures both on the best Project: the smallest
+thickness of every glass element and the smallest air gap between neighbouring glass bodies, with the certified search
+of [`dfx`](dfx.md). With `robust`, every directly reviewed candidate has the same record in `robust.reviews[]`. It
+runs on promoted candidates only, not at each search step, and it **reports**: the ranking, the status, the exit code
+and `best-project.json` are the same whatever it finds. To make a thickness steer the search, use a `solids`
+constraint or a [policy](constraint-policy.md) rule.
+
+- `status`, the worst of the findings:
+
+| Status | Meaning |
+| --- | --- |
+| `GEOMETRY_ERROR` | surfaces cross, or a profile is not defined: the part cannot exist |
+| `UNRESOLVED` | not decided: a surface shape the search does not describe, a tilted or decentred pair too close for its bound, a limit that is not decided, or `error` when the check could not run |
+| `LIMIT_NOT_MET` | sound geometry that misses a limit of the given profile; `limits` holds the rule, the limit and its policy |
+| `WARNING` | the Engine warns (`KNIFE_EDGE`), or two bodies touch |
+| `OK` | none of these; without a profile it says nothing about manufacture |
+
+- `findings`: every subject that is not `OK`, with `element_ids`, `surface_ids`, `minimum_mm` at `location` (radius
+  from the axis; `VERTEX`, `INTERIOR` or `RIM`), `bound_mm` (the certified lower bound; `tight` when the two agree), and
+  `reasons`;
+- `minimum_wall` and `minimum_air_gap`: the limiting element and pair, also when nothing is wrong (also on stdout);
+- `cemented`: glass in contact by design, which is no gap; `without_body`: thin lenses.
+
+No limit applies unless the spec names a profile. Rules on `min_thickness_mm`, `edge_thickness_mm` and
+`min_air_gap_mm` apply. The bundled `public-screening` limits only the edge: set the others in your own profile.
 
 ## Optimize against manufacturing errors
 

@@ -155,6 +155,8 @@ def test_false_prune_audit_recovers_a_rejected_probe_and_exposes_both_flips(tmp_
     assert recovered["direct"]["constraints"]["floor"]["value"] == 0.276
     assert result["best"]["constraints"][0]["value"] == 0.276
     assert result["counts"]["verification_evaluations"] == 4
+    # every reviewed candidate that may be promoted states its walls and air gaps, the selected one in best
+    assert "geometry" not in rejected and result["best"]["geometry"] == recovered["geometry"]
     assert wc.read_json(tmp_path / "best-project.json")["compute_budget"]["pupil_ring_count"] == 16
 
 

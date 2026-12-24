@@ -905,8 +905,8 @@
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "6ead52a9bfea5e7ab591982a27b0ebc5c1ab2e57a36dd2ebfac2556d85ff09c6",
-      "tokens": 894
+      "sha256": "ab3f339d8858ddc5214b497a1913d9123c00de45caa4702549c1a07cb3da431e",
+      "tokens": 900
     },
     {
       "path": "tools/optimize/spec.md",

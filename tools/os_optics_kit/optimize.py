@@ -35,6 +35,12 @@ constraint is optional):
   verify            {ops?, imaging?, tolerances?: {relative, absolute}}: re-evaluate the best candidate in a fresh
                     session (reproduction within the tolerances, default 1e-9 relative and 1e-12 absolute), then with
                     ``ops`` (e.g. set_compute_budget with denser pupil sampling) and ``imaging`` overrides applied
+  geometry          optional {profile?, overlays?, process?}: a DFX profile (bundled name, file or inline) whose limits
+                    on wall thickness and air gaps are reported in ``best.geometry``; they never change the search
+
+The best candidate's thinnest glass and closest air gaps are always measured (``best.geometry``,
+``os_optics_kit.dfx.clearance``; with ``robust`` also every directly reviewed candidate's), once per promoted candidate
+and never at a search step. The findings do not change the selection, the status or the exit code.
 
 The whole spec is checked before any evaluation: an unknown key, a source the adapter does not read, MTF as an
 objective, trf with an aggregation other than sum_squares, a nominal outside its bounds or ambiguous
@@ -109,7 +115,7 @@ RESULT_SCHEMA = "os-optics-kit.optimize"
 SCHEMA_VERSION = 1
 SPEC_KEYS = ("schema", "schema_version", "description", "project", "configuration", "variables", "objectives",
              "constraints", "aggregation", "value_use", "imaging", "invalid_residual", "ray_loss", "active_margin",
-             "solver", "verify", "policy", "robust")
+             "solver", "verify", "policy", "robust", "geometry")
 VARIABLE_KEYS = ("name", "unit", "ops", "bounds", "nominal", "scale")
 OBJECTIVE_KEYS = ("name", "source", "goal", "scale", "weight")
 CONSTRAINT_KEYS = ("name", "source", "minimum", "maximum", "scale")
@@ -117,6 +123,7 @@ SOLVER_KEYS = ("method", "max_evaluations", "max_iterations", "tolerances", "dif
                "workers", "lagged")
 LAGGED_KEYS = ("sources", "refresh_every")
 TOLERANCE_KEYS = ("ftol", "xtol", "gtol")
+GEOMETRY_KEYS = ("profile", "overlays", "process")
 VERIFY_KEYS = ("ops", "imaging", "tolerances")
 DEFAULT_ACTIVE_MARGIN = 1e-3
 DEFAULT_REPRODUCTION = {"relative": 1e-9, "absolute": 1e-12}
@@ -390,6 +397,35 @@ def _verify(spec: dict[str, Any], base: dict[str, Any], edit: Callable[..., Any]
     return {"ops": ops, "imaging": imaging, "tolerances": {**DEFAULT_REPRODUCTION, **tolerances}}
 
 
+def _geometry_limits(value: Any, spec_dir: Path, inputs: list[Path]) -> tuple[dict[str, Any], Any]:
+    """The ``geometry`` block as run (its profile inlined) and the effective profile."""
+    from .constraint_policy import freeze_profile
+    from .dfx import clearance, evaluate
+
+    block = copy.deepcopy(_object(value, "geometry", GEOMETRY_KEYS))
+    profile = freeze_profile(block, spec_dir, inputs, path="geometry")
+    if not clearance.rules(profile):
+        raise _invalid(f"the profile {profile.profile_id} has no enabled rule on {', '.join(clearance.METRICS)}",
+                       "geometry.profile")
+    process = block.get("process")
+    if process is not None and not isinstance(process, str):
+        raise _invalid("give a process id", "geometry.process")
+    evaluate.check_selection(profile, evaluate.Selection(process=process))
+    return block, profile
+
+
+def _geometry(loaded: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+    """The walls and air gaps of a promoted candidate. A check that cannot be made is reported, never raised."""
+    try:
+        from .dfx import clearance
+
+        block = loaded["spec"].get("geometry") or {}
+        return clearance.check(project, profile=loaded.get("geometry_profile"), process=block.get("process"))
+    except Exception as exc:
+        return {"status": "UNRESOLVED", "error": {"code": getattr(exc, "code", type(exc).__name__),
+                                                  "message": str(exc)}}
+
+
 def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | None = None,
               max_evaluations: int | None = None, edit: Callable[..., Any] | None = None,
               workers: int | None = None) -> dict[str, Any]:
@@ -466,6 +502,9 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
                 "solver": settings.as_dict(), "verify": verify}
     if policy is not None:
         run_spec["policy"] = policy.as_dict()
+    geometry_profile = None
+    if "geometry" in document:
+        run_spec["geometry"], geometry_profile = _geometry_limits(document["geometry"], Path(spec_dir), policy_inputs)
     run_spec["solver"]["tolerances"] = {k: run_spec["solver"].pop(k) for k in TOLERANCE_KEYS}
     variables_used = [{"name": v["name"], "unit": v["unit"], "bounds": v["bounds"], "scale": v["scale"],
                        "nominal": v["nominal"], "nominal_source": v["nominal_source"]} for v in resolved]
@@ -488,7 +527,7 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
             "project": {**origin, "configuration": document.get("configuration")}, "spec_sha256": digest,
             "active_margin": run_spec["active_margin"], "variables": variables_used,
-            **({"policy_inputs": policy_inputs} if policy_inputs else {})}
+            "geometry_profile": geometry_profile, **({"policy_inputs": policy_inputs} if policy_inputs else {})}
 
 
 def _apply_ops(document: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:
@@ -744,6 +783,7 @@ def _review(loaded: dict, adapter: Any, full: list[solvers.EvaluationRecord],
         check.update(direct=history_line(record), feasibility_changed=proxy.result.feasible != result.feasible)
         if result.valid and result.feasible is True:
             projects[record.index] = project
+            check["geometry"] = _geometry(loaded, project)
     report["direct_evaluations"] = len(reviewed)
     report["domain_sha256"] = domain
     verification = None
@@ -872,8 +912,11 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
             try:
                 verification = _verification(loaded, wc.read_json(out / "best-project.json"), chosen,
                                              session_factory, adapter_options)
+                best["geometry"] = _geometry(loaded, wc.read_json(out / "best-project.json"))
             except KeyboardInterrupt:
                 status = "INTERRUPTED"
+        if review:
+            best["geometry"] = next(c["geometry"] for c in review["reviews"] if c["index"] == chosen.index)
     start = candidate_summary(full[0], problem, loaded["active_margin"]) if full and full[0].role == "start" else None
     nearest = None if chosen is not None else solvers.closest(full)
     first = (records[0].result.identity or {}) if records else {}
@@ -947,6 +990,8 @@ def summary(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             "active_constraints": best["active_constraints"],
             "worst_residual": None if best["worst_residual"] is None else {
                 k: best["worst_residual"][k] for k in ("name", "residual", "value")},
+            **({"geometry": {k: best["geometry"].get(k) for k in ("status", "minimum_wall", "minimum_air_gap")}}
+               if "geometry" in best else {}),
             "reproduction": reproduction.get("status"),
             "dense_feasible": dense.get("feasible_after") if dense else None},
         "closest": None if not result.get("closest") else {
