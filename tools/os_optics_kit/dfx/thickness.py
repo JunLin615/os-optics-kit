@@ -37,6 +37,14 @@ thickness if larger); otherwise the minimum lies in ``[bound, value]``.
   to the half diagonal, any other part along the outline curve (a quarter circle in the rational angle, a
   rectangle's two half sides).
 
+**Chamfers.** A protective chamfer (``cad.lens_model.Chamfer``) is stated by the width ``w`` of its face and its angle
+``a`` to the surface. On a round, rotationally symmetric part it is the cone that cuts the corner of the surface and
+the cylindrical edge. With ``t`` the surface's tilt at the outline (positive where the face falls away from its vertex
+toward the glass, as a convex one does; 0 on a flat annulus) the triangle cut off, its surface side taken straight,
+has the axial leg ``w sin(a) / cos(t)`` along the edge and ends ``w cos(t + a)`` inside the outline
+(``chamfer_cut``). The edge thickness is what the chamfers leave of the cylindrical edge; the minimum thickness is
+searched over the chamfered section. On any other part the cut varies along the outline and is not modelled.
+
 A profile that is not defined somewhere it is needed (a conic beyond its hemisphere) raises
 ``surface_metrics.Unsupported`` (``PROFILE_UNDEFINED_IN_DOMAIN``): every held radius of a surface lies in
 ``[0, rho_max]``, and its profile is checked at ``rho_max``.
@@ -45,12 +53,12 @@ A profile that is not defined somewhere it is needed (a conic beyond its hemisph
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
-from ..cad.lens_model import CIRCLE, LensPart, LensSurface, Outline
+from ..cad.lens_model import CIRCLE, Chamfer, LensPart, LensSurface, Outline
 from . import interval as iv
 from . import surface_metrics as sm
 from .interval import Interval
@@ -85,6 +93,65 @@ def radial(part: LensPart) -> bool:
     """The thickness depends on the radius only: rotational surfaces with round (or no) own edges, any outline."""
 
     return all(s.rotational and (s.edge is None or s.edge.shape == CIRCLE) for s in part.surfaces)
+
+
+# --------------------------------------------------------------------------------------------- chamfers
+
+@dataclass(frozen=True)
+class ChamferCut:
+    """The cone a protective chamfer cuts at the outline radius ``rim_mm`` of one face: ``axial_mm`` of the cylindrical
+    edge and the face from ``start_mm`` outwards. ``rim_sag_mm`` is its height at the outline (from the surface vertex,
+    along +Z) and ``slope`` its ``dz/dr``."""
+
+    rim_mm: float
+    start_mm: float
+    axial_mm: float
+    rim_sag_mm: float
+    slope: float
+
+    def height(self, r: Any) -> Any:
+        return self.rim_sag_mm + self.slope * (r - self.rim_mm)
+
+
+def chamfer_cut(part: LensPart, surface: LensSurface, chamfer: Chamfer) -> ChamferCut | None:
+    """The cut of a stated ``chamfer`` on ``surface`` (module docstring); ``None`` where it is not modelled: a part that
+    is not round and rotationally symmetric, a surface without an analytic slope at the outline, or a chamfer whose
+    cone does not meet both the surface and the edge. ``surface_metrics.Unsupported`` as ``check_defined``."""
+
+    check_defined(part)
+    assert chamfer.width_text is not None and chamfer.angle_deg_text is not None
+    if part.outline.shape != CIRCLE or not radial(part):
+        return None
+    width, angle = float(chamfer.width_text), math.radians(float(chamfer.angle_deg_text))
+    rim, side = part.outline.radius, sm.material_side(surface)
+    hold = math.inf if surface.edge is None else surface.edge.half_widths[0]
+    try:
+        tilt = 0.0 if hold < rim else math.atan(side * sm.slope(surface, rim))
+    except sm.Unsupported:
+        return None
+    flank = tilt + angle
+    if flank >= math.pi / 2:
+        return None
+
+    def sag(r: float) -> float:
+        z = surface.profile_sag(min(r, hold))
+        assert z is not None  # check_defined
+        return z
+
+    axial, inward = width * math.sin(angle) / math.cos(tilt), width * math.cos(flank)
+    cut = ChamferCut(rim, 0.0, axial, sag(rim) + side * axial, side * math.tan(flank))
+
+    def removed(r: float) -> float:
+        return side * (cut.height(r) - sag(r))
+
+    # where the cone meets the curved surface: inside the tangent's estimate or a little beyond it
+    lo, hi = rim - 2.0 * inward, rim
+    if lo <= 0.0 or removed(lo) >= 0.0:
+        return None
+    while hi - lo > 1e-13 * rim:
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if removed(mid) > 0.0 else (mid, hi)
+    return replace(cut, start_mm=lo)
 
 
 # --------------------------------------------------------------------------------------------- the sag
@@ -173,8 +240,9 @@ def radial_sag(surface: LensSurface, hi: float, sag: _Sag | None = None) -> Call
 class _Thickness:
     """The thickness of a part in the three coordinate forms (radial, polar, Cartesian), generic."""
 
-    def __init__(self, part: LensPart) -> None:
+    def __init__(self, part: LensPart, cuts: Mapping[str, ChamferCut] | None = None) -> None:
         self.part = part
+        self.cuts = cuts or {}
         self.front, self.back = _Sag(part.front), _Sag(part.back)
         vf, vb = part.front.vertex_z_mm, part.back.vertex_z_mm
         self.gap_point = vb - vf
@@ -187,15 +255,23 @@ class _Thickness:
 
     def radial_piece(self, hi: float) -> Callable[[Any], Any]:
         """``t(r)`` on a radial piece that ends at ``hi``: a surface whose own edge radius is below ``hi`` is held
-        flat at its rim sag (the piece starts at or beyond that edge)."""
+        flat at its rim sag (the piece starts at or beyond that edge), and a chamfer that starts below ``hi`` cuts its
+        face."""
 
-        front = radial_sag(self.part.front, hi, self.front)
-        back = radial_sag(self.part.back, hi, self.back)
+        front = self._chamfered(self.part.front, radial_sag(self.part.front, hi, self.front), hi)
+        back = self._chamfered(self.part.back, radial_sag(self.part.back, hi, self.back), hi)
 
         def t(r: Any) -> Any:
             return self._gap(r) + (back(r) - front(r))
 
         return t
+
+    def _chamfered(self, surface: LensSurface, sag: Callable[[Any], Any], hi: float) -> Callable[[Any], Any]:
+        cut = self.cuts.get(surface.surface_id)
+        if cut is None or hi <= cut.start_mm:
+            return sag
+        inner = iv.fmax if sm.material_side(surface) > 0 else iv.fmin
+        return lambda r: inner(sag(r), cut.height(r))
 
     # Cartesian ---------------------------------------------------------------------------------------------
 
@@ -335,12 +411,11 @@ def _combine(results: Sequence[iv.Maximum]) -> tuple[iv.Maximum, int]:
                        any(r.exhausted for r in results)), index)
 
 
-def _pieces(a: float, b: float, part: LensPart) -> list[tuple[float, float]]:
-    """``[a, b]`` split at the round own-edge radii inside it."""
+def _pieces(a: float, b: float, part: LensPart, joins: Sequence[float] = ()) -> list[tuple[float, float]]:
+    """``[a, b]`` split at the round own-edge radii (and the other ``joins``) inside it."""
 
-    cuts = sorted({s.edge.half_widths[0] for s in part.surfaces
-                   if s.edge is not None and s.edge.shape == CIRCLE and a < s.edge.half_widths[0] < b})
-    ends = [a, *cuts, b]
+    edges = [s.edge.half_widths[0] for s in part.surfaces if s.edge is not None and s.edge.shape == CIRCLE]
+    ends = [a, *sorted({r for r in (*edges, *joins) if a < r < b}), b]
     return list(zip(ends, ends[1:]))
 
 
@@ -412,14 +487,17 @@ def radial_minimum(pieces: Sequence[tuple[float, float]], functions: Sequence[Ca
     return found
 
 
-def _radial(part: LensPart, a: float, b: float, budget: int) -> iv.Maximum:
-    thickness = _Thickness(part)
-    pieces = _pieces(a, b, part)
+def _radial(part: LensPart, a: float, b: float, budget: int,
+            cuts: Mapping[str, ChamferCut] | None = None) -> iv.Maximum:
+    thickness = _Thickness(part, cuts)
+    starts = [cut.start_mm for cut in thickness.cuts.values()]
+    pieces = _pieces(a, b, part, starts)
     functions = [thickness.radial_piece(hi) for _, hi in pieces]
 
     found = radial_minimum(pieces, functions, budget=budget)
     flat = max(a, _flat_from(part))
-    if found.r > flat:  # the thickness is constant beyond ``flat``: report where the flat stretch starts
+    # the thickness is constant from ``flat`` to the first chamfer: report where the flat stretch starts
+    if flat < found.r <= min(starts, default=b):
         found = iv.Maximum(found.value, (flat,), found.bound, found.tight, found.tolerance, found.boxes,
                            found.exhausted)
     return found
@@ -470,8 +548,9 @@ def _minimum(found: iv.Maximum, x: float, y: float, r: float | None, region: str
     return Minimum(found.value, found.bound, found.tight, x, y, r, region, found.exhausted)
 
 
-def edge(part: LensPart, *, budget: int = BUDGET) -> Minimum:
-    """The smallest thickness on the part outline (module docstring)."""
+def edge(part: LensPart, *, cuts: Mapping[str, ChamferCut] | None = None, budget: int = BUDGET) -> Minimum:
+    """The smallest thickness on the part outline (module docstring). ``cuts``: the chamfers of a round, rotationally
+    symmetric part by surface id (``chamfer_cut``); below zero they meet and leave no cylindrical edge."""
 
     check_defined(part)
     outline = part.outline
@@ -480,6 +559,7 @@ def edge(part: LensPart, *, budget: int = BUDGET) -> Minimum:
         if outline.shape == CIRCLE:
             value = part.thickness_at(hx, 0.0)
             assert value is not None
+            value -= sum(cut.axial_mm for cut in (cuts or {}).values())
             return Minimum(value, value, True, hx, 0.0, hx, sm.RIM)
         found = _radial(part, min(hx, hy), math.hypot(hx, hy), budget)
         r = found.r
@@ -514,15 +594,15 @@ def edge(part: LensPart, *, budget: int = BUDGET) -> Minimum:
     return _minimum(found, x, y, None, sm.RIM)
 
 
-def minimum(part: LensPart, *, budget: int = BUDGET) -> Minimum:
-    """The smallest thickness anywhere over the outline region (module docstring)."""
+def minimum(part: LensPart, *, cuts: Mapping[str, ChamferCut] | None = None, budget: int = BUDGET) -> Minimum:
+    """The smallest thickness anywhere over the outline region (module docstring); ``cuts`` as for ``edge``."""
 
     check_defined(part)
     outline = part.outline
     hx, hy = outline.half_widths
     if radial(part):
         end = hx if outline.shape == CIRCLE else math.hypot(hx, hy)
-        found = _radial(part, 0.0, end, budget)
+        found = _radial(part, 0.0, end, budget, cuts)
         return _minimum(found, found.r, 0.0, found.r, sm.region(found.r, 0.0, end))
     axis = single_axis(part)
     if axis is not None:

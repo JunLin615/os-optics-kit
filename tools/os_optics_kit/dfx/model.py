@@ -191,7 +191,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "process": "enum",              # fabrication route id (profile ``processes``): --process, or the profile's default
     "surface_shape": "enum",        # PLANE | SPHERE | CONIC | EVEN_ASPHERE (rotationally symmetric shapes)
     "surface_form": "enum",         # CONVEX | CONCAVE | PLANO | MIXED (sign of the local curvature over the domain)
-    "domain": "enum",               # CLEAR | MACHINED (the region a surface metric covers)
+    "domain": "enum",               # CLEAR | MACHINED | OVERRUN (the region a surface metric covers)
     "material": "enum",             # the element's material id (N-BK7, ...)
     "characteristic": "enum",       # DFT: SURFACE_FORM, ...
     "element_shape": "enum",        # ROUND | RECTANGULAR outline
@@ -206,7 +206,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
 #: characteristic ids it declares).
 SURFACE_SHAPES = ("PLANE", "SPHERE", "CONIC", "EVEN_ASPHERE")
 SURFACE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
-DOMAINS = ("CLEAR", "MACHINED")
+DOMAINS = ("CLEAR", "MACHINED", "OVERRUN")
 CHARACTERISTICS = ("SURFACE_FORM",)
 ELEMENT_SHAPES = ("ROUND", "RECTANGULAR")
 #: What a requested surface form PV covers (requirements ``form.definition``): ``IRREGULARITY`` the deviation left

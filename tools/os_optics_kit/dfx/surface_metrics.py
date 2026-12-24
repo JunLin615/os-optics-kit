@@ -51,7 +51,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from typing import Any
 
@@ -678,6 +678,23 @@ def analyse_surface(surface: LensSurface, element_id: str, domain: str, radius_m
         sag_range_bound_mm=sag_range_bound)
     return SurfaceAnalysis(record, unresolved, concave_kind, convex_kind, profile.slope_deg(radius), reference_c,
                            bounded, undecided)
+
+
+class SharedAnalyses:
+    """The analyses of one check, each surface and domain radius computed once: the DFM CLEAR domain is mostly the DFT
+    test domain too. Made by the check and dropped with it."""
+
+    def __init__(self) -> None:
+        self._found: dict[tuple[LensSurface, float], SurfaceAnalysis] = {}
+
+    def analyse(self, surface: LensSurface, element_id: str, domain: str, radius_mm: Decimal) -> SurfaceAnalysis:
+        """``analyse_surface`` at the default budget (``Unsupported`` alike), its facts named for this domain."""
+
+        key = (surface, float(radius_mm))
+        if key not in self._found:
+            self._found[key] = analyse_surface(surface, element_id, domain, radius_mm)
+        found = self._found[key]
+        return replace(found, facts=replace(found.facts, element_id=element_id, domain=domain))
 
 
 def surface_facts(surface: LensSurface, element_id: str, domain: str, radius_mm: float | Decimal, *,

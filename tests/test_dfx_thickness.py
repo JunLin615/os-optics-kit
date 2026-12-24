@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from fractions import Fraction
+import json
 import math
 import random
 import unittest
@@ -14,9 +15,10 @@ from unittest.mock import patch
 
 from os_optics_kit.cad import lens_model as lm
 from os_optics_kit.dfx import dfm, evaluate
+from os_optics_kit.dfx import requirements as rq
 from os_optics_kit.dfx import surface_metrics as sm
 from os_optics_kit.dfx import thickness as th
-from os_optics_kit.dfx.model import BOUNDED, EXACT, OUT_OF_MODEL_SCOPE
+from os_optics_kit.dfx.model import BOUNDED, EXACT, OUT_OF_MODEL_SCOPE, Measurement
 from tests.workflow_fixtures import HAS_NUMPY, requires_numpy
 
 if HAS_NUMPY:  # the dense brute forces of the two-variable parts (the CI Engine jobs install it)
@@ -268,6 +270,89 @@ class ScopeTests(unittest.TestCase):
         across = part(surface("S1", lm.FRONT, 0.0, "8", cylinder="X"), surface("S2", lm.BACK, 9.0),
                       rect_outline("20", "7"), "9")
         self.assertEqual({m.state for m in rows(across).values()}, {EXACT})
+
+
+def stated(p: lm.LensPart, defaults: dict[str, object]) -> dict[str, rq.PartRequirements]:
+    document = {"schema": rq.SCHEMA, "schema_version": 1, "defaults": {"surfaces": {"*": defaults}}}
+    return rq.for_parts([p], rq.parse(json.dumps(document).encode(), "req.json"))
+
+
+class ChamferTests(unittest.TestCase):
+    """A protective chamfer (face width at an angle to the surface) deducted from the edge and minimum thickness."""
+
+    CHAMFER = {"width_mm": "0.4", "angle_deg": "45"}
+
+    def rows(self, p: lm.LensPart, chamfer: object = None) -> dict[str, Measurement]:
+        found = dfm.measure([p], [], stated(p, {"chamfer": self.CHAMFER if chamfer is None else chamfer}))
+        return {m.metric_id: m for m in found if m.subject.subject_id == "P1"}
+
+    def test_a_flat_plate_loses_the_leg_of_each_chamfer(self):
+        plate = part(surface("S1", lm.FRONT, 0.0), surface("S2", lm.BACK, 2.0), round_outline("10"), "2")
+        found = self.rows(plate)
+        leg = 0.4 * math.sin(math.radians(45))
+        for metric in ("edge_thickness_mm", "min_thickness_mm"):
+            self.assertEqual(found[metric].state, EXACT)
+            self.assertAlmostEqual(float(found[metric].value), 2 - 2 * leg, places=11)
+            self.assertEqual(found[metric].location["r_mm"], "10")
+        self.assertEqual(found["edge_thickness_mm"].details["chamfers"]["S1"]["axial_mm"], f"{leg:.12g}")
+        self.assertEqual(float(found["edge_thickness_oversize_mm"].value), 2.0, "the blank is not chamfered yet")
+
+    def test_a_curved_face_against_the_corner_triangle(self):
+        # convex front R 20, concave back R 40, Ø24: the cone and the face are drawn as points and measured
+        p = part(surface("S1", lm.FRONT, 0.0, "20"), surface("S2", lm.BACK, 3.0, "40"), round_outline("12"), "3")
+        for s, side in ((p.front, 1), (p.back, -1)):
+            cut = th.chamfer_cut(p, s, lm.Chamfer("0.4", "30"))
+            rim = (12.0, s.profile_sag(12.0) + side * cut.axial_mm)
+            inner = (cut.start_mm, s.profile_sag(cut.start_mm))
+            self.assertAlmostEqual(math.dist(rim, inner), 0.4, delta=0.005)  # the surface side is taken straight
+            cone = math.atan2(rim[1] - inner[1], rim[0] - inner[0])
+            tangent = math.atan(sm.slope(s, 12.0))
+            self.assertAlmostEqual(math.degrees(side * (cone - tangent)), 30.0, delta=0.6)
+            self.assertAlmostEqual(cut.height(cut.start_mm), s.profile_sag(cut.start_mm), places=11)
+
+    def test_the_minimum_of_the_chamfered_section_against_a_dense_search(self):
+        # a steep concave front, whose chamfer cone runs above the surface again near the axis
+        steep = part(surface("S1", lm.FRONT, 0.0, "-11"), surface("S2", lm.BACK, 1.5, "-30"), round_outline("10"), "1.5")
+        thin = part(surface("S1", lm.FRONT, 0.0, "40"), surface("S2", lm.BACK, 3.2, "-40"), round_outline("10"), "3.2")
+        for p in (steep, thin):
+            cuts = {s.surface_id: th.chamfer_cut(p, s, lm.Chamfer("0.5", "20")) for s in p.surfaces}
+            dense = math.inf
+            for i in range(20001):
+                r = 10.0 * i / 20000
+                front, back = (s.vertex_z_mm + s.profile_sag(r) for s in p.surfaces)
+                if r >= cuts["S1"].start_mm:
+                    front = max(front, cuts["S1"].height(r))
+                if r >= cuts["S2"].start_mm:
+                    back = min(back, p.back.vertex_z_mm + cuts["S2"].height(r))
+                dense = min(dense, back - front)
+            found = th.minimum(p, cuts=cuts)
+            self.assertTrue(found.tight)
+            self.assertAlmostEqual(found.value, dense, places=6)
+            self.assertLessEqual(found.bound, dense + 1e-12)
+
+    def test_on_a_flat_annulus_the_chamfer_is_cut_in_the_annulus(self):
+        p = part(surface("S1", lm.FRONT, 0.0, "-20", edge=round_outline("8")), surface("S2", lm.BACK, 1.0),
+                 round_outline("10"), "1")
+        plain, found = rows(p), self.rows(p)
+        self.assertAlmostEqual(float(plain["edge_thickness_mm"].value - found["edge_thickness_mm"].value),
+                               0.8 * math.sin(math.radians(45)), places=11)
+        self.assertEqual((found["min_thickness_mm"].value, found["min_thickness_mm"].location["region"]), (1, "VERTEX"))
+
+    def test_other_parts_are_bounded_from_above_and_never_pass(self):
+        plate = part(surface("S1", lm.FRONT, 0.0), surface("S2", lm.BACK, 2.0), rect_outline("10", "5"), "2")
+        steep = part(surface("S1", lm.FRONT, 0.0, "10.5"), surface("S2", lm.BACK, 9.0), round_outline("10"), "9")
+        for p in (plate, steep):
+            found = self.rows(p)["edge_thickness_mm"]
+            self.assertEqual((found.state, found.reason, found.lower), (BOUNDED, "CHAMFER_NOT_MODELLED", None))
+            self.assertEqual(found.upper, rows(p)["edge_thickness_mm"].value)
+            self.assertIsNone(evaluate.compare(">=", found.lower, found.upper, Fraction(1, 10)))
+            self.assertIs(evaluate.compare(">=", found.lower, found.upper, Fraction(100)), False)
+
+    def test_no_chamfer_changes_nothing(self):
+        p = part(surface("S1", lm.FRONT, 0.0, "50"), surface("S2", lm.BACK, 5.0, "-50"), round_outline("10"), "5")
+        plain = dfm.measure([p], [])
+        self.assertEqual(dfm.measure([p], [], stated(p, {"chamfer": "none"})), plain)
+        self.assertEqual(dfm.measure([p], [], stated(p, {"chamfer": None})), plain)
 
 
 if __name__ == "__main__":

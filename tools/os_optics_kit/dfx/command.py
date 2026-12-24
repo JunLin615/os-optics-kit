@@ -82,15 +82,16 @@ def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence
     selection = inputs.selection
     parts, problems = selection.parts, selection.problems
     found: list[Measurement] = []
-    part_requirements = None
+    part_requirements = shared = None
     if "DFM" in families or "DFT" in families:
-        from . import requirements
+        from . import requirements, surface_metrics
 
+        shared = surface_metrics.SharedAnalyses()
         part_requirements = requirements.for_parts(parts, inputs.requirements, inputs.spec)
     if "DFM" in families:
         from . import dfm, screening
 
-        found.extend(dfm.measure(parts, problems))
+        found.extend(dfm.measure(parts, problems, part_requirements, shared=shared))
         found.extend(screening.measure(parts, part_requirements, problems))
     if "DFA" in families:
         from . import dfa
@@ -99,7 +100,7 @@ def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence
     if "DFT" in families:
         from . import dft
 
-        found.extend(dft.measure(parts, problems, part_requirements, profile.entries("methods")))
+        found.extend(dft.measure(parts, problems, part_requirements, profile.entries("methods"), shared=shared))
     catalog = metrics.catalog()
     for measurement in found:
         metric = catalog.get(measurement.metric_id)

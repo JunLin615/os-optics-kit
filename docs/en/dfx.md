@@ -58,7 +58,7 @@ rule with its metric definition, limit rows and sources.
 | `--lens ID` | only these glass elements (`L1`, `UNIT/L4`, `D1:G2`); default every lens of the Project |
 | `--plan PLAN_DIR` | an assembly plan of this Project for DFA (`--plan-revision N`, default the head) |
 | `--requirements REQ.json` | tolerances per part and surface ([Requirements](#requirements)) |
-| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances are used, its ISO 10110 code texts carried |
+| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances and chamfers are used, its ISO 10110 code texts carried |
 | `--profile NAME\|FILE\|DIR` | the base profile: `public-screening` (default), a profile JSON or a table directory |
 | `--overlay FILE\|DIR` | an overlay layered on the base; repeatable, later ones win (`--rules PACK.json` is the same) |
 | `--process ID` | one declared process forced on every measurement (default: by surface shape) |
@@ -119,7 +119,8 @@ outline radius + 0.5 mm, a blank 1 mm larger before final edging), minimum thick
 diameter over centre thickness. Per surface: clear-aperture margin and clear over physical diameter. Per surface and
 domain, `CLEAR` (the clear aperture) and `MACHINED` (to the surface's own edge, else the outline): largest slope
 angle, smallest concave local radius, vertex radius over domain diameter, largest aspheric departure and departure
-slope, number of inflections. Requested tolerances from `--requirements` or `--spec` are screened against typical
+slope, number of inflections. A stated [polishing overrun](#chamfers-and-polishing-overrun) adds the domain `OVERRUN`.
+Requested tolerances from `--requirements` or `--spec` are screened against typical
 capabilities: centre thickness, outline, radius, form PV and slope error.
 
 - Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic. At the endpoint of a conic,
@@ -135,9 +136,10 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
 - Surface facts are certified, not just sampled. Each largest or smallest value (slope, local radius, departure,
   departure slope, sag range) starts from 257 samples refined by golden-section search. A branch-and-bound search
   then bounds it with outward-rounded interval arithmetic on the analytic profile and its derivatives. The value is
-  `EXACT` when the certified bound meets the attained value to rounding level. Otherwise the row is `BOUNDED`
-  between the attained value and the certified bound (`NOT_TIGHT`), and a limit inside that interval is not
-  decided. A narrow feature between two samples can therefore not pass unseen.
+  `EXACT` when the certified bound meets the attained value to rounding level, at most 1e-6 of the value. Otherwise
+  the row is `BOUNDED` between a certified value at the attained point and the certified bound (`NOT_TIGHT`), and a
+  limit inside that interval is not decided. Rounding noise can leave a surface `BOUNDED` this way where its profile
+  runs almost vertical, as an exact hemisphere's does at its rim. A narrow feature between two samples can therefore not pass unseen.
 - Inflections are certified sign changes of the tangential curvature: each listed radius holds exactly one. If a
   stretch of the profile cannot be decided, the count is `BOUNDED` [proven, upper] (`INFLECTION_UNDECIDED`), and a
   limit of 0 passes only when the upper bound is 0. A form whose curvature sign cannot be decided leaves
@@ -150,7 +152,8 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
   certified lower bound and the attained value (`NOT_TIGHT`).
 - `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
 - Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
-  (`OUT_OF_MODEL_SCOPE`). The nominal `check` measures glass at the outline before chamfering. For explicit rims use `pose`.
+  (`OUT_OF_MODEL_SCOPE`). A Project states no chamfer, so `check` measures the glass before chamfering unless the
+  requirements or the spec state one ([below](#chamfers-and-polishing-overrun)). For explicit rims use `pose`.
 
 ### DFA: optical bodies and assembly plans
 
@@ -218,6 +221,9 @@ repeatability figure is never used as U.
   whose `subjects` (when given) name the surface, gives a number. If a predicate fails or the subject is not listed,
   the row is `NOT_EVALUATED` `UNCERTAINTY_NOT_APPLICABLE`. If the context lacks an attribute, the row is
   `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`, or an interval when another method's U applies.
+  An `applies_to` that no surface can fail (such as `test_diameter_mm` `(0,)` alone) with no `subjects` is used as
+  stated, for every surface the method can measure. The report's `notices` and the `warnings` of `dfx profile
+  validate` then name the method, so that a U qualified on one part is not taken for a general one by oversight.
 
 A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
 inflection is proven and passes only when none is possible.
@@ -313,8 +319,10 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
            "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "definition": "TOTAL",
                                         "test_domain": {"diameter_mm": "36"}},
                                "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
-                               "radius_tolerance": {"percent": "0.1"}},
-                        "*": {"form": {"text": "3/ 2(0.5)"}}}}
+                               "radius_tolerance": {"percent": "0.1"},
+                               "polishing_overrun_mm": "1.5"},
+                        "*": {"form": {"text": "3/ 2(0.5)"},
+                              "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
   }
 }
 ```
@@ -335,10 +343,43 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
   attribute `slope_window_mm`). The bundled limits hold over 1 mm: a request over another window, or with no
   `window_mm`, is `NOT_EVALUATED` (`NO_LIMIT_IN_SCOPE` or `SCOPE_ATTRIBUTE_UNKNOWN`), never `PASS`. A lens spec
   from `cad export` has no slope-error field; a slope tolerance inside its `3/` text stays uninterpreted.
+- `chamfer` and `polishing_overrun_mm` are described [below](#chamfers-and-polishing-overrun).
 - A `text` (fringes, waves, an ISO 10110 `3/` indication) is carried as a declaration and never interpreted: a metric
   that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the ISO code texts of `--spec`.
 - A field the requirements file states replaces the spec's value of the same field; every value records its source.
   An invalid file is refused `REQUIREMENTS_INVALID` with every problem listed.
+
+### Chamfers and polishing overrun
+
+Both are optional and stated per surface. A design that states neither gets the same rows as before.
+
+`chamfer` is the protective chamfer where the surface meets the cylindrical edge:
+`{"width_mm": "0.3", "angle_deg": "45"}`, or `"none"` for an edge stated to have none. The spec of `cad export` has the
+same field, which `check --spec` reads. It means what the drawing's callout says: `width_mm` is the width of the
+chamfer's face and `angle_deg` its angle to the optical surface. So 0.3 mm at 45° takes 0.3 sin 45° = 0.212 mm off the
+edge of a plane face, a little more on a curved one.
+
+- **What it is deducted from:** the edge thickness (`edge_thickness_mm`), then what the chamfers leave of the
+  cylindrical edge, and the minimum thickness, searched over the chamfered section. The details list each chamfer with
+  its source, its length along the edge (`axial_mm`) and across the surface (`radial_mm`).
+- **What it is not deducted from:** the oversize blank, which is not chamfered yet, the clear-aperture margin and the
+  surface domains. The edge thickness on the `cad export` drawing and in the `export manufacturing` table is also the
+  one before chamfering.
+- It is deducted at its nominal width. The spec's `width_tolerance_mm` is not added. State the largest width to screen
+  the worst case.
+- Only round, rotationally symmetric parts are modelled. On another part, or where the chamfer would not meet both the
+  surface and the edge, the row is `BOUNDED` from above by the thickness without the chamfer
+  (`CHAMFER_NOT_MODELLED`): a limit above that thickness still fails, and none passes.
+- `bevel_width_mm` of `dfx pose` is another quantity: the radial width of a bevel on an explicit rim.
+
+`polishing_overrun_mm` is how far the polishing tool runs beyond the clear aperture, measured radially. It adds the
+domain `OVERRUN`, from the axis to the clear radius plus this width, with the same metrics as `CLEAR` and `MACHINED`
+(`L1/S1@OVERRUN`). An overrun past the outline continues the surface's formula, as on an oversize blank, and the details
+say by how much (`beyond_outline_mm`). One that leaves the surface's own edge for the flat annulus is
+`OUT_OF_MODEL_SCOPE` (`OVERRUN_BEYOND_SURFACE`).
+
+`public-screening` states no limits for `OVERRUN`, so its rows are `NOT_EVALUATED` `NO_LIMIT_IN_SCOPE` and give the
+measured values only. To decide them, add limit rows with `domain` `OVERRUN` in [your own profile](#your-own-limits).
 
 ## The bundled profile
 
