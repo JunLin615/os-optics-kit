@@ -22,7 +22,7 @@ license: MIT
 the plane `after` 0.3 mm behind it. The 100 µm aperture clips 0.4 % of the beam: status WARNING with
 `GAUSSIAN_TRUNCATION`. Steps: 1 unit cells (grcwa), 2 focusing, 3 fit with convergence spread, 4 engine check.
 Result: the engine reproduces the model's thin-lens focus to 4e-16; all test cases stay inside the stated
-errors (largest: 0.32 µm, 4.3 %, 15.7 %); 450 nm, 5°, 8°, 20° and an unvalidated metric are OUT_OF_MODEL_SCOPE with
+errors (largest: 0.32 µm, 5.8 %, 15.7 %); 450 nm, 5°, 8°, 20° and an unvalidated metric are OUT_OF_MODEL_SCOPE with
 the target INDETERMINATE. Outcome WITHIN_TOLERANCE.
 
 ## Run
@@ -50,8 +50,9 @@ Steps 1–4 take about 24 minutes; steps 1 and 2 never import the engine.
 
 ## Baseline
 
-os-optics 0.19.0, no catalog, vacuum: run status WARNING (`expected.json`). Steps 1–4 ran with os-optics 0.13.0 on Python 3.14.7 with the
-pinned versions in `requirements-metasurface.txt`.
+os-optics 0.19.0, no catalog, vacuum: run status WARNING (`expected.json`). Steps 1–4 ran with
+os-optics 0.19.0 on Python 3.14.10 (Linux) with the pinned versions in `requirements-metasurface.txt`; they give the
+model rows and error bounds of `project.json`.
 
 ## Files
 
