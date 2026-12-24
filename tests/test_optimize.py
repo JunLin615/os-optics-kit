@@ -440,6 +440,16 @@ def test_a_configurations_project_needs_a_configuration():
     with pytest.raises(wc.WorkflowError) as caught:
         optimize.load_spec(_spec(project=project), edit=_set)
     assert caught.value.code == "CONFIGURATION_REQUIRED" and caught.value.details["configurations"] == ["wide", "tele"]
+    for named, ids in ((project, ["wide", "tele"]), (PROJECT, [])):
+        with pytest.raises(wc.WorkflowError) as unknown:
+            optimize.load_spec(_spec(project=named, configuration="nope"), edit=_set)
+        assert unknown.value.code == "CONFIGURATION_UNKNOWN"
+        assert (unknown.value.details["configurations"], unknown.value.details["path"]) == (ids, "configuration")
+
+
+def test_a_usage_error_is_a_bad_argument(capsys):
+    assert optimize.main(["spec.json", "--out", "o", "--method", "nope"]) == 4
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "BAD_ARGUMENT"
 
 
 def test_help_runs_without_the_engine(capsys):

@@ -399,6 +399,68 @@ def test_default_work_dir_is_new_and_removed(area, capsys, monkeypatch, tmp_path
     assert len(made) == 1 and not made[0].exists()
 
 
+# ------------------------------------------------------------------------------------- errors after the validation
+
+
+@pytest.mark.parametrize("given_work", [True, False], ids=["work-dir", "default-work-dir"])
+@pytest.mark.parametrize("failure", ["out-populated", "out-not-created", "index-not-written"])
+def test_a_failed_preparation_leaves_no_directory_of_its_own(area, capsys, monkeypatch, tmp_path, given_work, failure):
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setattr(rvc.tempfile, "tempdir", str(temporary))
+    out = area / "a" / "b" / "evidence"
+    validate = rvc.validate_paths
+
+    def then_changed(*args):  # something else writes there between the inspection and the preparation
+        plan = validate(*args)
+        if failure == "out-populated":
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "sentinel.txt").write_text("not evidence\n", encoding="utf-8")
+        elif failure == "out-not-created":
+            (area / "a").write_text("a file where a parent directory should be\n", encoding="utf-8")
+        return plan
+
+    def full(*_args):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(rvc, "validate_paths", then_changed)
+    if failure == "index-not-written":
+        monkeypatch.setattr(rvc.Evidence, "_write_index", staticmethod(full))
+    before = _snapshot(tmp_path)
+
+    _refused(capsys, [str(out), *(["--work-dir", str(area / "w" / "work")] if given_work else [])])
+
+    left = {name: entry for name, entry in _snapshot(tmp_path).items() if name not in before}
+    assert set(left) == {"out-populated": {"area/a", "area/a/b", "area/a/b/evidence", "area/a/b/evidence/sentinel.txt"},
+                         "out-not-created": {"area/a"}, "index-not-written": set()}[failure]
+
+
+@pytest.mark.parametrize("damage", ["missing", "damaged"])
+def test_a_record_that_cannot_be_written_is_a_setup_error(area, capsys, monkeypatch, tmp_path, damage):
+    _accepting(monkeypatch)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setattr(rvc.tempfile, "tempdir", str(temporary))
+    out = area / "evidence"
+
+    def drive(work, *_args):
+        (work / "product").mkdir()
+        if damage == "missing":
+            (out / rvc.EVIDENCE_INDEX).unlink()
+        else:
+            (out / rvc.EVIDENCE_INDEX).write_text("{not json", encoding="utf-8")
+        raise rvc.SetupError("the drive stopped")
+
+    monkeypatch.setattr(rvc, "setup_product", drive)
+
+    status = rvc.main([str(out)])
+
+    printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (status, printed["status"]) == (rvc.SETUP_ERROR, "SETUP_ERROR"), printed
+    assert "missing or damaged" in printed["message"] and printed["setup_error"] == "the drive stopped", printed
+    assert not any(temporary.iterdir())
+
+
 # ---------------------------------------------------------------------------------------------- the evidence index
 
 
@@ -420,3 +482,36 @@ def test_evidence_path_never_writes_through_a_link(tmp_path):
         rvc.Evidence(out).path("engine/x.json")
     assert list(outside.iterdir()) == []
 
+
+# --------------------------------------------------------------------------------------- what the page is checked for
+
+
+@pytest.mark.parametrize(("execution", "expected"), [
+    ({"outcome": "COMPLETED", "requirement_outcome": "PASS"}, "PASS"),
+    (None, "NOT_COMPUTED"),  # a stale run or a geometry preview: the outcome of the target summary
+])
+def test_the_requirement_outcome_of_the_page_is_compared(execution, expected):
+    api = rvc._api_summary({"snapshot": {"execution": execution,
+                                         "target_summary": {"requirement_outcome": expected}}})
+    pill = {"hidden": True, "text": "", "aria_hidden": "true"}
+    observed = {"attrs": rvc._expected_attrs(api), "pills": dict.fromkeys(("mode", "freshness", "conserved"), pill),
+                "frame": None, "hidden_with_text": [], "power_text": "", "body_text": ""}
+    assert observed["attrs"]["data-requirement-outcome"] == expected
+
+    def outcome():
+        checks = rvc._dom_checks("R2", observed, api, computed=False, previous_total=None)
+        return next(item["outcome"] for item in checks if item["id"] == "R2.state_attributes")
+
+    assert outcome() == "pass"
+    observed["attrs"]["data-requirement-outcome"] = "FAIL"
+    assert outcome() == "fail"
+
+
+@pytest.mark.parametrize(("camera_attr", "moved", "outcome"), [
+    ("carried", False, "pass"), ("default", False, "fail"), ("", False, "fail"), ("carried", True, "fail")])
+def test_a_kept_camera_is_one_the_page_carried_over(camera_attr, moved, outcome):
+    camera = {"orthographic": True, "position": [100.0, 0.0, 0.0], "target": [0.0, 0.0, 0.0], "up": [0.0, 0.0, 1.0],
+              "zoom": 1.0, "stage": [800, 600], "auto_framed": True}
+    now = {**camera, "position": [0.0, 100.0, 0.0]} if moved else camera
+    result = rvc._camera_check("R2", "kept", {"camera": now, "camera_attr": camera_attr}, {"camera": camera})
+    assert (result["id"], result["outcome"]) == ("R2.camera_kept", outcome)

@@ -15,11 +15,11 @@ Read this when the result becomes a fact of an os-optics-lens record (field veri
 | `limiting_sample` | `minima[].all_lines.limiting_sample` (`point_index`, `direction`, `wavelength_nm`) |
 | spectrum | `conditions.wavelengths_nm`, `conditions.line_powers_w` |
 | CRA | `points[].chief_ray.angle_deg` (to the plane normal) |
-| first-order check | `points[].first_order` (`FIRST_ORDER_COMPARISON`), with its EFL or magnification and wavelength |
+| first-order check | `points[].first_order` (`FIRST_ORDER_COMPARISON`), with its EFL or `chief_ray_magnification` and wavelength; `conditions.first_order` gives the plane's distance from the paraxial focus or image |
 
 - Per line, not weighted: `metric` is `per_line_minimum`. A record whose value is a spectrally weighted MTF (equal or
   flux weights, complex OTF sum) states another metric; do not file a per-line minimum under its conditions.
 - Value basis: per-point numbers are `ENGINE_COMPUTED`; a minimum over sampled points is `PROJECT_DERIVED`.
 - An `UNCONFIRMED` minimum stays unconfirmed: its `missing[]` gives each sample's reason.
-- The evaluated Project differs from the record's (sources replaced, targets removed, maybe a wider plane):
+- The evaluated Project differs from the record's (sources replaced, maybe other lines, targets removed, maybe a wider plane):
   `evaluated.derivation` lists every change; keep it with the evidence, bind facts to `input.sha256_lf`.

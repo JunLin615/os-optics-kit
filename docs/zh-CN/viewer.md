@@ -39,12 +39,16 @@ os-optics-kit view project.json --evaluate
 
 在普通查看器或 Live 当前已计算的光路旁点 **制图**。打开时锁定屏幕上这一版结果。即使后台已经完成下一次计算，当前插图也保持不变。新计算完成后，点 **套用到新结果** 就能更新光路并复用版式。查看设计树里的历史节点时，可先打开该节点的检查页。
 
-1. 选择 **论文插图**、**图文配图** 或 **视频叠图**。论文用 90 或 180 mm 栏宽，PNG 可选 300 或 600 dpi。图文宽度可选 1200 或 2400 像素。视频提供 1920 × 1080 或 3840 × 2160 透明图层，适合叠在深色画面上。
+1. 选择 **论文插图**、**图文配图** 或 **视频叠图**。论文用 90 或 180 mm 栏宽，PNG 可选 300 或 600 dpi。图文宽度可选 1200 或 2400 像素。视频提供 1920 × 1080 或 3840 × 2160 透明图层，适合叠在深色画面上。工作台打开期间，每种用途各自记住最后一次设置的尺寸、线宽、黑白、透明和标注开关。截面、局部放大和文字位置由三种用途共用。**重置** 把当前这张图恢复为该用途的默认值，局部放大和文字也会一起恢复，其他用途的设置不变。
 2. 选择截面和波长。倾斜的共面光路使用沿主光线确定的 UV 截面，版式文件保留截面基向量。柱面镜等系统可以把两张正交截面按同一比例上下排列。多组单波长入射角可以全部显示，也可按角度排序后均匀抽取 3 组或 5 组。光线来自原始追迹，在截面上按正投影显示。
 3. 在 **局部放大** 中选择元件，或跟踪一对边缘采样光线的实际交点。主图和放大图各有比例尺。交点位置只用于取景，焦距和像差请读计算结果。
 4. 拖动图上文字，双击改名。可撤销、自动排布、调线宽或切换黑白。**保存版式** 会记录截面、元件标识、名称和文字位置。新计算结果用 **套用版式** 重新匹配。选择 **锁定机位** 可在连续画面中保留物理取景范围。新光路超出原范围时会提示重新取景。
 
-浏览器可下载带可编辑文字的 SVG 和 PNG。嵌入应用时，PNG 和版式 JSON 通过宿主的保存窗口导出，SVG 用 **SVG 源码** 复制。在查看器内制图无需额外安装浏览器自动化工具。
+浏览器可下载带可编辑文字的 SVG 和 PNG。嵌入应用时，PNG 和版式 JSON 通过宿主的保存窗口导出，SVG 用 **SVG 源码** 复制。
+
+选择 **视频叠图** 时，**导出全部图层** 把屏幕上这张图的 `composite`、`optics`、`rays`、`labels` 四个 PNG 存为一个 ZIP，尺寸和原点相同。三个单独图层保留透明度，合成图按 **透明背景** 开关导出。空图层会跳过，页面会提示跳过了哪一层。不能保存 ZIP 的应用会逐张接收 PNG。**预览底色** 可在棋盘格、白色和深色之间切换，查看透明图放到不同底色上的效果，只影响预览，不写入任何文件。
+
+在查看器内制图无需额外安装浏览器自动化工具。
 
 ### 批量制图
 
@@ -380,16 +384,16 @@ os-optics-kit view designs/lens.json --live --tree          # 带设计树的指
 
 页面以两种方式说明当前显示的内容，二者都与 `GET /api/snapshot`（其信封中的 `snapshot`）一致：
 
-- **`#app` 上的属性**（对应屏幕上的快照）：`data-revision`、`data-snapshot-id`、`data-status`（`ok`、`waiting`、`error`）、`data-result-mode`（`computed_run`、`stale_run`、`geometry_preview`）、`data-computed`、`data-freshness`（`CURRENT`、`HISTORICAL`、`UNDETERMINED`、`RUN_ONLY`，未检查时为空）、`data-project-hash`、`data-execution-outcome`、`data-requirement-outcome`、`data-power-available`、`data-power-conserved`（`true`、`false`，账本被隐去时为空）、`data-branch-count`、`data-geometry-only` 与 `data-drawable-ray-count`。每个属性都是快照中同名字段的值，字段为 null 时为空。
+- **`#app` 上的属性**（对应屏幕上的快照）：`data-revision`、`data-snapshot-id`、`data-status`（`ok`、`waiting`、`error`）、`data-result-mode`（`computed_run`、`stale_run`、`geometry_preview`）、`data-computed`、`data-freshness`（`CURRENT`、`HISTORICAL`、`UNDETERMINED`、`RUN_ONLY`，未检查时为空）、`data-project-hash`、`data-execution-outcome`、`data-requirement-outcome`、`data-power-available`、`data-power-conserved`（`true`、`false`，账本被隐去时为空）、`data-branch-count`、`data-geometry-only` 与 `data-drawable-ray-count`。每个属性都是快照中同名字段的值，字段为 null 时为空。`data-requirement-outcome` 取 `execution.requirement_outcome`；快照没有 execution 时（过期运行或几何预览）取 `target_summary.requirement_outcome`。
 - **可见文本**：不适用的徽标会被隐藏**并清空**（`aria-hidden="true"`），页面文本中不会残留早先快照的结论。例如在过期运行上，DOM 中任何地方都没有「功率守恒」。
 
 当前的 3D 画面（`iframe.engine-frame.active`）带有相同的 `data-snapshot-id`，`data-camera` 说明它沿用了上一画面的相机（`carried`）还是从引擎默认取景开始（`default`）。
 
 ## 在浏览器中检查已发布版本
 
-在本仓库的检出目录中运行 `python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0`：它把已发布的 wheel 安装到检出目录之外的全新环境，核对其 SHA-256 与 PyPI 一致，并在本地 Chrome 的同一页面中跟随已保存的运行、一次 Project 编辑和一次重新运行，每一步比对页面、`/api/snapshot` 与引擎 `results` 命令的结果。`OUT_DIR` 中保存每项检查的 JSON 记录（`released-viewer-check.json`）、每个修订的截图、引擎输出与查看器日志；`--kit-source .` 改为检查本检出目录的构建。没有工作流运行它：发布后在需要检查的每个操作系统上（例如 Linux 与 Windows）手动运行。
+在本仓库的检出目录中运行 `python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0`：它把已发布的 wheel 安装到检出目录之外的全新环境，核对其 SHA-256 与 PyPI 一致，并在本地 Chrome 的同一页面中跟随已保存的运行、一次 Project 编辑和一次重新运行，每一步比对页面、`/api/snapshot` 与引擎 `results` 命令的结果，并要求页面把相机从一个修订沿用到下一个修订。`OUT_DIR` 中保存每项检查的 JSON 记录（`released-viewer-check.json`）、每个修订的截图、引擎输出与查看器日志；`--kit-source .` 改为检查本检出目录的构建。没有工作流运行它：发布后在需要检查的每个操作系统上（例如 Linux 与 Windows）手动运行。
 
-脚本从不删除或覆盖不是它自己写入的内容。`OUT_DIR` 与 `--work-dir` 既不能是检出目录（或 `--kit-source`），也不能包含它或位于其中；二者不能相同，也不能一个位于另一个之中。比较前会解析 `..`、符号链接、目录联接（junction）以及 Windows 上的大小写；尚不存在的目录通过其最深的已存在上级目录比较，因此同一位置的其他写法（`\\?\` 前缀、管理共享）也能识别。`OUT_DIR` 必须是新目录或空目录，或者是本脚本此前写入的目录：脚本把它在其中写入的每个文件和目录记录在 `released-viewer-check-files.json` 中，之后再写入该目录时只删除这些条目。含有其他任何内容的目录，以及已存在且非空的 `--work-dir`，都会在删除或写入任何内容之前以退出码 4 拒绝。未给出 `--work-dir` 时，环境放在一个新的临时目录中，结束时删除（`--keep-work` 时保留）。
+脚本从不删除或覆盖不是它自己写入的内容。`OUT_DIR` 与 `--work-dir` 既不能是检出目录（或 `--kit-source`），也不能包含它或位于其中；二者不能相同，也不能一个位于另一个之中。比较前会解析 `..`、符号链接、目录联接（junction）以及 Windows 上的大小写；尚不存在的目录通过其最深的已存在上级目录比较，因此同一位置的其他写法（`\\?\` 前缀、管理共享）也能识别。`OUT_DIR` 必须是新目录或空目录，或者是本脚本此前写入的目录：脚本把它在其中写入的每个文件和目录记录在 `released-viewer-check-files.json` 中，之后再写入该目录时只删除这些条目。含有其他任何内容的目录，以及已存在且非空的 `--work-dir`，都会在删除或写入任何内容之前以退出码 4 拒绝。记录无法写入时（例如检查期间该清单被损坏）同样以退出码 4（`SETUP_ERROR`）结束。未给出 `--work-dir` 时，环境放在一个新的临时目录中，结束时删除（`--keep-work` 时保留）。
 
 ## 与其他命令的分工
 

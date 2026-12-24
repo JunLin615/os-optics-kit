@@ -6,7 +6,7 @@
  * /api/embed/config (and, where the browser reports it, the frame's actual ancestor origin); an opaque "null"
  * origin and the Viewer's own origin never are.
  *
- *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id}
+ *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id, downloads?}
  *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
  *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page, capabilities?}   after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
@@ -60,11 +60,12 @@
  * page of the Viewer starts (the 3D view's Save PNG, in the audit page or the Live page's Inspect overlay: engine-save.js
  * hands it to the nearest page of this origin that runs the bridge) is sent to the host instead, which saves it:
  * os-optics.download {filename, mime, data}. `filename` is the file's own name made safe ([A-Za-z0-9._ ()-], at most
- * 120 characters) with one of the extensions .png .csv .json .txt, `mime` the type that extension stands for, and `data`
+ * 120 characters) with one of the extensions .png .csv .json .txt .zip, `mime` the type that extension stands for, and `data`
  * the file's bytes in base64 (at most DOWNLOAD_MAX bytes decoded). Anything else is not sent (the page's own download
  * is tried instead, which the workbench's frame may refuse); a blob: URL, readable only after the click, that turns
  * out not to be such a file calls the caller's `fallback` (engine-save.js: the page's own download). Standalone pages
- * keep their direct download.
+ * keep their direct download. A .zip is sent only to a host whose challenge says it saves one (`downloads: ["zip"]`):
+ * an older host drops the message without an answer, so the caller is told at once and can send the files one by one.
  *
  * Origins: an approved parent origin is a scheme source (`dsh-app:`, every page of that scheme: kept for older
  * launchers), an exact origin (`dsh-app://app`, `http://127.0.0.1:5173`: equal strings only, as browsers serialize
@@ -86,7 +87,7 @@
   // a frame of the Viewer's own page (the Live page's Inspect overlay): not the workbench's, nothing to answer
   try { if (window.parent.location.origin === location.origin) return; } catch (e) { /* cross-origin: the workbench */ }
   var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
-  var cfg = null, queue = [], parentOrigin = null, authed = false, challengeSeq = 0, lastSelection = '';
+  var cfg = null, queue = [], parentOrigin = null, authed = false, hostZip = false, challengeSeq = 0, lastSelection = '';
   var outbox = Promise.resolve();
   function pageKind() { return window.__live ? 'live' : (location.pathname === '/audit' ? 'audit' : 'classic'); }
 
@@ -181,6 +182,7 @@
     if (d.v !== V || typeof d.nonce !== 'string' || !NONCE.test(d.nonce) || d.instance_id !== cfg.instance_id) return;
     authed = false; parentOrigin = null;
     var seq = ++challengeSeq, origin = e.origin, nonce = d.nonce;
+    var zip = Array.isArray(d.downloads) && d.downloads.indexOf('zip') >= 0;
     fetch('/api/embed/proof?nonce=' + encodeURIComponent(nonce) + '&instance_id=' + encodeURIComponent(cfg.instance_id),
           {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -188,7 +190,7 @@
         if (!p || seq !== challengeSeq || p.nonce !== nonce || p.instance_id !== cfg.instance_id) return;
         window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
                                    proof: p.proof}, origin);
-        parentOrigin = origin; authed = true; lastSelection = '';  // after the proof: this seq's authentication
+        parentOrigin = origin; authed = true; hostZip = zip; lastSelection = '';  // after the proof: this seq's authentication
         // ready names the page and what it can do: both known once its scripts have run
         whenLoaded(function () {
           if (seq !== challengeSeq) return;
@@ -319,7 +321,7 @@
 
   // ------------------------------------------------------------------------------------------- downloads, to the host
   // a download a page of this Viewer starts goes to the host, which saves it (the workbench's frame has no downloads)
-  var DOWNLOAD_TYPES = {png: 'image/png', csv: 'text/csv', json: 'application/json', txt: 'text/plain'};
+  var DOWNLOAD_TYPES = {png: 'image/png', csv: 'text/csv', json: 'application/json', txt: 'text/plain', zip: 'application/zip'};
   var DOWNLOAD_MAX = 25 * 1024 * 1024, DOWNLOAD_NAME = /^[A-Za-z0-9._ ()-]{1,120}$/, B64 = /^[A-Za-z0-9+\/]*={0,2}$/;
   // the file's own name made safe: its last path part, other characters as "_", at most 120 characters with its
   // extension kept; null without an extension the host saves
@@ -356,7 +358,8 @@
     if (!authed || !parentOrigin || !req || typeof req !== 'object') return false;
     var name = downloadName(req.filename);
     if (!name) return false;
-    var mime = DOWNLOAD_TYPES[name.split('.').pop().toLowerCase()];
+    var ext = name.split('.').pop().toLowerCase(), mime = DOWNLOAD_TYPES[ext];
+    if (ext === 'zip' && !hostZip) return false;
     var takes = function (type, size) {
       return !(type && type.split(';')[0].trim().toLowerCase() !== mime && type !== 'application/octet-stream')
         && size <= DOWNLOAD_MAX;

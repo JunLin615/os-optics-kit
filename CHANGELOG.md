@@ -12,6 +12,14 @@ that are not in a release yet come first, under "Unreleased".
 - `optimize` reports the thinnest glass and the closest air gaps of its best candidate in `best.geometry`, with optional
   limits of a DFX profile (`geometry`). They never change the search or the ranking. `dfx check` measures
   `min_air_gap_mm`.
+- The figure studio's Video preset has **Export all layers**: one ZIP with the composite, optics, rays and labels as PNG files of the same size and origin. Empty layers are skipped and named. A workbench receives the ZIP when it lists `downloads: ["zip"]` in its challenge, else the PNG files one by one. **Preview on** shows a transparent figure over a checkerboard, white or dark without changing any file (#252).
+
+### Changed
+
+- `field-points`, `optimize` and `mtf` refuse a missing configuration with `CONFIGURATION_REQUIRED` and an unknown one
+  with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
+  open from the working directory.
+- Development tools: `scripts/dev_env.py` names the Engine in the Kit version when the wheel requires exactly that Engine (`X.Y.Z+git.COMMIT.engine.VERSION`), so Kit wheels of one commit built for different Engines no longer share a file name (#253).
 
 ### Fixed
 
@@ -41,9 +49,15 @@ that are not in a release yet come first, under "Unreleased".
   that is gone. Its version has no parent and says that its ancestry is unknown. `live run` still refuses such an edit.
 - A Live case created before its requirement had a solution belongs to the first solution that runs it, so another
   solution gets its own case.
+- `field-points` compares a finite object with the paraxial chief ray's height on the plane, also on a defocused one. An
+  image height beyond the field ends with the reason its chief ray was lost and the largest height reached.
+  `evaluated.derivation` records the spectrum of the copies. `--overwrite` removes the run and imaging documents that an
+  earlier `field-points` left when the new request writes none.
 - `optimize` refuses a spec that cannot work before it evaluates anything, with `SPEC_INVALID` and the path: an op that
   cannot be applied, an unknown observation, component, source or member, an imaging request the Engine rejects, or
   `trf` tolerances that are all below machine epsilon. Derivatives near a bound divide by the displacement applied.
+- Development tools: `scripts/released_viewer_check.py` removes the empty directories it made when its preparation fails, and reports a record it cannot write as `SETUP_ERROR` with exit status 4. It also compares `data-requirement-outcome` and requires that the page carries its camera across revisions (#74, #70).
+- The figure studio keeps the line weight, size and switches last set for Paper, Article and Video when changing between them. **Reset** returns the current figure to its preset's defaults and leaves the other presets. Changing the section no longer brings back an earlier preset or line weight (#249).
 
 ## 0.10.0
 
