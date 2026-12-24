@@ -332,6 +332,23 @@
     a.endedLive = how === 'live';
     if (how === 'live') out.push(['end', a]);
   }
+  // The results this tab has shown. A page built again in the same tab (the workbench comes back from its chat, a
+  // reload) puts the light of one it has shown on the bench at once: the close-ups belong to a result's first show.
+  var SHOWN_KEY = 'os-optics.viewer.shown', SHOWN_MAX = 40;
+  var shownIds = [];
+  try {
+    var shownSaved = JSON.parse(window.sessionStorage.getItem(SHOWN_KEY) || '[]');
+    if (Array.isArray(shownSaved)) shownIds = shownSaved.map(String).slice(-SHOWN_MAX);
+  } catch (e) { /* storage off: every page is the first */ }
+  var shownAtOpen = shownIds.slice();
+  function shownId(a) { return a.id + '|' + (a.snapshot.snapshot_id || ''); }
+  function shownBefore(a) { return !!a.snapshot && shownAtOpen.indexOf(shownId(a)) >= 0; }
+  function noteShown(a) {
+    var id = shownId(a);
+    if (shownIds.indexOf(id) >= 0) return;
+    shownIds = shownIds.concat(id).slice(-SHOWN_MAX);
+    try { window.sessionStorage.setItem(SHOWN_KEY, JSON.stringify(shownIds)); } catch (e) { /* storage off: this page only */ }
+  }
   // a verified result is new when it arrives live for an attempt whose end the page saw live (however long its
   // verification took), or when it finished within NEW_RESULT_S of the server's clock (without times: when it arrives
   // live); else (read from the state, older) it is in place already
@@ -341,7 +358,7 @@
     var fresh = (how === 'live' && a.endedLive) ||
       (num(a.finishedT) !== null && sn !== null ? sn - a.finishedT <= NEW_RESULT_S : how === 'live');
     var C = live.cases[a.caseKey];
-    if (fresh && C && !C.archived && aired(a)) { a.resultAt = now(); out.push(['result', a]); }
+    if (fresh && C && !C.archived && aired(a) && !shownBefore(a)) { a.resultAt = now(); out.push(['result', a]); }
     else { a.resultAt = a.endedAt === null ? now() : a.endedAt; a.landed = true; a.landedAt = a.resultAt; }
   }
   // an attempt document (state or an `attempt` message). how: 'first' (the page's first state), 'state' (a later
@@ -1693,7 +1710,8 @@
     if (a && resultVisible() && show.revealedFor !== a.id) {
       show.revealedFor = a.id;
       var freshResult = a.resultAt !== null && !a.landed && now() - a.resultAt < 12;
-      camDir.onResult(!freshResult);
+      if (shownBefore(a)) camDir.onSettled(); else camDir.onResult(!freshResult);
+      noteShown(a);
     }
     if (!a && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
   }
@@ -2382,7 +2400,9 @@
   function commandSeat(c) {
     var G = c && c.solution ? live.groups[GROUP + (c.design || '') + '~' + c.solution] : null;
     if (G && groupListed(G)) return G.seat;
-    return { key: '~cmd', name: c && c.agent ? String(c.agent) : LT('assistant'), color: NEUTRAL_ACCENT, order: 1e9 };
+    // (`word`: the name is the page's own word, so it follows the language)
+    var agent = c && c.agent ? String(c.agent) : null;
+    return { key: '~cmd', name: agent || LT('assistant'), word: agent ? null : 'assistant', color: NEUTRAL_ACCENT, order: 1e9 };
   }
   // when the work last moved (server s), on which seat, and whether something runs now: between two calls of the
   // agent's (nothing runs) the deck shows a thinking pulse with the seconds since (live-panels.js renderThink)

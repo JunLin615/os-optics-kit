@@ -412,6 +412,84 @@ def test_a_scope_lists_its_own_cases_and_the_viewer_may_choose_another(tmp_path)
             browser.close()
 
 
+#: the command rows on show: the case, what happened, whose it is; and the activity lanes' names with theirs
+_ORIGIN_ROWS_JS = """() => ({
+  rows: Array.from(document.querySelectorAll('#cmdlog-in .lr')).filter(r => getComputedStyle(r).display !== 'none')
+    .map(r => [r.querySelector('.ls').textContent, r.querySelector('.lv').getAttribute('data-verb'), r.querySelector('.lo').textContent]),
+  lanes: window.__live.panels.traceNames.map(n => [n.name, n.origin])})"""
+
+
+def test_command_rows_and_activity_lanes_say_whose_runs_they_are(tmp_path):
+    """The Command Center of a new conversation, holding an example nobody's conversation made: its command and result
+    rows and its activity lane carry the tag its tab has, in English and Chinese. Once the conversation publishes its own
+    result its rows carry none, and the example stays open to anyone who picks it, still tagged. In a case this
+    conversation continued, the earlier run's row says so."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from tests import test_live_workspace_browser as wb
+
+    shots = wb._shots(tmp_path)
+    channel = tmp_path / "ws" / "channel"
+    vb._live_run(channel, vb.ROOT / "cases/detector-measurements/project.json", tmp_path / "run-x", case="example",
+                 case_title="Beam expander")
+    rows = "(" + _ORIGIN_ROWS_JS + ")()"
+    with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            s = wb._Session(browser, port, server, instance_id, size=("full-1194x1030", 1194, 1030, 0, 1), theme="light",
+                            locale="en", shots=shots)
+            s.send({"type": "os-optics.layout", "layout": "presentation"})
+            vb._wait_atts(s.frame, "A['example/1'] && A['example/1'].landed")
+            s.frame.wait_for_function("() => " + rows + ".rows.some(r => r[1] === 'result')", timeout=20000)
+            s.send({"type": "os-optics.select", "session": "conversation-b"})
+            _wait_scope(s.frame, "S.scope.state === 'waiting'")
+            s.frame.wait_for_function("() => { const R = " + rows + "; return !R.rows.length && !R.lanes.length; }", timeout=5000)
+
+            s.frame.evaluate("() => { const L = window.__live; L.setCamera('wide'); L.hold('example'); }")
+            _wait_scope(s.frame, "S.scope.state === 'reference'")
+            for locale, tag in (("en", "Not linked to a conversation"), ("zh-CN", "未关联到对话")):
+                s.host("light" if locale == "en" else "dark", locale)
+                s.frame.wait_for_function("t => { const R = " + rows + "; return R.lanes.length && R.lanes[0][1] === t && "
+                                          "R.rows.length >= 2 && R.rows.every(r => r[2] === t); }", arg=tag, timeout=5000)
+                s.settle(None)
+                s.shot(f"origin-rows-{locale}")
+            seen = s.frame.evaluate(_ORIGIN_ROWS_JS)
+            assert {r[1] for r in seen["rows"]} == {"run", "result"} and [x[0] for x in seen["lanes"]] == ["Beam expander"], seen
+            s.resize(wb._PANES[0])
+            s.settle(None)
+            s.page.wait_for_timeout(500)
+            s.shot("origin-rows-pane-554")
+            s.resize(("full-1194x1030", 1194, 1030, 0, 1))
+            s.host("dark", "en")
+
+            # its own result: no tag on its rows; the example is still there for who picks it
+            s.frame.evaluate("() => window.__live.auto()")
+            vb._live_run(channel, vb._live_project(tmp_path / "own" / "own.json", 0.001), tmp_path / "run-o", case="own",
+                         case_title="Own relay", session="conversation-b")
+            _wait_scope(s.frame, "S.scope.state === 'own' && S.featured === 'own'")
+            s.frame.wait_for_function("() => { const R = " + rows + "; return R.rows.length && R.lanes.length === 1 && "
+                                      "R.rows.concat(R.lanes).every(r => r[0] === 'Own relay' && r[r.length - 1] === ''); }",
+                                      timeout=20000)
+            s.frame.evaluate("() => window.__live.hold('example')")
+            s.frame.wait_for_function("t => { const R = " + rows + "; return R.lanes.length === 2 && R.rows.every(r => "
+                                      "r[2] === (r[0] === 'Beam expander' ? t : '')) && R.rows.some(r => r[2] === t); }",
+                                      arg="Not linked to a conversation", timeout=10000)
+
+            # another conversation goes on with that case: the run before its own is an earlier conversation's
+            vb._live_run(channel, vb._live_project(tmp_path / "own" / "own.json", 0.002), tmp_path / "run-o2", case="own",
+                         session="conversation-c")
+            s.send({"type": "os-optics.select", "session": "conversation-c"})
+            _wait_scope(s.frame, "S.scope.state === 'own' && S.featured === 'own' && S.attempt === 'own/2'")
+            s.frame.wait_for_function("() => { const R = " + rows + ", o = R.rows.map(r => r[2]); return "
+                                      "o.includes('') && o.includes('earlier conversation') && R.lanes.every(l => l[1] === ''); }",
+                                      timeout=20000)
+            assert not s.errors, s.errors
+            s.close()
+        finally:
+            browser.close()
+
+
 def test_live_page_without_a_conversation_is_unchanged(tmp_path):
     """Runs that recorded sessions change nothing until a conversation is named: AUTO features the newest result of
     any case, nothing is tagged and no scope element is built."""

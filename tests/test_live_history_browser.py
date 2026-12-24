@@ -476,3 +476,68 @@ def test_a_short_named_scripts_note_reads_whole_in_the_workspace(tmp_path):
                 s.close()
         finally:
             browser.close()
+
+
+_WORD_JS = """() => { const S = document.querySelector('.seat'), q = c => S.querySelector(c), box = e => e.getBoundingClientRect();
+  const text = document.createRange(); text.selectNodeContents(q('.seat-name'));
+  const n = box(q('.seat-name')), w = box(q('.seat-think')), run = box(q('.run')), dock = box(document.querySelector('.dock-seats'));
+  return {thinking: S.classList.contains('thinking'), name: q('.seat-name').textContent, title: q('.seat-name').title,
+          shown: Math.min(n.right, box(text).right), cut: n.width < box(text).width - 1 || q('.seat-name').scrollHeight > q('.seat-name').clientHeight + 1,
+          word: q('.seat-think').textContent ? {left: w.left, right: w.right, top: w.top, bottom: w.bottom} : null,
+          dock: dock.width, run: run.top}; }"""
+
+
+def test_the_pulses_word_leaves_the_seat_name_readable_and_the_assistant_follows_the_language(tmp_path):
+    """In a narrow workspace column the seat of the last call says "thinking" over the end of its first line: the name
+    ends in an ellipsis before the word, whole again without it, and neither the column nor the rows below move. A
+    command that names no agent is the assistant's, in the page's language, also after it changes."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.live import provider
+    from tests import test_live_workspace_browser as wb
+
+    shots = vb._screenshot_dir(tmp_path) / "history"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    now = time.time()
+    _short_script(channel, now)
+    attempt = channel / "designs" / "script-opt-short" / "attempts" / "1.json"   # (no agent beside the name)
+    attempt.write_text(json.dumps({**json.loads(attempt.read_text(encoding="utf-8")), "agent": None}), encoding="utf-8")
+    with open(channel / provider.COMMANDS_FILE, "w", encoding="utf-8") as handle:
+        for k, agent in enumerate((None, "assistant", "agent-a")):   # (an agent may be called that: its name stays)
+            handle.write(json.dumps({"schema": provider.COMMAND_SCHEMA, "t": now - 900 + k, "label": f"kit look {k}",
+                                     "exit_code": 0, "duration_s": 0.2, **({"agent": agent} if agent else {})}) + "\n")
+    with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                s = wb._Session(browser, port, server, instance_id, size=("full-1280", 1280, 792, 0, 1), theme=theme,
+                                locale=locale, shots=shots)
+                s.frame.wait_for_function("() => document.querySelector('.seat.thinking .run') "
+                                          "&& document.querySelector('.dock-seats').clientWidth > 100", timeout=20000)
+                s.frame.wait_for_timeout(400)
+                on = s.frame.evaluate(_WORD_JS)
+                assert on["word"] and on["shown"] <= on["word"]["left"] + 0.5, (locale, on)
+                assert on["name"] == on["title"] == "python opt.py", (locale, on)
+                s.shot(f"workspace-seat-word-{locale.split('-')[0]}-{theme}")
+                # without the word (something runs again): the whole name, everything else where it was
+                s.frame.evaluate("""() => { const P = window.__live.panels, was = P.ctx.lastActivity;
+                                            P.ctx.lastActivity = () => ({...was(), busy: true}); }""")
+                s.frame.wait_for_function("() => !document.querySelector('.seat.thinking')", timeout=5000)
+                off = s.frame.evaluate(_WORD_JS)
+                assert off["word"] is None and not off["cut"], (locale, off)
+                assert off["shown"] > on["word"]["left"], (locale, "the word would lie over the name", on, off)
+                assert abs(off["dock"] - on["dock"]) <= 0.5 and abs(off["run"] - on["run"]) <= 0.5, (locale, on, off)
+
+                names = "() => [...document.querySelectorAll('#cmdlog .lr.cmd .ls')].map(e => e.textContent)"
+                assert s.frame.evaluate(names) == ["agent-a", "assistant", "assistant" if locale == "en" else "助手"]
+                other = "zh-CN" if locale == "en" else "en"
+                s.host(theme, other)
+                assert s.frame.evaluate(names) == ["agent-a", "assistant", "助手" if locale == "en" else "assistant"]
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
