@@ -1953,8 +1953,8 @@
     if (!a) return { status: 'idle', txt: C.current || '', st: '' };
     var v = a.versionId || 'a' + a.n;
     if (isCurrent(a)) {
-      var sc = LP.score(a.snapshot.targets);
-      return { status: 'finished', txt: v, st: sc.total ? sc.met + '/' + sc.total : '✓', unmet: !sc.all };
+      var res = LP.resultMark(a.snapshot);
+      return { status: 'finished', txt: v, st: res.text, tone: res.tone, about: LP.resultAbout(a.snapshot) };
     }
     var word = LP.resultWord(a, isCurrent);
     if (word === 'pending') return { status: 'finished', txt: v, st: '', pending: true };
@@ -2082,7 +2082,7 @@
       var line = groupLine(G, C);
       var on = onG === G;
       var origin = caseOrigin(C);
-      var cls = 'tab ' + line.status + (line.unmet ? ' unmet' : '') + (line.pending ? ' pending' : '') + (line.stale ? ' stale' : '') +
+      var cls = 'tab ' + line.status + (line.tone && line.tone !== 'met' ? ' ' + line.tone : '') + (line.pending ? ' pending' : '') + (line.stale ? ' stale' : '') +
         (origin ? ' foreign' : '');
       if (on) cls += ' on';
       if (on && !selector.auto) cls += ' held';
@@ -2118,7 +2118,7 @@
         (convText ? ' · ' + convText : '') + ' · ' +
         LT(all.length > 1 ? 'agents: {who}' : 'agent: {who}', { who: agents }) +
         (info && info.status === 'abandoned' && nameOf(info.reason) ? ' · ' + info.reason : '') +
-        (line.why ? ' · ' + line.txt + ': ' + line.why : '');
+        (line.about ? ' · ' + line.about : '') + (line.why ? ' · ' + line.txt + ': ' + line.why : '');
       if (E.org.textContent !== orgText) E.org.textContent = orgText;
       if (origin) E.tab.setAttribute('data-origin', origin); else E.tab.removeAttribute('data-origin');
       var group = scope.mode === 'workspace' ? (C.design || C.designs[0] || '~') : null;
@@ -2436,6 +2436,7 @@
   var histStrip = window.LiveHistory ? new window.LiveHistory({
     serverNow: serverNow, attempts: historyAttempts, commands: function () { return live.commands.filter(ownCommand); },
     marks: historyMarks, select: function (a) { pinAttempt(a.id); }, isCurrent: isCurrent, score: LP.score,
+    resultAbout: LP.resultAbout,
     version: function () { return live.histSeq + '|' + scopeGen + '|' + live.caseOrder.length + '|' + (onlyOn() ? 1 : 0); }
   }) : null;
   var flows = new window.LiveFlows.Flows($('flows')), FS = window.LiveFlows.styles;
@@ -2584,7 +2585,7 @@
                 flows.ring('H:' + a.seat.key);
                 var sc = LP.score(a.snapshot.targets);
                 panels.action(a, 'result', sc.total ? sc.met + '/' + sc.total + ' met' : words(a.snapshot.execution_outcome || 'done').toLowerCase(),
-                  sc.all ? 'met' : 'unmet');
+                  LP.resultMark(a.snapshot).tone);
               }
             }));
         }
