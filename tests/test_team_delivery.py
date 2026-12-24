@@ -984,7 +984,7 @@ def test_a_running_viewer_is_reused_only_for_the_same_view(tmp_path, monkeypatch
     node = commit(tmp_path, requirement=team_id)
     channel = str(live_channel.workspace_channel(tmp_path))
     config = EmbedConfig(instance_id="a" * 32, workspace=str(tmp_path), parent_origins=(), secret=b"s" * 32)
-    monkeypatch.setattr(endpoint, "probe", lambda descriptor: True)
+    monkeypatch.setattr(endpoint, "probe", lambda descriptor, **_options: True)
 
     def session(name):
         if name is None:

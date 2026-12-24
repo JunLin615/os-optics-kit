@@ -29,7 +29,8 @@ os-optics-kit render RUN --out DIR [--camera AZ,EL[,ROLL]]...
   [--browser PATH] [--timeout-s 20] [--html-only] [--overwrite]
 ```
 
-PNG capture needs Chrome or Chromium and `python -m pip install "os-optics-kit[render]"`.
+PNG capture needs Chrome or Chromium and `python -m pip install "os-optics-kit[render]"`. On Windows an installed Edge
+is used when there is neither.
 `--html-only` writes pages without browser verification or PNGs.
 
 `AZ` is the angle from the optical axis to the target-to-eye direction: 0 axial, 90 side-on.
