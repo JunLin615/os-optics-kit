@@ -664,8 +664,6 @@ class TreeSource:
         self._head: dict[str, Any] = {"branch": None, "node_id": None, "detached": False}
         self._reachable: dict[str, list[str]] = {}  # node_id -> branches whose history holds it (HEAD as "HEAD")
         self._problems: list[str] = []
-        self._artifacts: dict[str, dict] = {}
-        self._artifact_nodes: frozenset[str] | None = None  # the node ids the artifact index was built from
         self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -1650,34 +1648,49 @@ class TreeSource:
                             "provenance": self.recorded(view.node_id)}
         return json_safe(envelope)
 
-    def _artifact_index(self) -> dict[str, dict]:
-        ids = frozenset(self.store.node_ids())  # node files are content-addressed: the same ids, the same index
+    @staticmethod
+    def _reference(node: dict, sha256: str) -> dict | None:
+        """How a node names the artifact (or the resource file) ``sha256``; None when it does not."""
+        identity = node["identity"]
+        for ref in identity.get("artifacts") or ():
+            if ref["sha256"] == sha256:
+                return ref
+        for ref in identity.get("resources") or ():
+            if ref["sha256"] == sha256:
+                return {"role": "resource", "sha256": sha256, "size": ref.get("size"),
+                        "ext": st.artifact_ext(ref["path"]), "name": ref["path"]}
+        return None
+
+    def _artifact_reference(self, sha256: str) -> dict | None:
+        """The reference of a stored, valid node that names the artifact ``sha256``; None when no node does. The nodes
+        read before are asked first (a client that read the node waits for no other), then the other files, newest
+        first, each parsed and checked only when it holds the hash at all."""
+        ids = self.store.node_ids()
         with self._lock:
-            if ids == self._artifact_nodes:
-                return self._artifacts
-        index: dict[str, dict] = {}
-        for node_id in sorted(ids):
+            unread = sorted((node_id for node_id in ids if node_id not in self._read),
+                            key=lambda node_id: self._first.get(node_id, (0, None))[0], reverse=True)
+            read = [node_id for node_id in ids if node_id in self._read]
+        for node_id in [*read, *unread]:
             try:
-                identity = self._node(node_id)["identity"]
-            except wc.WorkflowError:
-                continue
-            for ref in identity.get("artifacts") or ():
-                if isinstance(ref, dict) and valid_node_id(ref.get("sha256")):
-                    index.setdefault(ref["sha256"], ref)
-            for ref in identity.get("resources") or ():
-                if isinstance(ref, dict) and valid_node_id(ref.get("sha256")) and isinstance(ref.get("path"), str):
-                    index.setdefault(ref["sha256"], {"role": "resource", "sha256": ref["sha256"],
-                                                     "size": ref.get("size"), "ext": st.artifact_ext(ref["path"]),
-                                                     "name": ref["path"]})
-        with self._lock:
-            self._artifacts, self._artifact_nodes = index, ids
-        return index
+                if node_id not in self._read:
+                    data = self.store._read(self.store.node_path(node_id))
+                    if data is None or sha256.encode("ascii") not in data:
+                        continue
+                ref = self._reference(self._node(node_id), sha256)
+            except (OSError, wc.WorkflowError):
+                continue  # a node that cannot be read names nothing
+            if ref is not None:
+                return ref
+        return None
 
     def artifact(self, sha256: str) -> tuple[bytes, dict]:
         """The stored bytes of an artifact a node references (hash-verified, bounded) and its reference."""
         if not valid_node_id(sha256):
             raise TreeSourceError("ARTIFACT_NOT_FOUND", "not an artifact sha256", 404)
-        ref = self._artifact_index().get(sha256)
+        # nothing stored under the hash: refused without looking at a node
+        if not any(name.startswith(f"{sha256}.") for name in _names(self.store.artifact_path(sha256, "x").parent)):
+            raise TreeSourceError("ARTIFACT_NOT_FOUND", f"artifact {sha256} is not in the store", 404, sha256=sha256)
+        ref = self._artifact_reference(sha256)
         if ref is None:
             raise TreeSourceError("ARTIFACT_NOT_FOUND", f"no node references artifact {sha256}", 404, sha256=sha256)
         try:
