@@ -62,6 +62,8 @@ that are not in a release yet come first, under "Unreleased".
 - A finished run without declared targets no longer shows a check mark or "met" in the Live view. The card says **Computation finished · no acceptance target set**, or **Earlier run finished** while a later attempt runs or has failed. Tabs, seats, version tree, history and design tree show it in a neutral tone (#248).
 - An open `view --tree` follows the workspace's current requirement. When a new requirement gets its first node, or `requirement use` chooses another one that has a node, the page shows that requirement's tree without a restart (#204).
 - The first `/api/tree/artifact` request on a big, just-opened design tree no longer waits for every node file to be read and checked (#203).
+- Projects that read modulator patterns from files keep them when `edit`, `field-points`, `optimize`, `architecture` or `cad import --into` writes a copy in another folder, and in every sample of a sweep, sensitivity, tolerance or candidate study. A missing or changed pattern file is reported with its name and the folder searched (#97).
+- A sweep or candidate study in which every sample ends in ERROR reports `NO_RESULT` with exit code 4 instead of `COMPLETED`, or `NO_FEASIBLE` for a constrained sweep (#97).
 
 ## 0.10.0
 
