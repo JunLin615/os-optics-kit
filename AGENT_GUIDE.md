@@ -37,7 +37,7 @@ read one before its command. `skills show [NAME [PAGE]]` prints the entry, a ref
 | Slanted-edge SFR vs design MTF | `sfr IMG --roi X,Y,W,H --out DIR`; `--design imaging.json --pixel-pitch-um P` |
 | Image simulation | `image simulate --help` |
 | SLM: LCOS or DMD | `modulator place`/`analyze`; LCOS cell physics (os-optics-lc): `skills show modulator lcos-dmd.md` |
-| Optical MTF per line | `mtf RUN --monitor P --out DIR` |
+| MTF; ray fans; distortion | `mtf RUN --monitor P --out DIR`; `fans`, `field` |
 | Field points, CRA, MTF | `field-points P.json --plane ID --angles-deg 0,5 --out DIR` |
 
 Prefix commands with `os-optics-kit`, `--help` for options.
@@ -46,7 +46,7 @@ Prefix commands with `os-optics-kit`, `--help` for options.
 
 ## What the outputs state
 
-A run states separate facts: `outcome.execution` (`COMPLETED`, or `PARTIAL` with the budgets it reached), each
+A run states: `outcome.execution` (`COMPLETED` or `PARTIAL`, with budgets reached), each
 quantity's state (a `BOUNDED` quantity is an interval), each target's assessment (`MET`, `UNMET`, `INDETERMINATE`,
 `NOT_APPLICABLE`) and `integrity` (files match their hashes). A Project without targets assesses no requirement.
 

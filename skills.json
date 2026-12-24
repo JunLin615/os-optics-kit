@@ -212,8 +212,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/fans.md",
       "pages": [],
-      "tokens": 896,
-      "sha256": "f53ae21f1a580f169bc51000969703ed4fa057f9f92ff97f5bb6bc28872f7678"
+      "tokens": 894,
+      "sha256": "2620c1c8a92aa9193f88a796e1ef3a8b5a910c39a9e41af0f4451ca6959a31d3"
     },
     {
       "name": "field",
@@ -226,8 +226,8 @@
       "pages": [
         "tools/field/stop.md"
       ],
-      "tokens": 897,
-      "sha256": "b7abd39936f6ad5bfcebce3802c7b54d581dcdaca9d15faaaac425173b4ffaf8"
+      "tokens": 898,
+      "sha256": "1fea9b7092c48404aa2ead6a978a0fe34d9edd37b158f661c7918886dfa4021d"
     },
     {
       "name": "field-points",
@@ -574,8 +574,8 @@
         "tools/study/recipe.md",
         "tools/study/session.md"
       ],
-      "tokens": 893,
-      "sha256": "ab7f607f5708b6c0db7ef2ad65559ca0a43c5974c54883abd2409f84c0f3d50d"
+      "tokens": 900,
+      "sha256": "9e1f78d7b8496366da08fbc0e9bc724afb7ddadc3f58d5134a502cd43d194fcb"
     },
     {
       "name": "summary",
@@ -586,8 +586,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/summary.md",
       "pages": [],
-      "tokens": 633,
-      "sha256": "f705b7747876c7d74c54bd967a50c58fcefd8dc65f29109af168af1e6bf5953c"
+      "tokens": 657,
+      "sha256": "eae793297400151e330647e9c1ae4679c45a38282de57c245752673dd5ac2248"
     },
     {
       "name": "sweep",
@@ -651,8 +651,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/zoom.md",
       "pages": [],
-      "tokens": 898,
-      "sha256": "93f4ceb80e09909fd28498e0019fa6dc8d27e9b0b9a60adf5dd141a70376bf7b"
+      "tokens": 899,
+      "sha256": "e5cd5ddbd6fb94f03d626a739b086d5f4bf5d937e90fa8f116005b2a5e2983d1"
     },
     {
       "name": "zos",
@@ -790,8 +790,8 @@
     },
     {
       "path": "tools/fans.md",
-      "sha256": "f53ae21f1a580f169bc51000969703ed4fa057f9f92ff97f5bb6bc28872f7678",
-      "tokens": 896
+      "sha256": "2620c1c8a92aa9193f88a796e1ef3a8b5a910c39a9e41af0f4451ca6959a31d3",
+      "tokens": 894
     },
     {
       "path": "tools/field-points.md",
@@ -815,8 +815,8 @@
     },
     {
       "path": "tools/field.md",
-      "sha256": "b7abd39936f6ad5bfcebce3802c7b54d581dcdaca9d15faaaac425173b4ffaf8",
-      "tokens": 897
+      "sha256": "1fea9b7092c48404aa2ead6a978a0fe34d9edd37b158f661c7918886dfa4021d",
+      "tokens": 898
     },
     {
       "path": "tools/field/stop.md",
@@ -980,8 +980,8 @@
     },
     {
       "path": "tools/study.md",
-      "sha256": "ab7f607f5708b6c0db7ef2ad65559ca0a43c5974c54883abd2409f84c0f3d50d",
-      "tokens": 893
+      "sha256": "9e1f78d7b8496366da08fbc0e9bc724afb7ddadc3f58d5134a502cd43d194fcb",
+      "tokens": 900
     },
     {
       "path": "tools/study/budget.md",
@@ -1000,8 +1000,8 @@
     },
     {
       "path": "tools/summary.md",
-      "sha256": "f705b7747876c7d74c54bd967a50c58fcefd8dc65f29109af168af1e6bf5953c",
-      "tokens": 633
+      "sha256": "eae793297400151e330647e9c1ae4679c45a38282de57c245752673dd5ac2248",
+      "tokens": 657
     },
     {
       "path": "tools/sweep.md",
@@ -1025,8 +1025,8 @@
     },
     {
       "path": "tools/tolerance/compensation.md",
-      "sha256": "363117954c1b92090a8bbc0b435c0e5425d6940fb07fbe7f0a25748fcb38ded6",
-      "tokens": 866
+      "sha256": "1b0be5969bc7b1fc7e966e0c08f5ee18b7c97aa52b12c178e05744ab2874c447",
+      "tokens": 876
     },
     {
       "path": "tools/tolerance/physical-groups.md",
@@ -1040,8 +1040,8 @@
     },
     {
       "path": "tools/zoom.md",
-      "sha256": "93f4ceb80e09909fd28498e0019fa6dc8d27e9b0b9a60adf5dd141a70376bf7b",
-      "tokens": 898
+      "sha256": "e5cd5ddbd6fb94f03d626a739b086d5f4bf5d937e90fa8f116005b2a5e2983d1",
+      "tokens": 899
     },
     {
       "path": "tools/zos.md",

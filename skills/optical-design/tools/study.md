@@ -19,7 +19,7 @@ kind: tool
 ## When not to use
 
 - One run: `os-optics project run`. A sequential optimiser: `optimize`, or your own loop on
-  `os_optics_kit.study.evaluation_adapter` (`docs/en/evaluation-adapter.md`).
+  `os_optics_kit.study.evaluation_adapter` (`docs/en/evaluation-adapter.md`; wheel: `python -m pydoc`).
 
 ## Inputs
 

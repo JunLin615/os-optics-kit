@@ -34,8 +34,8 @@ minimise the objective are solved and the compensated Project is run.
 - `counts`, `target_distributions` and the exit code are the as-built outcomes. The `compensation` block (stdout
   and `summary.json`) holds the stage counts, `compensated_or_as_built`, `states` and `failure_reasons`.
 - `states`: `SOLVED`; `FAILED` with a reason (`AS_BUILT_ERROR`, `EVALUATION_ERROR`, `NOT_CONVERGED`, `BOUNDS_HIT`,
-  `RUN_STOPPED`, `WORSE_THAN_AS_BUILT`), keeping the as-built result; `NOT_EVALUATED` (`COMPENSATION_NOT_RUN`): the
-  sample ran without the compensation evaluator. `solved_without_improvement` counts SOLVED samples no better than
+  `RUN_STOPPED`, `WORSE_THAN_AS_BUILT`), keeping the as-built result; `NOT_EVALUATED` (`COMPENSATION_NOT_RUN`): its
+  record was written by another evaluator, for example before studies recorded theirs. `solved_without_improvement` counts SOLVED samples no better than
   as-built.
 
 ## Running
