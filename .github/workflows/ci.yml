@@ -277,9 +277,9 @@ jobs:
           retention-days: 7
 
   engine:
-    # The one Engine every Engine job installs. An ordinary change tests a wheel built once here from Engine main
-    # (a development check); a change to the verified engine or catalog in baseline.json tests the published release
-    # it names, which each job installs from PyPI and compares with the SHA-256 the gate resolved.
+    # The one Engine every Engine job installs. A run tests a wheel built once here from Engine main
+    # (a development check); a branch that moves the verified engine or catalog in baseline.json tests the published
+    # release it names, which each job installs from PyPI and compares with the SHA-256 the gate resolved.
     name: Engine under test
     needs: [plan, engine-gate]
     if: ${{ fromJSON(needs.plan.outputs.run).engine }}
@@ -289,7 +289,6 @@ jobs:
       version: ${{ steps.select.outputs.version }}
       sha256: ${{ steps.select.outputs.sha256 }}
       wheel: ${{ steps.select.outputs.wheel }}
-      commit: ${{ steps.select.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -309,7 +308,6 @@ jobs:
           PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}
         run: |
           commit=$(git -C paired-engine rev-parse HEAD)
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
           if [[ "$SOURCE" == main ]]; then
             python -m pip install build
             python -m build --wheel --outdir "$RUNNER_TEMP/engine-wheel" paired-engine
@@ -336,11 +334,19 @@ jobs:
           path: ${{ runner.temp }}/engine-wheel/${{ steps.select.outputs.wheel }}
           if-no-files-found: error
           retention-days: 7
+      - name: Share the prescription fixtures of the same Engine checkout
+        if: ${{ fromJSON(needs.plan.outputs.run).dist }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-fixtures
+          path: paired-engine/tests/fixtures/
+          if-no-files-found: error
+          retention-days: 7
 
   engine-tests:
     # The whole test suite with the Engine installed and an empty catalog store (catalog tests skip themselves), in
-    # groups (scripts/ci_plan.py, TEST_GROUPS) with one worker per core; a change that reaches only some test files runs
-    # those. The tests that need the machine to themselves (SERIAL_TESTS) run alone afterwards, in the same environment.
+    # groups (scripts/ci_plan.py, TEST_GROUPS) with one worker per core. The tests that need the machine to
+    # themselves (SERIAL_TESTS) run alone afterwards, in the same environment.
     name: Engine tests (group ${{ matrix.group }})
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).tests }}
@@ -423,8 +429,8 @@ jobs:
   engine-windows:
     # The design-tree tests (scripts/ci_plan.py, WINDOWS_TESTS: file locks, atomic replaces, crash recovery and the
     # 8-process x 300-commit stress) on Windows, with the Engine "Engine under test" selected, installed and checked by
-    # the same alignment runner as "Engine tests" and an empty catalog store. Selected whenever the plan selects one of
-    # those test files; Linux runs them in "Unit tests" and "Engine tests".
+    # the same alignment runner as "Engine tests" and an empty catalog store. Linux runs them in
+    # "Unit tests" and "Engine tests".
     name: Engine tests on Windows (design tree)
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).windows }}
@@ -547,7 +553,7 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" --run-url "$RUN_URL" --artifact-url "$ARTIFACT_URL"
 
   engine-cases:
-    # Each dispatch verifies every case afresh. Tree reuse records support PRs and pushes only.
+    # Each run verifies every case afresh.
     name: Verify cases
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).cases }}
@@ -617,9 +623,7 @@ jobs:
           retention-days: 14
 
   engine-browser:
-    # Chrome with the selected Engine, in as many jobs as the selected tests need (scripts/ci_plan.py, browser_shards):
-    # a change to the Viewer's pages runs every viewer test, one to the figure or presentation code that suite, and one
-    # that only reaches them through other modules a smoke.
+    # Chrome with the selected Engine, in as many jobs as the selected tests need (scripts/ci_plan.py, browser_shards).
     name: Browser, viewer and presentation (${{ matrix.shard.name }})
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).browser }}
@@ -709,8 +713,7 @@ jobs:
           path: run-alignment/browser-tests.xml
           if-no-files-found: warn
           retention-days: 14
-      # Full-size animations and 4K figures in English and Chinese, once, for a change to the code that draws them and
-      # for a release preparation (scripts/ci_plan.py, PRESENTATION_SOURCES).
+      # Full-size animations and 4K figures in English and Chinese, once.
       - name: Presentation demo from the beam-expander case
         id: demo
         if: >-
@@ -740,14 +743,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/check_prescription_dist.py
           sparse-checkout-cone-mode: false
-      # the fixtures of the very Engine commit the selected wheel or release was built from
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: JunLin615/os-optics
-          ref: ${{ needs.engine.outputs.commit }}
-          path: paired-engine
-          persist-credentials: false
-          sparse-checkout: tests/fixtures
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.plan.outputs.newest }}
@@ -755,6 +750,11 @@ jobs:
         with:
           name: dist
           path: dist
+      # the fixtures of the very Engine commit the selected wheel or release was built from
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-fixtures
+          path: engine-fixtures
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.engine.outputs.wheel != '' }}
         with:
@@ -771,7 +771,7 @@ jobs:
         run: |
           options=(--engine-version "$ENGINE" --engine-sha256 "$ENGINE_SHA256")
           if [[ -n "$WHEEL" ]]; then options+=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL"); fi
-          python scripts/check_prescription_dist.py --dist dist --fixtures paired-engine/tests/fixtures "${options[@]}"
+          python scripts/check_prescription_dist.py --dist dist --fixtures engine-fixtures "${options[@]}"
 
   development-mains:
     # Build this Kit revision alongside Engine main and Lens main in a clean environment.
