@@ -1058,7 +1058,7 @@ def earlier_output(out_dir: Path, request: Request) -> tuple[list[str], list[str
         recorded = {entry.get("file"): entry.get("sha256") for entry in report.get("imaging") or []}
     else:
         evaluated = _json_object(out_dir / "evaluated-project.json")
-        input_hash = wc.check(evaluated).get("engine_input_hash") if evaluated else None
+        input_hash = wc.check(evaluated, out_dir).get("engine_input_hash") if evaluated else None
     if input_hash is None:
         return [], []
 
