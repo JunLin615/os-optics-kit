@@ -135,7 +135,7 @@ from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
 if TYPE_CHECKING:
     from ..constraint_policy import Policy
 
-from ..imaging_results import basis_facts as _basis_facts, quantity_kind as _quantity_kind
+from ..imaging_results import basis_facts as _basis_facts, frequency_index, quantity_kind as _quantity_kind
 from ..workflow_common import VALUE_USES, target_basis_state, target_value_use, value_usable
 
 AGGREGATIONS = ("sum_squares", "sum_abs", "max_abs")
@@ -1120,7 +1120,7 @@ def _mtf_member(analysis: Any, q: Any, frequency: float) -> dict[str, Any]:
         reading.update(reason="NO_CURVE", message="a transfer curve must reference its own line and direction")
     axis = analysis.arrays.get(f"{prefix}.frequencies_cyc_per_mm")
     if isinstance(curve, list) and isinstance(axis, list) and len(curve) == len(axis):
-        index = next((i for i, f in enumerate(axis) if abs(float(f) - frequency) <= 1e-9 * max(1.0, frequency)), None)
+        index = frequency_index(axis, frequency)
         if index is not None and curve[index] is not None:
             reading["value"] = float(curve[index])
     kind, failed = _basis_facts(q.value_basis)

@@ -43,7 +43,8 @@ kind: tool
 - `mtf-<source>-<index>.png` uses dashed lines for a single line's diffraction
   limit or a spectral sum's coarse grid. `imaging.json` is saved in RUN mode.
 - Exit 0 for `COMPLETED`, 2 for `INCOMPLETE` with files written, 4 on refusal.
-  `NOT_CONVERGED` keeps values. `BEYOND_NYQUIST` and refused samples leave empty cells.
+  `NOT_CONVERGED` keeps values. A request with `convergence` false is not checked
+  (`counts.convergence_not_checked_curves`). `BEYOND_NYQUIST` and refused samples leave empty cells.
 
 ## Minimal example
 

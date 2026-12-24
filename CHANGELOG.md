@@ -13,6 +13,11 @@ that are not in a release yet come first, under "Unreleased".
   passes beside a lens and still reaches the plane is named with the surfaces it missed (`CHIEF_RAY_PATH_DIFFERS`), and
   `field` gives it no distortion or focus. `field --allow-other-paths` keeps the values for a system whose fields take
   different paths by design.
+- `mtf`, `field-points` and MTF constraints find a requested frequency that the Engine stores with 9 significant digits,
+  such as the Nyquist frequency of a 3.4 um pixel. They reported it as `FREQUENCY_NOT_SAMPLED`.
+- `mtf` no longer counts a clipped line as missing when the request leaves out its wavelength, gives lines with similar
+  source names separate figures, and counts curves whose convergence was not checked. `sfr --design` names a design
+  curve that did not converge.
 
 ## 0.10.0
 

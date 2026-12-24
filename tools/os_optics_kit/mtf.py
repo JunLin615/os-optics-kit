@@ -37,8 +37,9 @@ Writes (DIR new or empty, else OUTPUT_EXISTS unless --overwrite):
              #poly uses dashed lines for the coarse grid when available. Missing curves are named in the figure. Needs matplotlib: python -m pip install "os-optics-kit[plot]".
   imaging.json   RUN mode only: the Engine's analysis.
 
-Stdout: one compact JSON summary. Exit 0 COMPLETED (every line's tangential and sagittal MTF is KNOWN and converged and
-every requested field was analysed), 2 INCOMPLETE (written anyway; mtf.json says what is missing), 4 refused: JSON
+Stdout: one compact JSON summary. Exit 0 COMPLETED (every line's tangential and sagittal MTF is KNOWN, none failed its
+convergence check and every requested field was analysed; a request with convergence false runs no check, and
+counts.convergence_not_checked_curves says so), 2 INCOMPLETE (written anyway; mtf.json says what is missing), 4 refused: JSON
 error on stderr (BAD_ARGUMENT, OUTPUT_EXISTS, IMAGING_INVALID, MONITOR_NOT_FOUND, CONFIGURATION_REQUIRED,
 IMAGING_RUN_MISMATCH, RUN_UNREADABLE, ANALYSIS_REFUSED, PLOT_EXTRA_MISSING, ENGINE_NOT_INSTALLED).
 
@@ -221,19 +222,26 @@ def imaging_of(run: str | Path, monitor: str, request: dict[str, Any] | None = N
     return document
 
 
-def clipped_fields(results_monitor: dict[str, Any], document: dict[str, Any]) -> list[dict[str, Any]]:
+def clipped_fields(results_monitor: dict[str, Any], document: dict[str, Any],
+                   results_paths: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Lines of a run that reach the plane only outside its active area and that an imaging request without
     ``fields`` therefore leaves out: ``{line_id, source_id, state, reason OUTSIDE_ACTIVE_AREA, uv_mm,
     miss_distance_mm, message}`` from the run monitor's ``outside_active_area`` (none when the request names its
-    fields: the Engine then analyses them wherever they land)."""
+    fields: the Engine then analyses them wherever they land). With ``results_paths``
+    (``RunResults.paths()``) a line that the request's ``wavelengths_nm`` leaves out is not missing."""
     request = (document.get("settings") or {}).get("request") or {}
     if request.get("fields"):
         return []
+    wanted = request.get("wavelengths_nm")
+    wavelengths = {path.get("path_id"): path.get("wavelength_nm") for path in results_paths or ()}
     analysed = {line["line_id"] for line in ir.lines(document)}
     out: dict[str, dict[str, Any]] = {}
     for crossing in results_monitor.get("outside_active_area") or []:
         line = ir.line_of_path(crossing.get("path_id"))
         if line is None or line in analysed or line in out:
+            continue
+        wavelength = _number(wavelengths.get(crossing.get("path_id")))
+        if wanted and wavelength is not None and not any(abs(wavelength - float(w)) <= 1e-6 for w in wanted):
             continue
         out[line] = {"line_id": line, "source_id": line.rpartition("#")[0], "state": "NOT_ANALYSED",
                      "reason": "OUTSIDE_ACTIVE_AREA", "uv_mm": crossing.get("uv_mm"),
@@ -380,6 +388,22 @@ def figure_name(line_id: str) -> str:
     return f"mtf-{_SAFE_NAME.sub('_', source or line_id)}-{_SAFE_NAME.sub('_', index)}"
 
 
+def figure_names(line_ids: list[str]) -> dict[str, str]:
+    """line id -> :func:`figure_name`, with ``-2``, ``-3``, ... where lines would share a file, also on a file system
+    that ignores case (sources ``SRC 1`` and ``SRC_1``, or ``src`` and ``SRC``)."""
+    names: dict[str, str] = {}
+    taken: set[str] = set()
+    for line_id in line_ids:
+        base = name = figure_name(line_id)
+        number = 1
+        while name.lower() in taken:
+            number += 1
+            name = f"{base}-{number}"
+        taken.add(name.lower())
+        names[line_id] = name
+    return names
+
+
 def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, Any] | None = None,
           clipped: list[dict[str, Any]] | None = None,
           routes: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -389,6 +413,7 @@ def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, An
     request = (document.get("settings") or {}).get("request") or {}
     reference = str(request.get("reference") or DEFAULT_REFERENCE)
     lines, counts = [], {"lines": 0, "curves": 0, "usable_curves": 0, "not_converged_curves": 0,
+                         "convergence_not_checked_curves": 0,
                          "declined_curves": 0, "beyond_nyquist_values": 0, "rows": 0}
     for line in ir.lines(document):
         if line["field_state"] is not None or not line["frequencies_cyc_per_mm"]:
@@ -400,6 +425,7 @@ def build(document: dict[str, Any], *, source: dict[str, Any], run: dict[str, An
         counts["curves"] += len(curves)
         counts["usable_curves"] += sum(c["usable"] for c in curves)
         counts["not_converged_curves"] += sum(c["status"] == ir.NOT_CONVERGED for c in curves)
+        counts["convergence_not_checked_curves"] += sum(c["usable"] and c["converged"] is None for c in curves)
         counts["declined_curves"] += sum(not c["usable"] for c in curves)
         counts["beyond_nyquist_values"] += sum(v is None for c in curves for v in c["values"] or ())
         counts["rows"] += 2 * len(line["frequencies_cyc_per_mm"])
@@ -453,7 +479,8 @@ def _frequencies_text(frequencies: list[Any]) -> str:
     return ", ".join(shown) if len(shown) <= 3 else f"{shown[0]} to {shown[-1]}"
 
 
-def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenance_text: str) -> dict[str, Any]:
+def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenance_text: str,
+              name: str | None = None) -> dict[str, Any]:
     """One line's figure: tangential and sagittal MTF (solid) and their diffraction limits (dashed); a curve without
     values is not drawn and is named in the figure, an unconverged one is labelled. Returns ``finish``'s paths."""
     guard_delivery("mtf")
@@ -533,7 +560,7 @@ def plot_line(line: dict[str, Any], out_dir: str | Path, *, style: Any, provenan
             fig.tight_layout(rect=(0, 0.06, 1, 1))
         caption_text = (style.t("caption.mtf_polychromatic", line=line["line_id"]) if poly
                         else style.t("caption.mtf", line=line["line_id"], wavelength=wavelength))
-        written = pr.finish(fig, out_dir, figure_name(line["line_id"]), style, provenance_text, caption_text)
+        written = pr.finish(fig, out_dir, name or figure_name(line["line_id"]), style, provenance_text, caption_text)
     return {**written, "drawn": drawn, "not_drawn": missing}
 
 
@@ -546,8 +573,9 @@ def _figures(report: dict[str, Any], out_dir: Path, imaging_path: Path, theme: A
                       catalog_version=(identity["run"] or {}).get("catalog_version") if identity["run"] else "unknown",
                       language=style.language)
     out = []
+    names = figure_names([line["line_id"] for line in report["lines"]])
     for line in report["lines"]:
-        written = plot_line(line, out_dir, style=style, provenance_text=text)
+        written = plot_line(line, out_dir, style=style, provenance_text=text, name=names[line["line_id"]])
         line["figure"] = wc.relative(written["png"], out_dir)
         out.append({"line_id": line["line_id"], "png": line["figure"], "not_drawn": written["not_drawn"]})
     return out
@@ -652,7 +680,8 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
         check_run(document, identity)
         if monitor is not None:
             plane = _monitor(results, run_dir, monitor)
-            clipped, routes = clipped_fields(plane, document), chief_ray_paths(plane, document)
+            clipped = clipped_fields(plane, document, results.paths())
+            routes = chief_ray_paths(plane, document)
     source = {"mode": "imaging" if imaging is not None else "run",
               "run": Path(run).as_posix() if run is not None else None,
               "run_directory": run_dir.as_posix() if run_dir is not None else None,
@@ -707,5 +736,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 __all__ = ["CONVENTIONS", "CSV_COLUMNS", "EXIT_CODES", "SCHEMA", "analyse", "build", "check_run", "chief_ray_paths", "clipped_fields",
-           "figure_name", "imaging_of", "main", "not_analysed", "plot_line", "read_csv", "resolve_run", "rows",
+           "figure_name", "figure_names", "imaging_of", "main", "not_analysed", "plot_line", "read_csv", "resolve_run", "rows",
            "run_identity", "run_imaging", "summary", "write", "write_csv"]
