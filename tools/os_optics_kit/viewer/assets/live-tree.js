@@ -35,9 +35,10 @@
    Updates come on the page's one SSE stream (/api/events, event "tree", passed in by live.js through
    window.OSOpticsTree.message): {kind: "events", from_seq, tree_seq} adds the new nodes (fetched after from_seq);
    a from_seq other than the page's tree_seq (dropped messages), {kind: "resync"} (a journal rotation, a seq gap, a
-   ref or HEAD move that made earlier nodes reachable again, a reset or an unreadable read), a hello naming another
-   tree_seq, or a reconnect (window.OSOpticsTree.connected) re-reads the authoritative state (/api/tree/state and every
-   page of /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry.
+   ref or HEAD move that made earlier nodes reachable again, a reset, an unreadable read, or the viewer now showing
+   the tree of another requirement: the current one), a hello naming another tree or tree_seq, or a reconnect
+   (window.OSOpticsTree.connected) re-reads the authoritative state (/api/tree/state and every page of
+   /api/tree/nodes): nodes are kept by node id, so a re-read never duplicates an entry.
 
    Scoped (window.OSOpticsTree.scope({mode, design, session, lineage}), from live.js scopeTo: the host named a
    requirement or a conversation): the tree is the scope's own, read from /api/tree/scope (tree_source.ScopedTrees) in
@@ -300,7 +301,7 @@
     if (!m || typeof m !== 'object') return;
     if (T.scope) { if (T.groups === null) scopedResync(); else probe(); return; }   // the scope's tree has its own read
     if (T.resyncing || T.seq === null) { T.buffer.push(m); if (T.seq === null && !T.resyncing) resync(); return; }
-    if (m.kind === 'hello') { if (m.tree_seq !== T.seq) resync(); return; }
+    if (m.kind === 'hello') { if (m.tree_seq !== T.seq || (m.store && m.store !== baseStore())) resync(); return; }
     if (m.kind === 'resync') { resync(); return; }
     if (m.kind !== 'events') return;
     if (typeof m.tree_seq === 'number' && m.tree_seq <= T.seq) return;          // already read (a re-read was newer)
