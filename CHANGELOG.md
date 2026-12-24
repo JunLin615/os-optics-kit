@@ -15,6 +15,7 @@ that are not in a release yet come first, under "Unreleased".
 - The figure studio's Video preset has **Export all layers**: one ZIP with the composite, optics, rays and labels as PNG files of the same size and origin. Empty layers are skipped and named. A workbench receives the ZIP when it lists `downloads: ["zip"]` in its challenge, else the PNG files one by one. **Preview on** shows a transparent figure over a checkerboard, white or dark without changing any file (#252).
 - The Live result card says on a line of its own when a result is outside the model's scope or the Engine status is undetermined, apart from the targets (#248).
 - The Live page says why a finished attempt shows no beam: still being checked, replaced, run folder gone, other input, or not current with the reason. Beside it is a command that recomputes the recorded Project as a new attempt. The closed Figure button gives the same reason (#250).
+- Live view: **HOLD VIEW** (保持视角, key `H`) keeps the camera on the framing you chose, still open to orbit, pan and zoom, while light, results and newer versions of the same design go on. Releasing it, or going to another design, gives the camera back. Off by default (#251).
 
 ### Changed
 
