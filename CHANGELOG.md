@@ -18,6 +18,9 @@ that are not in a release yet come first, under "Unreleased".
 - `mtf` no longer counts a clipped line as missing when the request leaves out its wavelength, gives lines with similar
   source names separate figures, and counts curves whose convergence was not checked. `sfr --design` names a design
   curve that did not converge.
+- The open viewer frames the whole design again when a new revision moves or adds parts and the reader has not moved the
+  camera. It kept the earlier frame, so parts could sit off screen. The note shown while a revision loads now follows a
+  language switch, and an edit of a Project with a stale run no longer reads that run's scene again each time.
 
 ## 0.10.0
 

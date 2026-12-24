@@ -619,6 +619,23 @@ class ViewerLiveFollowAndResilienceTests(unittest.TestCase):
                     t0 = time.monotonic()
                 self.assertLess(time.monotonic() - t0, 3.0)
 
+    def test_the_view_of_a_stale_run_is_built_once(self):
+        """Kit #71: only the camera directions of a historical run are used, so an edit does not rebuild its scene."""
+        from unittest import mock
+
+        from os_optics_kit.viewer import snapshot
+
+        with TempDir() as run:
+            (run / "manifest.json").write_text("{}", encoding="utf-8")
+            with mock.patch.object(snapshot, "_read_camera_basis", side_effect=[None, {"camera_presets": 1},
+                                                                                {"camera_presets": 2}]) as read:
+                self.assertIsNone(snapshot._historical_camera_basis(run))  # not readable yet: asked again
+                for _edit in range(3):
+                    self.assertEqual(snapshot._historical_camera_basis(run), {"camera_presets": 1})
+                self.assertEqual(read.call_count, 2)
+                (run / "manifest.json").write_text('{"run": 2}', encoding="utf-8")  # another run in the directory
+                self.assertEqual(snapshot._historical_camera_basis(run), {"camera_presets": 2})
+
     def test_project_with_run_never_relabels_stale_run_after_project_edit(self):
         with TempDir() as tmp:
             doc_a = _multichannel_project(power_w=0.001)
