@@ -732,8 +732,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": {"code": "BAD_ARGUMENT", "message": "invalid arguments"}}), file=sys.stderr)
         return 4
     try:
+        wc.refuse_directory(args.out)
         document = build(args.run, args.monitor, args.efl, stop_tolerance_mm=args.stop_tolerance_mm,
                          allow_other_paths=args.allow_other_paths)
+    except wc.WorkflowError as exc:
+        print(json.dumps({"error": exc.as_dict()}), file=sys.stderr)
+        return 4
     except (FieldError, ray_fans.FanError) as exc:
         error: dict = {"code": exc.code, "message": str(exc)}
         if exc.details is not None:

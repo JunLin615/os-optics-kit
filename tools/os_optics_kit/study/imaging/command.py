@@ -150,6 +150,7 @@ def dispatch(args):
     design_scope.guard_review()
     if args.action == "commit-sealed" or getattr(args, "commitment", None) is not None:
         design_scope.guard_delivery("sealed_batch", evaluator_only=True)
+    wc.refuse_directory(args.out)
     profile.require(not args.out.exists(), "use a new output file", code="OUTPUT_EXISTS")
     try:
         doc = _run(args)

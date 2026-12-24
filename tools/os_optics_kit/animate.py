@@ -38,7 +38,6 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import math
-import os
 from pathlib import Path
 from typing import Any
 
@@ -1057,7 +1056,7 @@ class _Mp4:
         import imageio_ffmpeg
 
         self.path = Path(path)
-        self.tmp = self.path.with_name(f".{self.path.stem}.tmp-{os.getpid()}.mp4")
+        self.tmp = wc.temporary_beside(self.path, ".mp4")
         self.writer = imageio_ffmpeg.write_frames(
             str(self.tmp), tuple(size), fps=fps, codec="libx264", quality=None, macro_block_size=1,
             pix_fmt_in="rgb24", pix_fmt_out="yuv420p", ffmpeg_log_level="error",
@@ -1073,7 +1072,7 @@ class _Mp4:
 
     def close(self):
         self.writer.close()
-        os.replace(self.tmp, self.path)
+        wc.move_into_place(self.tmp, self.path)
 
     def abort(self):
         try:
@@ -1091,10 +1090,9 @@ def _quantize(rgb):
 
 def _write_gif(path, frames, durations):
     path = Path(path)
-    tmp = path.with_name(f".{path.stem}.tmp-{os.getpid()}.gif")
-    frames[0].save(tmp, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0,
-                   disposal=1, optimize=False)
-    os.replace(tmp, path)
+    with wc.atomic_output(path, ".gif") as tmp:
+        frames[0].save(tmp, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0,
+                       disposal=1, optimize=False)
 
 
 # --------------------------------------------------------------------------------------------- plans
