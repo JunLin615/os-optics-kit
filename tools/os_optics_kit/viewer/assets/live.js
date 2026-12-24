@@ -276,6 +276,7 @@
     if (doc.variant !== undefined) C.variant = nameOf(doc.variant);
     if (Array.isArray(doc.designs)) C.designs = doc.designs.filter(function (x) { return typeof x === 'string' && x; });
     if (doc.case_id !== undefined) C.id = doc.case_id;
+    if (doc.scene_style !== undefined) { C.sceneStyle = doc.scene_style; restyle(); }
     C.legacy = !!doc.legacy;
     C.archived = !!doc.archived;
     C.title = String(doc.title || C.title || doc.case_id || key);
@@ -422,7 +423,7 @@
     live.liveSeq = m.live_seq;
     clockFrom(m.server_time);
     var out = [];
-    if (m.kind === 'home') { live.home = m.snapshot; emit('home'); return; }
+    if (m.kind === 'home') { live.home = m.snapshot; restyle(); emit('home'); return; }
     if (m.kind === 'case') {
       var known = !!live.cases[m.case_key];
       var C0 = applyCase(Object.assign({}, m.case || {}, { case_key: m.case_key }));
@@ -492,6 +493,7 @@
       live.loaded = true;
       clockFrom(st.server_time);
       live.home = st.home || null;
+      restyle();
       if (Array.isArray(st.designs)) {
         live.designs = Object.create(null);
         live.specs = Object.create(null);
@@ -1313,6 +1315,7 @@
     }).then(function (model) {
       if (gen !== scopeGen) { model.dispose(); return; }   // asked for under another scope: dropped (asked again if wanted)
       delete loading[key];
+      model.setStyle(styleOf(model.owner));
       models[key] = { model: model, used: now() };
       evict();
       tick(true);
@@ -1322,6 +1325,16 @@
       failed[key] = now();
       if (e && e.status === 409) resync();   // superseded: the state names the newer snapshot
     });
+  }
+  // every design is drawn in its own style ('optical' unless the server says 'bench'), the kept benches of the designs
+  // off stage included: a new style shows at once, on the scene already there
+  function styleOf(owner) {
+    var doc = owner === HOME ? live.home : owner === EXAMPLE ? example.info : live.cases[owner];
+    var told = doc && (owner === HOME || owner === EXAMPLE ? doc.scene_style : doc.sceneStyle);
+    return told && told.style === 'bench' ? 'bench' : 'optical';
+  }
+  function restyle() {
+    Object.keys(models).forEach(function (k) { models[k].model.setStyle(styleOf(models[k].model.owner)); });
   }
   // a cached bench whose attempt has moved on to another snapshot (or is gone) will not be featured again
   function staleModel(k) {
@@ -1788,6 +1801,7 @@
         return LS.Model.build ? LS.Model.build(stage, doc) : new LS.Model(stage, doc);
       }).then(function (model) {
         if (!model) return null;
+        model.setStyle(styleOf(EXAMPLE));
         model.owner = EXAMPLE; model.attemptKey = null; model.versionId = null; model.snapshotId = null;
         return stage.precompile ? stage.precompile(model) : model;
       });
