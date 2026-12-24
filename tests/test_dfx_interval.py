@@ -234,6 +234,18 @@ class CertifiedMaximumTests(unittest.TestCase):
         self.assertGreater(found.bound, found.value)
         self.assertLessEqual(2 / (3 * math.sqrt(3)), found.bound)
 
+    def test_rounding_noise_is_a_bound_not_a_value(self):
+        # adding and taking away 10^12 leaves about four decimals: evaluated at 1/3, f lies above its true maximum there
+        def f(x):
+            return (x + 1e12) - 1e12
+
+        self.assertGreater(f(1 / 3), 1 / 3)
+        found = iv.certified_max(f, 0.0, 1 / 3)
+        self.assertFalse(found.tight)
+        self.assertLessEqual(found.value, 1 / 3)
+        self.assertLessEqual(1 / 3, found.bound)
+        self.assertLess(found.bound - found.value, 1e-3)
+
     def test_monotonic_and_constant_functions_are_exact_at_once(self):
         found = iv.certified_max(lambda x: x * x + 1.0, 0.0, 3.0)
         self.assertEqual((found.value, found.r, found.tight), (10.0, 3.0, True))

@@ -126,7 +126,7 @@ Project 保留目录数据的来源。仅修改数值的确定方式不会改变
 要做别的工作，可将会话绑定到另一个需求，或先在宿主会话之外运行一次 `requirement use` 或 `requirement new`。
 从其他需求查看时，`requirement list` 和查看器仍会列出这项交付的名称，但不显示内容。
 查看器不会因此在该交付中登记访问尝试，已经打开的树会继续显示。
-查看器和 `live case list` 不列出这项交付的实时运行，`live case show`、`live case current` 和
+查看器和 `live case list` 不列出这项交付的实时运行，`live case show`、`live case current`、`live case style` 和
 `live run --case` 会拒绝访问。查看器按启动它的会话的权限显示内容，任何拿到地址的人都能看到，
 因此不要把设计者的查看器地址交给评审。
 设计者把初始化时得到的 `run_id` 交给计量宿主。

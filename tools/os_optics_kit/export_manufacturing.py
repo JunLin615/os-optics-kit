@@ -49,7 +49,7 @@ COMPUTED_DECIMALS = 6
 SURFACE_TABLE = "surface_table"
 LENS_PART = "lens_part"
 #: Fields the spec (``--spec``) or the requirements file (``--requirements``) can state, for the loss log's advice.
-REQUIREMENT_FIELDS = ("centre_thickness_tolerance", "outline_tolerance", "radius_tolerance", "form")
+REQUIREMENT_FIELDS = ("centre_thickness_tolerance", "outline_tolerance", "radius_tolerance", "form", "chamfer")
 REQUIREMENTS_ONLY = ("slope_error",)
 LIMITATIONS = (
     "Elements are keyed by the Project's component instance id (L2:G1 for a glass gap of a cemented component). The "
@@ -288,9 +288,10 @@ def _slope_field(slope: Any) -> dict:
     return _field(value, None, None, slope.source)
 
 
-def _chamfer_field(spec: Any, sid: str, chamfer: Any) -> dict:
-    if chamfer is None:
+def _chamfer_field(stated: Any) -> dict:
+    if stated is None:
         return _field()
+    chamfer = stated.chamfer
     if chamfer.none:
         value: Any = "none"
     else:
@@ -298,7 +299,7 @@ def _chamfer_field(spec: Any, sid: str, chamfer: Any) -> dict:
         value = {"width": chamfer.width_text, "angle_deg": chamfer.angle_deg_text,
                  "width_tolerance": None if tolerance is None
                  else {"plus": tolerance.plus_text, "minus": tolerance.minus_text}}
-    return _field(value, "mm", chamfer.text(), _spec_source(spec, f"surfaces.{sid}.chamfer"))
+    return _field(value, "mm", chamfer.text(), stated.source)
 
 
 # --------------------------------------------------------------------------------------------- the model
@@ -358,7 +359,7 @@ def _surface(part: Any, surface: Any, index: int, row: dict, spec: Any, requirem
         entry[name] = _text_field(spec, f"surfaces.{sid}.{name}", getattr(surface_spec, name), iso=True)
     entry["roughness"] = _text_field(spec, f"surfaces.{sid}.roughness", surface_spec.roughness, iso=False)
     entry["coating"] = _text_field(spec, f"surfaces.{sid}.coating", surface_spec.coating, iso=False)
-    entry["chamfer"] = _chamfer_field(spec, sid, surface_spec.chamfer)
+    entry["chamfer"] = _chamfer_field(surface_req.chamfer)
     return entry
 
 
