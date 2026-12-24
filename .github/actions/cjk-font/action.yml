@@ -2,7 +2,8 @@ name: Chinese font
 description: Install Noto Sans CJK (fonts-noto-cjk) for the tests that draw or measure Chinese text.
 
 # The package comes from this repository's Actions cache; without it, from the runner's apt mirror, in a few attempts of
-# limited length: a slow mirror once took 45 minutes for the 61 MB package. The step fails unless the font is installed.
+# limited length: a slow mirror once took 45 minutes for the 61 MB package. A cached package is installed only with the
+# SHA-256 below (Ubuntu 26.04, 1:20240730+repack1-1build1). The step fails unless the font is installed.
 runs:
   using: composite
   steps:
@@ -18,4 +19,6 @@ runs:
         key: ${{ steps.image.outputs.key }}
     - name: Install the font
       shell: bash
-      run: bash "$GITHUB_ACTION_PATH/install.sh" "$HOME/.cache/cjk-font"
+      env:
+        SHA256: be378a571b8f49b4b9146f7d13b31990950d35ee3e0bf1999f554c3ed5670dc0
+      run: bash "$GITHUB_ACTION_PATH/install.sh" "$HOME/.cache/cjk-font" "$SHA256"
