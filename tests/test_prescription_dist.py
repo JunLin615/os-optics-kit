@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -109,6 +110,29 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"os-optics 0\.16\.0\.dev0, the selected Engine is 0\.15\.0"):
             self.install(FakePip("0.16.0.dev0", digest, engine_url=wheel.as_uri()), engine_wheel=wheel,
                          version="0.15.0", sha256=digest)
+
+    def test_a_release_that_the_index_does_not_list_yet_is_tried_again(self):
+        refusal = subprocess.CalledProcessError(1, "pip")
+
+        def late(pip, refusals):
+            def run(*args, **options):
+                if "install" in args and refusals:
+                    refusals.pop()
+                    raise refusal
+                return pip(*args, **options)
+            return run
+
+        with mock.patch.object(dist.time, "sleep") as sleep:
+            _, engine = self.install(late(FakePip(), [1]), version="0.15.0", sha256=SHA)
+            self.assertEqual((engine["metadata"]["version"], sleep.call_count), ("0.15.0", 1))
+            # still missing after the last wait: pip's own failure
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.install(late(FakePip(), [1] * 3), version="0.15.0", sha256=SHA)
+            self.assertEqual(sleep.call_count, 3)
+            # the Kit's own range is not a release that was just selected
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.install(late(FakePip(), [1]))
+            self.assertEqual(sleep.call_count, 3)
 
     def test_the_distribution_check_installs_with_the_selection(self):
         # the traced environment is the one install() pinned: check_distribution hands the selection on
