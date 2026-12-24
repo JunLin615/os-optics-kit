@@ -171,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
             return lens_export.export_lenses(args)
         from .cad import assemble
 
+        wc.refuse_directory(args.report)
         return assemble.inspect_file(args) if args.command == "inspect" else assemble.import_file(args)
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)

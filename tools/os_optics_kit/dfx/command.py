@@ -308,8 +308,7 @@ def profile_show(args: Any) -> dict[str, Any]:
 
 
 def _check_out_file(out: Path, overwrite: bool, args: Any) -> None:
-    if out.is_dir():
-        raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} is a directory", out=out.as_posix())
+    wc.refuse_directory(out)
     if out.exists() and not overwrite:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.as_posix()} exists; choose a new file or use --overwrite",
                                out=out.as_posix())

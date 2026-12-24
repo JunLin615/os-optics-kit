@@ -18,6 +18,11 @@ that are not in a release yet come first, under "Unreleased".
 - `mtf` no longer counts a clipped line as missing when the request leaves out its wavelength, gives lines with similar
   source names separate figures, and counts curves whose convergence was not checked. `sfr --design` names a design
   curve that did not converge.
+- A command whose output is one file refuses an existing folder with `OUTPUT_IS_DIRECTORY` before it computes anything.
+  `field` printed a traceback and other commands a bare system error.
+- Gallery, animation, modulator pattern and CAD import files are written under a name of their own and moved into place.
+  Two processes can write the same file, a file held open for a moment on Windows is retried, and a failed write leaves
+  nothing behind. A bundle that cannot replace the earlier one puts it back.
 
 ## 0.10.0
 

@@ -623,10 +623,8 @@ def _write_new(path: Path, data: bytes, overwrite: bool) -> None:
     if path.exists() and not overwrite:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{path.as_posix()} exists; use --overwrite to replace it",
                                out=path.as_posix())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(data)
-    temporary.replace(path)
+    with wc.atomic_output(path) as temporary:
+        temporary.write_bytes(data)
 
 
 def _statistics(array, content: str) -> dict:
@@ -1026,6 +1024,7 @@ def main(argv: list[str] | None = None) -> int:
             args = parser.parse_args(argv)
         except ValueError as exc:
             raise wc.WorkflowError("BAD_ARGUMENT", str(exc)) from None
+        wc.refuse_directory(getattr(args, "out", None))
         if args.command == "profiles":
             rows = profiles(args.mechanism, args.wavelength_nm, args.pitch_um, args.resolution)
             return {"schema": PROFILES_SCHEMA, "schema_version": SCHEMA_VERSION, "status": "COMPLETED",
