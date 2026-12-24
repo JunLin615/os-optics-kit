@@ -190,18 +190,19 @@
     {
       "name": "export",
       "kind": "tool",
-      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.",
-      "version": "0.3.0",
+      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.",
+      "version": "0.4.0",
       "command": "os-optics-kit export",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/export.md",
       "pages": [
+        "tools/export/compare.md",
         "tools/export/manufacturing.md",
         "tools/export/pieces.md",
         "tools/export/tolerance-report.md"
       ],
-      "tokens": 877,
-      "sha256": "5e4631a2cf268029e5f93e8d80020eebd1b6b796e0e0d4b40701ef70c5bc0da6"
+      "tokens": 894,
+      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb"
     },
     {
       "name": "fans",
@@ -491,8 +492,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
-      "tokens": 880,
-      "sha256": "7b7c9499dc49065371a2a3b5a38742ad3190357f7f6f9ad81e5cfaac01c8df71"
+      "tokens": 895,
+      "sha256": "5acb22d1ce88a2c6c1e66bc004f17713f3af1b24a190aa9eac380ff51aeff4c4"
     },
     {
       "name": "report",
@@ -675,8 +676,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "1cd6853cf1320e4647441643f9811e2369e1b5c3e5043ef5afea8e56718d74f2",
-      "tokens": 900
+      "sha256": "b5fad0c4ff9643a27e697ea0f776bf010d0691fe59a7236f2774d72b45135756",
+      "tokens": 891
     },
     {
       "path": "contrib/contrib-case.md",
@@ -770,13 +771,18 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "5e4631a2cf268029e5f93e8d80020eebd1b6b796e0e0d4b40701ef70c5bc0da6",
-      "tokens": 877
+      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb",
+      "tokens": 894
+    },
+    {
+      "path": "tools/export/compare.md",
+      "sha256": "dd314b08188287ab77bd2cc5d4093488cc09e40ffc2347c2da7472fa000096f4",
+      "tokens": 735
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "7cc823951f85c1d768e55de734088cf36f562fee42152aa22acd8bf70131533e",
-      "tokens": 875
+      "sha256": "cdc45d48fe9788b7b32b1b932ee5f46e43a11d0540717f2572de318c42566f24",
+      "tokens": 893
     },
     {
       "path": "tools/export/pieces.md",
@@ -940,8 +946,8 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "7b7c9499dc49065371a2a3b5a38742ad3190357f7f6f9ad81e5cfaac01c8df71",
-      "tokens": 880
+      "sha256": "5acb22d1ce88a2c6c1e66bc004f17713f3af1b24a190aa9eac380ff51aeff4c4",
+      "tokens": 895
     },
     {
       "path": "tools/report.md",

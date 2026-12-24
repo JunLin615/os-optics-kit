@@ -19,7 +19,7 @@ temporary directory (without rewriting the input Project and without re-running 
 
 When serving, prints one compact JSON startup record on stdout, opens the default browser unless
 ``--no-open`` is set, live-follows updates over Server-Sent Events, and stops cleanly on Ctrl-C /
-SIGTERM. Pass ``--once`` to print one snapshot envelope JSON on stdout and exit without serving.
+SIGTERM (Windows: also Ctrl-Break). Pass ``--once`` to print one snapshot envelope JSON on stdout and exit without serving.
 In that envelope, "status", "exit_code" and "scene_available" describe the viewer. Check the snapshot's
 "result_mode", "execution", "target_summary", "quantities" and "notices" for the optical result.
 
@@ -145,31 +145,45 @@ def _warn_wildcard_parents(launch: Any) -> None:
         print(json.dumps({"warning": warning}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
+#: The signals that stop a Viewer cleanly. SIGBREAK (Windows: Ctrl-Break) is the one a process in a group of its own
+#: can be sent there.
+STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGBREAK")
+
+
 def _wait_until_stopped(stop_event: threading.Event) -> None:
-    previous_sigint = None
-    previous_sigterm = None
-    can_install = threading.current_thread() is threading.main_thread()
+    previous: dict[int, Any] = {}
 
     def _handle_signal(_signum: int, _frame: Any) -> None:
         stop_event.set()
 
-    if can_install:
-        previous_sigint = signal.getsignal(signal.SIGINT)
-        signal.signal(signal.SIGINT, _handle_signal)
-        if hasattr(signal, "SIGTERM"):
-            previous_sigterm = signal.getsignal(signal.SIGTERM)
-            signal.signal(signal.SIGTERM, _handle_signal)
+    if threading.current_thread() is threading.main_thread():
+        for name in STOP_SIGNALS:
+            signum = getattr(signal, name, None)
+            if signum is not None:
+                previous[signum] = signal.signal(signum, _handle_signal)
     try:
         while not stop_event.wait(0.25):
             continue
     except KeyboardInterrupt:
         stop_event.set()
     finally:
-        if can_install:
-            if previous_sigint is not None:
-                signal.signal(signal.SIGINT, previous_sigint)
-            if previous_sigterm is not None and hasattr(signal, "SIGTERM"):
-                signal.signal(signal.SIGTERM, previous_sigterm)
+        for signum, handler in previous.items():
+            if handler is not None:
+                signal.signal(signum, handler)
+
+
+def _open_channel(channel: Path, spec: Any, *, default: bool) -> None:
+    """The live channel of a Viewer that serves (a start that fails marks none): it exists from now on, so the work
+    of any agent here is fed to it (the Engine's monitor provider, ``live.provider``), not only ``live run``.
+    ``default``: a folder's cache channel this Viewer follows stays the folder's channel when a workspace is created
+    around the folder while it runs (the first ``node commit``), so later runs still reach it."""
+    from .live.channel import keep_folder_channel, make_channel
+
+    with contextlib.suppress(OSError):
+        if default:
+            keep_folder_channel(channel, spec.project_path or spec.input_path)
+    with contextlib.suppress(OSError):
+        make_channel(channel)
 
 
 def _tree_workspace(value: str, spec: Any) -> Path:
@@ -233,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise SnapshotError("USAGE", "--live serves a broadcast and cannot be combined with --once")
             live_channel = None
             if args.live:
-                from .live.channel import default_channel, keep_folder_channel
+                from .live.channel import default_channel
 
                 if args.channel is not None:
                     live_channel = args.channel.resolve()
@@ -241,16 +255,6 @@ def main(argv: list[str] | None = None) -> int:
                     # $OS_OPTICS_KIT_LIVE_CHANNEL when set; else the workspace's channel, else the folder's; a run
                     # directory stands where its Project would (in its parent folder).
                     live_channel = default_channel(spec.project_path or spec.input_path)
-                    # A folder's cache channel this Viewer follows stays the folder's channel when a workspace is
-                    # created around the folder while it runs (the first `node commit`), so later runs still reach it.
-                    with contextlib.suppress(OSError):
-                        keep_folder_channel(live_channel, spec.project_path or spec.input_path)
-                # The channel exists from now on: the work of any agent here is fed to it (the Engine's monitor
-                # provider, live.provider), not only `live run`.
-                with contextlib.suppress(OSError):
-                    from .live.channel import make_channel
-
-                    make_channel(live_channel)
             tree_workspace = None
             if args.tree is not None:
                 if args.once:
@@ -276,10 +280,17 @@ def main(argv: list[str] | None = None) -> int:
                                                                           evaluate=args.evaluate)))
                 reused = launch.reusable_record() if args.ensure else None
                 if reused is not None:
+                    if live_channel is not None:
+                        _open_channel(live_channel, spec, default=args.channel is None)
                     _warn_wildcard_parents(launch)
                     print(json.dumps(json_safe(reused), ensure_ascii=True, separators=(",", ":")), file=stdout,
                           flush=True)
                     return 0
+            if live_channel is not None and args.evaluate:  # its own evaluation is fed to a channel that exists
+                from .live.channel import make_channel
+
+                with contextlib.suppress(OSError):
+                    make_channel(live_channel)
             session = ViewerSession(
                 spec,
                 poll_interval=args.poll_interval,
@@ -306,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
                     payload = server.startup_info()
                     if launch is not None:
                         payload = launch.publish(server, payload)  # closes the server if it cannot publish
+                    if live_channel is not None:
+                        _open_channel(live_channel, spec, default=args.channel is None)
             except Exception:
                 session.close()
                 raise

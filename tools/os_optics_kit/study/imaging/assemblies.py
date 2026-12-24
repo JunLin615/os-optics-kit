@@ -32,8 +32,11 @@ def _table(profile: dict, namespace: str, name: str, seed: int, count: int) -> d
 def batch(profile: dict, namespace: str, name: str, seed: int, *, count: int | None = None) -> dict:
     """Give the size here, or declare it for the namespace in the profile."""
     require(namespace != "sealed", "use a separate evaluator commitment for sealed draws")
-    return _table(profile, namespace, name, seed, count if count is not None else
-                  profile.get("samples", {}).get(namespace, 0))
+    if count is None:
+        count = check_profile(profile).get("samples", {}).get(namespace)
+        require(count is not None, f"give the number of {namespace} units with --count, or as samples.{namespace} in the profile")
+        assert count is not None
+    return _table(profile, namespace, name, seed, count)
 
 
 def commit_sealed(profile: dict, name: str, path: str | Path, excluded: list[int]) -> dict:

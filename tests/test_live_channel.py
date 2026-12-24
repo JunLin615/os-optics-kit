@@ -349,6 +349,7 @@ class WriterReaderTests(unittest.TestCase):
             writer.begin({})
             reader = ChannelReader(channel)
             reader.poll()
+            writer.end(exit_code=0, run_dir="/r", execution_outcome=None)  # Windows removes no file that is open
             for path in sorted((channel / "streams" / "s").iterdir()):
                 path.unlink()
             (channel / "streams" / "s").rmdir()
@@ -929,7 +930,8 @@ class PathMapTests(unittest.TestCase):
             given = os.path.join("bench", project.name)
             done = subprocess.run(
                 [sys.executable, "-c", RUN_LIVE_TOOL, "run", given, "--out-dir", "run", "--channel", "channel",
-                 "--case", "c"], capture_output=True, timeout=60, cwd=tmp, env=fake_env(tmp, "echo"))
+                 "--case", "c"], capture_output=True, timeout=60, cwd=tmp,
+                env={**fake_env(tmp, "echo"), "PYTHONIOENCODING": "utf-8"})  # else the locale's codec writes the é
             self.assertEqual(done.returncode, 64)
             stdout, stderr = done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
             self.assertNotIn(".live-", stdout + stderr)

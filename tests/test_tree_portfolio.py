@@ -269,6 +269,25 @@ def test_catalog_fact_provenance_cannot_occupy_a_second_slot(tmp_path):
     assert client.list()["keys"] == issued["after"]
 
 
+def test_the_declared_approximations_belong_to_the_key_because_the_engine_traces_by_them():
+    """Only the opaque rim changes what the Engine traces. The key covers the whole declared list, as saved keys do."""
+    from os_optics.local import json_api
+
+    project = wc.read_json(ROOT / "docs/farema/optics/probe.json")
+
+    def without(name):
+        doc = deepcopy(project)
+        for item in doc["optical_models"]:
+            if "approximations" in item["model"]:
+                item["model"]["approximations"].remove(name)
+        return json_api.check_project(doc)["engine_input_hash"], physical_key(doc, None)
+
+    traced, key = json_api.check_project(project)["engine_input_hash"], physical_key(project, None)
+    rim, note = without("EDGE_AS_OPAQUE_RIM"), without("IDEAL_SURFACE_FIGURE")
+    assert rim[0] != traced and note[0] == traced
+    assert len({key, rim[1], note[1]}) == 3
+
+
 def case(name):
     return wc.read_json(ROOT / f"cases/{name}/project.json")
 
