@@ -1,6 +1,8 @@
-"""CI plan: which jobs of .github/workflows/ci.yml a change selects, and whether a run is accepted.
+"""CI plan: which jobs of .github/workflows/ci.yml a change calls for, and whether a run is accepted.
 
-python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the "Plan checks" job (also push)
+The workflow runs on request: its suites choose among JOBS, and each selected job runs all its tests.
+
+python scripts/ci_plan.py plan --event pull_request BASE HEAD    # the plan for a diff (also push)
 python scripts/ci_plan.py paths [--base REV] PATH [PATH ...]      # the plan for changed paths (vs HEAD), as JSON
 python scripts/ci_plan.py pytest-args --group N [--files all|"tests/test_a.py tests/test_b.py"]
 python scripts/ci_plan.py pytest-args --files "tests/test_a.py tests/test_b.py"   # exactly these files (Windows job)

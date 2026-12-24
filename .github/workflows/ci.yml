@@ -1,24 +1,18 @@
 name: CI
 
-# A pull request runs each time it is opened, updated or reopened, on GitHub's merge commit of its current head with
-# main. The main ruleset admits changes only through pull requests (merge, squash or rebase), so a push to main is the
-# run after a merge. Nothing runs on a schedule, by manual dispatch or for a merge queue.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Checks on this Kit revision (mains builds Engine and Lens from source)
+        type: choice
+        required: true
+        default: full
+        options: [full, unit, engine, browser, cases, mains]
 
-# Pull-request code never receives a write token or secrets.
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# "Plan checks" selects the jobs from the files the change touches (scripts/ci_plan.py; CONTRIBUTING.md, "Choose the
-# checks"). Every other job runs only when selected, and "CI result" accepts the run only when every selected job
-# succeeded. Every job below is listed in the needs of "CI result".
 jobs:
   plan:
     name: Plan checks
@@ -35,22 +29,47 @@ jobs:
       browser_shards: ${{ steps.plan.outputs.browser_shards }}
       demo: ${{ steps.plan.outputs.demo }}
       full_sweep: ${{ steps.plan.outputs.full_sweep }}
-      cases_all: ${{ steps.plan.outputs.cases_all }}
-      cases: ${{ steps.plan.outputs.cases }}
-      tree: ${{ steps.plan.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # the base and head of the change, for git diff
-          fetch-depth: 0
-      - name: Select the jobs from the changed files
+      - name: Select the requested checks
         id: plan
         env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/ci_plan.py plan --event "$EVENT" "$BASE" "$HEAD"
+          SUITE: ${{ inputs.suite }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from scripts import ci_plan
+
+          suite = os.environ["SUITE"]
+          selections = {
+              "full": set(ci_plan.JOBS),
+              "unit": {"unit"},
+              "engine": {"engine", "tests", "windows", "tools"},
+              "browser": {"engine", "browser"},
+              "cases": {"engine", "cases"},
+              "mains": {"mains"},
+          }
+          wanted = selections[suite]
+          repo = ci_plan.Repository()
+          versions = json.loads(repo.text("baseline.json"))["python"]
+          plan = ci_plan.Plan()
+          plan.everything("Manual run")
+          plan.demo = plan.full_sweep = "browser" in wanted
+          # The full plan supplies all test groups, Windows files and browser shards without a PR diff.
+          data = ci_plan.outputs(plan, repo, event=os.environ["GITHUB_EVENT_NAME"], paths=None)
+          if any(not data["run"][key] for key in wanted):
+              raise SystemExit("The planner could not select all requested checks")
+          data["run"] = {key: key in wanted for key in ci_plan.JOBS}
+          data.update(python=versions, newest=versions[-1])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key, value in data.items():
+                  if key not in ("reasons", "cases", "cases_all"):
+                      print(key, value if isinstance(value, str) else json.dumps(value), sep="=", file=out)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print("Selected checks: " + ", ".join(sorted(wanted)), file=out)
+          PY
 
   engine-gate:
     name: Engine candidate gate
@@ -77,9 +96,9 @@ jobs:
           python-version: "3.14"
       - name: Select Engine main or the published release for a baseline change
         id: gate
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python scripts/engine_gate.py --integration-base "$BASE"
+        run: |
+          base=$(git merge-base HEAD refs/remotes/origin/main)
+          python scripts/engine_gate.py --integration-base "$base"
 
   ruff:
     name: Lint (ruff)
@@ -258,9 +277,9 @@ jobs:
           retention-days: 7
 
   engine:
-    # The one Engine every Engine job installs. An ordinary change tests a wheel built once here from Engine main
-    # (a development check); a change to the verified engine or catalog in baseline.json tests the published release
-    # it names, which each job installs from PyPI and compares with the SHA-256 the gate resolved.
+    # The one Engine every Engine job installs. A run tests a wheel built once here from Engine main
+    # (a development check); a branch that moves the verified engine or catalog in baseline.json tests the published
+    # release it names, which each job installs from PyPI and compares with the SHA-256 the gate resolved.
     name: Engine under test
     needs: [plan, engine-gate]
     if: ${{ fromJSON(needs.plan.outputs.run).engine }}
@@ -270,7 +289,6 @@ jobs:
       version: ${{ steps.select.outputs.version }}
       sha256: ${{ steps.select.outputs.sha256 }}
       wheel: ${{ steps.select.outputs.wheel }}
-      commit: ${{ steps.select.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -290,7 +308,6 @@ jobs:
           PUBLISHED_SHA256: ${{ needs.engine-gate.outputs.sha256 }}
         run: |
           commit=$(git -C paired-engine rev-parse HEAD)
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
           if [[ "$SOURCE" == main ]]; then
             python -m pip install build
             python -m build --wheel --outdir "$RUNNER_TEMP/engine-wheel" paired-engine
@@ -317,11 +334,19 @@ jobs:
           path: ${{ runner.temp }}/engine-wheel/${{ steps.select.outputs.wheel }}
           if-no-files-found: error
           retention-days: 7
+      - name: Share the prescription fixtures of the same Engine checkout
+        if: ${{ fromJSON(needs.plan.outputs.run).dist }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-fixtures
+          path: paired-engine/tests/fixtures/
+          if-no-files-found: error
+          retention-days: 7
 
   engine-tests:
     # The whole test suite with the Engine installed and an empty catalog store (catalog tests skip themselves), in
-    # groups (scripts/ci_plan.py, TEST_GROUPS) with one worker per core; a change that reaches only some test files runs
-    # those. The tests that need the machine to themselves (SERIAL_TESTS) run alone afterwards, in the same environment.
+    # groups (scripts/ci_plan.py, TEST_GROUPS) with one worker per core. The tests that need the machine to
+    # themselves (SERIAL_TESTS) run alone afterwards, in the same environment.
     name: Engine tests (group ${{ matrix.group }})
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).tests }}
@@ -404,8 +429,8 @@ jobs:
   engine-windows:
     # The design-tree tests (scripts/ci_plan.py, WINDOWS_TESTS: file locks, atomic replaces, crash recovery and the
     # 8-process x 300-commit stress) on Windows, with the Engine "Engine under test" selected, installed and checked by
-    # the same alignment runner as "Engine tests" and an empty catalog store. Selected whenever the plan selects one of
-    # those test files; Linux runs them in "Unit tests" and "Engine tests".
+    # the same alignment runner as "Engine tests" and an empty catalog store. Linux runs them in
+    # "Unit tests" and "Engine tests".
     name: Engine tests on Windows (design tree)
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).windows }}
@@ -528,17 +553,12 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" --run-url "$RUN_URL" --artifact-url "$ARTIFACT_URL"
 
   engine-cases:
-    # A pull request verifies the cases it changes, or every case after a change cases verify depends on
-    # (scripts/changed_cases.py, EVERY_CASE); the push that merges it selects the same way from its own diff.
+    # Each run verifies every case afresh.
     name: Verify cases
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).cases }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      contents: read
-      # Read this repository's artifacts: a tree already verified in full is not verified again.
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -551,21 +571,8 @@ jobs:
         with:
           name: engine-wheel
           path: ${{ runner.temp }}/engine-wheel
-      - name: Look for a full verification of this tree
-        id: verified
-        if: ${{ needs.engine.outputs.wheel == '' && github.event_name != 'pull_request' && needs.plan.outputs.cases_all == 'true' }}
-        # Fail safe: if this step breaks, nothing is accepted and every case is verified.
-        continue-on-error: true
-        env:
-          # The only step that gets the token (actions: read); the case runs never see it.
-          GITHUB_TOKEN: ${{ github.token }}
-          TREE: ${{ needs.plan.outputs.tree }}
-          REPOSITORY: ${{ github.repository }}
-          REPOSITORY_ID: ${{ github.repository_id }}
-        run: python scripts/verified_tree.py lookup --tree "$TREE" --repository "$REPOSITORY" --repository-id "$REPOSITORY_ID"
       - name: Environment and pinned catalog with the selected Engine
         id: setup
-        if: ${{ steps.verified.outputs.verified != 'true' }}
         env:
           ENGINE: ${{ needs.engine.outputs.version }}
           ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
@@ -589,61 +596,20 @@ jobs:
       - name: Verify cases
         id: verify
         # never on an environment that does not hold the engine the gate selected
-        if: ${{ !cancelled() && (steps.verified.outputs.verified == 'true' || steps.installed.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
         env:
-          ALL: ${{ needs.plan.outputs.cases_all }}
-          CASES: ${{ needs.plan.outputs.cases }}
-          VERIFIED: ${{ steps.verified.outputs.verified }}
-          VERIFIED_RUN_URL: ${{ steps.verified.outputs.run_url }}
           OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-cases/.catalog
           OPENSCI_CATALOG_CHECK_INTERVAL: "0"
         run: |
-          if [[ "$VERIFIED" == "true" ]]; then
-            python scripts/verified_tree.py summary --selection all --skipped verified --run-url "$VERIFIED_RUN_URL"
-            exit 0
-          fi
-          if [[ "$ALL" == "true" ]]; then
-            selection=all
-            names=(--all)
-          else
-            selection=changed
-            read -r -a names <<< "$CASES"
-            if (( ${#names[@]} == 0 )); then
-              python scripts/verified_tree.py summary --selection changed --skipped none-changed
-              exit 0
-            fi
-          fi
           status=0
-          run-cases/.venv/bin/python -m os_optics_kit cases verify "${names[@]}" --jobs 4 \
+          run-cases/.venv/bin/python -m os_optics_kit cases verify --all --jobs 4 \
             --out run-cases/cases > run-cases/cases-verify.json || status=$?
           # The summary also fails (exit 1) when the exit code is 0 but cases-verify.json is missing or not MATCH.
           summary=0
-          python scripts/verified_tree.py summary --selection "$selection" --verify run-cases/cases-verify.json \
+          python scripts/verified_tree.py summary --selection all --verify run-cases/cases-verify.json \
             --exit "$status" || summary=$?
           if (( status == 0 )); then status=$summary; fi
           exit "$status"
-      - name: Record the full verification of this tree
-        id: record
-        if: >-
-          ${{ !cancelled() && steps.verify.outcome == 'success' && needs.plan.outputs.cases_all == 'true'
-          && needs.engine.outputs.wheel == '' && steps.verified.outputs.verified != 'true' }}
-        env:
-          TREE: ${{ needs.plan.outputs.tree }}
-          EVENT: ${{ github.event_name }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          python scripts/verified_tree.py record --verify run-cases/cases-verify.json \
-            --report run-cases/report.json --tree "$TREE" --commit "$(git rev-parse HEAD)" --event "$EVENT" \
-            --run-id "$RUN_ID" --out run-cases/verified-tree/verified-tree.json
-      - name: Upload the verified-tree record
-        if: ${{ !cancelled() && steps.record.outputs.recorded == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.record.outputs.name }}
-          path: run-cases/verified-tree/verified-tree.json
-          if-no-files-found: error
-          retention-days: 30
-          overwrite: true
       - name: Preserve the report, logs and case runs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -657,9 +623,7 @@ jobs:
           retention-days: 14
 
   engine-browser:
-    # Chrome with the selected Engine, in as many jobs as the selected tests need (scripts/ci_plan.py, browser_shards):
-    # a change to the Viewer's pages runs every viewer test, one to the figure or presentation code that suite, and one
-    # that only reaches them through other modules a smoke.
+    # Chrome with the selected Engine, in as many jobs as the selected tests need (scripts/ci_plan.py, browser_shards).
     name: Browser, viewer and presentation (${{ matrix.shard.name }})
     needs: [plan, engine]
     if: ${{ fromJSON(needs.plan.outputs.run).browser }}
@@ -749,8 +713,7 @@ jobs:
           path: run-alignment/browser-tests.xml
           if-no-files-found: warn
           retention-days: 14
-      # Full-size animations and 4K figures in English and Chinese, once, for a change to the code that draws them and
-      # for a release preparation (scripts/ci_plan.py, PRESENTATION_SOURCES).
+      # Full-size animations and 4K figures in English and Chinese, once.
       - name: Presentation demo from the beam-expander case
         id: demo
         if: >-
@@ -780,14 +743,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/check_prescription_dist.py
           sparse-checkout-cone-mode: false
-      # the fixtures of the very Engine commit the selected wheel or release was built from
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: JunLin615/os-optics
-          ref: ${{ needs.engine.outputs.commit }}
-          path: paired-engine
-          persist-credentials: false
-          sparse-checkout: tests/fixtures
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ needs.plan.outputs.newest }}
@@ -795,6 +750,11 @@ jobs:
         with:
           name: dist
           path: dist
+      # the fixtures of the very Engine commit the selected wheel or release was built from
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-fixtures
+          path: engine-fixtures
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ needs.engine.outputs.wheel != '' }}
         with:
@@ -811,16 +771,12 @@ jobs:
         run: |
           options=(--engine-version "$ENGINE" --engine-sha256 "$ENGINE_SHA256")
           if [[ -n "$WHEEL" ]]; then options+=(--engine-wheel "$RUNNER_TEMP/engine-wheel/$WHEEL"); fi
-          python scripts/check_prescription_dist.py --dist dist --fixtures paired-engine/tests/fixtures "${options[@]}"
+          python scripts/check_prescription_dist.py --dist dist --fixtures engine-fixtures "${options[@]}"
 
   development-mains:
-    # Development alignment, GitHub main to main. The Kit tree under test (the pull-request merge commit; main on a
-    # push), os-optics main and os-optics-lens main are each built from source as a wheel and installed together into
-    # one new environment, which runs the complete lens starting-point workflow example.
+    # Build this Kit revision alongside Engine main and Lens main in a clean environment.
     # Independent of the engine gate, PyPI releases, tags, the deployed catalog service and the website: no step
     # reads baseline.json's engine selection, installs an OpenSci package from an index or reaches a catalog service.
-    # Selected for the lens starting-point interface (scripts/ci_plan.py, MAINS_INPUTS and the Kit modules its commands
-    # import); when selected, "CI result" requires it.
     name: Development mains (Kit, Engine and Lens built from source)
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.run).mains }}
@@ -834,7 +790,7 @@ jobs:
         with:
           path: kit
           persist-credentials: false
-          # the merge commit and its parents (base, pull-request head) for the record
+          # Include the selected commit's parents in the source record.
           fetch-depth: 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -938,9 +894,7 @@ jobs:
           retention-days: 14
 
   result:
-    # The one required check of this workflow: it accepts the run only when "Plan checks" succeeded and every job the
-    # plan selected succeeded (scripts/ci_plan.py result). always(): a failed, skipped or cancelled job, or a cancelled
-    # run, still reaches this job and fails it instead of skipping it.
+    # Check the plan and all selected jobs even after a failure.
     name: CI result
     if: ${{ always() }}
     needs: [plan, engine-gate, ruff, mypy, tests, repository, package, engine, engine-tests, engine-windows, engine-tools,

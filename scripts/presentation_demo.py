@@ -8,10 +8,9 @@ builds the presentation with animations in English, rebuilds it in Chinese at 38
 (new) keeps `talk/`, `talk-zh-4k/` and `talk-bundle.zip` to look at.
 
 The presentation tests check each of these steps on small figures. This is the full-size acceptance of a change to the
-rendering, layout, animation or gallery code: CI builds it for a pull request that changes that code, the demo itself
-(this script, its step in ci.yml, the CJK font action) or what it runs (the case, the edit, sweep and present modules)
-and for the one that prepares a release (scripts/ci_plan.py: PRESENTATION_SOURCES, DEMO_DEFINITION, DEMO_CASE,
-DEMO_COMMANDS), and for no other.
+rendering, layout, animation or gallery code: the CI suites `browser` and `full` build it on request. It is
+useful after a change to that code, the demo itself (this script, its step in ci.yml, the CJK font action) or what it
+runs (the case, the edit, sweep and present modules).
 """
 
 from __future__ import annotations
