@@ -237,7 +237,7 @@ def _project(argument, tolerance):
     from . import export_tool
 
     if argument is not None:
-        path, source = Path(argument).absolute(), "argument"
+        path, source = export_tool.project_file(argument), "argument"
     else:
         path, source = tolerance["dir"].absolute() / "samples" / NOMINAL_SAMPLE / "project.json", "study nominal sample"
         if not path.is_file():
@@ -930,7 +930,7 @@ def add_parser(commands):
         "(a REFUSED entry; the files are still written, the refused quantities null), 4 invalid input (nothing "
         "written).")
     parser.add_argument("project", type=Path, nargs="?",
-                        help="the study's base Project JSON (default: the study's samples/s0000/project.json)")
+                        help="the study's base Project JSON or a run directory of it (default: the study's samples/s0000/project.json)")
     parser.add_argument("--tolerance", type=Path, required=True, metavar="STUDY_DIR",
                         help="an aggregated os-optics-kit tolerance study")
     parser.add_argument("--sensitivity", type=Path, metavar="STUDY_DIR",

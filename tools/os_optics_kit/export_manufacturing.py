@@ -719,7 +719,7 @@ def export_manufacturing(args) -> dict:
     from .cad import lens_source, lens_spec
     from .dfx import requirements as reqs
 
-    project_path = Path(args.project).absolute()
+    project_path = zmx.project_file(args.project)
     out_dir = Path(args.out).absolute()
     document, data = zmx._project(project_path)
     keep = (project_path, args.spec, args.requirements)
@@ -792,7 +792,7 @@ def add_parser(commands: Any) -> None:
         "OUT/manufacturing.md. OUT/loss-log.json lists every missing field (SPEC_FIELD_MISSING), an n_d or V_d that "
         "the glass's band or index law does not support included. A refused system writes only the loss log and exits "
         "1; an invalid input exits 4.")
-    parser.add_argument("project", type=Path, help="the native Project JSON")
+    parser.add_argument("project", type=Path, help="the native Project JSON, or a run directory")
     parser.add_argument("--out", type=Path, required=True, help="the output directory (new or empty, or --overwrite)")
     parser.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")
     parser.add_argument("--spec", type=Path, metavar="SPEC.json", help="the lens spec of 'cad export': part numbers, "
