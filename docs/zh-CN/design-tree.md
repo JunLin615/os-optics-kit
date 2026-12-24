@@ -281,7 +281,7 @@ os-optics-kit node unmark 3f9a2c milestone
   同一行，stdout 保持引擎打印的原样。如果该方案最新的节点已经记录了同样的内容，`created` 为 false：运行返回那个
   节点，不增加任何东西。
 - **提交失败不会让运行失败。** 退出码不变。`live run` 在 stderr 上打印
-  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}`：`reason` 是拒绝代码，`message` 的结尾是手动
+  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}`：`reason` 是拒绝代码（运行完成后按了 Ctrl-C 则为 `INTERRUPTED`），`message` 的结尾是手动
   记录这次运行的命令，带有真实路径：`os-optics-kit node commit <Project> --run <run>`（研究则为
   `--artifact study.result=<summary>`），在宿主之外还有写明运行所属位置的 `--workspace W --requirement ID --branch
   S`，以及 `--no-mark`，因为自动记录的节点不是里程碑。尝试的结束记录把同一条警告保存为 `node_warning`。产品的

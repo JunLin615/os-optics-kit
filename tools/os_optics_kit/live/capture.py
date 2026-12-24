@@ -187,15 +187,29 @@ def _open_lock(path: Path) -> int:
     return open_lock(path, mode=0o600)
 
 
+def _ignores_case(path: Path) -> bool:
+    """Whether the file system names ``path`` the same in any case (Windows; macOS by default): the nearest existing
+    folder whose name has letters is asked by its name in the other case."""
+    if os.name == "nt":
+        return True
+    for folder in (path, *path.parents):
+        other = folder.with_name(folder.name.swapcase()) if folder.name else folder
+        if other != folder and folder.exists():
+            with contextlib.suppress(OSError):
+                return os.path.samefile(folder, other)
+            return False
+    return False
+
+
 def _run_dir_lock(run_dir: Path) -> list[int]:
     """Take the locks of the run directory (``run-dirs/<hash>.lock`` in each of ``run_dirs_lock_roots``: beside the
     user's channels folder and in its workspace's channel folder, so it holds across channels and across a workspace
     created between two runs) and return their descriptors; release with ``_release``. RUN_DIR_BUSY while another
-    live run holds one. A lock that cannot be taken for another reason (a folder the run may not write, as in an
+    live run, or the Engine a killed one left behind (``_run_engine``; POSIX), holds one. A lock that cannot be taken for another reason (a folder the run may not write, as in an
     agent's sandboxed shell) is left out; with none, the run goes on without one (``input_binding`` still tells a
     result of other content)."""
     key = run_dir.as_posix()
-    if os.name == "nt":
+    if _ignores_case(run_dir):
         key = key.lower()  # one folder, one lock, whatever the case of the path it was named by
     name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".lock"
     held: list[int] = []
@@ -589,7 +603,7 @@ def run_stream(
             project, out_dir, run_dir, channel_dir, case_id, registration, data, project_sha256, copy, pairs,
             engine_project, budget=budget, wavelengths=wavelengths, changes=changes, label=label, agent=agent,
             session=session, engine_args=engine_args, stdout=stdout, stderr=stderr, notices=notices,
-            design=scope.fields(), scope=scope, node_out=node_out)
+            design=scope.fields(), scope=scope, node_out=node_out, lock=lock)
     finally:
         if copy is not None:
             with contextlib.suppress(OSError):
@@ -603,11 +617,11 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
                 changes: dict[str, Any] | None, label: str | None, agent: str | None, engine_args: Sequence[str],
                 stdout: IO[str], stderr: IO[str], session: str | None = None,
                 design: dict[str, Any] | None = None, notices: IO[str] | None = None, scope: Scope | None = None,
-                node_out: IO[str] | None = None) -> int:
+                node_out: IO[str] | None = None, lock: Sequence[int] = ()) -> int:
     """Start the Engine on ``copy`` (else the Project as given), feed the attempt and end it, then record the run as
     a node of its solution when it has a result to record (``run_stream``). The private copy stays until
     ``run_stream`` removes it: the node is committed from it (the bytes that ran, with the Project's pattern files
-    beside them), whatever the Project file holds by then."""
+    beside them), whatever the Project file holds by then. ``lock``: the run directory's (``_run_dir_lock``)."""
     notices = notices if notices is not None else stderr
     project_path = Path(project).resolve()
     manifest = run_dir / "manifest.json"
@@ -620,7 +634,9 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
     # POSIX: the child gets its own session so a terminal Ctrl-C reaches it once, through the handler below, not
     # twice (a second interrupt could cut the Engine's own cancellation short). Windows: the child stays in the
     # console group and receives Ctrl-C directly; the wrapper only waits.
-    popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
+    # The child also inherits the run directory's lock there: should this wrapper be killed, the Engine it leaves
+    # behind keeps the directory busy until it ends.
+    popen_extra: dict[str, Any] = {"start_new_session": True, "pass_fds": tuple(lock)} if os.name != "nt" else {}
     # (the Engine's own monitor provider would feed this run a second time: the child is marked as fed)
     from .provider import FED_ENV
 

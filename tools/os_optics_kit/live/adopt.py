@@ -111,18 +111,18 @@ def _has_scene(run_dir: Path, manifest: dict[str, Any]) -> bool:
 
 def _published(channel: Path, run_dir: Path, identity: dict[str, Any]) -> tuple[str, int, dict[str, Any]] | None:
     """``(case_id, attempt, start document)`` of an attempt whose end names exactly this manifest of this run
-    directory: published already (by an adoption or by the ``live run`` that wrote it)."""
-    for case_id in registry.list_case_ids(channel):
-        for n in reversed(registry.attempt_numbers(channel, case_id)):
-            end = registry.read_end(channel, case_id, n)
-            if not isinstance(end, dict) or end.get("run_manifest") != identity:
-                continue
-            try:
-                same = isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir
-            except (OSError, ValueError):
-                same = False
-            if same:
-                return case_id, n, registry.read_attempt(channel, case_id, n) or {}
+    directory: published already (by an adoption or by the ``live run`` that wrote it). An end record is written
+    after its run's manifest, so only the end files not older than this one are read."""
+    for case_id, n in registry.ends_since(channel, identity["mtime_ns"]):
+        end = registry.read_end(channel, case_id, n)
+        if not isinstance(end, dict) or end.get("run_manifest") != identity:
+            continue
+        try:
+            same = isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir
+        except (OSError, ValueError):
+            same = False
+        if same and registry.read_case(channel, case_id) is not None:
+            return case_id, n, registry.read_attempt(channel, case_id, n) or {}
     return None
 
 
