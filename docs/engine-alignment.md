@@ -62,11 +62,14 @@ run-dev/venv/bin/os-optics-kit cases verify ideal-lens-focus --out run-dev-case
 
 Each package is built from a copy of its source with a local version such as `X.Y.Z+git.0123abc`. When that Engine
 lies outside the published range, the Kit wheel requires exactly that Engine version instead, and the Kit accepts that
-Engine only; `pip check` passes either way. `run-dev/os-optics-kit.build.json` records the commits, the uncommitted
+Engine only; `pip check` passes either way. The Kit version then names the Engine as well, for example
+`X.Y.Z+git.0123abc.engine.0.20.0.git.4567def`, so Kit wheels of one commit that require different Engines can share a
+folder and replace each other with `pip install`. `run-dev/os-optics-kit.build.json` records the commits, the uncommitted
 files, the wheels with their SHA-256 and both requirements. A source that is missing, has changed or has uncommitted
 changes you did not ask for is refused; a published package never replaces it. `--sdist` adds the Kit's source archive,
 built from the same copy. `--stated-versions` leaves out the local version, as the CI Engine jobs need it for tests that
-compare versions; then only the commits and SHA-256 of the record tell such a build from a release.
+compare versions; then only the commits and SHA-256 of the record tell such a build from a release. With it, or with
+`--version`, use one `--out` for each Engine.
 
 Run the command again after a change (`--venv DIR` updates an environment you keep), or run the code of the checkout in
 that environment with `PYTHONPATH=tools`. For the checks and cases of the alignment runner, pass it the two wheels:

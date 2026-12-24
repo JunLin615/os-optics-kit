@@ -285,6 +285,7 @@ def _dispatch(args: argparse.Namespace) -> Any:
     if args.command == "diff":
         return tree.diff(args.a, args.b, metrics_only=args.metrics_only, **where)
     if args.command == "checkout":
+        wc.refuse_directory(args.out)
         return tree.checkout(args.ref, args.out, overwrite=args.overwrite, **where)
     if args.command == "ref":
         return tree.set_ref(args.branch, args.node, expect=args.expect, **where)

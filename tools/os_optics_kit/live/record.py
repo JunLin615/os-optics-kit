@@ -274,6 +274,9 @@ def run_node(project: str | os.PathLike, run_dir: str | os.PathLike, scope: Scop
                          **({"link_attempt": attempt} if attempt is not None else {}))
     except Exception as exc:  # noqa: BLE001 - recording a run never fails the run
         return {"warning": warning_of(exc, "the run", run_hint(scope, original or project, run_dir))}
+    except KeyboardInterrupt:  # Ctrl-C after the run finished: the run and its exit code stand
+        return {"warning": warning_of(WorkflowError("INTERRUPTED", "it was interrupted"), "the run",
+                                      run_hint(scope, original or project, run_dir))}
     return {"node": _node(result), "linked_attempt": result.get("linked_attempt")}
 
 

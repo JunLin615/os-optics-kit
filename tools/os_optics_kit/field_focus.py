@@ -154,7 +154,7 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool, session: Any)
     assert schedule is not None
     document, identity = fp.read_input(Path(request.project))
     identity["configuration_id"] = request.configuration
-    base = fp.configured(document, request.configuration)
+    base = wc.configured(document, request.configuration)
     if not any(o["observation_id"] == request.plane for o in base["observations"]):
         raise fp.FieldPointsError("PLANE_NOT_FOUND", f"no observation plane {request.plane!r}")
     source = fp.reference_source(base, request.source)

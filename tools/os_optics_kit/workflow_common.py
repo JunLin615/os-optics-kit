@@ -23,6 +23,7 @@ What it provides:
   never PASS or NOT_APPLICABLE (UNKNOWN when its selected targets are met or none is selected), keeps FAIL /
   OUT_OF_MODEL, and exits 3 whatever its class (``requirement_exit_code``), as under the Engine's ``requirements`` exit
   contract;
+* ``configured``: the Project of one configuration, with one set of refusals (``check_configuration``);
 * ``freshness`` delegates to the Engine's CURRENT / HISTORICAL / UNDETERMINED decision with its reasons;
 * sha256 / JSON / CSV writers (LF line endings), the kit's one atomic text writer (``write_text_atomic``) and
   bounded-output helpers.
@@ -33,6 +34,7 @@ The Engine is imported only inside the functions that need it, so ``--help`` of 
 from __future__ import annotations
 
 import contextlib
+import copy
 import csv
 from decimal import Decimal
 import errno
@@ -71,6 +73,13 @@ class WorkflowError(Exception):
 
     def as_dict(self):
         return {"code": self.code, "message": str(self), **json_safe(self.details)}
+
+
+class UsageParser(ArgumentParser):
+    """A command's parser whose usage errors are refusals with the code ``BAD_ARGUMENT``."""
+
+    def error(self, message):
+        raise WorkflowError("BAD_ARGUMENT", message)
 
 
 #: ``errno`` of a refused write that waiting does not end: no permission (a read-only sandbox, folder or file) or a
@@ -145,6 +154,14 @@ def refuse_denied_output(action):
         if denied is None:
             raise
         raise denied from None
+
+
+def refuse_directory(path):
+    """Refuse an output that is one file when ``path`` is an existing folder (``None``: nothing to check), with the same
+    ``OUTPUT_IS_DIRECTORY`` on every system. A command calls it before it computes anything."""
+    if path is not None and Path(path).is_dir():
+        raise WorkflowError("OUTPUT_IS_DIRECTORY", f"{Path(path).as_posix()} is a folder; give a file name",
+                            out=Path(path).as_posix())
 
 
 def evaluation_cap(spec, count, what):
@@ -318,40 +335,57 @@ def write_json(path, document):
 REPLACE_ATTEMPTS, REPLACE_PAUSE_S = 20, 0.05
 
 
-def write_text_atomic(path, text, *, durable=False):
-    """Write ``text`` (UTF-8, LF) to a uniquely named temporary file next to ``path`` and move it into place.
+def temporary_beside(path, suffix=".tmp"):
+    """A new hidden name next to ``path`` for a file or folder that is moved to ``path`` when it is complete. It
+    carries the process id and a random part, so concurrent writers (threads or processes) never share one."""
+    path = Path(path)
+    return path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}{suffix}")
 
-    The temporary name carries the process id and a random part, so concurrent writers (threads or processes) never
-    share one, and a reader sees the old file or the new one, never half a file. A move refused with PermissionError
-    is tried up to ``REPLACE_ATTEMPTS`` times, ``REPLACE_PAUSE_S`` apart (about 1 s in all). Whatever fails (the
-    write, the last move or an interruption), the temporary file is removed and the error is raised. Returns
-    ``path``.
 
-    ``durable``: also survive a power loss: the temporary file is flushed to disk (``os.fsync``) before the move, and
-    on POSIX the parent directory is synced after it (best effort; Windows has no directory sync)."""
+def move_into_place(source, path):
+    """``os.replace``; a move refused with PermissionError is tried up to ``REPLACE_ATTEMPTS`` times,
+    ``REPLACE_PAUSE_S`` apart (about 1 s in all)."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS - 1 or Path(path).is_dir():
+                raise
+            time.sleep(REPLACE_PAUSE_S)
+
+
+@contextlib.contextmanager
+def atomic_output(path, suffix=".tmp"):
+    """For a writer that needs a file name (a figure, an encoder, an archive): yields a temporary path next to
+    ``path``, ending in ``suffix``, and moves the file written there into place. Whatever fails, the temporary file
+    is removed and ``path`` keeps what it held."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}-{uuid.uuid4().hex[:12]}.tmp")
+    tmp = temporary_beside(path, suffix)
     try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            if durable:
-                handle.flush()
-                os.fsync(handle.fileno())
-        for attempt in range(REPLACE_ATTEMPTS):
-            try:
-                os.replace(tmp, path)
-                if durable:
-                    sync_directory(path.parent)
-                return path
-            except PermissionError:
-                if attempt == REPLACE_ATTEMPTS - 1:
-                    raise
-                time.sleep(REPLACE_PAUSE_S)
+        yield tmp
+        move_into_place(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise
+
+
+def write_text_atomic(path, text, *, durable=False):
+    """Write ``text`` (UTF-8, LF) to a temporary file next to ``path`` and move it into place (``atomic_output``): a
+    reader sees the old file or the new one, never half a file. Returns ``path``.
+
+    ``durable``: also survive a power loss: the temporary file is flushed to disk (``os.fsync``) before the move, and
+    on POSIX the parent directory is synced after it (best effort; Windows has no directory sync)."""
+    path = Path(path)
+    with atomic_output(path) as tmp, open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
+    if durable:
+        sync_directory(path.parent)
     return path
 
 
@@ -578,6 +612,34 @@ def check(document, pattern_dir=None):
         if problems:
             return {"ok": False, "error": {"code": problems[0]["code"], "problems": problems}}
     return json_api.check_project(document, pattern_dir=pattern_dir)
+
+
+def check_configuration(ids, configuration_id, *, what="the Project", option="--configuration", **details):
+    """Refuse a choice among the configurations ``ids`` of ``what`` that names none of them: the one set of codes of
+    the kit's commands. ``CONFIGURATION_REQUIRED`` when there are configurations and none is named by ``option``,
+    ``CONFIGURATION_UNKNOWN`` for an id that is not one of them (also when there are none); both list
+    ``configurations``. ``details`` go into the refusal."""
+    ids = list(ids)
+    if configuration_id is None:
+        if ids:
+            raise WorkflowError("CONFIGURATION_REQUIRED", f"{what} declares configurations: choose one with {option} "
+                                f"({', '.join(map(str, ids))})", configurations=ids, **details)
+    elif configuration_id not in ids:
+        declared = f"its configurations are {', '.join(map(str, ids))}" if ids else "it declares no configurations"
+        raise WorkflowError("CONFIGURATION_UNKNOWN", f"{what} has no configuration {configuration_id!r}: {declared}",
+                            configurations=ids, **details)
+
+
+def configured(document, configuration_id, **naming):
+    """The Project of one configuration (the Engine's configured Project), or a copy of the Project itself when it
+    declares none. An unknown or missing choice is refused by ``check_configuration``, which takes ``naming``."""
+    ids = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
+    check_configuration(ids, configuration_id, **naming)
+    if not ids:
+        return copy.deepcopy(document)
+    from os_optics.local.configurations import configured_project
+
+    return configured_project(document, configuration_id).payload()
 
 
 def _problems(exc):

@@ -563,6 +563,8 @@ def main(argv=None):
             return {"status": "DESCRIBED", **describe(wc.read_json(args.base), ids)}
         if args.edits is None or args.out is None:
             raise ValueError("--edits and --out are required (or use --describe)")
+        wc.refuse_directory(args.out)
+        wc.refuse_directory(args.changes)
         result = edit_file(args.base, wc.read_json(args.edits), args.out, changes_path=args.changes,
                            overwrite=args.overwrite, expect_base_hash=args.expect_base_hash)
         if args.run is not None:

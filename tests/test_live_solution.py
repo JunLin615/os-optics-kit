@@ -339,6 +339,24 @@ def test_two_first_runs_of_two_solutions_on_one_file_never_share_its_case(tmp_pa
     assert list(registry.read_versions(channel, first)) == ["v1"]
 
 
+def test_the_first_solution_that_runs_a_case_without_an_owner_takes_it(tmp_path):
+    """kit#206: a file's case was created before the requirement had a solution, and its first attempt is still
+    running (no end record). The first run of a solution then owns the case, so another solution gets its own."""
+    ws = tmp_path / "ws"
+    channel = ws / ".os-optics" / "live"
+    project = _project(ws)
+    first = design_stream_id(project, D_A)
+    registry.register(channel, first, project, project.read_bytes(), title="Kept title", design=D_A)
+    registry.AttemptWriter(channel, first, "v1").begin({"design": D_A, "run_dir": (tmp_path / "r0").as_posix()})
+    assert registry.case_owner(channel, first) is None
+    registry.register(channel, first, project, project.read_bytes(), design=D_A, solution="s1")  # it runs now too
+    assert registry.case_owner(channel, first) == "s1"
+    assert registry.read_case(channel, first)["title"] == "Kept title"
+    _code, _out, lines = _run(tmp_path, project, env=_bound(ws, DSH_OSO_DESIGN_VARIANT="b2"))
+    assert _live(lines)["case"] == design_stream_id(project, f"{D_A}~b2") != first
+    assert registry.case_owner(channel, first) == "s1"
+
+
 def test_an_edit_of_another_solutions_version_keeps_its_lineage_when_the_base_file_changed(tmp_path):
     """The review's sequence: s1 runs model.json (X); b2 edits it into b2.json; model.json is rewritten (Y); b2 runs
     b2.json. The edit's base X is a version of s1's case only, which b2 does not join, and the base file no longer

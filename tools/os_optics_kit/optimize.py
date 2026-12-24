@@ -35,10 +35,18 @@ constraint is optional):
   verify            {ops?, imaging?, tolerances?: {relative, absolute}}: re-evaluate the best candidate in a fresh
                     session (reproduction within the tolerances, default 1e-9 relative and 1e-12 absolute), then with
                     ``ops`` (e.g. set_compute_budget with denser pupil sampling) and ``imaging`` overrides applied
+  geometry          optional {profile?, overlays?, process?}: a DFX profile (bundled name, file or inline) whose limits
+                    on wall thickness and air gaps are reported in ``best.geometry``; they never change the search
+
+The best candidate's thinnest glass and closest air gaps are always measured (``best.geometry``,
+``os_optics_kit.dfx.clearance``; with ``robust`` also every directly reviewed candidate's), once per promoted candidate
+and never at a search step. The findings do not change the selection, the status or the exit code.
 
 The whole spec is checked before any evaluation: an unknown key, a source the adapter does not read, MTF as an
 objective, trf with an aggregation other than sum_squares, a nominal outside its bounds or ambiguous
-(NOMINAL_AMBIGUOUS) is refused (SPEC_INVALID with ``path``; exit 4). Each candidate is evaluated by
+(NOMINAL_AMBIGUOUS), an op that cannot be applied at the nominals, an observation, component or member the Project of
+the start does not have, an imaging request the Engine does not accept or trf tolerances that are all below machine
+epsilon is refused (SPEC_INVALID with ``path``; exit 4). Each candidate is evaluated by
 ``os_optics_kit.study.evaluation_adapter`` on one Engine session; the solvers are ``os_optics_kit.study.solvers``
 (trf: SciPy least_squares on the residual vector; slsqp: SciPy SLSQP with every constraint margin >= 0).
 
@@ -81,7 +89,8 @@ the search.
 Status / exit: CONVERGED 0 (the solver converged; best feasible Project written), NO_FEASIBLE 1 (no feasible
 candidate; no best-project.json, every candidate's margins in history.jsonl), STOPPED 2 (budget, iteration cap or a
 solver stop with a feasible best), INTERRUPTED 130 (Ctrl-C; files written so far kept), errors 4 (JSON on stderr:
-SPEC_INVALID, NOMINAL_AMBIGUOUS, CONFIGURATION_REQUIRED, PROJECT_REJECTED, OUTPUT_EXISTS, ...).
+BAD_ARGUMENT, SPEC_INVALID, NOMINAL_AMBIGUOUS, CONFIGURATION_REQUIRED, CONFIGURATION_UNKNOWN, PROJECT_REJECTED,
+OUTPUT_EXISTS, ...).
 """
 
 from __future__ import annotations
@@ -107,7 +116,7 @@ RESULT_SCHEMA = "os-optics-kit.optimize"
 SCHEMA_VERSION = 1
 SPEC_KEYS = ("schema", "schema_version", "description", "project", "configuration", "variables", "objectives",
              "constraints", "aggregation", "value_use", "imaging", "invalid_residual", "ray_loss", "active_margin",
-             "solver", "verify", "policy", "robust")
+             "solver", "verify", "policy", "robust", "geometry")
 VARIABLE_KEYS = ("name", "unit", "ops", "bounds", "nominal", "scale")
 OBJECTIVE_KEYS = ("name", "source", "goal", "scale", "weight")
 CONSTRAINT_KEYS = ("name", "source", "minimum", "maximum", "scale")
@@ -115,6 +124,7 @@ SOLVER_KEYS = ("method", "max_evaluations", "max_iterations", "tolerances", "dif
                "workers", "lagged")
 LAGGED_KEYS = ("sources", "refresh_every")
 TOLERANCE_KEYS = ("ftol", "xtol", "gtol")
+GEOMETRY_KEYS = ("profile", "overlays", "process")
 VERIFY_KEYS = ("ops", "imaging", "tolerances")
 DEFAULT_ACTIVE_MARGIN = 1e-3
 DEFAULT_REPRODUCTION = {"relative": 1e-9, "absolute": 1e-12}
@@ -158,23 +168,6 @@ def _base_identity(document: dict[str, Any], pattern_dir: Path | None = None) ->
         raise wc.WorkflowError("PROJECT_REJECTED", "os-optics refused the base Project; nothing was evaluated",
                                problems=(checked.get("error") or {}).get("problems", []))
     return {key: checked.get(key) for key in ("project_hash", "engine_input_hash", "catalog_version")}
-
-
-def _configured(document: dict[str, Any], configuration_id: Any) -> dict[str, Any]:
-    configurations = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
-    if not configurations:
-        if configuration_id is not None:
-            raise _invalid("the Project declares no configurations", "configuration")
-        return document
-    if configuration_id is None:
-        raise wc.WorkflowError("CONFIGURATION_REQUIRED", "the Project declares configurations: name one with "
-                               "\"configuration\" (it is flattened into a Project of that state)",
-                               configurations=configurations)
-    if configuration_id not in configurations:
-        raise _invalid(f"unknown configuration {configuration_id!r}", "configuration", configurations=configurations)
-    from os_optics.local.configurations import configured_project
-
-    return configured_project(document, configuration_id).payload()
 
 
 def _project(spec: dict[str, Any], spec_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -275,7 +268,97 @@ def _settings(spec: dict[str, Any], method: str | None, max_evaluations: int | N
     try:
         return Settings(**values)
     except SettingsError as exc:
-        raise _invalid(str(exc), "solver") from None
+        raise _invalid(str(exc), f"solver.{exc.path}" if exc.path else "solver") from None
+
+
+def _start_project(base: dict[str, Any], variables: list[dict[str, Any]], edit: Callable[..., Any]) -> dict[str, Any]:
+    """The Project of the start: every variable's ops applied at its nominal, in order."""
+    from .sweep_parameters import substitute
+
+    document = base
+    for index, variable in enumerate(variables):
+        try:
+            document = edit(document, substitute(copy.deepcopy(variable["ops"]), variable["nominal"], variable["unit"]))
+        except Exception as exc:  # noqa: BLE001 - an op the edit refuses fails for every candidate
+            raise _invalid(f"the ops cannot be applied at the nominal {variable['nominal']:.12g}: {exc}",
+                           f"variables[{index}].ops", variable=variable["name"],
+                           error=getattr(exc, "as_dict", lambda: None)()) from None
+    return document
+
+
+def _member_ids(document: dict[str, Any], component: dict[str, Any]) -> list[str] | None:
+    """The member ids of a component's declared COMPOUND model as the solid check names them (one per array cell), empty
+    for another declared model; ``None`` when the Project does not state the model (a catalog unit)."""
+    from os_optics.project_document import parse_project_document
+
+    try:
+        models = parse_project_document(copy.deepcopy(document)).optical_models or ()
+    except ValueError:  # an invalid Project: the Engine's check of the base Project states its problems
+        return None
+    model = next((m.model for m in models if m.model_id == component.get("optical_model_id")), None)
+    if model is None:
+        return None
+    return [cell for member in getattr(model, "members", None) or () for cell in member.cell_ids()]
+
+
+def _check_references(document: dict[str, Any], items: dict[str, list[dict[str, Any]]], active: set[str]) -> None:
+    """Refuse an active objective or constraint whose source names an observation, component or member that ``document``
+    (the start's Project) does not have."""
+    components = {c.get("instance_id"): c for c in document.get("components") or [] if isinstance(c, dict)}
+    observations = [o.get("observation_id") for o in document.get("observations") or [] if isinstance(o, dict)]
+
+    def known(value: Any, ids: Any, what: str, path: str) -> None:
+        if value not in ids:
+            raise _invalid(f"the Project has no {what} {value!r}", path, known=sorted(str(i) for i in ids)[:50])
+
+    for group, terms in items.items():
+        for index, term in enumerate(terms):
+            if term["name"] not in active:
+                continue
+            kind, spec = next(iter(term["source"].items()))
+            path = f"{group}[{index}].source.{kind}"
+            if kind == "mtf":
+                known(spec["observation"], observations, "observation", f"{path}.observation")
+            elif kind == "paraxial":
+                for at, component in enumerate(spec["components"]):
+                    known(component, components, "component", f"{path}.components[{at}]")
+                if "source_id" in spec:
+                    known(spec["source_id"], components, "source", f"{path}.source_id")
+            elif kind == "solids":
+                if "component" in spec:
+                    known(spec["component"], components, "component", f"{path}.component")
+                if "member" in spec:
+                    chosen = [components[spec["component"]]] if "component" in spec else list(components.values())
+                    members = [_member_ids(document, component) for component in chosen]
+                    if None not in members:
+                        known(spec["member"], {m for ids in members for m in ids or ()}, "member", f"{path}.member")
+
+
+def _check_imaging(problem: Any, imaging: dict[str, Any], path: str) -> None:
+    """Refuse an ``imaging`` object the Engine's request does not accept, as each MTF constraint asks for it."""
+    from dataclasses import replace
+
+    observations = problem.mtf_observations()
+    if not imaging and not observations:
+        return
+    try:
+        from os_optics.contracts.imaging import ImagingRequestV1
+    except ImportError:  # no Engine: only its own request model can judge the object
+        return
+
+    asked = replace(problem, imaging=imaging)
+    for observation in observations or [None]:
+        try:
+            request = asked.imaging_request(observation)
+            lines = [spec.get("wavelength_nm") for spec in asked.mtf_specs(observation)]
+            if "wavelengths_nm" not in request and lines and None not in lines:
+                request["wavelengths_nm"] = sorted(set(lines))  # the search asks for the run's lines nearest to them
+            ImagingRequestV1.model_validate(request)
+        except (TypeError, ValueError) as exc:
+            errors = getattr(exc, "errors", None)
+            problems = [f"{'.'.join(str(p) for p in e['loc']) or 'request'}: {e['msg']}" for e in errors()] if errors \
+                else [str(exc)]
+            raise _invalid(f"the Engine does not accept the imaging request: {'; '.join(problems)}", path) from None
 
 
 def _verify(spec: dict[str, Any], base: dict[str, Any], edit: Callable[..., Any]) -> dict[str, Any]:
@@ -297,6 +380,35 @@ def _verify(spec: dict[str, Any], base: dict[str, Any], edit: Callable[..., Any]
         if key in tolerances and not (_number(tolerances[key]) and tolerances[key] >= 0):
             raise _invalid("must be a finite number >= 0", f"verify.tolerances.{key}")
     return {"ops": ops, "imaging": imaging, "tolerances": {**DEFAULT_REPRODUCTION, **tolerances}}
+
+
+def _geometry_limits(value: Any, spec_dir: Path, inputs: list[Path]) -> tuple[dict[str, Any], Any]:
+    """The ``geometry`` block as run (its profile inlined) and the effective profile."""
+    from .constraint_policy import freeze_profile
+    from .dfx import clearance, evaluate
+
+    block = copy.deepcopy(_object(value, "geometry", GEOMETRY_KEYS))
+    profile = freeze_profile(block, spec_dir, inputs, path="geometry")
+    if not clearance.rules(profile):
+        raise _invalid(f"the profile {profile.profile_id} has no enabled rule on {', '.join(clearance.METRICS)}",
+                       "geometry.profile")
+    process = block.get("process")
+    if process is not None and not isinstance(process, str):
+        raise _invalid("give a process id", "geometry.process")
+    evaluate.check_selection(profile, evaluate.Selection(process=process))
+    return block, profile
+
+
+def _geometry(loaded: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+    """The walls and air gaps of a promoted candidate. A check that cannot be made is reported, never raised."""
+    try:
+        from .dfx import clearance
+
+        block = loaded["spec"].get("geometry") or {}
+        return clearance.check(project, profile=loaded.get("geometry_profile"), process=block.get("process"))
+    except Exception as exc:
+        return {"status": "UNRESOLVED", "error": {"code": getattr(exc, "code", type(exc).__name__),
+                                                  "message": str(exc)}}
 
 
 def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | None = None,
@@ -327,7 +439,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
         raise _invalid("must be text", "description")
     base, origin = _project(document, Path(spec_dir))
     pattern_dir = Path(origin["file"]).parent if origin["file"] else Path(spec_dir)
-    base = _configured(base, document.get("configuration"))
+    base = wc.configured(base, document.get("configuration"), option='"configuration" in the spec',
+                         path="configuration")
     variables = document.get("variables")
     if not isinstance(variables, list) or not variables:
         raise _invalid("give at least one variable", "variables")
@@ -377,6 +490,9 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
                 "solver": settings.as_dict(), "verify": verify}
     if policy is not None:
         run_spec["policy"] = policy.as_dict()
+    geometry_profile = None
+    if "geometry" in document:
+        run_spec["geometry"], geometry_profile = _geometry_limits(document["geometry"], Path(spec_dir), policy_inputs)
     run_spec["solver"]["tolerances"] = {k: run_spec["solver"].pop(k) for k in TOLERANCE_KEYS}
     variables_used = [{"name": v["name"], "unit": v["unit"], "bounds": v["bounds"], "scale": v["scale"],
                        "nominal": v["nominal"], "nominal_source": v["nominal_source"]} for v in resolved]
@@ -392,11 +508,15 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
     refusal = solvers.lag_refusal(problem, settings)
     if refusal is not None:
         raise _invalid(refusal, "solver.lagged.sources", method=settings.method)
+    _check_references(_start_project(base, resolved, edit or _apply_ops),
+                      {"objectives": objectives, "constraints": constraints}, {t.name for t in problem.sourced()})
+    _check_imaging(problem, imaging, "imaging")
+    _check_imaging(problem, {**imaging, **verify["imaging"]}, "verify.imaging")
     return {"spec": run_spec, "problem": problem, "settings": settings, "verify": verify, "base": base,
             "project": {**origin, "configuration": document.get("configuration")}, "pattern_dir": pattern_dir,
             "spec_sha256": digest,
             "active_margin": run_spec["active_margin"], "variables": variables_used,
-            **({"policy_inputs": policy_inputs} if policy_inputs else {})}
+            "geometry_profile": geometry_profile, **({"policy_inputs": policy_inputs} if policy_inputs else {})}
 
 
 def _apply_ops(document: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:
@@ -652,6 +772,7 @@ def _review(loaded: dict, adapter: Any, full: list[solvers.EvaluationRecord],
         check.update(direct=history_line(record), feasibility_changed=proxy.result.feasible != result.feasible)
         if result.valid and result.feasible is True:
             projects[record.index] = project
+            check["geometry"] = _geometry(loaded, project)
     report["direct_evaluations"] = len(reviewed)
     report["domain_sha256"] = domain
     verification = None
@@ -782,8 +903,11 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
             try:
                 verification = _verification(loaded, wc.read_json(out / "best-project.json"), chosen,
                                              session_factory, adapter_options)
+                best["geometry"] = _geometry(loaded, wc.read_json(out / "best-project.json"))
             except KeyboardInterrupt:
                 status = "INTERRUPTED"
+        if review:
+            best["geometry"] = next(c["geometry"] for c in review["reviews"] if c["index"] == chosen.index)
     start = candidate_summary(full[0], problem, loaded["active_margin"]) if full and full[0].role == "start" else None
     nearest = None if chosen is not None else solvers.closest(full)
     first = (records[0].result.identity or {}) if records else {}
@@ -857,6 +981,8 @@ def summary(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
             "active_constraints": best["active_constraints"],
             "worst_residual": None if best["worst_residual"] is None else {
                 k: best["worst_residual"][k] for k in ("name", "residual", "value")},
+            **({"geometry": {k: best["geometry"].get(k) for k in ("status", "minimum_wall", "minimum_air_gap")}}
+               if "geometry" in best else {}),
             "reproduction": reproduction.get("status"),
             "dense_feasible": dense.get("feasible_after") if dense else None},
         "closest": None if not result.get("closest") else {
@@ -907,7 +1033,7 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
 # --------------------------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
-    parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("spec", type=Path, help="optimize spec (os-optics-kit.optimize-spec v1)")
     parser.add_argument("--out", type=Path, required=True, help="output directory (new or empty)")
     parser.add_argument("--method", choices=solvers.METHODS, help="solver (overrides the spec's solver.method)")

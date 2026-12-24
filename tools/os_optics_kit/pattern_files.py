@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 import shutil
 from typing import Any
-import uuid
 
 from . import workflow_common as wc
 
@@ -82,12 +81,8 @@ def place(files, directory, *, overwrite=False) -> None:
                                    "replace it", out=target.as_posix())
     folder.mkdir(parents=True, exist_ok=True)
     for source, target in pending:
-        temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-        try:
+        with wc.atomic_output(target) as temporary:
             shutil.copyfile(source, temporary)
-            os.replace(temporary, target)
-        finally:
-            temporary.unlink(missing_ok=True)
 
 
 def carry(document, source_dir, directory, *, overwrite=False) -> None:

@@ -151,6 +151,10 @@ class CurveTests(unittest.TestCase):
         self.assertEqual(ir.value_at(record, 40.0), (record["values"][3], "KNOWN"))
         self.assertEqual(ir.value_at(record, 40.0 + 1e-12), (record["values"][3], "KNOWN"))
         self.assertEqual(ir.value_at(record, 45.0), (None, "FREQUENCY_NOT_SAMPLED"))
+        # the Engine stores 9 significant digits: the sensor Nyquist frequencies of 3.4 and 3.45 um pixels
+        for requested in (1 / (2 * 0.0034), 1 / (2 * 0.00345), 100 / 3):
+            self.assertEqual(ir.frequency_index([10.0, float(f"{requested:.9g}")], requested), 1)
+        self.assertIsNone(ir.frequency_index([147.0588], 1 / (2 * 0.0034)))
         declined = ir.curve(self.sonnar, "SRC2#0", "geometric_mtf", "sagittal")
         self.assertEqual(ir.value_at(declined, 45.0), (None, "OUT_OF_MODEL_SCOPE"))
 

@@ -1226,9 +1226,29 @@ def _preview_focus_box(parts: list[Any], lo: Any, hi: Any) -> tuple[Any, Any]:
 
 def _historical_camera_basis(run_dir: Path | None) -> dict[str, Any] | None:
     """The camera fields of a historical run's traced view (presets, camera frame, beam axis), or ``None`` when the run
-    cannot be drawn. Only directions are taken from the run: no ray, number or geometry of the run is shown."""
+    cannot be drawn. Only directions are taken from the run: no ray, number or geometry of the run is shown. Building
+    that view takes a while for a large run, so the last run's fields are kept while its manifest stays the same."""
     if run_dir is None:
         return None
+    global _camera_basis
+    try:
+        key = (str(run_dir), hashlib.sha256((run_dir / "manifest.json").read_bytes()).hexdigest())
+    except OSError:
+        return _read_camera_basis(run_dir)
+    kept = _camera_basis
+    if kept is not None and kept[0] == key:
+        return kept[1]
+    basis = _read_camera_basis(run_dir)
+    if basis is not None:
+        _camera_basis = (key, basis)
+    return basis
+
+
+#: ((run directory, manifest SHA-256), its view's camera fields) of the last stale run shown
+_camera_basis: tuple[tuple[str, str], dict[str, Any]] | None = None
+
+
+def _read_camera_basis(run_dir: Path) -> dict[str, Any] | None:
     try:
         from os_optics.viewer import optical_view_scene, view_document
 

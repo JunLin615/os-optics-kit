@@ -85,10 +85,16 @@
               <option value="labels" data-i="notes">Annotations</option>
             </select>
           </label>
+          <button type="button" id="export-layers" data-i="exportLayers" hidden>Export all layers</button>
           <div class="checks">
             <label><input type="checkbox" id="mono"><span data-i="mono">Monochrome</span></label>
             <label><input type="checkbox" id="transparent"><span data-i="transparent">Transparent</span></label>
           </div>
+          <label class="row" id="backdrop-row" hidden><span data-i="backdrop">Preview on</span><select id="backdrop">
+            <option value="checker" data-i="checker">Checkerboard</option>
+            <option value="white" data-i="white">White</option>
+            <option value="dark" data-i="dark">Dark</option>
+          </select></label>
           <label class="row weight"><span data-i="stroke">Line weight</span>
             <span class="slider"><input type="range" id="stroke" step="1" min="60" max="180"><output id="stroke-value" for="stroke"></output></span>
           </label>

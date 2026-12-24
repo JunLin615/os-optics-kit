@@ -1,5 +1,6 @@
-"""The kit's one atomic text writer, ``workflow_common.write_text_atomic`` (#135): concurrent writers, a target held
-open for a moment on Windows, and no temporary file left behind by any failure."""
+"""The kit's one atomic text writer, ``workflow_common.write_text_atomic`` (#135), and ``atomic_output`` under it for
+writers that need a file name (#142): concurrent writers, a target held open for a moment on Windows, and no temporary
+file left behind by any failure."""
 
 from pathlib import Path
 import os
@@ -131,6 +132,42 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual(len(set(seen)), 3)
         for name in seen:
             self.assertTrue(name.startswith(f".{self.target.name}.{os.getpid()}-") and name.endswith(".tmp"), name)
+
+    def test_output_by_file_name(self):
+        for text in (b"first", b"second"):
+            with wc.atomic_output(self.target, ".png") as tmp:
+                self.assertEqual((tmp.parent, tmp.suffix), (self.target.parent, ".png"))
+                tmp.write_bytes(text)
+            self.assertEqual(self.target.read_bytes(), text)
+        with self.assertRaises(RuntimeError), wc.atomic_output(self.target, ".png") as tmp:
+            tmp.write_bytes(b"half")
+            raise RuntimeError("the encoder stopped")
+        self.assertEqual(self.target.read_bytes(), b"second")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_output_by_file_name_waits_for_a_target_held_open(self):
+        wc.write_text_atomic(self.target, "{}\n")
+        real, calls = os.replace, []
+
+        def refuse_twice(src, dst):
+            calls.append(src)
+            if len(calls) < 3:
+                raise PermissionError(13, "Access is denied", str(dst))
+            real(src, dst)
+
+        with mock.patch.object(wc.os, "replace", refuse_twice), mock.patch.object(wc.time, "sleep"):
+            with wc.atomic_output(self.target) as tmp:
+                tmp.write_bytes(b"new")
+        self.assertEqual((len(calls), self.target.read_bytes()), (3, b"new"))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_folder_at_the_target_is_not_waited_for(self):
+        self.target.mkdir(parents=True)
+        with mock.patch.object(wc.os, "replace", side_effect=PermissionError(13, "Access is denied")) as replace, \
+                mock.patch.object(wc.time, "sleep") as sleep, self.assertRaises(PermissionError):
+            wc.write_text_atomic(self.target, "{}\n")
+        self.assertEqual((replace.call_count, sleep.call_count), (1, 0))
+        self.assertEqual(self.leftovers(), [])
 
 
 if __name__ == "__main__":

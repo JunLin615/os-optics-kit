@@ -304,6 +304,32 @@ def pupil_estimate(frame: Frame, axis_crossing: Sequence[float] | None, shift_cr
                       "about the stop centre) traced by the Engine")}
 
 
+def chief_slope_through(frame: Frame, pupil: Sequence[float]) -> float | None:
+    """The slope per mm of object height (1/mm) of the ray from a finite object's point through ``pupil`` on the
+    axis; None without a finite object, or with ``pupil`` in its plane."""
+    if frame.object_point is None:
+        return None
+    distance = g.dot(g.sub(pupil, frame.object_point), frame.axis)
+    return -1.0 / distance if abs(distance) > 1e-9 else None
+
+
+def chief_slope(frame: Frame, crossings: Sequence[Sequence[float] | None], shift_mm: float,
+                tilt_deg: float) -> float | None:
+    """The paraxial slope of a finite object's chief ray per mm of object height (1/mm): the ray from the object
+    point through the stop centre, from the probe ``crossings`` of :func:`pupil_estimate` (axis, shifted, turned). It
+    is ``-1/d`` with ``d`` the distance from the object plane to the entrance pupil, and 0 when the pupil is at
+    infinity. None without a finite object, without three crossings, or with the pupil in the object plane."""
+    axis, shifted, turned = crossings
+    if frame.object_point is None or axis is None or shifted is None or turned is None:
+        return None
+    # a ray that meets the stop plane's object-space extension at y with slope u crosses the stop at m y + t u
+    m = g.dot(g.sub(shifted, axis), frame.direction) / shift_mm
+    t = g.dot(g.sub(turned, axis), frame.direction) / math.tan(math.radians(tilt_deg))
+    distance = g.dot(g.sub(frame.centre, frame.object_point), frame.axis)
+    scale = m * distance + t
+    return -m / scale if math.isfinite(scale) and abs(scale) > 1e-9 else None
+
+
 @dataclass
 class Aim:
     """One field point's aim: the offset along its basis, a Broyden estimate of d(crossing)/d(offset), and the last
@@ -375,10 +401,18 @@ def efl_reference_height(efl_mm: float, angle_deg: float) -> float:
 def object_to_plane(abcd: Sequence[Sequence[float]], object_to_input_mm: float,
                     output_to_plane_mm: float) -> list[list[float]]:
     """The reduced paraxial ABCD from the object plane to the image plane, ``T(d_out) M T(d_in)``, in air; its A is
-    the lateral magnification between them (B = 0 when the plane is the paraxial image of the object plane)."""
+    the lateral magnification between them only when the plane is the paraxial image of the object plane (B = 0). On
+    any other plane the height also depends on the ray's slope ``u``: ``y = A h + B u``."""
     (a, b), (c, d) = abcd
     a1, b1, c1, d1 = a, a * object_to_input_mm + b, c, c * object_to_input_mm + d
     return [[a1 + output_to_plane_mm * c1, b1 + output_to_plane_mm * d1], [c1, d1]]
+
+
+def paraxial_image_distance(object_to_plane_abcd: Sequence[Sequence[float]]) -> float | None:
+    """The distance along the axis from the plane of :func:`object_to_plane` to the paraxial image of the object
+    plane (positive: the image lies beyond the plane); None when the image is at infinity."""
+    (_a, b), (_c, d) = object_to_plane_abcd
+    return -b / d if abs(d) > 1e-12 else None
 
 
 def axial_focus(samples: Sequence[tuple[float, float, float, float, float]]) -> tuple[float, float]:
@@ -441,6 +475,6 @@ def widened_aperture(aperture: dict, footprints: Sequence[tuple[Sequence[float],
 
 __all__ = ["Aim", "FIELD_KINDS", "FIELD_UNITS", "FINITE", "FINITE_RAYLEIGH_RANGES", "FieldGeometryError", "Frame",
            "INFINITE", "INFINITE_RAYLEIGH_RANGES", "LINE", "MAX_ANGLE_DEG", "POINT", "aim_error", "angular_axis",
-           "axial_focus", "basis", "conjugate", "efl_reference_height", "field_direction", "initial_offset", "inside_aperture",
-           "make_frame", "object_point", "object_to_plane", "offset_gain", "pose", "pupil_estimate",
-           "rayleigh_range_mm", "secant", "verify_turned", "widened_aperture"]
+           "axial_focus", "basis", "chief_slope", "chief_slope_through", "conjugate", "efl_reference_height",
+           "field_direction", "initial_offset", "inside_aperture", "make_frame", "object_point", "object_to_plane", "offset_gain", "paraxial_image_distance",
+           "pose", "pupil_estimate", "rayleigh_range_mm", "secant", "verify_turned", "widened_aperture"]

@@ -428,7 +428,6 @@ def _write_together(outputs: list[tuple[Path, str]], overwrite: bool) -> None:
     then published; if any cannot be published, the ones already published are taken back and a file they replaced
     (``--overwrite``) is restored, so a failed write never leaves a new Project beside an old report or the reverse."""
 
-    import os
     import tempfile
 
     from ..import_prescription import _publish_new
@@ -445,11 +444,11 @@ def _write_together(outputs: list[tuple[Path, str]], overwrite: bool) -> None:
         for (path, _), tmp in zip(outputs, staged, strict=True):
             backup = None
             if overwrite and path.exists():
-                backup = path.with_name(f".{path.name}.cad-previous-{os.getpid()}")
-                os.replace(path, backup)
+                backup = wc.temporary_beside(path, ".previous")
+                wc.move_into_place(path, backup)
             try:
                 if overwrite:
-                    os.replace(tmp, path)
+                    wc.move_into_place(tmp, path)
                 else:
                     try:
                         _publish_new(tmp, path)
@@ -457,13 +456,13 @@ def _write_together(outputs: list[tuple[Path, str]], overwrite: bool) -> None:
                         raise wc.WorkflowError("OUTPUT_EXISTS", f"{path} exists. Choose another output or use --overwrite.") from exc
             except BaseException:
                 if backup is not None:
-                    os.replace(backup, path)
+                    wc.move_into_place(backup, path)
                 raise
             published.append((path, backup))
     except BaseException:
         for path, backup in reversed(published):
             if backup is not None:
-                os.replace(backup, path)
+                wc.move_into_place(backup, path)
             else:
                 path.unlink(missing_ok=True)
         raise

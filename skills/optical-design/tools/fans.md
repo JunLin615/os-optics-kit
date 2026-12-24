@@ -13,13 +13,11 @@ kind: tool
 
 - You need ray fans of a run at an image plane: transverse and longitudinal aberration or OPD versus
   pupil coordinate, per field and wavelength.
-- To check them against the engine's spot radius and wavefront RMS.
 
 ## When not to use
 
 - For MTF: `mtf`; PSF, encircled energy: `os-optics results imaging`.
 - For the wavefront of one path only: use `os-optics results wavefront`.
-- To change the design: use `edit`.
 
 ## Inputs
 
@@ -38,6 +36,7 @@ JSON. Per path: `path_id`, `source_id`, `wavelength_nm`, `chief_uv_mm`, `tangent
 `longitudinal_mm`, `opd_waves`); `spot_rms_um`, `opd_rms_waves`; `engine` (OPD RMS/PV, wavefront
 status and reason; spot only for the same run, plane, line, route and crossing: `spot_rms_comparison`
 says `COMPARED` or why not). `imaging`: the run check.
+`chief_ray_path` `CHIEF_RAY_PATH_DIFFERS`: it misses a lens (`tools/field/stop.md`).
 `unreached`: paths with no counted rays at the plane, with termination; `refused`: paths without
 fans, with code and reason. Exit 0, or 4 with JSON on stderr
 (`BAD_ARGUMENT`, `PATH_NOT_FOUND`, `NO_FANS`, `FAN_AXIS_NOT_SAMPLED`, `PUPIL_FRAME_UNRESOLVED`,

@@ -640,7 +640,7 @@ on-axis hit, `angle_deg` to the plane normal, `stop_offset_mm`, `aim`),
 (`NO_ARRIVAL`, `OUTSIDE_PLANE`, `STOP_NOT_REACHED`, `CHIEF_RAY_PATH_DIFFERS`,
 `AIM_NOT_CONVERGED`, `HEIGHT_NOT_REACHED`, `TRACE_BUDGET_EXHAUSTED`). Refusals:
 `FIELD_KIND_MIXED`, `FIELD_KIND_MISMATCH`, `OBJECT_AT_INFINITY`, `CONJUGATE_UNDETERMINED`,
-`NO_APERTURE_STOP`, `SOURCE_REQUIRED`, `CONFIGURATION_REQUIRED`. `os-optics-kit mtf
+`NO_APERTURE_STOP`, `SOURCE_REQUIRED`, `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN`. `os-optics-kit mtf
 --imaging` draws `imaging.json`; `--write-run` writes `DIR/run` for `field`, `fans` and
 `mtf`. See [Field points](en/field-points.md).
 
@@ -750,6 +750,7 @@ worker processes. Output: `DIR/workflow.json`, `DIR/nominal/`,
 | `RUN_REFUSED` (`run.status`) | the edit was written but the Engine refused the run | read `run.problems`; adjust geometry or models |
 | `BUDGET_EXCEEDED` | more evaluations than a stated `max_evaluations` | fewer values, a larger cap, or no cap |
 | `SPEC_INVALID`, `TARGET_UNKNOWN`, `COLUMN_UNKNOWN`, `NOMINAL_MISMATCH`, `NOMINAL_AMBIGUOUS`, `STEP_REQUIRED` | spec structure, unknown target, objective / constraint / derived column the spec cannot produce, a stated `nominal` that is not the base value, `set_*` fields with different base values, relative step at nominal 0 | fix the spec as the message states; `known` lists the valid ids or columns |
+| `CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN` | the Project (or run) declares configurations and none was named, or the named id is not one of them (`configurations` lists them) | name one with `--configuration`, or `configuration` in an optimize spec |
 | `INPUT_INVALID` | a workflow input cannot build the nominal design (a study value that cannot be built is one `ERROR` sample with `error_stage` `build`; the other values run) | change the named input |
 | `HOST_NOT_LOOPBACK` | `view --host` was given a non-loopback address | use `127.0.0.1`, `localhost` or `::1` |
 | `CATALOG_NOT_AVAILABLE` | no catalog release installed | `os-optics catalog sync` (or `catalog import FILE`) |

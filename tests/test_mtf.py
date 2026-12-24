@@ -123,6 +123,7 @@ class DocumentTests(unittest.TestCase):
         self.assertIn("not renormalized", document["conventions"]["normalization"])
         self.assertIn("tangential", document["conventions"]["engine_axes"])
         self.assertEqual(document["counts"], {"lines": 3, "curves": 18, "usable_curves": 14, "not_converged_curves": 0,
+                                              "convergence_not_checked_curves": 0,
                                               "declined_curves": 4, "beyond_nyquist_values": 0, "rows": 48,
                                               "not_analysed": 0})
         line = document["lines"][2]
@@ -172,6 +173,23 @@ class DocumentTests(unittest.TestCase):
         named = copy.deepcopy(document)
         named["settings"]["request"]["fields"] = ["SRC0"]  # explicit fields: the Engine analyses them wherever
         self.assertEqual(mtf.clipped_fields(monitor, named), [])
+
+    def test_a_clipped_line_of_an_excluded_wavelength_is_not_missing(self):
+        document = copy.deepcopy(ir.load(SONNAR))
+        document["settings"]["request"].update(fields=None, wavelengths_nm=[587.5618])
+        monitor = {"outside_active_area": [{"path_id": "SRC9#0", "uv_mm": [30.0, 0.0]},
+                                           {"path_id": "SRC9#1", "uv_mm": [30.0, 0.0]}]}
+        paths = [{"path_id": "SRC9#0", "wavelength_nm": 486.1327}, {"path_id": "SRC9#1", "wavelength_nm": 587.5618}]
+        self.assertEqual([c["line_id"] for c in mtf.clipped_fields(monitor, document, paths)], ["SRC9#1"])
+
+    def test_an_analysis_without_a_convergence_check_says_so(self):
+        document = copy.deepcopy(ir.load(SONNAR))
+        for quantity in document["quantities"]:
+            if quantity.get("convergence"):
+                quantity["convergence"].update(method="NONE", converged=None)
+        report = mtf.build(document, source={})
+        self.assertEqual(report["status"], "COMPLETED")
+        self.assertEqual(report["counts"]["convergence_not_checked_curves"], report["counts"]["usable_curves"])
 
 
 class CommandTests(unittest.TestCase):
@@ -253,6 +271,8 @@ class CommandTests(unittest.TestCase):
     def test_figure_names(self):
         self.assertEqual(mtf.figure_name("SRC1#2"), "mtf-SRC1-2")
         self.assertEqual(mtf.figure_name("a b/c#0"), "mtf-a_b_c-0")
+        names = mtf.figure_names(["SRC 1#0", "SRC_1#0", "src_1#0", "SRC_1#1"])
+        self.assertEqual(list(names.values()), ["mtf-SRC_1-0", "mtf-SRC_1-0-2", "mtf-src_1-0-3", "mtf-SRC_1-1"])
 
 
 @requires_engine
@@ -380,7 +400,7 @@ class EngineTests(unittest.TestCase):
         cases = [("MONITOR_NOT_FOUND", [self.run_dir, "--monitor", "nope"]),
                  ("ANALYSIS_REFUSED", [self.run_dir, "--monitor", "image", "--request", bad]),
                  ("RUN_UNREADABLE", [self.root, "--monitor", "image"]),
-                 ("BAD_ARGUMENT", [self.run_dir, "--monitor", "image", "--configuration", "f0"])]
+                 ("CONFIGURATION_UNKNOWN", [self.run_dir, "--monitor", "image", "--configuration", "f0"])]
         for index, (code_name, argv) in enumerate(cases):
             with self.subTest(code=code_name):
                 code, _out, err = run_mtf(*argv, "--out", self.root / f"refused-{index}", "--no-figures")
@@ -398,10 +418,10 @@ class EngineTests(unittest.TestCase):
                                        {"configuration_id": "f2", "directory": "configurations/f2",
                                         "manifest_sha256": "x"}]}
         (top / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        for argv, ids in (([], ["f0", "f2"]), (["--configuration", "f9"], ["f0", "f2"])):
+        for argv, expected in (([], "CONFIGURATION_REQUIRED"), (["--configuration", "f9"], "CONFIGURATION_UNKNOWN")):
             code, _out, err = run_mtf(top, "--monitor", "image", *argv, "--out", self.root / "c", "--no-figures")
             error = json.loads(err)["error"]
-            self.assertEqual((code, error["code"], error["configurations"]), (4, "CONFIGURATION_REQUIRED", ids))
+            self.assertEqual((code, error["code"], error["configurations"]), (4, expected, ["f0", "f2"]))
         self.assertEqual(mtf.resolve_run(top, "f2"), top / "configurations/f2")
 
 
