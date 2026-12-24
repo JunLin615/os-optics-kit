@@ -160,6 +160,13 @@ gap where light crosses), members outside a compound unit's envelope and other b
 It counts the Engine's `SURFACES_INTERSECT` errors on that gap and records the gap in `details.engine_gap`.
 Glass thicknesses remain separate DFM measurements.
 
+`min_air_gap_mm` is the smallest air gap between the facing surfaces of neighbouring glass bodies (singlets and
+cemented groups), inside a sequence, a compound unit or between components, for example `L1/S2+L2/S1`. Coaxial faces
+are searched and certified as the minimum thickness is, over the outline both share. A tilted or decentred pair is
+`BOUNDED` between a certified lower bound and the distance of the vertices, or `UNRESOLVED` when no positive bound is
+found. `public-screening` has no rule on it: add one in your own profile. `optimize` reports the same measurements for
+its best candidate ([walls and air gaps](optimize.md#walls-and-air-gaps)).
+
 From the findings
 recorded in an assembly plan revision: counts per category (collisions, beam clearance, interface mismatch,
 support, board placement, adjustment, unmounted optics, missing mechanical data, unverified oblique clearance, other)

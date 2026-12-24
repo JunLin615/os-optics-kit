@@ -95,6 +95,9 @@ BEAT_S, LATE_S, LOST_S = 5.0, 20.0, 60.0
 #: A case with no file newer than this (before the viewer started; before now for ``live case list``) is archived:
 #: the viewer gives it no tab and no session until it gets a new attempt.
 RETENTION_S = 12 * 3600
+#: How much older than a run's manifest the end file that names it may read.
+END_TIME_SLACK_S = 60.0
+
 #: Seconds registration waits for the case lock (held only while another run registers) before giving up.
 LOCK_WAIT_S = 10.0
 #: Known version ids a PARENT_NOT_FOUND refusal lists.
@@ -371,6 +374,22 @@ def read_end(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None
     return doc if doc is not None and doc.get("attempt") == n else None
 
 
+def ends_since(channel: str | Path, mtime_ns: int) -> list[tuple[str, int]]:
+    """``(case_id, attempt)`` of the end files written since ``mtime_ns``, newest first; found by their file times,
+    without reading them. A file up to ``END_TIME_SLACK_S`` older counts too (coarse or differing file clocks)."""
+    since, found = mtime_ns - int(END_TIME_SLACK_S * 1e9), []
+    for case_id in filter(valid_id, _listdir(Path(channel) / DESIGNS)):
+        with contextlib.suppress(OSError), os.scandir(_attempts_dir(channel, case_id)) as entries:
+            for entry in entries:
+                match = _ATTEMPT_NAME.fullmatch(entry.name)
+                if match and entry.name.startswith("end-"):
+                    with contextlib.suppress(OSError):
+                        written = entry.stat().st_mtime_ns
+                        if written >= since:
+                            found.append((written, case_id, int(match.group(1))))
+    return [(case_id, n) for _written, case_id, n in sorted(found, reverse=True)]
+
+
 def read_beat(channel: str | Path, case_id: str, n: int) -> dict[str, Any] | None:
     if not valid_id(case_id):
         return None
@@ -406,9 +425,9 @@ def _owner(channel: str | Path, case_id: str, case_doc: dict[str, Any] | None) -
 
 def case_owner(channel: str | Path, case_id: str) -> str | None:
     """The solution a case belongs to: the one its ``case.json`` names (the solution of the run that created it,
-    written under the case lock), else, for a case created before its requirement had a solution or by an earlier
-    commit that wrote none, the solution of its oldest attempt that names one (as ``case_solutions`` reads them);
-    None when nothing names one (the case is anybody's). Total."""
+    or of the first run of a solution in a case created before its requirement had one, written under the case
+    lock), else, for a case that names none, the solution of its oldest attempt that names one (as
+    ``case_solutions`` reads them); None when nothing names one (the case is anybody's). Total."""
     return _owner(channel, case_id, read_case(channel, case_id))
 
 
@@ -893,14 +912,14 @@ def _base_elsewhere(channel: str | Path, digest: str, case_id: str, design: str 
 def _derived_parent(versions: dict[str, dict[str, Any]], current: dict[str, Any] | None,
                     changes: dict[str, Any] | None, digest: str, case_id: str,
                     project_path: str | Path, channel: str | Path | None = None,
-                    design: str | None = None) -> tuple[str | None, str, list[_Base]]:
+                    design: str | None = None, require_base: bool = True) -> tuple[str | None, str, list[_Base]]:
     """The parent of a new version that declares none: ``(parent, basis, bases to register first)``.
 
     The edit record's base content (unless it is this very content: a no-op edit) when the case holds it; else its
     base file, registered as a version first, when that file still holds the content; else a copy of the version of
     another case of the same requirement that holds it, registered as a version first (``_base_elsewhere``; with
-    ``channel``); else BASE_NOT_REGISTERED (never the current version: that would be a false ancestry). Without an
-    edit record: the current version, else none."""
+    ``channel``); else BASE_NOT_REGISTERED (never the current version: that would be a false ancestry), or, without
+    ``require_base``, no parent and basis ``unknown``. Without an edit record: the current version, else none."""
     base = (changes or {}).get("base_document_sha256")
     if isinstance(base, str) and base != digest:
         found_id = _lowest_with(versions, base)
@@ -911,6 +930,8 @@ def _derived_parent(versions: dict[str, dict[str, Any]], current: dict[str, Any]
             elsewhere = _base_elsewhere(channel, base, case_id, design)
             if elsewhere is not None:
                 return None, "edit-record", [elsewhere]
+        if verified is None and not require_base:
+            return None, "unknown", []
         if verified is None:
             base_file = (changes or {}).get("base_file")
             raise LiveRunError(
@@ -930,7 +951,8 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
              default_title: str | None = None, label: str | None = None, agent: str | None = None,
              changes: dict[str, Any] | None = None, session: str | None = None,
              now: float | None = None, design: str | None = None, variant: str | None = None,
-             solution: str | None = None, solution_case: str | None = None) -> Registration:
+             solution: str | None = None, solution_case: str | None = None,
+             require_base: bool = True) -> Registration:
     """Register a run of ``project_bytes`` in case ``case_id``: find or create its version, move the current
     pointer (unless ``keep_current``). Idempotent: a retry of the same content registers nothing new.
 
@@ -951,19 +973,22 @@ def register(channel: str | Path, case_id: str, project_path: str | Path, projec
     recorded on a new version and a new case (``design_fields``): a case's ``solution`` is its owner
     (``case_owner``). ``solution_case``: the case a run of ``solution`` that named no case takes instead when
     ``case_id`` (a per-file case) turns out to be another solution's; decided under ``case_id``'s lock, so two first
-    runs of two solutions on one file never share it (the returned ``case_id`` says which case it is)."""
+    runs of two solutions on one file never share it (the returned ``case_id`` says which case it is).
+    ``require_base``: False for a run nobody can be asked about (an ordinary run fed or published by itself): an edit
+    whose base content is gone registers a version whose ancestry is ``unknown``, with a BASE_NOT_REGISTERED warning,
+    where a ``live run`` is refused."""
     try:
         return _register(channel, case_id, project_path, project_bytes, version=version, parent=parent,
                          parent_project=parent_project, root=root, keep_current=keep_current, title=title,
                          default_title=default_title, label=label, agent=agent, changes=changes, session=session,
-                         now=now, design=design, variant=variant, solution=solution,
+                         now=now, design=design, variant=variant, solution=solution, require_base=require_base,
                          solution_case=solution_case if solution is not None and solution_case != case_id else None)
     except _OwnedElsewhere:
         assert solution_case is not None
         return _register(channel, solution_case, project_path, project_bytes, version=version, parent=parent,
                          parent_project=parent_project, root=root, keep_current=keep_current, title=title,
                          default_title=default_title, label=label, agent=agent, changes=changes, session=session,
-                         now=now, design=design, variant=variant, solution=solution)
+                         now=now, design=design, variant=variant, solution=solution, require_base=require_base)
 
 
 def _require_open(channel: str | Path, case_id: str) -> None:
@@ -981,7 +1006,7 @@ def _register(channel: str | Path, case_id: str, project_path: str | Path, proje
               keep_current: bool, title: str | None, default_title: str | None, label: str | None,
               agent: str | None, changes: dict[str, Any] | None, session: str | None, now: float | None,
               design: str | None, variant: str | None, solution: str | None,
-              solution_case: str | None = None) -> Registration:
+              solution_case: str | None = None, require_base: bool = True) -> Registration:
     if session is not None and not valid_session(session):
         raise LiveRunError("SESSION_INVALID", f"--session must match {SESSION_GRAMMAR}", session=str(session)[:80])
     if not valid_id(case_id):
@@ -1015,7 +1040,7 @@ def _register(channel: str | Path, case_id: str, project_path: str | Path, proje
         if declared:
             raise parent_not_found({})
         if not root:
-            _derived_parent({}, None, changes, digest, case_id, project_path, channel, design)  # refusal
+            _derived_parent({}, None, changes, digest, case_id, project_path, channel, design, require_base)  # refusal
     try:
         make_channel(channel)  # a new channel folder is private to its owner (POSIX)
         (folder / "versions").mkdir(parents=True, exist_ok=True)
@@ -1067,7 +1092,13 @@ def _register(channel: str | Path, case_id: str, project_path: str | Path, proje
         bases: list[_Base] = []
         if existing is None and not declared and not root:
             parent_id, basis, bases = _derived_parent(versions, current, changes, digest, case_id, project_path,
-                                                      channel, design)
+                                                      channel, design, require_base)
+            if basis == "unknown":
+                warnings.append({"code": "BASE_NOT_REGISTERED", "message": (
+                    "the content this Project was edited from is no longer in its file and no version of the "
+                    "requirement holds it: the new version has no parent"), "case_id": case_id,
+                    "base_document_sha256": (changes or {}).get("base_document_sha256"),
+                    "base_file": (changes or {}).get("base_file")})
             earlier = _session_of(versions.get(parent_id or "")) if basis == "current" else None
             if session is not None and earlier is not None and earlier != session:
                 warnings.append({"code": "CURRENT_FROM_OTHER_SESSION", "message": (
@@ -1131,14 +1162,20 @@ def _register(channel: str | Path, case_id: str, project_path: str | Path, proje
                 "project_copy": f"versions/{copy_name}", "created_at": stamp_at, "created_t": stamp_t})
 
         try:
-            # 4. the case document: created once; its title replaced only by a run that gives a different one
+            # 4. the case document: created once; its title replaced only by a run that gives a different one, its
+            #    owner set by the first run of a solution when it was created before the requirement had one
             if case_doc is None:
                 wc.write_json_atomic(folder / "case.json", {
                     "schema": CASE_SCHEMA, "schema_version": SCHEMA_VERSION, "case_id": case_id,
                     "title": title or default_title or case_id, "created_at": stamp_at, "created_t": stamp_t,
                     "created_by": agent, "created_session": session, **design_fields(design, variant, solution)})
-            elif title is not None and title != case_doc.get("title"):
-                wc.write_json_atomic(folder / "case.json", {**case_doc, "title": title})
+            else:
+                amended = {**case_doc, "title": title if title is not None else case_doc.get("title")}
+                if solution is not None and case_doc.get("design") == design \
+                        and _owner(channel, case_id, case_doc) is None:
+                    amended["solution"] = solution
+                if amended != case_doc:
+                    wc.write_json_atomic(folder / "case.json", amended)
             # 5. new versions, oldest first: each its Project copy first, then the record that makes it exist
             for base, base_id, base_number, base_parent in planned:
                 write_version(base_id, base_number, base.data, {

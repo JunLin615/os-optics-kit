@@ -280,6 +280,23 @@ def test_finite_difference_probes_stay_inside_the_bounds():
     assert all(-5.0 <= v <= 5.0 for v in space.x([10.0, -10.0]))
 
 
+@pytest.mark.parametrize("difference", ["central", "forward"])
+@pytest.mark.parametrize("start", [5.0, 4.99975, 5.00025, 5.0001])
+def test_a_derivative_divides_by_the_displacement_the_bounds_leave(start, difference):
+    """Bounds closer than one step on either side: the probes are the bounds, and the slope is still the slope."""
+    space = solvers._Space([start], [0.5], [(4.99975, 5.00025)])
+    settings = solvers.Settings(difference=difference)
+    seen = []
+
+    def values(z, role):
+        seen.append(space.x(z)[0])
+        return [3.0 * seen[-1]]
+
+    slope = solvers._jacobian(values, [0.0], space, settings)[0][0]
+    assert slope == pytest.approx(3.0 * 0.5, rel=1e-9)  # per variable scale
+    assert all(4.99975 <= x <= 5.00025 for x in seen)
+
+
 def test_solvers_are_deterministic(fake, tmp_path):
     pytest.importorskip("scipy")
     one = fake(_spec(), tmp_path / "one")
@@ -294,6 +311,15 @@ def test_settings_are_validated():
                 {"x_scale": "unit"}, {"ftol": float("nan")}):
         with pytest.raises(solvers.SettingsError):
             solvers.Settings(**bad)
+
+
+def test_trf_tolerances_all_below_machine_epsilon_are_refused_before_anything_is_written(fake, tmp_path):
+    below = {"ftol": 1e-17, "xtol": 1e-17, "gtol": 1e-17}
+    with pytest.raises(wc.WorkflowError) as caught:
+        fake(_spec(solver={"method": "trf", "tolerances": below}), tmp_path / "out")
+    assert caught.value.code == "SPEC_INVALID" and caught.value.details["path"] == "solver.tolerances"
+    assert not (tmp_path / "out").exists() and not fake.sessions
+    solvers.Settings(**{**below, "gtol": 1e-8})  # one test left: SciPy runs with the others switched off
 
 
 # --------------------------------------------------------------------------------------------- files
@@ -363,6 +389,50 @@ def test_invalid_specs_are_refused_before_any_evaluation(change, path):
     with pytest.raises(wc.WorkflowError) as caught:
         optimize.load_spec(_spec(**change), edit=_set)
     assert caught.value.code == "SPEC_INVALID" and caught.value.details["path"] == path
+
+
+OPTICS = {**PROJECT, "observations": [{"observation_id": "image"}],
+          "components": [{"instance_id": "L1"}, {"instance_id": "SRC"}]}
+
+
+def _constraint(source):
+    return {"project": copy.deepcopy(OPTICS),
+            "constraints": [{"name": "a_floor", "source": {"target": "a"}, "minimum": -9.0},
+                            {"name": "c", "source": source, "minimum": 0.0}]}
+
+
+@pytest.mark.parametrize("change, path", [
+    (_constraint({"mtf": {"observation": "NOPE", "frequency_cyc_per_mm": 10}}),
+     "constraints[1].source.mtf.observation"),
+    (_constraint({"paraxial": {"components": ["L1", "NOPE"], "wavelength_nm": 500, "quantity": "efl_mm"}}),
+     "constraints[1].source.paraxial.components[1]"),
+    (_constraint({"paraxial": {"components": ["L1"], "wavelength_nm": 500, "quantity": "efl_mm", "source_id": "S"}}),
+     "constraints[1].source.paraxial.source_id"),
+    (_constraint({"solids": {"component": "NOPE", "quantity": "min_thickness_mm"}}),
+     "constraints[1].source.solids.component"),
+    ({"variables": [_spec()["variables"][0],
+                    {"name": "b", "ops": [{"op": "nope", "value": "$value"}], "bounds": [-1, 1], "nominal": 0.0}]},
+     "variables[1].ops"),
+])
+def test_a_spec_that_names_nothing_of_the_project_is_refused_before_anything_is_written(fake, tmp_path, change, path):
+    with pytest.raises(wc.WorkflowError) as caught:
+        fake(_spec(**change), tmp_path / "out")
+    assert caught.value.code == "SPEC_INVALID" and caught.value.details["path"] == path
+    assert not (tmp_path / "out").exists() and not fake.sessions
+
+
+def test_a_reference_an_earlier_variable_brings_in_is_accepted():
+    """The spec is checked on the Project of the start: ops may name what the ops before them add."""
+    def edit(document, ops):
+        if ops[0]["op"] == "add":
+            return {**document, "components": [*document["components"], {"instance_id": "NEW"}]}
+        assert any(c["instance_id"] == "NEW" for c in document["components"])
+        return _set(document, [{**ops[0], "op": "set_x"}])
+
+    change = _constraint({"solids": {"component": "NEW", "quantity": "min_thickness_mm"}})
+    change["variables"] = [{"name": n, "ops": [{"op": op, "name": n, "value": "$value"}], "bounds": [-1, 1],
+                            "nominal": 0.0} for n, op in (("a", "add"), ("b", "move"))]
+    assert optimize.load_spec(_spec(**change), edit=edit)["problem"].constraints[1].name == "c"
 
 
 def test_a_configurations_project_needs_a_configuration():
@@ -1003,7 +1073,8 @@ class MtfSession:
 
 def _mtf_spec(lagged=None, method="trf", minimum=0.6, max_evaluations=400):
     spec = {"description": "Rosenbrock's valley from (-1.2, 1) under an MTF floor, for the lagged-row tests",
-            "project": {"targets": [{"target_id": "r1"}, {"target_id": "r2"}], "x": {"a": -1.2, "b": 1.0}},
+            "project": {"targets": [{"target_id": "r1"}, {"target_id": "r2"}], "x": {"a": -1.2, "b": 1.0},
+                        "observations": [{"observation_id": "image"}]},
             "variables": [{"name": n, "ops": [{"op": "set_x", "name": n, "value": "$value"}], "bounds": [-5, 5],
                            "nominal": v} for n, v in (("a", -1.2), ("b", 1.0))],
             "objectives": [{"name": "r1", "source": {"target": "r1"}}, {"name": "r2", "source": {"target": "r2"}}],
@@ -1411,6 +1482,92 @@ def test_engine_expander_reproduces_the_abcd_optimum(tmp_path, method):
     best = json.loads((out / "best-project.json").read_text(encoding="utf-8"))
     l2 = next(c for c in best["components"] if c["instance_id"] == "L2")
     assert l2["nominal_pose"]["position_mm"][0] == pytest.approx(100.0 + result["best"]["candidate"]["separation"])
+
+
+@engine
+@pytest.mark.parametrize("change, path", [
+    (lambda s: s["variables"][0].update(nominal=200, ops=[{**s["variables"][0]["ops"][0], "instance_id": "L9"}]),
+     "variables[0].ops"),
+    (lambda s: s.update(imaging={"launch_gird": 24}), "imaging"),
+    (lambda s: s.update(imaging={"launch_grid": 24, "frequencies_cyc_per_mm": ["x"]}), "imaging"),
+    (lambda s: s.update(verify={"imaging": {"launch_grid": 0}}), "verify.imaging"),
+    (lambda s: s["constraints"].append({"name": "t", "minimum": 1.0, "source": {
+        "solids": {"component": "L1", "member": "G9", "quantity": "min_thickness_mm"}}}),
+     "constraints[1].source.solids.member"),
+])
+def test_engine_a_spec_that_cannot_work_is_refused_before_anything_is_written(tmp_path, change, path):
+    spec = json.loads((EXPANDER / "optimize-expander.json").read_text("utf-8"))
+    spec["constraints"].append({"name": "mtf", "minimum": 0.1, "source": {
+        "mtf": {"observation": "output", "frequency_cyc_per_mm": 10}}})
+    if path.startswith("constraints"):
+        spec["constraints"].pop()
+    change(spec)
+    with pytest.raises(wc.WorkflowError) as caught:
+        optimize.run(spec, tmp_path / "out", spec_dir=EXPANDER)
+    assert caught.value.code == "SPEC_INVALID" and caught.value.details["path"] == path
+    assert not (tmp_path / "out").exists()
+
+
+@engine
+def test_engine_the_cases_own_member_and_imaging_references_are_accepted():
+    studies = ROOT / "cases" / "aspheric-lens" / "studies"
+    spec = json.loads((studies / "optimize-aspheric.json").read_text("utf-8"))
+    spec["constraints"] += [
+        {"name": "l4", "source": {"solids": {"component": "AS", "member": "L4", "quantity": "min_thickness_mm"}},
+         "minimum": 1.0},
+        {"name": "mtf", "source": {"mtf": {"observation": "image_plane", "frequency_cyc_per_mm": 20,
+                                             "wavelength_nm": 587.5618}}, "minimum": 0.1}]
+    spec["imaging"] = {"polychromatic": True, "spectral_weights": [1.0]}  # one weight per line the constraint names
+    assert optimize.load_spec(spec, spec_dir=studies)["problem"].uses("solids")
+
+
+@engine
+def test_engine_geometry_findings_are_reported_once_and_change_nothing_else(tmp_path, monkeypatch):
+    from os_optics_kit.dfx import clearance
+    from tests import lens_export_fixtures as fx
+    from tests.test_dfx_clearance import wall_profile
+
+    calls = []
+    check = clearance.check
+    monkeypatch.setattr(clearance, "check", lambda *a, **k: calls.append(1) or check(*a, **k))
+    spec = {
+        "project": fx.project([fx.source(), fx.component("L1", "L1", 0.0)], [fx.biconvex()],
+                              [fx.observation("image", 80.0)]),
+        "variables": [{"name": "r", "unit": "mm", "bounds": [40, 60], "ops": [
+            {"op": "set_optical_model_value", "model_id": "L1", "path": "/surfaces/0/radius_mm", "value": "$value"}]}],
+        "objectives": [{"name": "efl", "goal": 52, "source": {
+            "paraxial": {"components": ["L1"], "wavelength_nm": 587.5618, "quantity": "efl_mm"}}}]}
+    runs = {}
+    for name, extra in (("plain", {}), ("strict", {"geometry": {"profile": wall_profile("100", "1000")}})):
+        result = optimize.run({**spec, **extra}, tmp_path / name)
+        assert len(calls) == 1 and result["counts"]["evaluations"] > 1  # the promoted candidate, not each evaluation
+        calls.clear()
+        runs[name] = result, [{k: v for k, v in line.items() if k != "seconds"} for line in _history(tmp_path / name)]
+    (plain, history), (strict, strict_history) = runs["plain"], runs["strict"]
+    assert plain["status"] == "CONVERGED" and plain["best"]["geometry"]["status"] == "OK"
+    assert history == strict_history
+    for key in ("status", "feasible_count", "infeasible_reasons"):
+        assert plain[key] == strict[key]
+    assert {k: v for k, v in plain["best"].items() if k != "geometry"} == {
+        k: v for k, v in strict["best"].items() if k != "geometry"}
+    limited = strict["best"]["geometry"]
+    assert plain["best"]["geometry"]["profile"] is None and limited["status"] == "LIMIT_NOT_MET"
+    wall = next(f for f in limited["findings"] if f["check"] == "GLASS_WALL")
+    assert wall["limits"][0]["limit"]["value"] == "100" and wall["minimum_mm"] < 100 and wall["surface_ids"]
+    # the saved spec replays with its profile inlined
+    replay = json.loads((tmp_path / "strict" / "spec.json").read_text("utf-8"))
+    assert optimize.load_spec(replay)["geometry_profile"].profile_id == limited["profile"]["profile_id"]
+    assert "geometry" not in json.loads((tmp_path / "plain" / "spec.json").read_text("utf-8"))
+
+
+@engine
+@pytest.mark.parametrize("block, path", [
+    ({"profile": 3}, "geometry.profile"), ({"process": 3}, "geometry.process"), ({"limits": 3}, "geometry")])
+def test_engine_an_invalid_geometry_block_is_refused(block, path):
+    spec = json.loads((EXPANDER / "optimize-expander.json").read_text("utf-8"))
+    with pytest.raises(wc.WorkflowError) as caught:
+        optimize.load_spec({**spec, "geometry": block}, spec_dir=EXPANDER)
+    assert caught.value.code == "SPEC_INVALID" and caught.value.details["path"] == path
 
 
 @engine

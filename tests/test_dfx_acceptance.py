@@ -159,6 +159,10 @@ class WorkflowIntegrity(unittest.TestCase):
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/study/imaging/geometry.py", [])), {
             "os_optics_kit.dfx", "os_optics_kit.dfx.sections",
         })
+        # The optimizer measures the walls and air gaps of the candidates it promotes, never at a search step.
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/optimize.py", [])), {
+            "os_optics_kit.dfx", "os_optics_kit.dfx.clearance", "os_optics_kit.dfx.evaluate",
+        })
         self.assertEqual(offenders, {})
         self.assertTrue(self.checker_imports(PACKAGE / "dfx_tool.py"))  # the scan sees the command's own imports
 

@@ -36,12 +36,15 @@ kind: tool
 - `mtf.csv` has one row per line, direction and frequency. Status accompanies
   `mtf`, `diffraction_limited_mtf` and `geometric_mtf`. Use `os_optics_kit.mtf.read_csv`.
 - `mtf.json` holds identity, curves, image points and `not_analysed` reasons.
+  `path_differs` on stdout lists lines whose chief ray misses an element of the on-axis path
+  (`chief_ray_path` names it). Their MTF is not a field of the lens.
   `SRC#poly` has no single wavelength. Its entry adds the `spectrum`, reference line,
   signed `otf` pairs, `sampling` and per-frequency `absolute_difference` when available.
 - `mtf-<source>-<index>.png` uses dashed lines for a single line's diffraction
   limit or a spectral sum's coarse grid. `imaging.json` is saved in RUN mode.
 - Exit 0 for `COMPLETED`, 2 for `INCOMPLETE` with files written, 4 on refusal.
-  `NOT_CONVERGED` keeps values. `BEYOND_NYQUIST` and refused samples leave empty cells.
+  `NOT_CONVERGED` keeps values. A request with `convergence` false is not checked
+  (`counts.convergence_not_checked_curves`). `BEYOND_NYQUIST` and refused samples leave empty cells.
 
 ## Minimal example
 

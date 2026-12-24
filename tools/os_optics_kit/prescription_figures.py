@@ -168,9 +168,12 @@ def _table(ctx, series, theme):
         raise pres.PresentationError("SOURCE_UNREADABLE", f"{table.id}: {exc}") from None
     if rows != mtf.rows(document):
         raise pres.PresentationError("SOURCE_HASH_MISMATCH", f"{table.id}: mtf.csv disagrees with imaging.json")
-    monitor = load_run(run.path).monitor(analysis["monitor"])
-    missing = mtf.not_analysed(document, mtf.clipped_fields(monitor, document))
-    if missing != report.get("not_analysed"):
+    results = load_run(run.path)
+    monitor = results.monitor(analysis["monitor"])
+    missing = report.get("not_analysed")
+    # reports up to Kit 0.10 also list a clipped line of a wavelength that the request leaves out
+    if missing not in [mtf.not_analysed(document, mtf.clipped_fields(monitor, document, paths))
+                       for paths in (results.paths(), None)]:
         raise pres.PresentationError("SOURCE_HASH_MISMATCH", f"{table.id}: inconsistent unanalysed fields")
     curves = ir.curves(document, kinds=["mtf"])
     return {"source": run.id, "label": run.display(theme), "project_hash": _digest(run.identity["project_hash"]),

@@ -1033,6 +1033,26 @@ class BaseRegistrationTests(unittest.TestCase):
                              ("BASE_NOT_REGISTERED", []))
             self.assertFalse((channel / "designs" / "fresh").exists())
 
+    def test_a_run_nobody_can_be_asked_about_is_registered_without_a_parent(self):
+        """kit#205: an ordinary run (fed or published by itself) whose edit's base is gone still gets its version. Its
+        ancestry is unknown, never the current version, and a retry finds the same version."""
+        with TempDir() as tmp:
+            channel, projects = tmp / "channel", tmp / "projects"
+            _register(channel, _write(projects, "a.json", _lens(1)))
+            base = _write(projects, "b.json", _lens(2))
+            edited = _edit(base, "c.json", _lens(3))
+            base.unlink()
+            for case_id, version in (("lens", "v2"), ("fresh", "v1")):
+                with self.subTest(case=case_id):
+                    reg = _register_edit(channel, edited, case_id=case_id, require_base=False)
+                    self.assertEqual((reg.version_id, reg.parent, reg.parent_basis, reg.created),
+                                     (version, None, "unknown", True))
+                    [warning] = reg.warnings
+                    self.assertEqual((warning["code"], warning["base_file"]), ("BASE_NOT_REGISTERED", base.as_posix()))
+                    again = _register_edit(channel, edited, case_id=case_id, require_base=False)
+                    self.assertEqual((again.version_id, again.parent_basis, again.created, again.warnings),
+                                     (version, "unknown", False, []))
+
     def test_a_relative_base_file_resolves_beside_the_record(self):
         with TempDir() as tmp:
             channel, projects = tmp / "channel", tmp / "projects"
