@@ -162,6 +162,11 @@ def resolve_base(spec, *, spec_dir=None, base=None, base_path=None, build=None):
     raise wc.WorkflowError("SPEC_INVALID", "give base_project or design in the spec, or --base")
 
 
+def pattern_dir(base_info):
+    """The folder of the base Project's modulator pattern files: that of its file (None: it came from no file)."""
+    return Path(base_info["file"]).parent if base_info.get("file") else None
+
+
 def prepare_dir(study_dir, overwrite, resume=False):
     """A new or empty study directory (or, with ``resume``, a planned study to continue); with ``overwrite`` this
     script family's files are removed first. Returns ``(study_dir, resuming)``."""
@@ -491,7 +496,7 @@ def plan_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, 
     parameters = normalized["parameters"]
     if build is not None:
         document = build({p["name"]: p["nominal"] for p in parameters})
-    checked = check_base(document, parameters, build=build)
+    checked = check_base(document, parameters, build=build, pattern_dir=pattern_dir(base_info))
     targets = selected_targets(document, normalized["targets"])
     units = target_units(document)
     resolution = target_resolution(spec.get("resolution"), targets, units)
@@ -518,7 +523,8 @@ def plan_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, 
         budget={"max_evaluations": normalized["max_evaluations"], "samples": normalized["samples"]},
         stop_on=[], analysis={"target_units": units, "resolution": resolution},
         present={"plots": bool(plots), "report": bool(report)}, **opts.session_keys(evaluator, keep_runs))
-    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project",
+                     pattern_dir=pattern_dir(base_info))
     return study_dir
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import math
+from pathlib import Path
 from typing import Any
 
 from . import edit_project, workflow_common as wc
@@ -195,8 +196,9 @@ def material_stage(document: dict, components: list[str], materials: list[dict],
 
 
 def mutate(document: dict, components: list[str], mutations: list[dict], *,
-           varying: tuple[str, ...] = ()) -> tuple[dict, list[str], dict | None]:
-    """Expand geometry edits in order, then validate one atomic batch against the selected Project."""
+           varying: tuple[str, ...] = (), pattern_dir: Path | None = None) -> tuple[dict, list[str], dict | None]:
+    """Expand geometry edits in order, then validate one atomic batch against the selected Project.
+    ``pattern_dir``: the folder of its modulator pattern files."""
     current, path = document, list(components)
     ops: list[dict[str, Any]] = []
     for op in mutations:
@@ -211,5 +213,5 @@ def mutate(document: dict, components: list[str], mutations: list[dict], *,
             ops.append(_change(changed))
     if not ops:
         return document, path, None
-    edited = edit_project.apply_edits(document, ops)
+    edited = edit_project.apply_edits(document, ops, pattern_dir=pattern_dir)
     return edited["project"], path, edited["record"]

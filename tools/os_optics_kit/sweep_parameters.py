@@ -66,7 +66,8 @@ there and removes the study's plots/ and report/ directories, which describe the
 
 Stdout: one compact JSON document (counts per outcome with denominators, best sample or no-feasible outcome, the
 samples whose runs carry warnings, at most five rows with their warnings, execution, paths). Exit 0 completed (or
-planned), 1 no feasible sample, 4 refused spec or invalid input, 130 cancelled (the study can be resumed).
+planned), 1 no feasible sample, 4 refused spec, invalid input or no result (NO_RESULT: every sample ended in ERROR,
+"no_result" says why), 130 cancelled (the study can be resumed).
 """
 
 from __future__ import annotations
@@ -409,7 +410,8 @@ def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_p
     validate_columns(normalized, {t["target_id"] for doc in (base, reference) if doc for t in doc.get("targets", [])})
     study_dir, resuming = store.prepare_study_dir(study_dir, overwrite=overwrite, resume=resume, files=STUDY_FILES,
                                                   dirs=STUDY_DIRS)
-    base_check = wc.check(base) if base is not None else None
+    pattern_dir = None if base_path is None else Path(base_path).parent
+    base_check = wc.check(base, pattern_dir) if base is not None else None
     header = store.study_header(
         KIND, spec=spec, normalized={**normalized, "parameters": parameters},
         base_project=None if base is None else {
@@ -421,7 +423,8 @@ def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_p
         seed=None, sampling="deterministic grid",
         budget={"max_evaluations": normalized["max_evaluations"], "samples": normalized["samples"]},
         stop_on=normalized["stop_on"], **opts.session_keys(evaluator, keep_runs))
-    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project")
+    store.plan_study(study_dir, header, requests, resume=resuming, evaluator=evaluator or "run_project",
+                     pattern_dir=pattern_dir)
     return study_dir, normalized
 
 
@@ -449,7 +452,8 @@ def aggregate_sweep(study_dir):
     stopped_by = (study.get("execution") or {}).get("stopped_by")  # what the execution's stop rule decided
     best, feasible = select_best(rows, normalized["constraints"], normalized["objective"], value_use)
     restricted = bool(normalized["constraints"]) or normalized["objective"] is not None
-    status = "NO_FEASIBLE" if restricted and feasible == 0 else "COMPLETED"
+    failed = agg.no_result(pairs)
+    status = "NO_RESULT" if failed else "NO_FEASIBLE" if restricted and feasible == 0 else "COMPLETED"
     study = agg.finish_study(study_dir, rows)
     columns = agg.write_table(study_dir, rows)
     summary = {
@@ -457,13 +461,15 @@ def aggregate_sweep(study_dir):
         "feasible": feasible, "stopped_by": stopped_by,
         "objective": normalized["objective"], "constraints": normalized["constraints"],
         "best": None if best is None else _best(best, parameters, normalized["objective"]),
-        "no_feasible": None if status != "NO_FEASIBLE" else _no_feasible(rows),
+        "no_feasible": _no_feasible(rows) if restricted and feasible == 0 else None,
         "parameters": [{"name": p["name"], "unit": p["unit"], "count": len(p["values"])} for p in parameters],
         "targets": agg.target_units(rows), "columns": columns, "rows": rows,
         "identity": agg.identity(study, rows, (study.get("base_project") or {}).get("project_hash")),
         "paths": {"study_dir": study_dir.as_posix(), "study": "study.json", "table": "table.csv",
                   "summary": "summary.json", "samples": "samples"},
     }
+    if failed:
+        summary["no_result"] = failed
     if value_use != "exact":
         summary["value_use"] = value_use
         summary["values_used"] = wc.values_used(rows, [f"target:{t}" for t in summary["targets"]], value_use)
@@ -539,7 +545,7 @@ def compact(summary, limit=TOP_ROWS):
             "best": summary["best"], "no_feasible": summary["no_feasible"], "stopped_by": summary["stopped_by"],
             "units": {"parameters": {p["name"]: p["unit"] for p in summary["parameters"]},
                       "targets": summary["targets"]},
-            **{key: summary[key] for key in ("value_use", "values_used") if key in summary},
+            **{key: summary[key] for key in ("no_result", "value_use", "values_used") if key in summary},
             "top_rows": top, "rows_omitted": max(0, len(rows) - limit),
             "execution": opts.execution_brief((summary.get("paths") or {}).get("study_dir")), "paths": summary["paths"]}
 

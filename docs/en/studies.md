@@ -7,7 +7,7 @@ The kit runs them in four steps that each read and write one study directory:
 
 | Step | Writes | Command |
 | --- | --- | --- |
-| Plan | `study.json`, `plan.jsonl`, `requests/<id>.json` (every sample's Project, before any run) | `sweep` / `sensitivity` / `tolerance` with `--plan-only`, `study candidates ... --plan-only` |
+| Plan | `study.json`, `plan.jsonl`, `requests/<id>.json` (every sample's Project, before any run), `patterns/` (the [pattern files](modulator.md) they bind) | `sweep` / `sensitivity` / `tolerance` with `--plan-only`, `study candidates ... --plan-only` |
 | Execute | `samples/<id>/{project.json, run/, sample.json}`, `journal.jsonl` (no `run/` with `--evaluator session`, below) | `study run STUDY [--workers N]` |
 | Aggregate | `table.csv`, `summary.json` (and the tool's own analysis, plots, report) | `study aggregate STUDY` |
 | Present | figures, reports, comparisons, presentation material | `plot`, `report`, `compare`, `present` |
@@ -74,6 +74,8 @@ and `os-optics-kit view RUN --once` for a saved sample's run directory. Each com
   counts planner refusals in that execution. `refusals.total` includes planner and Engine refusals across
   the current sample records, including reused ones. A missing `run_dir`
   alone says nothing about refusal, since the session evaluator can succeed without saving a run.
+  A sweep or candidate study in which every sample ended in `ERROR` evaluated nothing: its status is `NO_RESULT`
+  (exit 4), and `no_result` counts the error codes and shows the first sample's error.
 - **Samples.** Candidate output reports refusals across the entire study, including samples beyond the first
   ten rows. `table.csv` and `summary.json` keep each row's `state`, `refused`, `execution_outcome`, target
   statuses and assessments, and `observation_power_states` by plane ID. The command's
@@ -128,6 +130,12 @@ Project), so the `seed` of their requests is null; an evaluator that draws its o
 seed from `sample_seed(study_seed, sample_id)`, which does not depend on execution order.
 `study run`, with or without `--resume`, refuses a study planned with another Engine build or catalog release
 (`STUDY_IDENTITY_CHANGED` names the field): plan it again with its planning command and `--overwrite`.
+
+Planning copies the modulator pattern files a Project binds from the Project's folder into `patterns/`, and each
+evaluation puts them beside its sample's `project.json`, so every sample can be checked and run where it is. A
+sample whose file is missing, or has another SHA-256 than its Project states, is recorded as `REFUSED` with
+`MODULATOR_PATTERN_MISSING` or `MODULATOR_PATTERN_HASH_MISMATCH`, naming the file and the folder. Restore the file and
+repeat the planning command with `--resume`.
 
 A resume checks the on-disk request against the plan even when a result exists. Built-in evaluators also
 check the sample's `project.json` against the request and any surviving record's file digest. For a saved
