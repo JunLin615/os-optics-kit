@@ -159,6 +159,14 @@ class WorkflowIntegrity(unittest.TestCase):
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/study/imaging/geometry.py", [])), {
             "os_optics_kit.dfx", "os_optics_kit.dfx.sections",
         })
+        # 'barrel' names the Project it was derived from; 'export compare' measures the lenses with the same helpers.
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/barrel/derive.py", [])), {
+            "os_optics_kit.dfx.dfa", "os_optics_kit.dfx.dfa.project_hash",
+        })
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/export_compare.py", [])), {
+            "os_optics_kit.dfx", "os_optics_kit.dfx.air_gaps", "os_optics_kit.dfx.surface_metrics",
+            "os_optics_kit.dfx.thickness",
+        })
         # The optimizer measures the walls and air gaps of the candidates it promotes, never at a search step.
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/optimize.py", [])), {
             "os_optics_kit.dfx", "os_optics_kit.dfx.clearance", "os_optics_kit.dfx.evaluate",
