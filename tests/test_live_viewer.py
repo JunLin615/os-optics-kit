@@ -1281,6 +1281,22 @@ class LiveViewerTests(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stdout), (4, ""), done.stderr)
                 self.assertFalse((tmp / "cache" / "os-optics-kit" / "live").exists(), args)
 
+    def test_the_viewers_own_evaluation_shows_in_a_new_channel(self):
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            env = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_CHANNEL"}
+            env.update({"OPENSCI_CATALOG_CHECK_INTERVAL": "0", "XDG_CACHE_HOME": str(tmp / "cache"),
+                        "LOCALAPPDATA": str(tmp / "cache")})
+            viewer = subprocess.Popen([sys.executable, *KIT, "view", str(project), "--live", "--evaluate", "--no-open"],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=tmp)
+            try:
+                channel = Path(json.loads(viewer.stdout.readline())["live"]["channel"])
+                self.assertEqual(len(list(channel.glob("designs/*/attempts/1.json"))), 1)
+            finally:
+                viewer.terminate()
+                viewer.communicate(timeout=30)
+
     def test_a_run_that_may_write_only_its_workspace_reaches_the_running_viewer(self):
         """An agent's sandboxed shell may write only in its workspace (DSH workspace-write: bwrap, Seatbelt, a Windows
         restricted token): its ``live run`` publishes to the workspace's channel, which the workspace's running Viewer
