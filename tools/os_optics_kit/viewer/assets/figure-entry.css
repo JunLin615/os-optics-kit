@@ -84,10 +84,10 @@
     top: var(--side-top); width: max-content;
   }
 }
-@media (max-width: 400px) {
+@media (max-width: 480px) {
   :root[data-os-optics-layout="workspace"] .top-end { column-gap: 4px; }
   :root[data-os-optics-layout="workspace"] .top-end button:is(.auto, .camdir) {
-    padding-inline: clamp(4px, calc((100vw - 288px) / 8), 10px);
+    padding-inline: clamp(4px, calc((100vw - 326px) / 12), 10px);
   }
 }
 

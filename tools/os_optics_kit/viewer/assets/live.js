@@ -2289,6 +2289,15 @@
   // the presentation is directed
   if (camChoice === 'wide' || (!camChoice && (reducedMotion || isWorkspace()))) camDir.setDirected(false);
   renderCamdir();
+  // hold this view (the button or `H`): the camera stays as the viewer has it, still open to orbit, pan and zoom,
+  // until the viewer releases it or goes to another design. Not stored: a framing belongs to the bench on screen.
+  var holdEl = $('holdview');
+  camDir.onHold = function (held) {
+    holdEl.classList.toggle('on', held);
+    holdEl.setAttribute('aria-pressed', held ? 'true' : 'false');
+  };
+  function toggleHold() { camDir.setHeld(!camDir.held); }
+  holdEl.addEventListener('click', toggleHold);
   // overflow: the featured tab stays in view; a wheel scrolls the row; the edges fade where tabs continue
   tabsNav.addEventListener('wheel', function (e) {
     // the workspace's tabs wrap to rows (live-workspace.css): past its last row the bar scrolls up and down by itself
@@ -3222,9 +3231,9 @@
   });
 
   // ================================================================================================ keys
-  // A: the audit page of what is on air (inside this page); D: camera direction; F: full screen; Escape: closes an open version tree or
+  // A: the audit page of what is on air (inside this page); D: camera direction; H: hold this view; F: full screen; Escape: closes an open version tree or
   // Earlier picker, else back to AUTO. Ignored while focus is in the version tree or the picker (their own keys) and
-  // while focus is in a form control (the theme menu: D, A, F and Escape belong to the control there)
+  // while focus is in a form control (the theme menu: D, H, A, F and Escape belong to the control there)
   document.addEventListener('keydown', function (e) {
     var el = e.target;
     if (el && ((el.closest && el.closest('select,input,textarea')) || el.isContentEditable)) return;
@@ -3236,6 +3245,8 @@
       if (!(window.OSOpticsInspect && window.OSOpticsInspect.open(url))) location.assign(url);
     } else if (e.key === 'd' || e.key === 'D') {
       if (!e.repeat) setDirected(!camDir.directed);
+    } else if (e.key === 'h' || e.key === 'H') {
+      if (!e.repeat) toggleHold();
     } else if (e.key === 'f' || e.key === 'F') {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});

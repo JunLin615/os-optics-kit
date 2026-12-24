@@ -996,6 +996,14 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
   .num.n-done { display: none; }
 }
 @media (max-width: 900px) { .camdir { letter-spacing: 0.06em; padding: 5px 6px; } }
+/* hold this view: its words, or a pin where the bar has no room for them (live-workspace.css: the workspace's) */
+.holdview { white-space: nowrap; }
+.holdview svg { display: none; width: 12px; height: 12px; }
+@media (max-width: 900px) {
+  :root:not([data-os-optics-layout="workspace"]) .holdview { padding: 4px 7px; }
+  :root:not([data-os-optics-layout="workspace"]) .holdview svg { display: block; }
+  :root:not([data-os-optics-layout="workspace"]) .holdview span { display: none; }
+}
 
 /* ---------------------------------------------------------------- the light theme's panels */
 /* The tab bar is a solid strip. The seats, results and instruments share the stage. */
