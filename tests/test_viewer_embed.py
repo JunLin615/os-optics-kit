@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -976,6 +977,102 @@ class ReuseTests(unittest.TestCase):
             self.assertFalse(endpoint.retract_dead(path))  # nothing there
 
 
+class StaleDescriptorTests(unittest.TestCase):
+    """A closed loopback port takes Windows about 2 s to refuse: a start asks it once, or not at all."""
+
+    def _start(self, connect: BaseException, *, gone: bool = False) -> int:
+        """How often an ``--ensure`` start over a stale descriptor tries to connect."""
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            shutil.copyfile(PROJECT, project)
+            launch = endpoint.EmbeddedLaunch.from_args(SimpleNamespace(
+                embed=True, parent_origin=None, endpoint_file=None, ensure=True, host=None, once=False))
+            assert launch is not None
+            launch.resolve(project, None)
+            path = launch.endpoint_file
+            assert path is not None
+            with launch.locked(channel=None):
+                stale = endpoint.build_descriptor(port=9, config=_config(str(launch.workspace)), tree_root=None,
+                                                  channel=None, started_at=endpoint.utc_now())
+                endpoint.publish(path, stale)
+                server = LocalViewerServer(_FakeSession(), host="127.0.0.1", port=0,  # type: ignore[arg-type]
+                                           embed=launch.config)
+                self.addCleanup(server.close)
+                with mock.patch.object(http.client.HTTPConnection, "connect", side_effect=connect) as asked, \
+                        mock.patch.object(endpoint, "_process_gone", return_value=gone):
+                    self.assertIsNone(launch.reusable_record())
+                    record = launch.publish(server, {})
+                self.assertIsNone(record["embed"]["replaced"])
+            current = endpoint.read_descriptor(path)
+            assert current is not None
+            self.assertNotEqual(current["instance_id"], stale["instance_id"])
+            return asked.call_count
+
+    def test_a_port_that_refuses_is_asked_once_in_a_start(self):
+        self.assertEqual(self._start(ConnectionRefusedError()), 1)
+
+    def test_a_viewer_that_is_slow_to_answer_is_asked_again(self):
+        self.assertEqual(self._start(TimeoutError()), 2)
+
+    def test_the_port_of_a_process_that_ended_is_not_asked(self):
+        self.assertEqual(self._start(ConnectionRefusedError(), gone=True), 0)
+
+    def test_only_windows_goes_by_the_process(self):
+        from os_optics_kit.study import store
+
+        for platform, alive, gone in (("win32", False, True), ("win32", True, False), ("linux", False, False),
+                                      ("darwin", False, False)):
+            with self.subTest(platform=platform, alive=alive), \
+                    mock.patch.object(endpoint.sys, "platform", platform), \
+                    mock.patch.object(store, "_windows_process", return_value=(alive, None)):
+                self.assertEqual(endpoint._process_gone(4242), gone)
+
+    def test_a_failed_start_does_not_ask_the_port_again(self):
+        refused: set[str] = set()
+        config = _config()
+        stale = endpoint.build_descriptor(port=9, config=config, tree_root=None, channel=None,
+                                          started_at=endpoint.utc_now())
+        with TempDir() as tmp:
+            path = endpoint.default_endpoint_file(tmp)
+            endpoint.protect_dir(path.parent, managed=True)
+            endpoint.publish(path, stale)
+            with mock.patch.object(http.client.HTTPConnection, "connect", side_effect=ConnectionRefusedError()) as asked:
+                self.assertFalse(endpoint.probe(stale, refused=refused))
+                self.assertTrue(endpoint.retract_dead(path, refused=refused))
+            self.assertEqual((asked.call_count, path.exists()), (1, False))
+
+
+class SystemProgramTextTests(unittest.TestCase):
+    def test_words_in_the_console_code_page_are_read_and_never_raise(self):
+        said = "拒绝访问".encode("gbk")
+        with mock.patch("locale.getencoding", return_value="cp936"):
+            self.assertEqual(endpoint._child_text(said + b"\r\n"), "拒绝访问")
+        with mock.patch("locale.getencoding", return_value="utf-8"):  # Python's UTF-8 mode on the same system
+            self.assertIn("�", endpoint._child_text(said))
+
+
+class StopSignalTests(unittest.TestCase):
+    def test_ctrl_break_stops_the_viewer_where_there_is_one(self):
+        from os_optics_kit import viewer_tool
+
+        for names in (("SIGINT", "SIGTERM", "SIGBREAK"), ("SIGINT", "SIGTERM")):
+            numbers = {name: 1000 + n for n, name in enumerate(names)}
+            handlers = {number: f"before {name}" for name, number in numbers.items()}
+            before, stopped = dict(handlers), threading.Event()
+
+            def install(number, handler, handlers=handlers):
+                previous, handlers[number] = handlers[number], handler
+                return previous
+
+            fake = SimpleNamespace(signal=install, getsignal=handlers.get, **numbers)
+            with self.subTest(names=names), mock.patch.object(viewer_tool, "signal", fake), \
+                    mock.patch.object(stopped, "wait",
+                                      side_effect=lambda _s: handlers[numbers[names[-1]]](0, None) or stopped.is_set()):
+                viewer_tool._wait_until_stopped(stopped)
+            self.assertTrue(stopped.is_set())
+            self.assertEqual(handlers, before)  # restored
+
+
 # --------------------------------------------------------------------------------------------- CLI
 
 def _view(cwd: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
@@ -1042,12 +1139,23 @@ runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
 """
 
 
+# Windows' Ctrl-Break, played by a signal a POSIX system can send.
+_CTRL_BREAK_VIEWER = """
+import runpy, signal
+signal.SIGBREAK = signal.SIGUSR1
+runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
+"""
+
+
 class _Viewer:
     """A ``view`` process in ``cwd`` and its startup record."""
 
-    def __init__(self, cwd: Path, *args: str, path: Path | None = None, embedded: bool = True) -> None:
+    def __init__(self, cwd: Path, *args: str, path: Path | None = None, embedded: bool = True,
+                 code: str | None = None) -> None:
         python, env = _child_python(ENV)
-        command = ["-m", "os_optics_kit"] if POSIX else ["-c", _WINDOWS_VIEWER]
+        if code is None and not POSIX:
+            code = _WINDOWS_VIEWER
+        command = ["-m", "os_optics_kit"] if code is None else ["-c", code]
         options = ["--no-open", "--embed"] if embedded else ["--no-open"]
         self.proc = subprocess.Popen([python, *command, "view", str(path or cwd / "p.json"), *options, *args],
                                      cwd=cwd, env=env, stdin=None if POSIX else subprocess.PIPE,
@@ -1157,6 +1265,17 @@ class EmbedCLITests(unittest.TestCase):
         self.assertNotIn(doc["secret"], logs)
         self.assertFalse(self.descriptor_path.exists())  # a clean stop removes its descriptor
         self.assertTrue((self.descriptor_path.parent / ".gitignore").is_file())
+
+    @requires_posix
+    def test_ctrl_break_is_a_clean_stop(self):
+        """Windows can send a process in a group of its own only Ctrl-Break; it ended the Viewer before its cleanup."""
+        viewer = _Viewer(self.ws, code=_CTRL_BREAK_VIEWER)
+        self.viewers.append(viewer)
+        viewer.ready()
+        self.assertTrue(self.descriptor_path.exists())
+        viewer.proc.send_signal(signal.SIGUSR1)
+        self.assertEqual(viewer.proc.wait(20), 0)
+        self.assertFalse(self.descriptor_path.exists())
 
     def test_ensure_reuses_one_process_and_a_restart_rotates_the_identity(self):
         first, record = self._start("--ensure")

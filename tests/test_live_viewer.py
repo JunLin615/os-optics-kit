@@ -1262,6 +1262,25 @@ class LiveViewerTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 4, args)
                 self.assertEqual(json.loads(done.stderr)["error"]["code"], "USAGE")
 
+    def test_a_failed_start_leaves_no_channel_behind(self):
+        """A folder's mark sends every later Viewer and run of the folder to its cache channel, so only a Viewer that
+        serves may leave one."""
+        with TempDir() as tmp:
+            project = tmp / "p.json"
+            project.write_bytes(FAST_PROJECT.read_bytes())
+            damaged = tmp / "damaged.json"
+            damaged.write_text("{not json", encoding="utf-8")
+            empty = tmp / "empty"
+            empty.mkdir()
+            env = {key: value for key, value in os.environ.items() if key != "OS_OPTICS_KIT_LIVE_CHANNEL"}
+            env.update({"OPENSCI_CATALOG_CHECK_INTERVAL": "0", "XDG_CACHE_HOME": str(tmp / "cache"),
+                        "LOCALAPPDATA": str(tmp / "cache")})
+            for args in ([str(project), "--tree", str(empty)], [str(damaged)]):
+                done = subprocess.run([sys.executable, *KIT, "view", *args, "--live", "--no-open"],
+                                      capture_output=True, text=True, env=env, cwd=tmp, timeout=120)
+                self.assertEqual((done.returncode, done.stdout), (4, ""), done.stderr)
+                self.assertFalse((tmp / "cache" / "os-optics-kit" / "live").exists(), args)
+
     def test_a_run_that_may_write_only_its_workspace_reaches_the_running_viewer(self):
         """An agent's sandboxed shell may write only in its workspace (DSH workspace-write: bwrap, Seatbelt, a Windows
         restricted token): its ``live run`` publishes to the workspace's channel, which the workspace's running Viewer
