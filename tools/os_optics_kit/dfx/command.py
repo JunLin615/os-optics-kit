@@ -75,8 +75,9 @@ def tool_identity() -> dict[str, Any]:
 # --------------------------------------------------------------------------------------------- check
 
 def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence[str] = FAMILIES) -> list[Measurement]:
-    """The measurements of the selected ``families``: DFM geometry (``dfm``) and the requested-tolerance screening
-    (``screening``), DFA from the Project's optical solids and the plan (``dfa``), DFT from the profile's test methods
+    """The measurements of the selected ``families``: DFM geometry (``dfm``), the angles of incidence of a saved run's
+    rays (``incidence``), the mounts' openings (``mounting``) and the requested-tolerance screening (``screening``),
+    DFA from the Project's optical solids and the plan (``dfa``, ``insertion``), DFT from the profile's test methods
     (``dft``). The requirements and lens spec are combined per part by ``requirements.for_parts``."""
 
     selection = inputs.selection
@@ -89,14 +90,17 @@ def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence
         shared = surface_metrics.SharedAnalyses()
         part_requirements = requirements.for_parts(parts, inputs.requirements, inputs.spec)
     if "DFM" in families:
-        from . import dfm, screening
+        from . import dfm, incidence, mounting, screening
 
         found.extend(dfm.measure(parts, problems, part_requirements, shared=shared))
+        found.extend(incidence.measure(parts, selection.bodies, inputs.rays))
+        found.extend(mounting.measure(parts, selection.bodies, part_requirements, inputs.plan))
         found.extend(screening.measure(parts, part_requirements, problems))
     if "DFA" in families:
-        from . import dfa
+        from . import dfa, insertion
 
         found.extend(dfa.measure(selection, inputs.plan))
+        found.extend(insertion.measure(inputs.plan, configuration=selection.project.get("configuration")))
     if "DFT" in families:
         from . import dft
 

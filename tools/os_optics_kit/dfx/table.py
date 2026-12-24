@@ -21,7 +21,7 @@ rows sorted by id (limits by rule, then id):
 A list in a cell is ``|``-separated; booleans are ``true`` / ``false``; an empty cell is an absent value. Import refuses
 (``TABLE_INVALID``, nothing written) an unknown or missing column, an unknown ``.csv`` file, a malformed cell, and -
 with ``load_validated`` - every profile validation problem, each with ``file``, ``row`` (1-based data row), ``column``,
-``code`` and ``message``. Export -> import -> export is byte-identical.
+``code`` and ``message``. A table exported before a column existed may lack it (``LATER_COLUMNS``). Export -> import -> export is byte-identical.
 """
 
 from __future__ import annotations
@@ -52,6 +52,8 @@ COLUMNS: dict[str, tuple[str, ...]] = {
     "limits.csv": ("limit_id", "rule_id", *SCOPE_ATTRIBUTES, "value", "unit", "policy", "basis", "source_refs",
                    "assumption", "note"),
 }
+#: Columns an export of an earlier Kit does not have. Without one, its cells count as empty: they constrain nothing.
+LATER_COLUMNS = {"limits.csv": ("coating_kind",)}
 LIST_FILES = {"sources": "sources.csv", "processes": "processes.csv", "methods": "methods.csv", "rules": "rules.csv",
               "limits": "limits.csv"}
 PROFILE_FILE = "profile.csv"
@@ -317,7 +319,7 @@ def _check_header(name: str, header: Sequence[str], expected: Sequence[str], pro
                          f"(columns: {', '.join(expected)})")
             ok = False
     for column in expected:
-        if column not in seen:
+        if column not in seen and column not in LATER_COLUMNS.get(name, ()):
             problems.add(name, None, column, "MISSING_COLUMN", f"{name}: the column {column!r} is missing")
             ok = False
     return ok

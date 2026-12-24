@@ -1,0 +1,233 @@
+"""Angles of incidence of a saved run's rays (``dfx.incidence``): real runs against the angles a hand calculation gives
+(a sphere, a tilted plate, both faces), the coating's own range, and every reason a surface is not evaluated."""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from tests import lens_export_fixtures as lx
+from tests.workflow_fixtures import TempDir, invoke, requires_engine
+
+from os_optics_kit import dfx_tool
+from os_optics_kit.dfx import incidence
+from os_optics_kit.dfx.model import BOUNDED, EXACT, MISSING_INPUT, NOT_APPLICABLE, UNRESOLVED
+
+TILT_DEG = 40.0
+
+
+def coating(coating_id: str, low: str, high: str, reference: str = "AIR_EQUIVALENT") -> dict:
+    record = copy.deepcopy(lx.COATINGS[0])
+    record.update(coating_id=coating_id, aoi_reference=reference,
+                  valid_aoi_deg={"min_deg": low, "max_deg": high, "status": "DESIGN_BASIS"})
+    return record
+
+
+def steep_project() -> dict:
+    """A 5 mm beam (1/e^2 radius) on a steep biconvex lens ``L1``, a plate ``W`` tilted by 40 deg about x and a
+    cemented doublet ``D1`` with a bare last surface."""
+
+    steep = lx.sequence("L1", "Steep biconvex", [
+        lx.surface("S1", "0", clear="7", radius="16", coating_id="AR-RANGE"),
+        lx.surface("S2", "5", clear="7", radius="-40", coating_id="AR-ONE")], ["N-BK7"], edge="8")
+    plate = lx.sequence("W", "Plate", [
+        lx.surface("S1", "0", clear="12", coating_id="AR-GLASS"),
+        lx.surface("S2", "2", clear="12", coating_id="AR-RANGE")], ["N-BK7"], edge="12.5")
+    window = lx.component("W", "W", 14.0, role="window")
+    half = math.radians(TILT_DEG / 2)
+    window["nominal_pose"]["quaternion_wxyz"] = [math.cos(half), math.sin(half), 0.0, 0.0]
+    source = lx.source()
+    source["source_model"]["waist_radius_mm"] = 5.0
+    doublet = lx.cemented_doublet("D1")
+    del doublet["model"]["surfaces"][2]["coating_id"]
+    return lx.project([source, window, lx.component("L1", "L1", -10.0), lx.component("D1", "D1", 40.0)],
+                      [steep, plate, doublet], [lx.observation("image", 60.0)],
+                      coatings=[*lx.COATINGS, coating("AR-RANGE", "0", "20"), coating("AR-ONE", "10", "10"),
+                                coating("AR-GLASS", "0", "30", "INCIDENT_MEDIUM")])
+
+
+def run(document: dict, directory: Path, *extra: str) -> Path:
+    """A saved run of ``document`` in ``directory/run``."""
+
+    project = directory / "project.json"
+    project.write_text(json.dumps(document), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-m", "os_optics", "project", "run", str(project), "--out-dir",
+                           str(directory / "run"), *extra], capture_output=True, text=True, encoding="utf-8")
+    assert (directory / "run" / "manifest.json").is_file(), done.stderr
+    return directory / "run"
+
+
+def select(path: Path, configuration: str | None = None):
+    from os_optics_kit.cad import lens_source
+
+    return lens_source.read_selection(path, [], all_lenses=True, configuration=configuration)
+
+
+def by_surface(measurements: list) -> dict:
+    return {(m.metric_id, m.subject.subject_id): m for m in measurements}
+
+
+@requires_engine
+class SavedRun(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.context = TempDir()
+        cls.tmp = cls.context.__enter__()
+        cls.addClassCleanup(cls.context.__exit__, None, None, None)
+        cls.run_dir = run(steep_project(), cls.tmp)
+        cls.selection = select(cls.run_dir)
+        cls.document = json.loads((cls.run_dir / "ray_data.json").read_text(encoding="utf-8"))
+        cls.rows = cls.measure(cls.document)
+
+    @classmethod
+    def measure(cls, document: dict, sources: tuple[str, ...] = ("SRC",)) -> dict:
+        rays = incidence.RunRays(document, sources=sources)
+        return by_surface(incidence.measure(cls.selection.parts, cls.selection.bodies, rays))
+
+    def value(self, metric: str, subject: str) -> float:
+        measured = self.rows[metric, subject]
+        self.assertEqual(measured.state, EXACT, measured)
+        return float(measured.value)
+
+    def test_a_collimated_beam_on_a_sphere(self) -> None:
+        # sin(angle) = height / radius, the highest recorded ray being the steepest
+        row = self.rows[incidence.INCIDENCE, "L1/S1"]
+        height = float(row.details["largest_ray_height_mm"])
+        self.assertGreater(height, 5.0)
+        self.assertAlmostEqual(float(row.value), math.degrees(math.asin(height / 16)), places=3)
+        self.assertEqual(float(row.details["chief_angle_deg"]), 0.0)
+        self.assertEqual(row.details["clear_radius_mm"], "7")
+
+    def test_the_far_face_reads_its_angle_in_air(self) -> None:
+        # refraction at both faces by hand, for the ray the row names
+        row = self.rows[incidence.INCIDENCE, "L1/S2"]
+        path = self.document["paths"][0]
+        ray = next(r for r in path["pupil"]["rays"] if f"pupil {r['ray_index']}" == row.details["at"]["ray"])
+        k = ray["surface_ids"].index("L1/S2")
+        x, y, _ = ray["points_mm"][k]
+        normal = [x / 40, y / 40, math.sqrt(1 - (x * x + y * y) / 1600)]  # back surface, R = -40
+        leaving = math.degrees(math.acos(sum(a * b for a, b in zip(ray["directions"][k], normal))))
+        self.assertAlmostEqual(float(row.value), leaving, places=6)
+        arriving = math.degrees(math.acos(sum(a * b for a, b in zip(ray["directions"][k - 1], normal))))
+        self.assertGreater(leaving, arriving + 1)
+
+    def test_a_tilted_plate_reads_alike_on_both_faces(self) -> None:
+        for face in ("W/S1", "W/S2"):
+            self.assertAlmostEqual(float(self.rows[incidence.INCIDENCE, face].details["chief_angle_deg"]), TILT_DEG,
+                                   places=6)
+        self.assertAlmostEqual(self.value(incidence.INCIDENCE, "W/S1"), self.value(incidence.INCIDENCE, "W/S2"), 6)
+
+    def test_the_coating_s_own_range(self) -> None:
+        steepest = self.value(incidence.INCIDENCE, "L1/S1")
+        self.assertAlmostEqual(self.value(incidence.EXCESS, "L1/S1"), max(0.0, steepest - 20), places=6)
+        self.assertGreater(self.value(incidence.EXCESS, "W/S2"), 20)
+        single = self.rows[incidence.EXCESS, "L1/S2"]
+        self.assertEqual((single.state, single.reason), (MISSING_INPUT, "COATING_STATES_ONE_ANGLE"))
+        # a range in the incident medium is compared with the arriving angle: air at the front face
+        self.assertAlmostEqual(self.value(incidence.EXCESS, "W/S1"), self.value(incidence.INCIDENCE, "W/S1") - 30, 6)
+
+    def test_uncoated_and_cemented_surfaces(self) -> None:
+        cemented = self.rows[incidence.INCIDENCE, "D1:G1/S2"]
+        self.assertEqual((cemented.state, cemented.reason), (NOT_APPLICABLE, "CEMENTED_SURFACE"))
+        uncoated = self.rows[incidence.EXCESS, "D1:G2/S3"]
+        self.assertEqual((uncoated.state, uncoated.reason), (NOT_APPLICABLE, "NO_COATING"))
+        self.assertEqual(uncoated.context["coating_kind"], "NONE")
+
+    def test_rays_the_run_did_not_record_leave_a_lower_bound(self) -> None:
+        chief_only = copy.deepcopy(self.document)
+        chief_only["recording"] = "summary"
+        for path in chief_only["paths"]:
+            del path["pupil"]["rays"]
+        for rows, reason in ((self.measure(chief_only), "PUPIL_RAYS_NOT_RECORDED"),
+                             (self.measure(self.document, ("LAMP", "SRC")), "SOURCE_RAYS_NOT_RECORDED")):
+            row = rows[incidence.INCIDENCE, "W/S1"]
+            self.assertEqual((row.state, row.reason, row.lower, row.upper), (BOUNDED, reason, row.value, None))
+
+    def test_stopped_and_missing_rays(self) -> None:
+        document = copy.deepcopy(self.document)
+        for path in document["paths"]:
+            path.update(termination_surface_id="L1/S1")
+            for ray in (path["chief"], *path["pupil"]["rays"]):
+                for key in ("surface_ids", "points_mm", "directions"):
+                    ray[key] = ray[key][:2]
+            for ray in path["pupil"]["rays"]:
+                ray.update(end="STOPPED_AT_SURFACE", end_surface_id="L1/S1")
+        for face in ("L1/S1", "W/S1"):
+            row = self.measure(document)[incidence.INCIDENCE, face]
+            self.assertEqual((row.state, row.reason), (MISSING_INPUT, "NO_RAY_AT_SURFACE"))
+
+    def test_points_of_another_geometry_are_refused(self) -> None:
+        moved = copy.deepcopy(self.document)
+        for path in moved["paths"]:
+            for ray in (path["chief"], *path["pupil"]["rays"]):
+                ray["points_mm"] = [[x, y, z + 0.5] for x, y, z in ray["points_mm"]]
+        row = self.measure(moved)[incidence.INCIDENCE, "L1/S1"]
+        self.assertEqual((row.state, row.reason), (UNRESOLVED, "RAY_OFF_SURFACE"))
+
+    def report(self, *argv: str) -> dict:
+        out = self.tmp / "out"
+        code, _, err = invoke(dfx_tool.main, ["check", *argv, "--family", "dfm", "--out", str(out), "--overwrite"])
+        self.assertEqual(code, 0, err)
+        return json.loads((out / "dfx.json").read_text(encoding="utf-8"))
+
+    def outcomes(self, report: dict, rule: str) -> dict:
+        return {row["subject"]["id"]: (row["outcome"], row["reason"]) for row in report["rows"]
+                if row["rule_id"] == rule}
+
+    def test_the_command_reads_a_current_run_only(self) -> None:
+        report = self.report(str(self.run_dir))
+        angles = self.outcomes(report, "FAB.AOI.MAX")
+        self.assertEqual(angles["W/S1"], ("ADVISORY", "LIMIT_NOT_MET"))
+        self.assertEqual(angles["D1:G2/S3"], ("PASS", None))
+        self.assertEqual(self.outcomes(report, "FAB.AOI.RANGE")["W/S2"], ("ADVISORY", "LIMIT_NOT_MET"))
+        project = self.tmp / "project.json"
+        self.assertEqual(self.outcomes(self.report(str(project)), "FAB.AOI.MAX"),
+                         {"surfaces": ("NOT_EVALUATED", "NO_SAVED_RUN")})
+        edited = steep_project()
+        edited["components"][1]["nominal_pose"]["position_mm"][2] += 0.5
+        other = self.tmp / "edited.json"
+        other.write_text(json.dumps(edited), encoding="utf-8")
+        self.assertEqual(self.outcomes(self.report(str(self.run_dir), "--project", str(other)), "FAB.AOI.MAX"),
+                         {"surfaces": ("NOT_EVALUATED", "RUN_NOT_CURRENT")})
+
+
+@requires_engine
+class UnitsAndConfigurations(unittest.TestCase):
+    def test_members_cells_and_configurations(self) -> None:
+        document = lx.compound_project()
+        document["components"][0]["nominal_pose"]["position_mm"][0] = 2.0  # through a lenslet, not between two
+        with TempDir() as tmp:
+            unit = tmp / "unit"
+            unit.mkdir()
+            run_dir = run(document, unit)
+            selection = select(run_dir)
+            rays = json.loads((run_dir / "ray_data.json").read_text(encoding="utf-8"))
+            rows = by_surface(incidence.measure(selection.parts, selection.bodies, incidence.RunRays(rays)))
+            for face in ("OBJ/L1/S1", "OBJ/D2:G1/S1", "OBJ/D2:G2/S3"):
+                self.assertEqual(rows[incidence.INCIDENCE, face].state, EXACT, face)
+            hit = {i for p in rays["paths"] for r in p["pupil"]["rays"] for i in r["surface_ids"] if i and "/LA_" in i}
+            self.assertTrue(hit)
+            self.assertEqual(rows[incidence.INCIDENCE, "OBJ/LA/S1"].state, EXACT)
+
+            variants = tmp / "variants"
+            variants.mkdir()
+            run_dir = run(lx.configured_project(), variants, "--configuration", "near")
+            for name, expected in (("near", None), ("far", "CONFIGURATION_NOT_RUN")):
+                code, _, err = invoke(dfx_tool.main, ["check", str(run_dir), "--configuration", name, "--family", "dfm",
+                                                      "--select", "rule:FAB.AOI.MAX", "--out", str(tmp / name)])
+                self.assertEqual(code, 0, err)
+                report = json.loads((tmp / name / "dfx.json").read_text(encoding="utf-8"))
+                reasons = {row["reason"] for row in report["rows"]}
+                if expected is None:
+                    self.assertIn("PASS", {row["outcome"] for row in report["rows"]}, reasons)
+                else:
+                    self.assertEqual(reasons, {expected})
+
+
+if __name__ == "__main__":
+    unittest.main()
