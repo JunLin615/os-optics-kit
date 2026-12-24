@@ -373,11 +373,14 @@ class Refusals(ExportCase):
 @requires_engine
 @requires_cad
 class IllegibleDrawing(ExportCase):
-    def test_a_drawing_that_does_not_fit_leaves_the_step_file_alone(self):
+    def write_too_many_notes(self):
         spec = json.loads(json.dumps(SPEC))
         spec["defaults"]["notes"] = [f"Note {i}: " + "x" * 230 for i in range(12)]
         spec["parts"]["L1"]["notes"] = [f"Part note {i}: " + "y" * 225 for i in range(12)]
         write(self.spec, spec)
+
+    def test_a_drawing_that_does_not_fit_leaves_the_step_file_alone(self):
+        self.write_too_many_notes()
         code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec))
         self.assertEqual(code, 2, err)
         self.assertEqual(summary["status"], "INCOMPLETE")
@@ -395,6 +398,14 @@ class IllegibleDrawing(ExportCase):
         self.assertNotIn("PRODUCTION", json.dumps(element))
         self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()),
                          ["OSK-1001.step", "export.json"])
+
+    def test_an_earlier_production_drawing_does_not_stay_beside_the_lone_step_file(self):
+        self.assertEqual(self.export("--lens", "L1", "--spec", str(self.spec))[0], 0)
+        self.assertTrue((self.tmp / "out" / "OSK-1001.pdf").is_file())
+        self.write_too_many_notes()
+        code, summary, err = self.export("--lens", "L1", "--spec", str(self.spec), "--overwrite")
+        self.assertEqual((code, summary["status"]), (2, "INCOMPLETE"), err)
+        self.assertEqual(sorted(p.name for p in (self.tmp / "out").iterdir()), ["OSK-1001.step", "export.json"])
 
 
 def model_of(document: dict, model_id: str) -> dict:

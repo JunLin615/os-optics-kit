@@ -702,11 +702,19 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
                               value_mm=float(Decimal(ct)), side=-1))
     clear = _Clearance(t, geometry, sec.boundary, [*annotations, *centre])
 
-    def place(options: Iterator[Annotation]) -> None:
-        """The first option whose text meets nothing and whose lines cross no other text (else the first one)."""
+    def place(options: Iterator[Annotation], preferred: Callable[[Annotation], bool] = lambda a: True) -> None:
+        """The first option whose text meets nothing and whose lines cross no other text (else the first one), a
+        ``preferred`` one before any other."""
 
         first_option = next(options)
-        chosen = next((a for a in chain([first_option], options) if clear.free(a)), first_option)
+        chosen = first_free = None
+        for a in chain([first_option], options):
+            if clear.free(a):
+                first_free = first_free or a
+                if preferred(a):
+                    chosen = a
+                    break
+        chosen = chosen or first_free or first_option
         clear.add(chosen)
         annotations.append(chosen)
 
@@ -722,7 +730,8 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
 
     # leaders: each surface's radius above, the protective chamfers below, each at the first knee (outward, then
     # higher or lower) where it crosses no other annotation and its text meets nothing. A radius with no free knee
-    # above goes below, and either one, last, beside the part beyond its vertical dimensions
+    # above goes below, and either one, last, beside the part beyond its vertical dimensions. A radius leader reaches
+    # its surface through the air, not through the glass of a concave surface's rim, where a knee allows it
     top_text = max([top] + [a.label.box()[3] for a in annotations])
     low = min([bottom] + [a.label.box()[1] for a in annotations if a.direction == "V"])
     drops = (6.0, 12.0, 18.0, 24.0)
@@ -731,6 +740,14 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
         count = len(left_items if side < 0 else right_items)
         x = (left if side < 0 else right) + side * (DIM_FIRST + DIM_STEP * count)
         return [(x, bottom + (top - bottom) * i / 8 - TEXT_HEIGHT) for i in range(8, -1, -1)]
+
+    def through_air(a: Annotation) -> bool:
+        (u0, v0), (u1, v1) = a.points[:2]
+        surface, side = (sec.front, -1) if u1 < u0 else (sec.back, 1)
+        # from the tip to the rim's height (or the knee), the leader's distance from the surface, up to 1 mm of paper
+        end = (math.copysign(h, v1) - v0) / (v1 - v0) if abs(v1) > h else 1.0
+        return all(side * (u0 + f * end * (u1 - u0) - surface.u(v0 + f * end * (v1 - v0))) * t.scale >= f
+                   for f in (i / 32 for i in range(1, 33)))
 
     for side, profile in ((-1, sec.front), (1, sec.back)):
         s = profile.surface
@@ -743,8 +760,8 @@ def _view(part: LensPart, spec: PartSpec, plane: str, transform: Transform, firs
         knees = [(tp, (x0 + side * dx, top_text + dy)) for dy in drops[:3] for dx in (3.0, 8.0, 14.0, 20.0, 28.0)]
         knees += [(-tp, (x0 + side * dx, low - dy)) for dy in drops for dx in (3.0, 8.0, 14.0, 20.0, 28.0)]
         knees += [(tp, knee) for knee in beside(side)]
-        place(_leader(t, feature=feature, tip=(profile.u(v), v), knee=knee, side=side, text=text, value_mm=value,
-                      tolerance=tol, nominal=nominal) for v, knee in knees)
+        place((_leader(t, feature=feature, tip=(profile.u(v), v), knee=knee, side=side, text=text, value_mm=value,
+                       tolerance=tol, nominal=nominal) for v, knee in knees), through_air)
     if first:
         for s, chamfer in chamfers:
             assert chamfer is not None and chamfer.width_text is not None

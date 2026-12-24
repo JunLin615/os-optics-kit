@@ -579,6 +579,32 @@ class LayoutTests(unittest.TestCase):
                     self.assertLessEqual({"clear_aperture:S1", "clear_aperture:S2", "radius:S1", "radius:S2",
                                           "outline_diameter", "centre_thickness", "edge_thickness"}, set(features))
 
+    def test_radius_leaders_reach_concave_surfaces_through_the_air(self):
+        """The leader from above ran through the glass of a concave surface's rim (US04384765-1 L1 and L6)."""
+
+        l1 = lens("L1", LensSurface("S1", FRONT, 0.0, radius_text="-13.612", clear_aperture=circle("6")),
+                  LensSurface("S2", BACK, 4.0, radius_text="36.446", clear_aperture=circle("6")), "4", circle("6"))
+        l6 = lens("L6", LensSurface("S1", FRONT, 0.0, radius_text="1.517", clear_aperture=circle("3")),
+                  LensSurface("S2", BACK, 1.73, radius_text="1.143", clear_aperture=circle("1.4"),
+                              edge=circle("1.4")), "1.73", circle("3"))
+        corner = lens("L2", LensSurface("S1", FRONT, 0.0, radius_text="50", clear_aperture=circle("39.88")),
+                      LensSurface("S2", BACK, 2.2, radius_text="17.201", clear_aperture=circle("30.18"),
+                                  edge=circle("30.18")), "2.2", circle("39.88"))
+        for part in (l1, l6, corner, tiny(), meniscus_annulus()):
+            half = part.outline.half_widths[0]
+            for spec in (complete_spec(part), draft_spec(part)):
+                sheet = ld.layout(part, spec, tables_for(part, spec), CONTEXT)
+                self.assertEqual(ld.layout_problems(sheet), [])
+                callouts = by_feature(all_annotations(sheet))
+                for surface, side in ((part.front, -1), (part.back, 1)):
+                    (u0, v0), (u1, v1) = callouts[f"radius:{surface.surface_id}"].points[:2]
+                    profile = ld._Profile(surface, "XZ", half)
+                    with self.subTest(part=part.element_id, complete=spec.complete, surface=surface.surface_id):
+                        for i in range(1, 50):
+                            u, v = u0 + (u1 - u0) * i / 50, v0 + (v1 - v0) * i / 50
+                            if abs(v) <= half:
+                                self.assertGreater(side * (u - profile.u(v)), 0.0)
+
 
 def pdf_text(data: bytes) -> str:
     with TempDir() as tmp:
