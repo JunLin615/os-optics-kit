@@ -28,7 +28,7 @@ coaxial Project, in sequence.
 - n_d needs the d line and V_d the d, F and C lines inside the glass's declared `valid_band_nm`; else the field is
   `null` and its `SPEC_FIELD_MISSING` entry names the lines outside. A `CONSTANT_INDEX` glass has no V_d.
 - `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
-  one table per element with sources, missing fields): the same bytes on every platform.
+  one table per element with sources, missing fields).
 - With `--tolerance`: per element `tolerances` (the parameters that perturb it, their sampled offsets, contribution and
   RSS share per target) and `not_simulated`; `other_tolerances` belong to no element. Also
   `DIR/manufacturing-tolerances.csv`. Drawing tolerances come from `--spec`.
