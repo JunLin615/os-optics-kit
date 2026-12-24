@@ -3,22 +3,25 @@ description: Install Noto Sans CJK (fonts-noto-cjk) for the tests that draw or m
 
 # The package comes from this repository's Actions cache; without it, from the runner's apt mirror, in a few attempts of
 # limited length: a slow mirror once took 45 minutes for the 61 MB package. A cached package is installed only with the
-# SHA-256 below (Ubuntu 26.04, 1:20240730+repack1-1build1). The step fails unless the font is installed.
+# SHA-256 below (Ubuntu 26.04, 1:20240730+repack1-1build1); the cache is named after it too, because a saved cache is
+# never replaced: a new digest starts a new one. The step fails unless the font is installed.
 runs:
   using: composite
   steps:
-    - name: Name the cached package after the runner image
-      id: image
+    - name: Name the cached package after the runner image and the expected digest
+      id: package
       shell: bash
       run: |
+        sha256=be378a571b8f49b4b9146f7d13b31990950d35ee3e0bf1999f554c3ed5670dc0
         . /etc/os-release
-        echo "key=fonts-noto-cjk-$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
+        echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+        echo "key=fonts-noto-cjk-$ID-$VERSION_ID-$sha256" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/cjk-font
-        key: ${{ steps.image.outputs.key }}
+        key: ${{ steps.package.outputs.key }}
     - name: Install the font
       shell: bash
       env:
-        SHA256: be378a571b8f49b4b9146f7d13b31990950d35ee3e0bf1999f554c3ed5670dc0
+        SHA256: ${{ steps.package.outputs.sha256 }}
       run: bash "$GITHUB_ACTION_PATH/install.sh" "$HOME/.cache/cjk-font" "$SHA256"

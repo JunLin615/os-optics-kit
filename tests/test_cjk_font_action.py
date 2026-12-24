@@ -4,13 +4,16 @@ dpkg and fc-list: a cached package is installed only when it is the expected one
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / ".github/actions/cjk-font/install.sh"
+ACTION = Path(__file__).resolve().parents[1] / ".github/actions/cjk-font"
+SCRIPT = ACTION / "install.sh"
 GOOD, OTHER = b"the published package", b"another package"
 STUBS = {
     "sudo": 'exec "$@"',
@@ -58,6 +61,23 @@ class InstallFontTests(unittest.TestCase):
         code, installed, output = self.install(cached=None, archive=OTHER)
         self.assertEqual((code, installed), (0, OTHER))
         self.assertIn(hashlib.sha256(OTHER).hexdigest(), output)
+
+    def test_a_new_digest_starts_a_new_cache(self):
+        # a saved cache is never replaced: under the same name the package of the old digest would stay in it, and every
+        # run would download the new one
+        text = (ACTION / "action.yml").read_text(encoding="utf-8")
+        step = textwrap.dedent(re.search(r"id: package\n.*?run: \|\n(.*?)\n    - ", text, re.DOTALL).group(1))
+        digest = re.search(r"\b[0-9a-f]{64}\b", text).group()
+
+        def outputs(script):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "output"
+                subprocess.run(["bash", "-euc", script], env=dict(os.environ, GITHUB_OUTPUT=str(out)), check=True, timeout=60)
+                return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+
+        old, new = outputs(step), outputs(step.replace(digest, "0" * 64))
+        self.assertEqual((old["sha256"], new["sha256"]), (digest, "0" * 64))
+        self.assertNotEqual(old["key"], new["key"])
 
 
 if __name__ == "__main__":
