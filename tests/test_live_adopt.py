@@ -108,6 +108,26 @@ def test_adopt_publishes_a_finished_run_once_as_an_attempt_bound_to_its_result(t
                                  registry.read_attempt(channel, case, 1)) == "replaced"
 
 
+def test_a_publication_does_not_read_the_channels_history(tmp_path, finished, monkeypatch):
+    """kit#202: only end files that may be about this run are read, whatever the channel holds from before it."""
+    _ws, project, run = _workspace(tmp_path, finished)
+    env = _unbound(tmp_path)
+    channel = tmp_path / "channel"
+    first = adopt_run(run, project, environ=env)
+    ends = registry._attempts_dir(channel, first["case"])
+    old = (run / "manifest.json").stat().st_mtime - 3600
+    for n in range(2, 40):
+        doc = {**registry.read_end(channel, first["case"], 1), "attempt": n, "run_dir": "/elsewhere"}
+        path = ends / f"end-{n}.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        os.utime(path, (old, old))
+    read, real = [], registry.read_end
+    monkeypatch.setattr(registry, "read_end", lambda c, case, n: read.append(n) or real(c, case, n))
+    again = adopt_run(run, project, environ=env)
+    assert again == {"status": "ALREADY", "case": first["case"], "attempt": 1}, again
+    assert set(read) == {1}, read
+
+
 def test_adopt_without_a_project_registers_the_runs_own_copy(tmp_path, finished):
     _ws, _project, run = _workspace(tmp_path, finished)
     found = adopt_run(run, environ=_unbound(tmp_path))

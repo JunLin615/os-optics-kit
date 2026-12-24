@@ -216,6 +216,7 @@ def _dispatch(args: argparse.Namespace) -> dict:
     if group == "role":
         return api.role_list() if command == "list" else api.role_show(args.role)
     if group == "brief":
+        wc.refuse_directory(args.out)
         return api.brief(args.role, task=args.task, focus=args.focus, out=args.out, workspace=ws)
     if group == "review":
         if command == "start":

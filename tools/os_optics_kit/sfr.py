@@ -959,6 +959,8 @@ def analyze_sfr(input_path, output_dir, config):
             "scalars": {name: {key: value for key, value in values.items() if key != "at_design_frequencies"}
                         for name, values in comparison["scalars"].items()},
             "issues": comparison["issues"],
+            **({"curve_status": {name: state["status"] for name, state in design["curve_status"].items()}}
+               if design.get("curve_status") else {}),
             "statement": "measured: system SFR magnitude; design: optical MTF only (pixel aperture, sampling and "
                          "image processing not included)"}
     settings = {**asdict(config), "roi": [x, y, w, h], "roi_source": "given" if config.roi else "whole image"}
@@ -1038,7 +1040,7 @@ def _comparison_document(summary, result, comparison, design, pitch, input_path,
     measured_direction = summary["edge"]["sfr_direction"]
     design_info = {key: design.get(key) for key in (
         "path", "sha256", "kind", "description", "frequency_unit", "line", "source_id", "wavelength_nm", "spectrum",
-        "observation_id", "curve", "dropped_null_frequencies", "identity", "analysis_version", "execution_outcome",
+        "observation_id", "curve", "curve_status", "dropped_null_frequencies", "identity", "analysis_version", "execution_outcome",
         "axes") if design.get(key) is not None}
     differences = [
         {"aspect": "quantity", "measured": "system SFR: optics x pixel aperture x sampling x any processing in the "
@@ -1059,6 +1061,12 @@ def _comparison_document(summary, result, comparison, design, pitch, input_path,
         {"aspect": "frequency unit", "measured": "cycles/pixel", "design": design["frequency_unit"] + (
             f", converted with f[cy/px] = f[cy/mm] x {pitch:g} mm" if design["frequency_unit"] == "cy/mm" else "")},
     ]
+    unsettled = [f"{name}: {state['status']}" for name, state in (design.get("curve_status") or {}).items()
+                 if state["status"] != imaging_results.KNOWN]
+    if unsettled:
+        differences.append({"aspect": "convergence", "measured": "not applicable",
+                            "design": f"the design curve is not settled ({', '.join(unsettled)}): its value still "
+                                      "changes with the ray grid"})
     return {
         "measured": {"input": str(input_path), "input_sha256": input_hash, "convention": SFR_CONVENTION,
                      "sfr_direction": measured_direction, "edge_angle_deg": summary["edge"]["angle_deg"],

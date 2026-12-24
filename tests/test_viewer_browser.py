@@ -1252,6 +1252,107 @@ def test_camera_pose_survives_rays_to_geometry_only_and_back(stale_env, tmp_path
                     browser.close()
 
 
+def _moved_plane_fixture() -> dict:
+    """Fixture A with its ``reference`` plane on the other side of the beam splitter: another box to frame. (Farther out
+    on the same side it would leave the default framing, which skips far planes.)"""
+    doc = _fixture_a()
+    plane = next(o for o in doc["observations"] if o["observation_id"] == "reference")
+    plane["pose"]["position_mm"][1] *= -1.0
+    return doc
+
+
+_CORNERS_JS = """() => {
+    const v = document.querySelector('iframe.engine-frame.active').contentWindow.__opensciViewer;
+    const b = v.focusBox, out = [];
+    v.camera.updateMatrixWorld();
+    for (let i = 0; i < 8; i++) {
+        const p = b.min.clone();
+        if (i & 1) p.x = b.max.x;
+        if (i & 2) p.y = b.max.y;
+        if (i & 4) p.z = b.max.z;
+        const q = p.clone().project(v.camera);
+        out.push([q.x, q.y]);
+    }
+    return {corners: out, y: [b.min.y, b.max.y]};
+}"""
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["auto-framed", "user-moved"])
+def test_a_revision_that_moves_parts_is_framed_whole_unless_the_reader_moved_the_camera(stale_env, tmp_path, moved):
+    """Kit #69: a camera the reader never moved keeps its line of sight and frames the new revision's own design; one
+    the reader moved stays where it is."""
+    from playwright.sync_api import expect, sync_playwright
+
+    project = tmp_path / "project.json"
+    project.write_text(json.dumps(_fixture_a()), encoding="utf-8")
+    with ViewerSession(resolve_target(project), poll_interval=0.05) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=stale_env[0], headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
+                    page.goto(f"{server.url}?lang=en", wait_until="domcontentloaded")
+                    expect(page.locator("#app")).to_have_attribute("data-revision", "1", timeout=20000)
+                    before = page.evaluate(_CAMERA_JS)
+                    assert page.evaluate(_CORNERS_JS)["y"][1] > 90.0
+                    if moved:
+                        box = page.locator("iframe.engine-frame.active").bounding_box()
+                        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                        page.mouse.down()
+                        page.mouse.move(box["x"] + box["width"] / 2 + 90, box["y"] + box["height"] / 2 + 40, steps=6)
+                        page.mouse.up()
+                        before = page.evaluate(_CAMERA_JS)
+                        assert not before["auto_framed"], before
+                    _write_json_from_subprocess(project, _moved_plane_fixture())
+                    expect(page.locator("#app")).to_have_attribute("data-revision", "2", timeout=20000)
+                    after, view = page.evaluate(_CAMERA_JS), page.evaluate(_CORNERS_JS)
+                    assert view["y"][0] < -90.0, view
+                    if moved:
+                        _assert_same_pose(after, before, "the reader's camera")
+                    else:
+                        assert after["auto_framed"]
+                        assert _max_diff(_direction(after), _direction(before)) <= 1e-9, (after, before)
+                        assert _max_diff(after["up"], before["up"]) <= 1e-9, (after, before)
+                        assert max(abs(c) for corner in view["corners"] for c in corner) <= 1.0, view
+                finally:
+                    browser.close()
+
+
+def test_the_syncing_overlay_follows_the_language(browser_env, tmp_path):
+    """Kit #72: switching the language while a revision loads writes the overlay again in the new language."""
+    from playwright.sync_api import expect, sync_playwright
+
+    project = tmp_path / "project.json"
+    project.write_text(json.dumps(_fixture_a()), encoding="utf-8")
+    held: list = []
+    with ViewerSession(resolve_target(project), poll_interval=0.05) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_env[0], headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
+                    page.goto(f"{server.url}?lang=en", wait_until="domcontentloaded")
+                    expect(page.locator("#app")).to_have_attribute("data-revision", "1", timeout=20000)
+                    holding = [True]
+                    page.route("**/view.json*", lambda route: held.append(route) if holding else route.continue_())
+                    _write_json_from_subprocess(project, _fixture_a_power(0.003))
+                    overlay = page.locator("#frame-updating")
+                    expect(overlay).to_have_text("Syncing Rev #2\u2026", timeout=20000)
+                    page.locator("#btn-lang-zh").click()
+                    expect(overlay).to_have_text("\u6b63\u5728\u540c\u6b65 Rev #2\u2026")
+                    holding.clear()
+                    for route in held:
+                        route.continue_()
+                    expect(page.locator("#app")).to_have_attribute("data-revision", "2", timeout=20000)
+                    expect(overlay).to_have_text("")
+                finally:
+                    browser.close()
+
+
 # ------------------------------------------------------------------------------------------------------------------
 # scripts/released_viewer_check.py end to end in this environment (its package setup replaced; the published-wheel
 # check is run by hand with that script): a fresh evidence directory receives the record and the screenshots.

@@ -16,11 +16,11 @@ kind: tool
 ## When not to use
 
 - Ray-fan curves of one field: `fans`. MTF: `mtf`; PSF: `os-optics results imaging`.
-- To create field points in a Project: use `field-points`.
+- To create field points: `field-points`.
 
 ## Inputs
 
-- `RUN`: a saved run (`--ray-data full`); never modified, nothing is traced. It needs an on-axis
+- `RUN`: a saved run (`--ray-data full`); nothing is traced. It needs an on-axis
   field (chief ray on the plane origin, within 1e-3 mm), sources aimed at the stop opening's centre, no reflection
   before the plane.
 - `--monitor PLANE`: the image plane.
@@ -28,14 +28,15 @@ kind: tool
   engine's paraxial EFL and rear focal plane (`os-optics project paraxial`) of the elements on the on-axis field's
   line, per wavelength.
 - `--stop-tolerance-mm MM`: chief-ray distance allowed from the stop opening's centre (default 0.01).
+- `--allow-other-paths`: keep values of paths that differ by design.
 - `--out FILE`: JSON file.
 
 ## Outputs
 
 - `references` per wavelength: `efl_mm`, `basis`, `distortion_plane`, `rear_focal_point_mm`,
-  `paraxial_focus_from_plane_mm` (positive behind the plane; null with `--efl`).
+  `paraxial_focus_from_plane_mm` (null with `--efl`).
 - `fields` rows: `path_id`, `wavelength_nm`, `field_angle_deg`, `image_height_mm` (at the plane), `chief_ray`
-  (`tools/field/stop.md`), `distortion_height_mm`, `reference_height_mm`, `distortion_pct`,
+  (`tools/field/stop.md`), `chief_ray_path`, `distortion_height_mm`, `reference_height_mm`, `distortion_pct`,
   `tangential_focus_mm`, `sagittal_focus_mm`, `astigmatism_mm`; a `*_reason` beside each null.
 - `unreached_fields`: each declared source or path without a row (`source_id`, `path_id`, `termination`, `reason`,
   `message`): `NO_COUNTED_RAYS_AT_MONITOR`, `NO_RAYS_AT_MONITOR`, a `fans` refusal code, or `NO_PATH_IN_RUN`.
@@ -48,10 +49,11 @@ Exit 0, or 4 with a JSON error (`BAD_ARGUMENT`, `EFL_NOT_STATED`, `AXIS_FIELD_MI
 - Chief ray: a source's beam-centre ray, `WITHIN_STOP_TOLERANCE` of the stop opening's centre, else null
   distortion and focus with the reason (`tools/field/stop.md`). `NO_APERTURE_STOP`: aim sources at the
   entrance-pupil centre.
+- A chief ray passing beside a lens (`CHIEF_RAY_PATH_DIFFERS`): null values, no usable field.
 - Field angle: between a source's emission axis and that of the on-axis source.
 - Distortion: (h - EFL tan(theta)) / (EFL tan(theta)), in percent, both on one plane. Default: h where the chief
   ray, continued in a straight line, meets the paraxial rear focal plane, from the axis; the plane's defocus does not
-  enter. With `--efl`: h on the plane.
+  enter.
 - Focus: along the plane normal from the plane, positive behind it, from the innermost pupil zone of each fan.
 
 ## Minimal example
@@ -65,10 +67,9 @@ os-optics-kit field run --monitor image_plane
 
 - Geometric optics; one plane crossing. Focus: the innermost sampled zone, not a paraxial trace.
 - Assumes no image rotation and a rotationally symmetric reference (EFL tan(theta)).
-- Reflected paths (a mirror, internal reflection) are refused, even with `--efl`: `REFLECTED_PATH_UNSUPPORTED`
-  (`tools/field/stop.md`).
+- Reflected paths are refused: `REFLECTED_PATH_UNSUPPORTED` (`tools/field/stop.md`).
 - The default EFL needs the elements on one straight axis, else `--efl`.
 
 ## Version
 
-0.1.0 (os-optics-kit 0.5.0), for os-optics 0.14.
+0.1.0.

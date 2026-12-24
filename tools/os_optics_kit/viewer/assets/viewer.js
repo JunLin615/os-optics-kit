@@ -760,15 +760,19 @@
   }
 
   // The "syncing" overlay follows the same rule as the pills: hidden means empty.
-  function showUpdating(text) {
+  var updatingRevision = null;   // the revision the overlay names while it shows (a language switch writes it again)
+
+  function showUpdating(revision) {
     var node = el("frame-updating");
-    node.textContent = text;
+    updatingRevision = revision;
+    node.textContent = t("updatingRev", { rev: revision });
     node.classList.remove("hidden");
     node.removeAttribute("aria-hidden");
   }
 
   function hideUpdating() {
     var node = el("frame-updating");
+    updatingRevision = null;
     node.textContent = "";
     node.classList.add("hidden");
     node.setAttribute("aria-hidden", "true");
@@ -1680,9 +1684,10 @@
   // it derives from the scene's beams and fit box: a geometry-only view (stale run, no run) and a traced view of the
   // same layout therefore start from different cameras. The page instead keeps the camera the reader is looking
   // through: at each swap the outgoing frame's camera (projection, eye, target, screen up, extent) is applied to the
-  // incoming frame before it becomes visible. Fit, Fit all, Reset and the view buttons still reframe on request. The
-  // first frame keeps the engine's own framing. Everything read here is guarded: a frame without a working viewer
-  // falls back to the engine's default view.
+  // incoming frame before it becomes visible. A camera the reader never moved shows the whole design; when the new
+  // revision's design fills another box, it keeps its line of sight and is framed on that box. Fit, Fit all, Reset and
+  // the view buttons still reframe on request. The first frame keeps the engine's own framing. Everything read here is
+  // guarded: a frame without a working viewer falls back to the engine's default view.
   function vecArray(v) {
     return (v && typeof v.toArray === "function") ? v.toArray() : null;
   }
@@ -1697,6 +1702,27 @@
       }
     }
     return true;
+  }
+
+  // Two fit boxes agree when their corners do, within a thousandth of the first one's diagonal.
+  function sameBox(a, b) {
+    var tolerance = a.min.distanceTo(a.max) / 1000;
+    return a.min.distanceTo(b.min) <= tolerance && a.max.distanceTo(b.max) <= tolerance;
+  }
+
+  // Whether a camera framed on `box` still shows the whole design of the frame `v`. A geometry-only view has a smaller
+  // fit box than the traced view of the same design (it leaves out the source): between the two, containing it is
+  // enough, so withholding the rays and showing them again does not move the camera.
+  function stillFramed(box, boxTraced, v) {
+    if (boxTraced === isTraced(v)) {
+      return sameBox(box, v.focusBox);
+    }
+    var margin = box.min.distanceTo(box.max) / 1000;
+    return box.clone().expandByScalar(margin).containsBox(v.focusBox);
+  }
+
+  function isTraced(v) {
+    return !!(v.doc && Array.isArray(v.doc.beams) && v.doc.beams.length);
   }
 
   function captureCameraPose(frame) {
@@ -1735,7 +1761,9 @@
           up: vecArray(af.up),
           min: vecArray(af.box.min),
           max: vecArray(af.box.max),
-          aim: af.aim ? vecArray(af.aim) : null
+          aim: af.aim ? vecArray(af.aim) : null,
+          // framed on the whole design (not on chosen parts): from which kind of view its box is, else null
+          whole: af.box.whole || (v.focusBox && sameBox(af.box, v.focusBox) ? { traced: isTraced(v) } : null)
         };
       }
       return pose;
@@ -1792,6 +1820,14 @@
           box: box,
           aim: finiteArray(af.aim, 3) ? cam.position.clone().fromArray(af.aim) : null
         };
+        box.whole = af.whole;   // on the box: the engine keeps it when it frames the view again after a resize
+        if (af.whole && !stillFramed(box, af.whole.traced, v) && typeof v.frame === "function") {
+          var preset = v.autoFrame.aim && v.doc && v.doc.camera_presets && v.doc.camera_presets[pose.view];
+          if (preset && finiteArray(preset.target_mm, 3)) {
+            v.autoFrame.aim.fromArray(preset.target_mm);
+          }
+          v.frame(v.autoFrame.dir, v.autoFrame.up, v.focusBox, v.autoFrame.aim);
+        }
       }
       v.currentView = pose.view;
       var doc = frame.contentDocument;
@@ -1826,7 +1862,7 @@
       return;
     }
 
-    showUpdating(t("updatingRev", { rev: snap.revision }));
+    showUpdating(snap.revision);
 
     var staging = getStagingFrame();
     var oldActive = getActiveFrame();
@@ -2041,7 +2077,7 @@
       }
       // Coalesce newer snapshots into the single queue slot; it will start immediately when staging finishes.
       queuedSnapshot = snap;
-      showUpdating(t("updatingRev", { rev: snap.revision }));
+      showUpdating(snap.revision);
       return;
     }
 
@@ -2150,6 +2186,9 @@
     }
     lang = next;
     applyStaticLabels();
+    if (updatingRevision !== null) {
+      showUpdating(updatingRevision);
+    }
     syncIframeLang(getActiveFrame(), true);
     if (displayedSnapshotId && displayedSnapshot) {
       commitSnapshotPanel(displayedSnapshot);

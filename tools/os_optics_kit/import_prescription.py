@@ -178,7 +178,7 @@ def _save_project(output: Path, text: str, overwrite: bool) -> None:
         with handle:
             handle.write(text)
         if overwrite:
-            os.replace(staged, output)
+            wc.move_into_place(staged, output)
         else:
             # Publish only a complete file and only if this process wins the destination name.
             try:
