@@ -518,6 +518,7 @@
   :root[data-os-optics-layout="workspace"] .results {
     padding: 8px 12px 10px 0; overflow: hidden; --spot-max: 64px; --spot-columns: 4;
   }
+  :root[data-os-optics-layout="workspace"] .results:has(.f-help) { overflow-y: auto; }
   :root[data-os-optics-layout="workspace"] .recent { display: none; }
   :root[data-os-optics-layout="workspace"] .feat {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
