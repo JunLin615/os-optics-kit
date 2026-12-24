@@ -410,7 +410,8 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
   results of its parent versions stay beside it, and every other case shows its newest result. A run whose Project
   declares no targets reads **Computation finished · no acceptance target set** (`done` in the rows, tabs and version
-  tree), in neither the met nor the unmet colour. What the Engine says of the model stands on a line of its own under
+  tree), in neither the met nor the unmet colour. While a
+  later attempt runs, or after it failed, the card says **Earlier run finished** instead. What the Engine says of the model stands on a line of its own under
   the target count: **Outside the model's scope**, with the light paths still shown, or **Engine status:
   undetermined**.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed

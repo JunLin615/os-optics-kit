@@ -80,9 +80,11 @@
     if (sc.total) return { text: sc.met + '/' + sc.total, tone: sc.all ? 'met' : 'unmet' };
     return { text: LT.word(snapshot.execution_outcome === 'PARTIAL' ? 'partial' : 'done'), tone: 'neutral' };
   }
-  function untargeted(snapshot) {
-    return LT(snapshot.execution_outcome === 'PARTIAL' ? 'Computation partly finished' : 'Computation finished') +
-      ' · ' + LT('no acceptance target set');
+  // (`earlier`: it stands on the card of an attempt that runs or failed, which must not read as finished itself)
+  function untargeted(snapshot, earlier) {
+    var partial = snapshot.execution_outcome === 'PARTIAL';
+    return LT(earlier ? (partial ? 'Earlier run partly finished' : 'Earlier run finished')
+      : partial ? 'Computation partly finished' : 'Computation finished') + ' · ' + LT('no acceptance target set');
   }
   // what the Engine says of the model a result was computed with, apart from its targets: null while there is nothing
   // to add (hub.compact_summary: in_model_scope, engine_status)
@@ -641,7 +643,7 @@
       if (sc.total) {
         row.appendChild(el('b', sc.all ? 'met' : 'unmet', sc.met + '/' + sc.total));
         row.appendChild(el('span', 'f-unit', LT('met')));
-      } else row.appendChild(el('span', 'f-none', untargeted(st.att.snapshot)));
+      } else row.appendChild(el('span', 'f-none', untargeted(st.att.snapshot, st.mode === 'prior')));
     }
     if (s.status === 'running' && st.mode === 'wait') {
       // no result yet: the light paths this attempt has traced so far

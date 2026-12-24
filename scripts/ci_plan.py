@@ -126,7 +126,6 @@ LIVE_PROFILE_TESTS = ("tests/test_live_path_reveal_browser.py", "tests/test_live
 # themselves (VIEWER_SOURCES, PRESENTATION_SOURCES) runs its whole suite. Hosted seconds.
 BROWSER_SMOKE = {
     "tests/test_live_path_reveal_browser.py": 5,
-    "tests/test_live_result_card_browser.py": 50,
     "tests/test_live_instruments_browser.py": 1,
     "tests/test_figure_output_browser.py": 9,
     "tests/test_viewer_browser.py::test_delayed_valid_scene_preserves_newer_waiting_warning_and_recovers": 6,

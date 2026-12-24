@@ -24,6 +24,7 @@
     // counters
     'running': '进行中', 'in progress': '进行中', 'runs done': '已完成运行', 'targets met': '已达标目标', 'met': '达标',
     'Computation finished': '计算完成', 'Computation partly finished': '计算部分完成', 'no acceptance target set': '未设验收目标',
+    'Earlier run finished': '此前计算完成', 'Earlier run partly finished': '此前计算部分完成',
     "Outside the model's scope": '超出模型适用范围', 'Engine status: undetermined': '引擎状态：待定',
     'Part of this result is outside what the optical model covers. The light paths are still shown.':
       '这一结果的部分内容超出光学模型的适用范围，光路仍照常显示。',

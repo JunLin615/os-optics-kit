@@ -16,7 +16,7 @@ from os_optics_kit.live.hub import compact_summary
 from tests import test_viewer_browser as vb
 
 DONE, UNSET, OUTSIDE = "Computation finished", "no acceptance target set", "Outside the model's scope"
-UNTARGETED = f"{DONE} · {UNSET}"
+UNTARGETED, EARLIER = f"{DONE} · {UNSET}", f"Earlier run finished · {UNSET}"
 
 _CARD_JS = """() => { const f = document.querySelector('#results .feat'), t = s => { const e = f.querySelector(s); return e && e.textContent; };
   const color = e => e && getComputedStyle(e).color;
@@ -160,8 +160,8 @@ def test_every_short_mark_without_targets_is_neutral(results):
     assert any(UNTARGETED in s for s in said) and not any("0/0" in s for s in said), said
 
 
-@pytest.mark.parametrize("shown, expected", [("lens/1", (None, UNTARGETED, None)), ("lens/2", ("3/4", None, None)),
-                                             ("lens/3", ("4/4", None, None)), ("wide/1", (None, UNTARGETED, OUTSIDE))])
+@pytest.mark.parametrize("shown, expected", [("lens/1", (None, EARLIER, None)), ("lens/2", ("3/4", None, None)),
+                                             ("lens/3", ("4/4", None, None)), ("wide/1", (None, EARLIER, OUTSIDE))])
 def test_an_earlier_result_beside_a_running_attempt_says_the_same(results, tmp_path, shown, expected):
     page, channel, _root = results
     met, unmet = page.evaluate(_TONES_JS)
@@ -176,10 +176,13 @@ def test_an_earlier_result_beside_a_running_attempt_says_the_same(results, tmp_p
           const prior = A[sid.slice(1)]; window.__kept = [prior, prior.snapshot]; prior.snapshot = A[k].snapshot; L.panels.relabel(); }""", shown)
         page.wait_for_function("() => window.__live.panels.debug().feat !== ''", timeout=5000)
         card = page.evaluate(_CARD_JS)
-        page.evaluate("() => { window.__kept[0].snapshot = window.__kept[1]; window.__live.panels.relabel(); }")
         assert "prior" in card["mode"] and (card["count"], card["none"], card["model"]) == expected, card
         if card["none"]:
             assert card["tone"] not in (met, unmet), card
+            # the attempt then fails: what finished, beside "failed", is still the earlier run
+            running.end(4)
+            page.wait_for_function("() => document.querySelector('#results .f-phase.bad')", timeout=15000)
+            assert page.evaluate(_CARD_JS)["none"] == EARLIER
     finally:
-        running.stop()
-        running.end(1)
+        page.evaluate("() => { const k = window.__kept; if (k) { k[0].snapshot = k[1]; window.__kept = null; window.__live.panels.relabel(); } }")
+        running.end(4)

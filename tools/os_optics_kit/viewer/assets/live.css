@@ -698,6 +698,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 /* what the Engine says of the model, apart from the targets */
 .f-model { width: fit-content; max-width: 100%; margin-top: 10px; font: 500 11px/1.35 var(--sans); color: var(--dim); }
 .f-model.out { padding: 3px 7px; border: 1px solid var(--line); border-left: 2px solid var(--ink-2); color: var(--ink-2); }
+.prior .f-model { color: var(--dim); }
 .f-spots { display: flex; gap: 6px; margin-top: 14px; }
 .f-spots .cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .f-spots canvas { border-radius: 50%; background: var(--spot-bg); }
