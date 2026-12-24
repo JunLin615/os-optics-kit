@@ -544,11 +544,11 @@ workspace `DIR` to both pages. Without `DIR`: inside a host the bound workspace;
 viewed file's folder upward whose `.os-optics/` holds `current.json`, `VERSION` or `designs/`, else the nearest
 from the current directory upward, else the current directory itself. The tree the viewer opens is the current
 requirement's (`current.json`) once it has a node, else the workspace-wide tree of an earlier kit, else the newest
-requirement's that has a node; a workspace with requirement trees only is served like any other. A standalone
-viewer keeps the tree it opened at start, and its page has no control to change it. So in an older workspace with
-a workspace-wide tree (History), a viewer started before the current requirement's first node (or before
-`requirement use` chose another requirement) shows History, not that requirement's runs, until it is restarted:
-start the viewer again after the requirement's first node. A folder with no tree at all is
+requirement's that has a node; a workspace with requirement trees only is served like any other. A
+running viewer follows the current requirement: when a new requirement gets its first node, or `requirement use`
+chooses another one that has a node, the page changes to that requirement's tree within about two seconds, without a
+restart or a reload. Until that first node the page keeps the tree it shows (in an older workspace, the
+workspace-wide tree, named History). A folder with no tree at all is
 refused (`TREE_NOT_FOUND`, exit 4) with the step that makes the first node ("run its Project ('os-optics-kit live
 run <project.json>') or commit it ('os-optics-kit node commit <project.json>'), then start the viewer again"),
 and `--tree` does not combine with `--once`. The ready record names the workspace and its `tree_seq`. A viewer started without `--tree` answers `/audit?node=…` and `/api/tree/…` with `404`
@@ -670,7 +670,8 @@ the wrong type) is `422` (`TREE_OBJECT_CORRUPT`) and left out of
 (`ARTIFACT_UNREADABLE`).
 
 **Live updates.** The page's own stream (`/api/events`) carries `tree` events next to `state` and `live`. The first
-is `{"kind": "hello", "tree_seq"}`. Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
+is `{"kind": "hello", "store", "tree_seq"}` (`store`: the requirement whose tree it is, `~` for the workspace-wide
+tree). Each new stretch of the journal is `{"kind": "events", "from_seq", "tree_seq",
 "events", "refs", "head"}`: a client that holds `from_seq` applies it and reads the new nodes with
 `/api/tree/nodes?after_seq=from_seq`. `{"kind": "resync", "reason", "tree_seq"}` and any `from_seq` other than the
 one it holds tell the client to read `/api/tree/state` and every page of the nodes again; so does every reconnect.
@@ -678,7 +679,8 @@ The reasons: `rotation` (the journal rotated a segment), `gap` (the seqs read ar
 `tree_seq`; events of types this viewer does not know still count), `refs` (a ref or `HEAD` move made nodes
 reachable again that no commit in the stretch added, which `after_seq` paging would miss), each sent right after
 that stretch's `events`; and, alone, `reset` (the journal went back, as when a workspace is restored),
-`unreadable` (the journal could not be read) and `checked` (a big tree's background reader has read every node
+`unreadable` (the journal could not be read), `tree` (the viewer now shows the tree of the current requirement
+instead of the one before; `tree_seq` is the new tree's) and `checked` (a big tree's background reader has read every node
 file, so the summaries are complete). `/api/live/state` holds the tree's state under `tree`, and an attempt there names its
 node (`node_id`) when its records do. A case, a version and an attempt there also name their `solution` (null when
 the run names none; a record of an earlier kit that names a `variant` reads as that solution), and a case lists
