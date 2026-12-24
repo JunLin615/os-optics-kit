@@ -17,6 +17,7 @@
     'commands': '命令', 'activity': '活动', 'rate': '速率', 'rec/s': '记录/秒', 'ev/s': '事件/秒',
     'TREE': '设计树', 'AUTO': '自动', 'LIVE': '实时', 'DIRECT': '运镜',
     'Design tree': '设计树', 'Automatic selection (Escape)': '自动选择（Esc）', 'Camera direction (D)': '镜头运镜（D）',
+    'HOLD VIEW': '保持视角', 'Hold this view (H)': '保持当前视角（H）',
     'Design cases': '设计案例', 'Solutions': '方案', 'Seats': '工位', 'Results': '结果',
     'Earlier design cases': '早期设计案例', 'Earlier design cases: inactive, kept as history': '早期设计案例：已不活跃，保留为历史',
     'Earlier {n}': '早期 {n}',

@@ -221,6 +221,10 @@
   outline: 2px solid var(--ws-accent); outline-offset: 1px;
 }
 :root[data-os-optics-layout="workspace"] .camdir:empty { display: none; }
+@media (max-width: 480px) {   /* the pin alone: the controls keep to one row */
+  :root[data-os-optics-layout="workspace"] .holdview svg { display: block; width: 14px; height: 14px; }
+  :root[data-os-optics-layout="workspace"] .holdview span { display: none; }
+}
 :root[data-os-optics-layout="workspace"] .scopesel { padding-right: 22px; background-color: transparent; }
 :root[data-os-optics-layout="workspace"] .scopesel option { color: var(--ws-label); background: var(--ws-surface, Canvas); }
 :root[data-os-optics-layout="workspace"] .dt-all { font: 500 12px/18px var(--ws-font); letter-spacing: 0; border-radius: var(--ws-radius-sm); }
