@@ -241,7 +241,8 @@ run with `live run`:
 - **The base file is gone or holds other content, and no case holds it:** `live run` refuses with exit status 4
   before anything is written (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's
   versions). Declare the parent with `--parent VERSION` or `--parent-project FILE`, or start a new root with
-  `--root`.
+  `--root`. An ordinary run that a host feeds or publishes by itself is not refused: its version has no parent and
+  `parent_basis` `unknown`.
 
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 

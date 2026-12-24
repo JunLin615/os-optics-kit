@@ -31,6 +31,10 @@ that are not in a release yet come first, under "Unreleased".
 - Ctrl-C while a finished run is being recorded in the design tree keeps the run's exit code and gives a
   `NODE_NOT_RECORDED` warning with the command that records it. Publishing a run no longer reads the records of every
   earlier run of the channel.
+- An ordinary run that a host feeds or publishes to the Live page is no longer dropped when its edit started from content
+  that is gone. Its version has no parent and says that its ancestry is unknown. `live run` still refuses such an edit.
+- A Live case created before its requirement had a solution belongs to the first solution that runs it, so another
+  solution gets its own case.
 
 ## 0.10.0
 

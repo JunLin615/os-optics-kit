@@ -26,8 +26,8 @@ The feed never costs a run. Only a command line this module reads with certainty
 progress itself (``--progress text`` or ``json``), ``-o``, ``-h``, an abbreviated or newer option, or a second
 positional leave the command to the Engine as given; ``--progress none`` and ``auto`` print no progress to a caller
 that is not a terminal, so such a run is fed all the same. So does a
-refusal of the feed before anything started (``LiveRunError``: a run directory another live run is writing, an edit
-record whose base is gone, a malformed design binding, ...) and a Kit that cannot find its Engine.
+refusal of the feed before anything started (``LiveRunError``: a run directory another live run is writing, a
+malformed design binding, ...) and a Kit that cannot find its Engine.
 """
 
 from __future__ import annotations
@@ -124,7 +124,8 @@ def _live(project: str, out_dir: str, engine_args: list[str], *, quiet: bool = F
     silent = cast("IO[str]", _Discard())
     printed = silent if quiet else None  # None: this process's own streams
     try:
-        return run_stream(project, out_dir, engine_args=engine_args, notices=silent, stdout=printed, stderr=printed,
+        return run_stream(project, out_dir, engine_args=engine_args, require_base=False, notices=silent,
+                          stdout=printed, stderr=printed,
                           node_out=silent if quiet else sys.stderr)
     except (LiveRunError, DependencyError, WorkflowError):
         return None

@@ -493,6 +493,7 @@ def run_stream(
     stderr: IO[str] | None = None,
     notices: IO[str] | None = None,
     node_out: IO[str] | None = None,
+    require_base: bool = True,
 ) -> int:
     """Run the Project with a progress feed into the live channel; return the Engine's exit code.
 
@@ -511,8 +512,8 @@ def run_stream(
     run directory then holds a run of them (LIVE_INPUT_CHANGED when not).
 
     Raises ``LiveRunError`` for refused input (missing Project, bad ids or names, run directory and channel nested,
-    a parent or version the case refuses, an edit record whose base is gone: BASE_NOT_REGISTERED, another live run
-    writing the run directory: RUN_DIR_BUSY) before anything starts, and the kit's dependency error when the Engine
+    a parent or version the case refuses, an edit record whose base is gone: BASE_NOT_REGISTERED (without
+    ``require_base`` a warning, and the version's ancestry is ``unknown``: ``live.auto``), another live run writing the run directory: RUN_DIR_BUSY) before anything starts, and the kit's dependency error when the Engine
     is not installed. A channel that cannot be written never fails the run: a ``LIVE_CHANNEL_UNWRITABLE`` warning on
     stderr, and the run goes on without a broadcast.
 
@@ -575,7 +576,8 @@ def run_stream(
                 default_title=fitted_name(default_label(project_path)), label=label, agent=agent, changes=changes,
                 session=session, design=design, variant=variant, solution=scope.solution,
                 solution_case=None if case is not None else _solution_case(project_path, case_id, design,
-                                                                           scope.solution))
+                                                                           scope.solution),
+                require_base=require_base)
             case_id = registration.case_id
         except LiveRunError:
             raise  # a refusal: nothing has started
