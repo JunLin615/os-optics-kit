@@ -225,7 +225,7 @@ the digest of `mtf.csv`). A changed source invalidates the cached asset. A faile
 ## Animations
 
 `init --animate` adds an orbit of the first run (`orbit-nominal`) and a playback of the first study
-(`playback-study`):
+(`playback-study`), which plots the study's first target whose value varies over the samples:
 
 ```bash
 os-optics-kit present init nominal study --out motion --title "Focusing lens" --animate
@@ -318,6 +318,8 @@ refused, with a JSON error on stderr.
 | `SOURCE_MISSING` | point `sources.<id>.path` at a run directory (holds `manifest.json`) or a study directory (holds `summary.json`), relative to `presentation.json` |
 | `FONT_MISSING` | install Noto Sans CJK SC, Microsoft YaHei or PingFang SC, or set `theme.font_family` |
 | `BROWSER_NOT_FOUND` | install Chrome or Chromium, or pass `--browser PATH` |
+| `CAPTURE_NOT_INSTALLED` | `python -m pip install "os-optics-kit[render]"` |
+| `PLOT_EXTRA_MISSING` | `python -m pip install "os-optics-kit[plot]"` |
 | `MEDIA_EXTRA_MISSING` | `python -m pip install "os-optics-kit[media]"`, or set `"formats": ["gif"]` |
 | `OUTPUT_EXISTS` | choose a new `--out`; `bundle --overwrite` replaces an earlier bundle |
 | `OUTPUT_INVALID` | build outside the saved runs and studies, on the same drive |

@@ -65,7 +65,8 @@ result = adapter.evaluate({"refocus": 0.3})   # 或 adapter.evaluate([0.3])，�
 `source_id`、`field_id`、`wavelength_nm`、`value`、`margin`），并在 `members` 中列出每条曲线。没有匹配任何曲线的
 选择得到原因 `MTF_SOURCE_NOT_FOUND`，其中列出分析给出的曲线。如果引擎在生成曲线前就拒绝了选中的视场，
 约束会返回 `QUANTITY_UNAVAILABLE`。`members` 保留引擎的 `.field` 记录和 `PUPIL_UNDERSAMPLED` 等原因。
-即使其他视场全部达标，也不能据此判定整组通过。
+即使其他视场全部达标，也不能据此判定整组通过。但只要有一条 `EXACT` 曲线违反约束，就足以判定：约束为
+`satisfied: false`，裕量取自被采用的曲线；未被采用的曲线仍列在 `members` 中，其 `margin` 为 null。
 
 `Problem.imaging` 是成像请求（`launch_grid`、`psf_half_width_um`、`psf_samples` 等）。不给出时适配器使用
 `launch_grid` 24，这对许多光瞳采样不足：曲线随之为 `OUT_OF_MODEL_SCOPE`。请传入案例自己的请求，例如
