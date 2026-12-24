@@ -1294,6 +1294,8 @@
     this.receiverFade = { value: 1 };
     this.disposables = [];
     this.outlines = [];
+    this.benchOnly = [];    // what the `bench` style adds to the optics: hardware, table, source bodies and glows
+    this.style = 'bench';
     this.frameCount = 0;
     this.lastCam = new T.Vector3(1e9, 0, 0);
     this.state = { schem: 0, traced: 0, head: 0, spot: 0, hint: 0, srcLevel: 0, burst: 0 };
@@ -1352,6 +1354,19 @@
   function programKey(m) {
     return [m.type, m.vertexShader || '', m.fragmentShader || '', m.side, m.blending, m.premultipliedAlpha, m.transparent,
       m.depthWrite, m.depthTest, m.vertexColors, JSON.stringify(m.defines || null), m.wireframe].join('|');
+  }
+  // 'optical': the optics, stops, light, planes and modelled equipment alone; 'bench': on a laboratory bench. Only what
+  // is drawn changes, never the scene's data; the camera fits the new view (or keeps a held one: Camera.updateFit)
+  Model.prototype.setStyle = function (style) {
+    if (style === this.style) return;
+    this.style = style;
+    this.benchOnly.forEach(function (o) { o.visible = style === 'bench'; });
+    this._extent = null;
+    this._fitId = 0;
+  };
+  // a source no Project gives a housing: the Engine marks where its light starts with an emitter body
+  function markerOnly(p) {
+    return p.meshes.length > 0 && p.meshes.every(function (m) { return /^(source_emitter$|footprint_)/.test(m.material); });
   }
   // the theme on this bench's own colours (the stage's shared uniforms carry the rest): the catalogue parts, the
   // traced light, the spots and the light colours (set again on the next setLight)
@@ -1567,7 +1582,7 @@
     var f = this.frame, U = this.stage.U, TH = this.stage.TH, self = this;
     var a = f.axis, s = f.side, l = f.lift, R = f.radius, L = f.length;
     var steel = hardwareBatch(), black = hardwareBatch(), bright = hardwareBatch();
-    var bounds = this.benchBounds = [], marks = this.benchMarks = [];
+    var bounds = this.benchBounds = [], marks = this.benchMarks = [], first = this.group.children.length;
     var parts = this.doc.parts.filter(function (p) { return showPart(self, p); }), supported = /^(optic_glass|thin_lens|mirror_face|filter_face|splitter_face|polarization_plane|attenuator_plane|faraday_plane|grating_face)$/;
     function at(p, dir, amount) { return p.clone().addScaledVector(dir, amount); }
     function level(p, z) { return at(p, l, z - p.dot(l)); }
@@ -1896,6 +1911,7 @@
       contact.forceSinglePass = true;
       this.add(new T.Mesh(patches, contact), -40);
     }
+    this.benchOnly = this.benchOnly.concat(this.group.children.slice(first));
   };
 
   // lens members (or the whole part when it has no members) with their axial centre and radius
@@ -2053,7 +2069,9 @@
         mesh.renderOrder = order;
         self.disposables.push(geo);
         self.group.add(mesh);
+        if (m.material === 'source_emitter') self.benchOnly.push(mesh);
       });
+      var marker = markerOnly(p);
       (p.outlines || []).forEach(function (o) {
         var pts = b64(o.points, Float32Array), sides = b64(o.sides, Float32Array), feat = b64(o.feature, Uint8Array);
         var geo = new T.BufferGeometry();
@@ -2063,6 +2081,7 @@
         line.renderOrder = 11;
         self.disposables.push(geo);
         self.group.add(line);
+        if (marker) self.benchOnly.push(line);
         self.outlines.push({ line: line, points: pts, normals: sides, feature: feat });
       });
     });
@@ -2727,6 +2746,7 @@
       });
       var sm = new T.Mesh(sg, shader(this.srcGlowU, BILL_V, BILL_F, { light: true }));
       sm.frustumCulled = false; this.add(sm, 41);
+      this.benchOnly.push(sm);
     }
     // comets: CPU-driven sparks that run along the light (schematic or traced paths)
     this.cometN = 48;
@@ -2933,24 +2953,18 @@
     var source = this.sources.length ? this.sources[0].pos.clone() : this.onAxis(f.axStart);
     return { lens: lens, image: image, source: source, focus: this.focus ? this.focus.point.clone() : null };
   };
-  // points that bound the whole bench as drawn (every part's box, the rail ends at table height): the HOME fit
+  // points that bound the whole view as drawn: every part's box, the light's path, and on a bench its rail ends at table
+  // height: the HOME fit
   Model.prototype.extentPoints = function () {
     if (this._extent) return this._extent;
-    var f = this.frame, out = [], active = this.activePlanes;
+    var f = this.frame, out = [], active = this.activePlanes, bench = this.style === 'bench';
     this.doc.parts.forEach(function (p) {
-      if (p.class === 'OBSERVATION_PLANE' && !active.has(p.id)) return;
+      if (p.class === 'OBSERVATION_PLANE' && !active.has(p.id) || !bench && markerOnly(p)) return;
       var a = p.bounds.min_mm, b = p.bounds.max_mm;
       for (var i = 0; i < 8; i++) out.push(new T.Vector3(i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]));
     });
-    if (this.benchBounds) out = out.concat(this.benchBounds);
-    else if (!f.folded) {
-      var R = f.radius, floorAt = f.floor - f.center.dot(f.lift);
-      [f.axStart - f.length * 0.12, f.axEnd + f.length * 0.1].forEach(function (x) {
-        [-1, 1].forEach(function (k) {
-          out.push(this.onAxis(x).addScaledVector(f.lift, floorAt + R * 0.3).addScaledVector(f.side, k * R * 0.2));
-        }, this);
-      }, this);
-    }
+    if (bench) out = out.concat(this.benchBounds);
+    else this.sources.forEach(function (src) { out.push(src.pos); });   // where the drawn light starts
     if (f.folded) (this.tracedPaths || []).forEach(function (path) { path.points.forEach(function (p) { out.push(p); }); });
     this._extent = out;
     return out;

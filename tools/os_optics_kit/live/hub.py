@@ -38,6 +38,7 @@ messages (it sees the ``live_seq`` jump and re-reads the state); the channel, th
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -46,7 +47,9 @@ import os
 from pathlib import Path
 import queue
 import re
+import shlex
 import socket
+import subprocess
 import threading
 import time
 from typing import Any
@@ -54,10 +57,11 @@ from typing import Any
 from ..interop import json_safe
 from ..viewer.snapshot import TargetSpec
 from ..viewer.watcher import ViewerSession
+from . import scene_style
 from .access import Access
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
-                     attempt_liveness, end_status, epoch, valid_case_key, valid_id)
+                     _stat_key, attempt_liveness, end_status, epoch, valid_case_key, valid_id)
 from .registry import (RETENTION_S, process_namespace, run_binding, same_input, solution_of, valid_design,
                        valid_session, valid_version_id)
 from .results import spot_diagrams, thinned
@@ -84,6 +88,9 @@ HISTORY_POINTS = 24
 #: A background verification that met a transient read (a file being moved) is tried again this often, this many times.
 VERIFY_RETRY_S = 2.0
 VERIFY_TRIES = 3
+#: A run session that still cannot be read this long after it first said why has its verdict (``not-current``). Its
+#: files are still followed: a run that becomes readable after all is verified then.
+SETTLE_S = 2.0
 #: Environment variable of ``view --live``: the hub's ``lost_s`` (seconds, at least 5). A test knob.
 LOST_S_ENV = "OS_OPTICS_KIT_LIVE_LOST_S"
 _ATTEMPT_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
@@ -178,6 +185,7 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
         current = _same_dir(source.get("root_run_dir") or source.get("run_dir"), attempt_run_dir)
     ledger = snap.get("power_ledger") or {}
     scene = snap.get("scene") or {}
+    execution = snap.get("execution") or {}
     return json_safe({
         "snapshot_id": snap.get("snapshot_id"),
         "revision": snap.get("revision"),
@@ -186,7 +194,10 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
         "is_computed_result": bool(snap.get("is_computed_result")),
         "is_current_result": bool(current),
         "freshness": freshness,
-        "execution_outcome": (snap.get("execution") or {}).get("outcome"),
+        "execution_outcome": execution.get("outcome"),
+        # (the model, apart from the targets: a run may meet every target outside its scope, or leave quantities open)
+        "engine_status": execution.get("engine_status"),
+        "in_model_scope": execution.get("in_model_scope"),
         "requirement_outcome": (snap.get("target_summary") or {}).get("requirement_outcome"),
         "targets": [{"id": row.get("target_id"), "assessment": row.get("assessment"), "metric": row.get("metric"),
                      "unit": row.get("unit"), "value": row.get("value"), "bounds": row.get("bounds")}
@@ -196,6 +207,27 @@ def compact_summary(envelope: dict[str, Any], *, attempt_run_dir: str | None = N
         "branch_count": scene.get("branch_count"),
         "drawable_ray_count": scene.get("drawable_ray_count"),
     })
+
+
+def unfit_reasons(envelope: dict[str, Any]) -> list[str]:
+    """Why a session's run is not a current result: the code of the error it reports, else the reasons its snapshot's
+    freshness gives (``ENGINE_CHANGED``, ``PHYSICS_CHANGED``, ...)."""
+    code = (envelope.get("error") or {}).get("code")
+    if code:
+        return [str(code)]
+    snap = envelope.get("snapshot") or envelope.get("last_valid_snapshot") or {}
+    return [str(reason) for reason in (snap.get("freshness") or {}).get("reasons") or []]
+
+
+def replaced_reasons(run_dir: str | None) -> list[str]:
+    """``["RUN_MISSING"]`` for a replaced attempt whose run directory holds no run at all (deleted, moved away): no
+    other run took its place."""
+    return [] if run_dir is not None and (Path(run_dir) / "manifest.json").is_file() else ["RUN_MISSING"]
+
+
+def _command_line(args: list[str]) -> str:
+    """``args`` as one line to paste into this machine's shell."""
+    return subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
 
 
 def _iso(t: float | None) -> str | None:
@@ -238,6 +270,9 @@ class _Attempt:
     # none | pending | verified | not-current | replaced | other-input (its run directory holds a run of other
     # Project content than the attempt registered: a finished attempt without a result for its version)
     result_state: str = "none"
+    # why it is not-current (``unfit_reasons``) or replaced (``replaced_reasons``), as codes; else empty
+    result_reasons: list[str] = field(default_factory=list)
+    settle_at: float | None = None  # when a run session that cannot be read has its verdict (monotonic s)
     summary: dict[str, Any] | None = None
     # its session
     session: ViewerSession | None = None
@@ -407,6 +442,7 @@ class _Attempt:
             "finished_t": self.finished_t,
             "snapshot": self.summary,
             "result_state": self.result_state,
+            "result_reasons": list(self.result_reasons),
             "node_id": self.node_id,
             "evaluations": self.evaluations,
             "best": self.best,
@@ -425,6 +461,8 @@ class _Case:
     archived: bool = False
     attempts: dict[int, _Attempt] = field(default_factory=dict)
     emitted: dict[str, Any] | None = None
+    style: dict[str, Any] | None = None  # scene_style.resolve: how the page draws it
+    shown_project: tuple[str, Any] | None = None  # the version the style was read from, and its Project document
 
     @property
     def key(self) -> str:
@@ -497,6 +535,7 @@ class _Case:
             "designs": designs,
             "solution": solutions[0] if solutions else None if tail.legacy else solution_of(meta),
             "solutions": solutions,
+            "scene_style": self.style,
             "current_version": current.get("version_id"),
             "current_set_at": current.get("set_at"),
             "versions": versions,
@@ -562,7 +601,10 @@ class LiveHub:
         self._subscribers: set[queue.Queue[Any]] = set()
         self._live_seq = 0
         self._home_sub = home_session.state.subscribe()
-        self._home_summary = compact_summary(home_session.state.envelope())
+        self._home_scene = compact_summary(home_session.state.envelope())
+        self._home_style: dict[str, Any] | None = None
+        self._home_summary = self._home_doc()
+        self._home_key: tuple[Any, str] | None = None  # the design of the home scene, and what it was told from
         self._workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="os-optics-kit-live-session")
         self._closer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="os-optics-kit-live-close")
         self._verify_wake = threading.Event()
@@ -731,8 +773,8 @@ class LiveHub:
     def attempt_session(self, case_key: str, n: int, *, pin: bool = True
                         ) -> tuple[str, ViewerSession | None, str | None]:
         """``(found, session, session_key)`` of one attempt, ``found`` one of "ok", "CASE_NOT_FOUND",
-        "ATTEMPT_NOT_FOUND". A request pins the attempt for ``PIN_TTL_S``: it gets or keeps a session (built on a
-        worker; None until then)."""
+        "ATTEMPT_NOT_FOUND", "PROJECT_UNAVAILABLE" (no Project of it is left to show: no session will come). A request
+        pins the attempt for ``PIN_TTL_S``: it gets or keeps a session (built on a worker; None until then)."""
         if not valid_case_key(case_key):
             return "CASE_NOT_FOUND", None, None
         with self._lock:
@@ -749,7 +791,47 @@ class LiveHub:
                 att.pinned_until = now + self.pin_ttl_s
                 if fresh and not self._closed:
                     self._plan_locked()  # build at once rather than at the next poll
+            if (att.session is None and att.building is None
+                    and self._wanted(case, att, None, time.monotonic()) in att.unbuildable):
+                return "PROJECT_UNAVAILABLE", None, None
             return "ok", att.session, att.session_key
+
+    def recompute(self, case_key: str, n: int) -> tuple[str, dict[str, Any] | None]:
+        """``("ok", {"attempt_key", "command", "run_dir"})``: the ``live run`` command that runs the attempt's recorded
+        Project again as a new attempt of its version, into a run directory of its own (the old record stays), and is
+        refused (VERSION_CONFLICT) once the file holds other content than that version; else
+        ``(code, None)`` with CASE_NOT_FOUND, ATTEMPT_NOT_FOUND or PROJECT_UNAVAILABLE (its bytes are nowhere left).
+        Nothing is started here: the page only shows the command."""
+        if not valid_case_key(case_key):
+            return "CASE_NOT_FOUND", None
+        with self._lock:
+            case = self._shown_case_locked(case_key)
+            if case is None:
+                return "CASE_NOT_FOUND", None
+            att = case.attempts.get(n)
+            if att is None:
+                return "ATTEMPT_NOT_FOUND", None
+            tail, run_dir = case.tail, att.run_dir
+            path, sha = att.doc.get("project"), att.doc.get("project_sha256")
+            copy = self._version_copy(tail, att.version_id)
+            named = {other.run_dir for each in self._cases.values() for other in each.attempts.values()}
+            version = ["--version", att.version_id] if att.version_id is not None and not tail.legacy else []
+            keep = not tail.legacy and att.version_id != (tail.current or {}).get("version_id")
+            engine_args = [arg for arg in att.doc.get("engine_args") or [] if isinstance(arg, str)]
+        # The Project file itself while it holds the recorded bytes (its folder may hold files it names), else the
+        # channel's copy of the version.
+        project = copy if copy is not None and copy.is_file() else None
+        if isinstance(path, str) and isinstance(sha, str) and _sha256_file(Path(path)) == sha:
+            project = Path(path)
+        if project is None or run_dir is None:
+            return "PROJECT_UNAVAILABLE", None
+        new, i = f"{run_dir}-recomputed", 2
+        while new in named or os.path.lexists(new):
+            new, i = f"{run_dir}-recomputed-{i}", i + 1
+        command = ["os-optics-kit", "live", "run", str(project), "--out-dir", new, "--case", tail.case_id,
+                   *version, "--channel", str(self.channel.resolve()), *(["--keep-current"] if keep else []),
+                   *(["--", *engine_args] if engine_args else [])]
+        return "ok", {"attempt_key": f"{case_key}/{n}", "command": _command_line(command), "run_dir": new}
 
     def version_project(self, case_key: str, version_id: str) -> tuple[str, bytes | None]:
         """``("ok", bytes)`` of the Project copy the channel holds for one version, else ``(code, None)`` with code
@@ -820,7 +902,12 @@ class LiveHub:
             self._liveness_at = now
             self._follower.read_beats()
             relinked = self._follower.refresh_ends(LINK_WATCH_S)
+            home_style = self._restyle_home()
             with self._lock:
+                self._home_style = home_style
+                for case in self._cases.values():
+                    if not self._closed and self._style_locked(case) != case.style:
+                        self._emit_case_locked(case)
                 for case_key, n, end in relinked:  # a node was linked to an ended attempt (or a note added)
                     found = self._attempt(case_key, n)
                     if found is not None and found.end is not None and not self._closed:
@@ -869,7 +956,37 @@ class LiveHub:
         for sub in list(self._subscribers):
             offer(sub, ("live", payload))
 
+    def _home_doc(self) -> dict[str, Any] | None:
+        return self._home_scene and {**self._home_scene, "scene_style": self._home_style}
+
+    def _style_locked(self, case: _Case) -> dict[str, Any]:
+        """How the page draws the case (``live.scene_style``), judged by its current version."""
+        tail = case.tail
+        meta = {**tail.meta, "title": tail.meta.get("title") or tail.meta.get("project_name")}
+        version = (tail.current or {}).get("version_id")
+        if version is not None and (case.shown_project is None or case.shown_project[0] != version):
+            project = scene_style.read_project(self._version_copy(tail, version))
+            case.shown_project = None if project is None else (version, project)
+        setting = scene_style.read_setting(self.channel, *scene_style.case_keys(case.key, meta, tail.versions))
+        return scene_style.resolve(setting, case.shown_project and case.shown_project[1],
+                                   scene_style.purpose_of(self.channel, meta))
+
+    def _restyle_home(self) -> dict[str, Any] | None:
+        """The style of the scene of the PATH the viewer was given; None when that has no scene."""
+        if self._home_scene is None:
+            return None
+        path = self.home_session.spec.input_path
+        told = (_stat_key(scene_style.project_file(path)),
+                sum(len(tail.versions) for tail in self._follower.cases.values()))
+        try:
+            if self._home_key is None or self._home_key[0] != told:
+                self._home_key = told, scene_style.design_key(self.channel, path)
+            return scene_style.describe(self.channel, self._home_key[1], path)
+        except Exception:  # noqa: BLE001 - a design that cannot be told is drawn as any unconfigured one
+            return None
+
     def _emit_case_locked(self, case: _Case) -> None:
+        case.style = self._style_locked(case)
         doc = case.as_dict(with_attempts=False)
         if doc != case.emitted:
             case.emitted = doc
@@ -947,6 +1064,7 @@ class LiveHub:
                 binding = att.binding()
                 att.result_state = ("pending" if binding == "own" else
                                     "other-input" if binding == "other-input" else "replaced")
+                att.result_reasons = replaced_reasons(att.run_dir) if att.result_state == "replaced" else []
             self._emit_locked({"kind": "end", **base, "end": att.end})
             self._emit_attempt_locked(att)
             if att.result_state == "pending":
@@ -984,17 +1102,21 @@ class LiveHub:
                 if att.pinned_until and att.pinned_until < mono:
                     att.pinned_until = 0.0
 
-    def _replaced_locked(self, att: _Attempt) -> None:
-        """The run directory now holds another run: the attempt's result is no longer current."""
-        if att.result_state == "replaced":
-            return
-        att.result_state = "replaced"
-        att.spots = None
+    def _no_result_locked(self, att: _Attempt, state: str, reasons: list[str] | None = None) -> None:
+        """The attempt has no current result (``state``: replaced, other-input or not-current): what was shown of one
+        is withdrawn."""
+        att.result_state, att.result_reasons, att.spots = state, reasons or [], None
         if att.summary is not None and (att.summary.get("is_current_result") or "spots" in att.summary):
             att.summary = {key: value for key, value in att.summary.items() if key != "spots"}
             att.summary["is_current_result"] = False
             self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
                                "snapshot": att.summary})
+
+    def _replaced_locked(self, att: _Attempt) -> None:
+        """The run directory now holds another run: the attempt's result is no longer current."""
+        if att.result_state == "replaced":
+            return
+        self._no_result_locked(att, "replaced", replaced_reasons(att.run_dir))
         if att.session_kind == "run" or att.building == "run":
             self._detach_locked(att)
         self._emit_attempt_locked(att)
@@ -1003,13 +1125,7 @@ class LiveHub:
         """The run directory holds a run of other Project content than the attempt's version: never its result."""
         if att.result_state in ("other-input", "replaced"):
             return
-        att.result_state = "other-input"
-        att.spots = None
-        if att.summary is not None and (att.summary.get("is_current_result") or "spots" in att.summary):
-            att.summary = {key: value for key, value in att.summary.items() if key != "spots"}
-            att.summary["is_current_result"] = False
-            self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
-                               "snapshot": att.summary})
+        self._no_result_locked(att, "other-input")
         if att.session_kind == "run" or att.building == "run":
             self._detach_locked(att)  # a pinned request then gets its version's preview
         self._emit_attempt_locked(att)
@@ -1101,7 +1217,7 @@ class LiveHub:
         session, sub = att.session, att.sub
         att.session = att.sub = att.session_key = att.session_kind = att.building = None
         att.installed = att.token  # a build still in flight is discarded when it finishes
-        att.frozen = False
+        att.frozen, att.settle_at = False, None
         if session is not None:
             if sub is not None:
                 session.state.unsubscribe(sub)
@@ -1156,8 +1272,9 @@ class LiveHub:
         sub = session.state.subscribe()  # before the first build, so its publish becomes a snapshot message
         try:
             session.load_initial()
-        except Exception:  # noqa: BLE001 - the session's watcher retries and publishes the problem
-            pass
+        except Exception:  # noqa: BLE001 - read once more, which publishes the problem; the watcher goes on retrying
+            with contextlib.suppress(Exception):
+                session.poll_once()
         return session, sub
 
     def _attempt(self, case_key: str, n: int) -> _Attempt | None:
@@ -1178,7 +1295,7 @@ class LiveHub:
                     if run and att.result_state in ("pending", "verified", "not-current") and binding != "own":
                         self._unbound_locked(att, binding)
                     elif run and att.result_state == "pending":
-                        att.result_state = "not-current"  # no Project left to check the run against
+                        self._no_result_locked(att, "not-current", ["PROJECT_UNAVAILABLE"])
                         self._emit_attempt_locked(att)
             return
         session, sub = self._new_session(spec)
@@ -1190,7 +1307,7 @@ class LiveHub:
             if accept and att is not None:
                 old = (att.session, att.sub)
                 att.session, att.sub, att.installed = session, sub, token
-                att.session_kind, att.building, att.frozen = inputs["kind"], None, False
+                att.session_kind, att.building, att.frozen, att.settle_at = inputs["kind"], None, False, None
                 att.session_key = f"{case_key}.{n}.{token}"
         if not accept:
             session.close()
@@ -1202,14 +1319,29 @@ class LiveHub:
 
     def _drain_sessions_locked(self) -> None:
         if _drained(self._home_sub):
-            summary = compact_summary(self.home_session.state.envelope())
-            if summary != self._home_summary:
-                self._home_summary = summary
-                self._emit_locked({"kind": "home", "snapshot": summary})
+            self._home_scene = compact_summary(self.home_session.state.envelope())
+        summary = self._home_doc()
+        if summary != self._home_summary:
+            self._home_summary = summary
+            self._emit_locked({"kind": "home", "snapshot": summary})
         for case in self._cases.values():
             for att in case.attempts.values():
-                if att.session is not None and att.sub is not None and _drained(att.sub):
+                if att.session is not None and att.sub is not None and (_drained(att.sub) or _due(att.settle_at)):
                     self._session_changed_locked(att)
+
+    @staticmethod
+    def _settled_locked(att: _Attempt, envelope: dict[str, Any]) -> bool:
+        """Whether a run session's word is final: it built a snapshot or failed, or it has been waiting for files it
+        cannot read for ``SETTLE_S``."""
+        waiting = envelope.get("status") == "waiting"
+        if waiting and envelope.get("error") is None:
+            return False  # nothing read yet
+        if waiting and att.settle_at is None:
+            att.settle_at = time.monotonic() + SETTLE_S
+        if waiting and not _due(att.settle_at):
+            return False
+        att.settle_at = None
+        return True
 
     def _session_changed_locked(self, att: _Attempt) -> None:
         assert att.session is not None
@@ -1220,10 +1352,10 @@ class LiveHub:
         owned = binding == "own"
         summary = compact_summary(envelope, attempt_run_dir=att.run_dir, attempt_ended=ended,
                                   attempt_owns_run=owned)
-        before = att.result_state
+        before = att.result_state, att.result_reasons
         if run and att.result_state in ("pending", "not-current", "verified"):
             if summary is not None and summary.get("is_current_result"):
-                att.result_state = "verified"
+                att.result_state, att.result_reasons, att.settle_at = "verified", [], None
                 if not att.frozen:
                     # The attempt's result is on screen: stop following its run directory, so a later run written
                     # there (an agent's next plain run, another attempt) can never appear as this attempt's result.
@@ -1234,18 +1366,18 @@ class LiveHub:
             elif not owned:
                 self._unbound_locked(att, binding or "replaced")
                 return
-            elif envelope.get("status") in ("ok", "error") and att.result_state == "pending":
-                att.result_state = "not-current"
+            elif self._settled_locked(att, envelope):
+                self._no_result_locked(att, "not-current", unfit_reasons(envelope))
         if not run and att.summary is not None and att.summary.get("is_current_result"):
-            return  # a pinned preview never hides a verified result
-        if summary is None and att.summary is not None:
-            return  # a session still building (a re-pinned run, a new preview) never blanks what is known
-        if summary is not None and att.spots is not None and summary.get("is_current_result"):
+            summary = att.summary  # a pinned preview never hides a verified result
+        elif summary is None:
+            summary = att.summary  # a session still building (a re-pinned run, a new preview) never blanks what is known
+        elif att.spots is not None and summary.get("is_current_result"):
             summary = {**summary, "spots": att.spots}
         if summary != att.summary:
             att.summary = summary
             self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n, "snapshot": summary})
-        if att.result_state != before:
+        if (att.result_state, att.result_reasons) != before:
             self._emit_attempt_locked(att)
 
     def _read_spots(self, case_key: str, n: int, run_dir: Any, end: dict[str, Any] | None,
@@ -1302,7 +1434,7 @@ class LiveHub:
                 with self._lock:
                     att.verifying = False
                     if att.result_state == "pending":
-                        att.result_state = "not-current"
+                        self._no_result_locked(att, "not-current", ["CHECK_FAILED"])
                         self._emit_attempt_locked(att)
 
     def _verify(self, att: _Attempt, inputs: dict[str, Any]) -> None:
@@ -1310,13 +1442,13 @@ class LiveHub:
         end, run_dir = inputs["end"], inputs["run_dir"]
         bound = inputs["bound_sha256"], inputs["bound_document"]
         summary: dict[str, Any] | None = None
-        status = None
+        status, reasons = None, ["PROJECT_UNAVAILABLE"]
         spec = self._session_spec(inputs) if run_binding(end, run_dir, *bound) == "own" else None
         if spec is not None:
             session, _sub = self._new_session(spec)
             try:
                 envelope = session.state.envelope()
-                status = envelope.get("status")
+                status, reasons = envelope.get("status"), unfit_reasons(envelope)
                 summary = compact_summary(envelope, attempt_run_dir=run_dir, attempt_ended=True,
                                           attempt_owns_run=True)
             finally:
@@ -1341,12 +1473,16 @@ class LiveHub:
                 att.verify_after = time.monotonic() + VERIFY_RETRY_S
                 return
             else:
-                att.result_state = "not-current"
+                self._no_result_locked(att, "not-current", reasons)
             if att.session is None and summary is not None:
                 att.summary = summary
                 self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
                                    "snapshot": summary})
             self._emit_attempt_locked(att)
+
+
+def _due(at: float | None) -> bool:
+    return at is not None and time.monotonic() >= at
 
 
 def _drained(sub: queue.Queue[Any]) -> bool:

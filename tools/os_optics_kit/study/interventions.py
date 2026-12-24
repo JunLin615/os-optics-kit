@@ -421,9 +421,10 @@ def run_interventions(spec, source, study_dir, *, spec_dir=None, overwrite=False
             request = sa.offset_request(next(ids), base, parameters, offsets, build=None, targets=targets,
                                         labels=labels, outputs=outputs)
             requests.append(request)
+    pattern_dir = store.sample_dir(source, sa.NOMINAL_ID)  # the source's nominal holds the pattern files it ran with
     if plan:
         cm.check_documents(plan, base, [(r["sample_id"], r["project"]) for r in requests[1:] if not r["refusal"]],
-                           parameters)
+                           parameters, pattern_dir)
     header = store.study_header(
         KIND, spec=spec, normalized={"groups": groups, "targets": targets, "compensation": plan,
                                      "adjustments": changes, "local_sensitivity": gradient},
@@ -435,7 +436,7 @@ def run_interventions(spec, source, study_dir, *, spec_dir=None, overwrite=False
         evaluator=EVALUATOR + ("_session" if mode == "session" else ""), keep_runs=keep_rule, stop_on=[])
     folder, resuming = store.prepare_study_dir(study_dir, overwrite=overwrite, resume=resume,
                                                files=("summary.json", "table.csv"))
-    store.plan_study(folder, header, requests, resume=resuming, evaluator=mode)
+    store.plan_study(folder, header, requests, resume=resuming, evaluator=mode, pattern_dir=pattern_dir)
     if plan_only:
         return opts.planned_summary(folder, KIND, {"runs_max": header["budget"]["runs_max"]})
     return sa.execute(folder, KIND, aggregate=aggregate, workers=workers, scheduler=scheduler, limits=limits,

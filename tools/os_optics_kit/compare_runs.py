@@ -63,7 +63,7 @@ def study_freshness(study, samples, project):
     current Project is refused. ``current_samples`` lists the samples that are the current Project; a reader gives
     those the Engine's own run freshness."""
     document = project if isinstance(project, dict) else wc.read_json(project)
-    checked = wc.check(document)
+    checked = wc.check(document, None if isinstance(project, dict) else Path(project).parent)
     current = checked.get("project_hash")
     base = (study or {}).get("base_project") or {}
     base_is_current = current is not None and base.get("project_hash") == current

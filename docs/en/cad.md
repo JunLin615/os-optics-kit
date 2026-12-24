@@ -302,7 +302,8 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 
 It writes `manufacturing.json`, `manufacturing.csv` and `manufacturing.md`: one row per glass element with the Engine's
 surface table values (radii, centre thickness, clear and mechanical diameters, glass, n_d, V_d), the edge thickness and
-sags of the part, and the spec's tolerances and ISO 10110 codes. Each field states its source; a field no input states
+sags of the part (before chamfering), and the spec's tolerances and ISO 10110 codes. A chamfer in the requirements file
+replaces the spec's. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band
 is left out, and its loss-log entry names the band and the missing lines. A glass with a constant index

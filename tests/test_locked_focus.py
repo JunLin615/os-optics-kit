@@ -358,8 +358,8 @@ def test_partial_measurement_never_certifies_a_unit_or_erases_a_known_failure(me
 
 
 @ENGINE
-def test_zero_transform_may_normalize_project_numbers_without_changing_its_identity():
-    from tests import lens_export_fixtures as fx
+def test_zero_transform_may_normalize_project_numbers_without_changing_its_identity(tmp_path):
+    from tests import lens_export_fixtures as fx, tree_fixtures as tf
 
     project = fx.project([fx.source(), fx.component("L1", "L1", 0)], [fx.biconvex()], [fx.observation("out", 80)])
     for text in ("5", "5.0"):
@@ -369,6 +369,11 @@ def test_zero_transform_may_normalize_project_numbers_without_changing_its_ident
         assert cm._changed_fields(project, transformed) == {}
         changed = cm.compensated_document(project, [COMP], {"focus": 0.1})
         assert cm._changed_fields(project, changed)
+    # the content identity needs no modulator pattern file, which is not at hand here
+    dmd = wc.read_json(tf.dmd_project(tmp_path, write_pattern=False)[0])
+    project["components"].append(next(c for c in dmd["components"] if c.get("modulator_pattern")))
+    project["optical_models"] += dmd["optical_models"]
+    assert cm._changed_fields(project, cm.compensated_document(project, [COMP], {"focus": 0})) == {}
 
 
 @ENGINE

@@ -965,7 +965,7 @@ def test_live_cases_of_a_team_delivery_are_closed_to_other_sessions(tmp_path, mo
         assert lead.path.read_bytes() == before  # a viewer attempts nothing, so nothing is recorded
 
         # Naming a closed case is an attempt: it is refused, changes nothing and is recorded.
-        for argv in (["show", "team"], ["current", "team", "v1"]):
+        for argv in (["show", "team"], ["current", "team", "v1"], ["style", "team", "bench"]):
             before = lead.path.read_bytes()
             assert live_tool.main(["case", *argv, "--channel", str(channel)]) == 4
             assert lead.path.read_bytes() != before

@@ -61,7 +61,7 @@ def _focus(spec: dict, document: dict, parameters: list[dict]) -> dict:
     return plan
 
 
-def compile_spec(raw: Any, problem: ea.Problem, verify: dict) -> dict | None:
+def compile_spec(raw: Any, problem: ea.Problem, verify: dict, pattern_dir: Any = None) -> dict | None:
     """Validate and draw once. The table is part of the Problem digest checked by every probe worker."""
     _check(raw, "robust", _SPEC_KEYS)
     if not isinstance(raw.get("enabled", True), bool):
@@ -130,7 +130,7 @@ def compile_spec(raw: Any, problem: ea.Problem, verify: dict) -> dict | None:
     if plan:
         offsets = [(row["sample_id"], row["offsets"]) for row in table]
         samples = tolerance._sample_documents(problem.project, parameters, offsets, None)
-        compensation.check_documents(plan, problem.project, samples, parameters)
+        compensation.check_documents(plan, problem.project, samples, parameters, pattern_dir)
     return {**options, "table": table, "conditions_sha256": _conditions(problem.project),
             "sample_sha256": wc.canonical_digest({"tolerance": spec, "table": table})}
 

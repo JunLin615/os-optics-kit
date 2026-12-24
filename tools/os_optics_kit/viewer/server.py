@@ -77,6 +77,9 @@ COMMON_SECURITY_HEADERS = (
     ("Referrer-Policy", "no-referrer"),
     ("X-Frame-Options", "SAMEORIGIN"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
+    # a process of its own beside another page of the same host: a workbench on 127.0.0.1 answers clicks and typing
+    # while a heavy scene is drawn
+    ("Origin-Agent-Cluster", "?1"),
 )
 APP_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
@@ -189,7 +192,6 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
             self.exclusive_bind = sys.platform == "win32"
             self.allow_reuse_address = not self.exclusive_bind
         self.live_hub: LiveHub | None = None
-        self.tree_source: TreeSource | None = None
         self.scoped_trees: ScopedTrees | None = None
         # the bundled examples (examples.py): read-only, computed on their first request, never from the workspace
         self.examples = bundled_examples.ExampleLibrary()
@@ -202,6 +204,11 @@ class _ViewerHTTPServer(ThreadingHTTPServer):
         if ":" in server_address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(server_address, handler_cls)
+
+    @property
+    def tree_source(self) -> TreeSource | None:
+        """The tree shown without a scope (it follows the current requirement: ``ScopedTrees.follow``)."""
+        return self.scoped_trees.base if self.scoped_trees is not None else None
 
     def server_bind(self) -> None:
         if getattr(self, "exclusive_bind", False):
@@ -389,7 +396,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
         hub = self.server.live_hub if session is None else None
-        tree = self.server.tree_source if session is None else None
+        tree = self.server.scoped_trees if session is None else None
         state = (session or self.server.viewer_session).state
         sub = state.subscribe(queue.Queue(maxsize=LIVE_SSE_QUEUE_SIZE)
                               if hub is not None or tree is not None else None)
@@ -514,7 +521,8 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         return True
 
     def _handle_case_route(self, hub: LiveHub, rest: str, query: str, *, head: bool) -> None:
-        """``<case_key>``, ``<case_key>/attempts/<n>/scene|snapshot``, ``<case_key>/versions/<version_id>/project``."""
+        """``<case_key>``, ``<case_key>/attempts/<n>/scene|snapshot|recompute``,
+        ``<case_key>/versions/<version_id>/project``."""
         parts = [unquote(part) for part in rest.split("/")]  # split before unquoting: %2F never makes a segment
         case_key = parts[0]
         if len(parts) == 1:
@@ -524,10 +532,17 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(HTTPStatus.OK, doc, head=head)
             return
-        if len(parts) == 4 and parts[1] == "attempts" and parts[3] in ("scene", "snapshot"):
+        if len(parts) == 4 and parts[1] == "attempts" and parts[3] in ("scene", "snapshot", "recompute"):
             number = parts[2]
             if not (number.isascii() and number.isdigit() and not number.startswith("0") and len(number) <= 9):
                 self._send_not_found("ATTEMPT_NOT_FOUND", f"no attempt {number[:20]!r}", head=head)
+                return
+            if parts[3] == "recompute":
+                found, answer = hub.recompute(case_key, int(number))
+                if answer is None:
+                    self._send_not_found(found, f"no Project to run again for {case_key[:200]}/{number}", head=head)
+                else:
+                    self._send_json(HTTPStatus.OK, answer, head=head)
                 return
             self._serve_attempt(hub, case_key, int(number), parts[3], query, head=head)
             return
@@ -544,7 +559,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
     def _serve_attempt(self, hub: LiveHub, case_key: str, n: int, leaf: str, query: str, *, head: bool) -> None:
         """``scene``, ``snapshot`` or ``events`` of one attempt's session (the request pins the attempt)."""
         found, session, session_key = hub.attempt_session(case_key, n)
-        if found != "ok":
+        if found == "PROJECT_UNAVAILABLE" and leaf == "snapshot":  # for good, unlike STREAM_SESSION_PENDING below
+            self._send_not_found(found, f"no Project of {case_key[:200]}/{n} is left to show", head=head)
+            return
+        if found not in ("ok", "PROJECT_UNAVAILABLE"):
             self._send_not_found(found, f"no live attempt {case_key[:200]}/{n}", head=head)
             return
         if leaf == "events":
@@ -1072,19 +1090,16 @@ class LocalViewerServer:
             self._httpd.security_headers = embedding.security_headers(COMMON_SECURITY_HEADERS, APP_CSP, embed)
             self._httpd.page_headers = embedding.page_headers(self._httpd.security_headers, embed)
         self.live_hub: LiveHub | None = None
-        self.tree_source: TreeSource | None = None
         self.scoped_trees: ScopedTrees | None = None
         if tree is not None:
             from .tree_source import ScopedTrees, open_workspace_tree
 
             try:
                 # the current requirement's tree, else the workspace-wide one (tree_source.workspace_tree)
-                self.tree_source = open_workspace_tree(tree, poll_interval=tree_poll_interval)
+                self.scoped_trees = ScopedTrees(open_workspace_tree(tree, poll_interval=tree_poll_interval))
             except Exception:
                 self._httpd.server_close()
                 raise
-            self.scoped_trees = ScopedTrees(self.tree_source)
-            self._httpd.tree_source = self.tree_source
             self._httpd.scoped_trees = self.scoped_trees
         if live_channel is not None:
             from ..live.hub import LiveHub
@@ -1100,11 +1115,15 @@ class LocalViewerServer:
                 # the runs in progress the tree shows on their solutions: the hub's own attempt documents
                 self.scoped_trees.running = _hub_attempts(self.live_hub)
             self.live_hub.start()
-        if self.tree_source is not None:
-            self.tree_source.start()
+        if self.scoped_trees is not None:
+            self.scoped_trees.start()
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="os-optics-kit-viewer-http", daemon=True)
         self._thread.start()
         self._closed = False
+
+    @property
+    def tree_source(self) -> TreeSource | None:
+        return self._httpd.tree_source
 
     @property
     def host(self) -> str:

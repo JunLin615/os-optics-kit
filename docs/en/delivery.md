@@ -136,7 +136,7 @@ after the delivery has ended. To go on with other work, bind the session to anot
 `requirement use` or `requirement new` once outside the host session. From another requirement, `requirement list` and the
 viewer still name a closed delivery, without its contents. The viewer records no access attempt there and
 keeps the trees it already has open. It and `live case list` leave out the live runs of a closed delivery, and
-`live case show`, `live case current` and `live run --case` refuse them. A viewer shows everyone with its address what the session that started it may
+`live case show`, `live case current`, `live case style` and `live run --case` refuse them. A viewer shows everyone with its address what the session that started it may
 see, so do not give a designer's viewer to a reviewer. The designer passes the `run_id` from the issue to the host.
 
 - `assign` takes `post`, `previous` (null on first assignment) and a fresh `instance`. `delegate` and
