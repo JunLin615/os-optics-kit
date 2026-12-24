@@ -61,6 +61,7 @@ from .access import Access
 from .channel import file_identity
 from .follow import (CANCELLED_EXIT_CODE, FINISHED_EXIT_CODES, LOST_S, AttemptTail, CaseTail, ChannelFollower,
                      attempt_liveness, end_status, epoch, valid_case_key, valid_id)
+from .provider import CommandTail
 from .registry import (RETENTION_S, process_namespace, run_binding, same_input, solution_of, valid_design,
                        valid_session, valid_version_id)
 from .results import spot_diagrams, thinned
@@ -608,7 +609,7 @@ class LiveHub:
         self._started = time.time()
         self._liveness_at = 0.0
         self._commands: list[dict[str, Any]] = []
-        self._commands_offset = 0
+        self._command_tail = CommandTail(self.channel)
 
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
@@ -715,9 +716,7 @@ class LiveHub:
     def _poll_commands_locked(self) -> None:
         """New command records of the channel (``live.provider``): kept (the newest ``COMMANDS_KEPT`` of the last
         ``RETENTION_S``) and passed on as ``command`` messages."""
-        from .provider import read_commands
-
-        records, self._commands_offset = read_commands(self.channel, self._commands_offset)
+        records = self._command_tail.read()
         if not records:
             return
         since = time.time() - RETENTION_S

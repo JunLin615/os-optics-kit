@@ -1256,10 +1256,7 @@ class AttemptWriter:
 
     def _fail(self, exc: BaseException) -> None:
         self.error = f"{type(exc).__name__}: {exc}"
-        if self._handle is not None:
-            with contextlib.suppress(OSError):
-                self._handle.close()
-            self._handle = None
+        self.close()
 
     def _claim(self, fields: dict[str, Any]) -> int:
         """Claim the next free attempt number with a complete start document: hard-link a unique temporary file to
@@ -1339,10 +1336,7 @@ class AttemptWriter:
         ``run_project_sha256``: the sha256 of the ``project.json`` that run holds; ``input_binding``: "exact" when it
         is the Engine's form of the registered bytes, "changed" when not (both None without a new manifest).
         ``finished_t``: when the run ended (default now; ``adopt`` gives the time its manifest was written)."""
-        if self._handle is not None:
-            with contextlib.suppress(OSError):
-                self._handle.close()
-            self._handle = None
+        self.close()
         if self.attempt is None:
             return
         at, t = _stamp(finished_t)
@@ -1360,6 +1354,21 @@ class AttemptWriter:
 def amend_end(channel: str | Path, case_id: str, n: int, fields: dict[str, Any]) -> bool:
     """Add ``fields`` to attempt ``n``'s end record (atomic replace, under the case's lock); members the record
     already holds are kept as they are. False when there is no end record. Raises ``ChannelUnavailable`` or OSError
+    def join(self, attempt: int) -> None:
+        """Write to ``attempt``, which another process began. The caller keeps ``events`` in step with the others."""
+        self.attempt = attempt
+        try:
+            self._handle = open(self.folder / f"events-{attempt}.jsonl", "ab")  # noqa: SIM115
+        except OSError as exc:
+            self._fail(exc)
+
+    def close(self) -> None:
+        """Close the events file without ending the attempt."""
+        if self._handle is not None:
+            with contextlib.suppress(OSError):
+                self._handle.close()
+            self._handle = None
+
     when the channel cannot be locked or written."""
     folder = case_dir(channel, case_id)
     with _case_lock(folder):
