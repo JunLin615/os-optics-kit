@@ -2,9 +2,9 @@
 and statement.
 
   os-optics-kit requirement list
-  os-optics-kit requirement new --name NAME [--statement TEXT | --statement-file F] [--solution NAME]
+  os-optics-kit requirement new --name NAME [--statement TEXT | --statement-file F] [--by WHO] [--solution NAME]
   os-optics-kit requirement use ID [--solution NAME]
-  os-optics-kit requirement set [ID] [--name NAME] [--statement TEXT | --statement-file F]
+  os-optics-kit requirement set [ID] [--name NAME] [--statement TEXT | --statement-file F] [--by WHO]
 
 A requirement is what is to be designed. It owns one design tree (.os-optics/designs/<id>/ in the workspace) and
 is its root; its solutions are the tree's named lines ('os-optics-kit node solution ...') and its nodes the recorded
@@ -18,8 +18,9 @@ requirement tool); 'list' works everywhere.
 The workspace is --workspace DIR, else the nearest of the current directory and its ancestors holding
 .os-optics/current.json, .os-optics/VERSION or .os-optics/designs/, else the current directory. NAME is one line of
 at most 60 characters; the statement has at most 4000 characters. 'set' with a new statement keeps the earlier one as a
-dated revision. A first 'node commit' in a workspace that has no requirement and no workspace-wide tree starts a
-requirement by itself, so 'new' is only needed to name it up front or to start a second one.
+dated revision with who made the change (--by user|assistant, default assistant); the first statement is always kept.
+A first 'node commit' in a workspace that has no requirement and no workspace-wide tree starts a requirement by
+itself, so 'new' is only needed to name it up front or to start a second one.
 
 Output: one compact JSON document on stdout (exit 0). A refusal prints {"error": {"code", "message", ...}} on stderr
 and exits 4.
@@ -100,8 +101,9 @@ def _statement(statement: str | None, statement_file: PathLike | None) -> str | 
 
 
 def new(name: str, *, statement: str | None = None, statement_file: PathLike | None = None,
-        solution: str | None = None, workspace: PathLike | None = None) -> dict:
-    """Register a requirement and make it the workspace's current one. ``solution``: also start its first solution
+        by: str = "assistant", solution: str | None = None, workspace: PathLike | None = None) -> dict:
+    """Register a requirement and make it the workspace's current one. ``by``: who wrote the statement (``user`` or
+    ``assistant``). ``solution``: also start its first solution
     under that name (from the requirement) and make it current; without one the first commit starts ``s1`` (or the
     name its ``--branch`` gives)."""
     from .tree import api, store as st
@@ -113,7 +115,7 @@ def new(name: str, *, statement: str | None = None, statement_file: PathLike | N
     text = _statement(statement, statement_file)
     folder = design_scope.unbound_workspace(workspace)
     with design_scope.current_lock(folder):
-        record = design_scope.create_requirement(folder, name=name, statement=text or "")
+        record = design_scope.create_requirement(folder, name=name, statement=text or "", by=by)
         design_scope.write_current(folder, record["id"], None)
     started = None
     if solution is not None:
@@ -149,9 +151,11 @@ def use(requirement: str, *, solution: str | None = None, workspace: PathLike | 
 
 
 def set_requirement(requirement: str | None = None, *, name: str | None = None, statement: str | None = None,
-                    statement_file: PathLike | None = None, workspace: PathLike | None = None) -> dict:
+                    statement_file: PathLike | None = None, by: str = "assistant",
+                    workspace: PathLike | None = None) -> dict:
     """Change the name and/or the statement of ``requirement`` (default: the workspace's current one). A changed
-    statement keeps the earlier one as a dated revision."""
+    statement keeps the earlier one as a dated revision that records who made the change (``by``: ``user`` or
+    ``assistant``)."""
     if design_scope.current() is not None:
         raise design_scope.host_owned("'requirement set'")
     text = _statement(statement, statement_file)
@@ -170,7 +174,7 @@ def set_requirement(requirement: str | None = None, *, name: str | None = None, 
     design_scope.guard_delivery("requirement", workspace=folder, requirement=requirement)
     with design_scope.current_lock(folder):
         before = design_scope.read_design(folder, requirement)
-        record = design_scope.update_requirement(folder, requirement, name=name, statement=text)
+        record = design_scope.update_requirement(folder, requirement, name=name, statement=text, by=by)
     return {"status": "COMPLETED", "requirement": _summary(record), "changed": record != before,
             "revisions": len(design_scope.requirement_revisions(record)), "workspace": folder.as_posix()}
 
@@ -191,6 +195,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "most 4000 characters)")
         command.add_argument("--statement-file", type=Path, metavar="F", help="read the statement from a UTF-8 text "
                              "file (not with --statement)")
+        command.add_argument("--by", choices=design_scope.AUTHORS, default="assistant", help="who wrote the "
+                             "statement: user for the person's own words (default: assistant)")
 
     sub("list", "the workspace's requirements, oldest first, and the current one")
     new_command = sub("new", "register a requirement and make it the current one (refused inside a host)")
@@ -213,12 +219,12 @@ def _dispatch(args: argparse.Namespace) -> Any:
     if args.command == "list":
         return list_requirements(workspace=args.workspace)
     if args.command == "new":
-        return new(args.name, statement=args.statement, statement_file=args.statement_file, solution=args.solution,
-                   workspace=args.workspace)
+        return new(args.name, statement=args.statement, statement_file=args.statement_file, by=args.by,
+                   solution=args.solution, workspace=args.workspace)
     if args.command == "use":
         return use(args.id, solution=args.solution, workspace=args.workspace)
     return set_requirement(args.id, name=args.name, statement=args.statement, statement_file=args.statement_file,
-                           workspace=args.workspace)
+                           by=args.by, workspace=args.workspace)
 
 
 def main(argv: list[str] | None = None) -> int:

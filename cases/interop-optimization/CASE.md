@@ -21,7 +21,7 @@ license: MIT
 evaluation, runs the engine in memory and reads `divergence_half_angle_x_rad`; `evaluations.jsonl` logs every
 evaluation. Verified run: SciPy reaches the ABCD optimum (200.0573 mm) to 9e-7 mm in 10 evaluations;
 Optuna's best design is within 0.14 % of the optimal divergence; engine values match the reference to 2e-14; the
-engine and reference Sobol indices agree to 2e-14. Outcome WITHIN_TOLERANCE (710 evaluations, 1.9 min).
+engine and reference Sobol indices agree to 2e-14. Outcome WITHIN_TOLERANCE (710 evaluations, about half a minute).
 
 ## Run
 
@@ -46,8 +46,9 @@ The strict requirement leaves no feasible design: the script exits 2 (NO_FEASIBL
 
 ## Baseline
 
-os-optics 0.19.0, no catalog, vacuum (`environment.pressure_pa` 0, as on 0.13.0): run status PASS (`expected.json`). The optimization ran with os-optics 0.13.0 on Python 3.14.7 with
-the pinned versions in `requirements-optimization.txt`.
+os-optics 0.19.0, no catalog, vacuum (`environment.pressure_pa` 0): run status PASS (`expected.json`). The
+optimization ran with os-optics 0.19.0 on Python 3.14.10 (Linux) with the pinned versions in
+`requirements-optimization.txt`.
 
 ## Files
 

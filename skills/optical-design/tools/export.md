@@ -1,7 +1,7 @@
 ---
 name: export
-description: Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.
-version: 0.3.0
+description: Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.
+version: 0.4.0
 command: os-optics-kit export
 requires: os-optics>=0.19,<0.20
 kind: tool
@@ -12,20 +12,19 @@ kind: tool
 ## When to use
 
 Hand a finished coaxial design to someone who works in a sequential lens program, or keep a text record of its
-surfaces in sequence: radii, conics, even aspheres, spacings, glasses, the stop, the system aperture, fields and
-wavelengths. `export tolerance-report` turns a `tolerance` study, and optionally a `sensitivity` study, into a
+surfaces in sequence. `export tolerance-report` turns a `tolerance` study, and optionally a `sensitivity` study, into a
 budget per target, a yield and the compensators: `tools/export/tolerance-report.md`. Lens
-manufacturing table: `tools/export/manufacturing.md`.
+manufacturing table: `tools/export/manufacturing.md`. Check that a file kept the design: `tools/export/compare.md`.
 
 ## When not to use
 
-Lens solids and ISO 10110 drawings for a supplier are `cad export` (`tools/cad/export.md`). A folded, decentred or tilted
+Lens solids and drawings are `cad export` (`tools/cad/export.md`). A folded, decentred or tilted
 system, a mirror, a freeform surface, a gradient index or a multi-configuration file is not written: the command
 refuses it and the loss log says why.
 
 ## Inputs
 
-Give the Project and `--out DIR` (new or empty, or `--overwrite` to replace this command's own files). A Project
+Give the Project or a run directory, and `--out DIR` (new or empty, or `--overwrite` to replace this command's own files). A Project
 with configurations needs `--configuration ID`. `--glass name` (default) writes a public catalog glass by its
 designation; `--glass model` writes every glass as a model glass (n_d, V_d). `--catalog FILE` names the public
 optical catalog for glass names and the read-back (default: the active catalog).
@@ -44,13 +43,14 @@ Exit 1 is `REFUSED`: no `.zmx` or surface table is written, only the loss log, a
 component, surface or field (for example `NON_COAXIAL_POSE` at `M1`). Exit 4 is an input error on stderr. An invalid
 Project (`PROJECT_INVALID`) or an unknown or missing `--configuration` (`CONFIGURATION_UNKNOWN`,
 `CONFIGURATION_REQUIRED`) also writes the loss log. The Engine needs `os_optics.prescription.export_prescription`;
-without it the error is `ENGINE_FEATURE_UNAVAILABLE`.
+else `ENGINE_FEATURE_UNAVAILABLE`.
 
 ## Minimal example
 
 ```sh
 os-optics-kit import-prescription objective.zmx --out objective.json
 os-optics-kit export zmx objective.json --out objective-zmx
+os-optics-kit export compare objective.json objective-zmx/system.zmx --out objective-check
 os-optics-kit export manufacturing objective.json --out objective-mfg
 os-optics-kit export tolerance-report --tolerance tol --sensitivity sens --out tol-report
 ```
@@ -63,6 +63,5 @@ open it. Field weights are not stored in a Project, so the file leaves them to t
 
 ## Version
 
-0.3.0 adds `export manufacturing`.
+0.4.0 adds `export compare`, and the tolerance studies and workbook of `export manufacturing`.
 0.2.0 adds `export tolerance-report`.
-0.1.0 adds `export zmx`.

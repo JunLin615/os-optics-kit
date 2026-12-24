@@ -1,7 +1,7 @@
 ---
 name: optical-review
 description: An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional diagnosis, fair-evaluation and exploration methods and experiments proposed rather than run.
-version: 0.2.0
+version: 0.3.0
 command: os-optics-kit team review
 requires: none
 kind: workflow
@@ -26,6 +26,10 @@ kind: workflow
 returned `prompt` (`workflows/design-team/hosts.md`). When final.md arrives, decide; requested experiments
 become tasks or are declined, with your reason in the ledger.
 
+A review covers the design, results and criteria it started from, so it is worth most once the studies behind the
+claim have finished and the criteria are recorded. A criterion revised later needs its own review, or is reported as
+unreviewed. Questions go in `--focus`; a draft report beside the prompt would steer the first judgement.
+
 **Reviewer, stage one.** Your brief has the user's requirement, the routes with their intent, each solution's newest
 node with its metrics and the facts on record; it leaves out the team's views and strategies. Read raw material as you need it
 (`node show REF`, `summary RUN`, `edit P.json --describe`) and judge: the physical limits of the problem, each
@@ -43,6 +47,8 @@ and parameter-space mapping: `workflows/optical-review/methods.md`. Use one only
 
 - `.os-optics/team/reviews/RN/initial.md` and final.md: the judgement, separating what evidence shows from what
   you infer, with node ids for every number, and what would change your mind.
+- For the delivery: each review's `basis` node and what changed after it (`team status`, `tools/team/record.md`).
+  Say which parts were reviewed, not that the delivery was.
 
 ## Minimal example
 
@@ -62,4 +68,4 @@ os-optics-kit team review submit R3 final.md --stage final
 
 ## Version
 
-0.2.0: proposed work weighed by delivery depth. 0.1.0: first version.
+0.3.0: when to start one, what it covers. 0.2.0: proposed work weighed by delivery depth. 0.1.0: first version.

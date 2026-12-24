@@ -319,6 +319,8 @@ class EmptyFanTests(unittest.TestCase):
         fan = ray_fans.path_fans(rays, IDENTITY, zones=1)
         self.assertEqual(fan["zones"], {"tangential": [1], "sagittal": [2]})
         self.assertEqual(fan["fan_rho_max"], {"tangential": 0.5, "sagittal": 0.75})
+        self.assertEqual(fan["fan_zones_available"], {"tangential": 2, "sagittal": 3})
+        self.assertEqual(fan["zones_available"], 3)  # over both fans
 
     def _collected(self, paths):
         rays, selected = {}, []
@@ -347,6 +349,7 @@ class EmptyFanTests(unittest.TestCase):
             ray_fans.assemble(dict(collected, selected=["B#0"]))
         self.assertEqual(caught.exception.code, "NO_FANS")
         self.assertIn("B#0: FAN_AXIS_NOT_SAMPLED", str(caught.exception))
+        self.assertEqual(caught.exception.details, {"refused": refused, "unreached": []})
 
     def test_the_command_line_error_carries_the_details(self):
         err = io.StringIO()
@@ -610,6 +613,19 @@ class EngineSpotComparisonTests(unittest.TestCase):
             later = ray_fans.build(run, "image", imaging=_imaging(crossing=2), runner=runner)
             same = ray_fans.build(run, "image", imaging=_imaging(), runner=runner)
             plain = ray_fans.build(run, "image", runner=runner)
+            refusal = {"status": "ERROR", "error": {"code": "RUN_NOT_READABLE", "message": "no manifest"}}
+            unverified = ray_fans.build(run, "image", imaging=_imaging(), runner=_runner({
+                ("rays",): (0, json.dumps(rows)), ("monitor",): (0, json.dumps({"plane": PLANE, "arrivals": []})),
+                ("paths",): (0, json.dumps(tree)),
+                ("wavefront",): (2, json.dumps({"status": "UNAVAILABLE", "reason": "R", "message": "m"})),
+                ("describe",): (4, json.dumps(refusal))}))
+        # the run cannot be described: the fans stay, only the engine's spot is left out
+        self.assertEqual(unverified["paths"][0]["fans"], plain["paths"][0]["fans"])
+        self.assertIsNone(unverified["paths"][0]["engine"]["spot_rms_um"])
+        self.assertEqual(unverified["paths"][0]["engine"]["spot_rms_comparison"]["reason"], "IMAGING_RUN_NOT_VERIFIED")
+        self.assertEqual(unverified["imaging"]["run"]["status"], "NOT_VERIFIED")
+        self.assertEqual(unverified["imaging"]["run"]["error"]["engine_code"], "RUN_NOT_READABLE")
+        self.assertNotIn("error", same["imaging"]["run"])
         self.assertEqual(later["paths"][0]["fans"], same["paths"][0]["fans"])
         self.assertEqual(later["paths"][0]["fans"], plain["paths"][0]["fans"])
         self.assertIsNone(later["paths"][0]["engine"]["spot_rms_um"])

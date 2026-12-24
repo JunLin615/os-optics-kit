@@ -38,8 +38,12 @@ from reference import N_BK7_SELLMEIER, group_index, sellmeier_index
 
 INV = 1.0 / math.sqrt(2.0)
 HEIGHT = 20.0
+# The window glass is assumed lossless in bulk: the export needs a stated bulk loss, because one transfer matrix cannot
+# hold an unknown one. SCHOTT's data for N-BK7 give a loss below 0.05 % in 3 mm at 780 nm and in 1 mm at 532 nm, against
+# 8 % Fresnel loss at the two uncoated faces. The reference in reference.py makes the same assumption.
 GLASS = {"sellmeier": {"b": [str(b) for b in N_BK7_SELLMEIER["b"]], "c_um2": [str(c) for c in N_BK7_SELLMEIER["c_um2"]]},
-         "valid_band_nm": ["400", "1000"], "material_id": "N-BK7-DECLARED"}
+         "valid_band_nm": ["400", "1000"], "material_id": "N-BK7-DECLARED",
+         "absorption_coefficient_per_mm": "0"}
 DELAY_SCAN_MM = tuple(round(-0.3 + 0.05 * i, 2) for i in range(13))
 MZI_THICKNESSES_MM = (0.0, 1.0, 1.0003)
 # The medium the networks were verified in: vacuum (air at zero pressure). Without an environment os-optics 0.14

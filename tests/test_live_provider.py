@@ -8,6 +8,7 @@ that ends its attempt when it exits."""
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
@@ -21,7 +22,7 @@ import pytest
 from os_optics_kit import cli
 from os_optics_kit.live import activity, auto, provider, registry
 from os_optics_kit.live.capture import SESSION_ENVS
-from os_optics_kit.live.channel import CHANNEL_ENV
+from os_optics_kit.live.channel import CHANNEL_ENV, folder_channel, keep_folder_channel
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "cases" / "detector-measurements" / "project.json"
@@ -111,6 +112,32 @@ def test_the_channel_is_the_one_live_run_uses_where_it_exists_or_the_request_ask
     assert provider.feed_channel(elsewhere) is None
     (tmp_path / "named").mkdir()
     assert provider.feed_channel(elsewhere) == (tmp_path / "named").resolve()
+
+
+def test_a_kept_folder_feeds_itself_and_the_folders_directly_in_it_only(tmp_path):
+    """A home folder or a drive root the Viewer was opened in once takes no part of the work far below it."""
+    home = tmp_path / "home"
+    (home / "work" / "lens").mkdir(parents=True)
+    kept = folder_channel(home / "project.json")
+    keep_folder_channel(kept, home / "project.json")
+    assert provider.feed_channel(home) == kept
+    assert provider.feed_channel(home / "work") == kept
+    assert provider.feed_channel(home / "work" / "lens") is None
+
+
+def test_the_folders_asked_about_last_are_remembered(tmp_path, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(provider, "feed_channel", lambda folder: calls.append(Path(folder).name))
+    monkeypatch.setattr(provider, "CHANNEL_TTL_S", 1000.0)
+    for name in range(100):
+        provider._cached_channel(tmp_path / str(name))
+    for name in range(100):
+        provider._cached_channel(tmp_path / str(name))
+    assert len(calls) == 100
+    for name in range(100, 400):
+        provider._cached_channel(tmp_path / "0")  # in use all along: never the one forgotten
+        provider._cached_channel(tmp_path / str(name))
+    assert calls.count("0") == 1 and len(provider._CHANNELS) == 256
 
 
 def test_the_channel_question_is_asked_once_every_couple_of_seconds_not_at_every_evaluation(tmp_path, monkeypatch):
@@ -219,6 +246,163 @@ def test_the_attempt_of_a_failed_script_ends_failed(tmp_path, monkeypatch):
     assert registry.read_end(channel, case, 1)["exit_code"] == 1
 
 
+def _attempts(channel: Path) -> list[dict]:
+    [case] = registry.list_case_ids(channel)
+    return registry.case_attempts(channel, case)
+
+
+def test_an_idle_script_ends_its_attempt_and_the_next_evaluation_opens_another(tmp_path, monkeypatch):
+    """A notebook or a REPL never exits: its attempt ends as of its last evaluation once it is idle."""
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(ws / "notebook.py")])
+    provider.provide("evaluate", ws).finished(_summary(merit=0.5))
+    [feed] = provider._FEEDS.values()
+    provider._end_idle(feed)
+    assert [a["status"] for a in _attempts(channel)] == ["running"]  # it worked just now
+    monitor = provider.provide("evaluate", ws)
+    monkeypatch.setattr(provider, "IDLE_S", 0.0)
+    provider._end_idle(feed)
+    assert [a["status"] for a in _attempts(channel)] == ["running"]  # a long evaluation is no idle time
+    before = time.time()
+    monitor.finished(_summary(merit=0.4))
+    after = time.time()
+    provider._end_idle(feed)
+    [first] = _attempts(channel)
+    assert (first["status"], first["exit_code"]) == ("finished", 0)
+    assert before - 0.01 <= first["finished_t"] <= after + 0.01
+    provider.provide("evaluate", ws).finished(_summary(merit=0.3))
+    provider.close_all()
+    assert [(a["attempt"], a["status"]) for a in _attempts(channel)] == [(1, "finished"), (2, "finished")]
+
+
+_POOL = textwrap.dedent("""
+    import concurrent.futures, multiprocessing, sys
+    from os_optics_kit.live import provider
+    provider.WRITE_WAIT_S = 10.0  # (a loaded machine)
+
+    def evaluate(k):
+        monitor = provider.provide("evaluate", None)
+        monitor.enter("trace", 1, "steps")
+        monitor.step(1)
+        monitor.leave("trace")
+        monitor.finished({"kind": "evaluate", "status": "COMPLETED", "merit": 1.0 / (k + 1), "duration_s": 0.1})
+
+    def start(barrier):
+        barrier.wait(60)  # every worker evaluates
+        evaluate(0)
+        barrier.wait(60)  # (a pool waits for the results it asked for, not for this)
+
+    if __name__ == "__main__":
+        method, pool, parent = sys.argv[1:]
+        context = multiprocessing.get_context(method)
+        if parent == "evaluates":
+            evaluate(0)
+        barrier = context.Barrier(2)
+        if pool == "executor":
+            with concurrent.futures.ProcessPoolExecutor(2, context, start, (barrier,)) as executor:
+                list(executor.map(evaluate, range(1, 7)))
+        else:
+            with context.Pool(2, start, (barrier,)) as workers:  # it kills its workers at the end
+                workers.map(evaluate, range(1, 7))
+""")
+
+
+def _script(ws: Path, text: str, *args: str, name: str = "opt.py") -> subprocess.CompletedProcess:
+    (ws / name).write_text(text, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV)}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    return subprocess.run([sys.executable, name, *args], cwd=ws, env=env, capture_output=True, text=True, timeout=600)
+
+
+@pytest.mark.parametrize("method, pool, parent", [("spawn", "executor", "waits"), ("spawn", "executor", "evaluates"),
+                                                  ("fork", "executor", "evaluates"), ("spawn", "pool", "evaluates")])
+def test_the_workers_of_a_script_share_its_attempt(tmp_path, method, pool, parent):
+    pytest.importorskip("os_optics")
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip(f"no {method} here")
+    ws, channel = _workspace(tmp_path)
+    done = _script(ws, _POOL, method, pool, parent)
+    assert done.returncode == 0, done.stderr[-2000:]
+    [attempt] = _attempts(channel)
+    assert (attempt["status"], attempt["exit_code"]) == ("finished", 0)
+    lines: dict[int, dict] = {}
+    for line in map(json.loads, next(channel.rglob("events-1.jsonl")).read_text(encoding="utf-8").splitlines()):
+        lines.setdefault(line["seq"], line["rec"])  # (as the reader: a killed worker's last line may come twice)
+    assert list(lines) == list(range(1, len(lines) + 1))
+    evaluated = [rec for rec in lines.values() if rec["event"] == "evaluated"]
+    counts = [rec["evaluations"] for rec in evaluated]
+    assert counts == sorted(counts)
+    assert counts[-1] == 8 + (parent == "evaluates") and evaluated[-1]["best"]["merit"] == pytest.approx(1 / 7)
+
+
+_UNJOINED = textwrap.dedent("""
+    import multiprocessing, sys
+    from os_optics_kit.live import provider
+
+    def evaluate(count):
+        for _ in range(count):
+            provider.provide("evaluate", None).finished({"kind": "evaluate", "status": "COMPLETED"})
+
+    if __name__ == "__main__":
+        evaluate(1)
+        multiprocessing.get_context(sys.argv[1]).Process(target=evaluate, args=(3,)).start()
+        sys.exit(3)
+""")
+
+
+@pytest.mark.parametrize("method", ["spawn", "fork"])
+def test_an_attempt_lasts_as_long_as_the_workers_its_script_never_joined(tmp_path, method):
+    pytest.importorskip("os_optics")
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip(f"no {method} here")
+    ws, channel = _workspace(tmp_path)
+    assert _script(ws, _UNJOINED, method).returncode == 3
+    [attempt] = _attempts(channel)
+    assert (attempt["status"], attempt["exit_code"]) == ("finished", 3)
+    last = next(channel.rglob("events-1.jsonl")).read_text(encoding="utf-8").splitlines()[-1]
+    assert json.loads(last)["rec"]["evaluations"] == 4
+
+
+def test_a_worker_killed_while_it_writes_leaves_the_shared_state_whole(tmp_path, monkeypatch):
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(ws / "opt.py")])
+    provider.provide("evaluate", ws).finished(_summary(merit=0.5))
+    state = next(channel.rglob(provider.OPEN_FILE))
+    os.link(state, tmp_path / "before")  # a write moves the new state into place: this one is never cut short
+    before = state.read_bytes()
+    provider.close_all()
+    assert (tmp_path / "before").read_bytes() == before != state.read_bytes()
+
+
+_LEAVING = textwrap.dedent("""
+    import sys, threading
+    from os_optics_kit.live import provider
+
+    def main(status="COMPLETED"):
+        provider.provide("evaluate", None).finished({"kind": "evaluate", "status": status})
+        return 64
+
+""")
+
+
+@pytest.mark.parametrize("ending, code", [
+    ("main()", 0), ("main(); sys.exit(3)", 3), ("main(); sys.exit('no such target')", 1),
+    ("main(); sys.exit(True)", 1), ("main(); t = threading.Thread(target=sys.exit, args=(3,)); t.start(); t.join()", 0),
+    ("main('ERROR')", 4), ("main('ERROR'); sys.exit(5)", 5), ("main('ERROR'); main()", 0),
+    pytest.param("sys.exit(main())", 64, marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="needs 3.12")),
+    pytest.param("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0,
+                 marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="needs 3.12")),
+])
+def test_an_attempt_ends_with_the_exit_code_of_its_process(tmp_path, ending, code):
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    _script(ws, _LEAVING + ending + "\n")
+    [attempt] = _attempts(channel)
+    assert attempt["exit_code"] == code and type(attempt["exit_code"]) is int
+
+
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
     """What the Engine does with the hook: the evaluation runs under the provider's monitor (the same numbers as
     without it) and reports its progress to the script's attempt."""
@@ -318,6 +502,31 @@ def test_an_engine_command_is_one_line_of_the_channels_commands(tmp_path, monkey
     assert more == [] and offset2 > offset
 
 
+def test_the_commands_file_is_bounded_and_the_reader_follows_the_change_of_files(tmp_path, monkeypatch):
+    ws, channel = _workspace(tmp_path)
+    with open(channel / provider.COMMANDS_FILE, "wb") as handle:  # an earlier kit's, never trimmed
+        line = {"schema": provider.COMMAND_SCHEMA, "t": 1.0}
+        for k in range(200):
+            handle.write(json.dumps({**line, "label": f"old {k}"}).encode() + b"\n")
+    monkeypatch.setattr(provider, "COMMANDS_MAX_BYTES", 2000)
+    tail = provider.CommandTail(channel)
+    first = [record["label"] for record in tail.read()]
+    assert first == [f"old {k}" for k in range(200 - len(first), 200)] and 10 < len(first) < 40
+    read: list[str] = []
+    for k in range(60):
+        assert provider.record_command(channel, f"new {k}", [], 0, 0.1, folder=ws)
+        assert provider.read_commands(channel)[0][-1]["label"] == f"new {k}"  # shown at once, also the last of a file
+        if k % 3 == 0:
+            read += [record["label"] for record in tail.read()]
+    read += [record["label"] for record in tail.read()]
+    assert read == [f"new {k}" for k in range(60)]  # none lost, none twice
+    files = sorted(path.name for path in channel.glob("commands*"))
+    assert files == ["commands.1.jsonl", "commands.jsonl"]
+    assert all((channel / name).stat().st_size < 2500 for name in files)
+    later = [record["label"] for record in provider.CommandTail(channel).read()]
+    assert later == [f"new {k}" for k in range(60 - len(later), 60)] and len(later) >= 5
+
+
 def test_the_kits_own_commands_are_command_records_unless_they_published_an_attempt(tmp_path, monkeypatch, capsys):
     ws, channel = _workspace(tmp_path)
     monkeypatch.chdir(ws)
@@ -344,6 +553,15 @@ def test_an_analysis_is_fed_where_a_channel_exists_without_the_request(tmp_path,
         assert provider.provide("evaluate", ws) is None
     assert provider.FED_ENV not in os.environ
     assert registry.read_attempt(channel, registry.list_case_ids(channel)[0], 1)["activity"] == "field-points"
+
+
+def test_an_analysis_that_exits_ends_with_its_exit_code(tmp_path):
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    shutil.copyfile(PROJECT, ws / "p.json")
+    with pytest.raises(SystemExit), activity.command_feed("field-points", [str(ws / "p.json")]):
+        raise SystemExit(64)
+    assert registry.read_end(channel, registry.list_case_ids(channel)[0], 1)["exit_code"] == 64
 
 
 # ------------------------------------------------------------------------------------------- os-optics project run

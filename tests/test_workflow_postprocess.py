@@ -135,6 +135,30 @@ class CompareTests(unittest.TestCase):
         warning = json.loads(err.strip().splitlines()[-1])["warning"]
         self.assertEqual(warning["code"], "RUN_INTEGRITY_FAILED")
 
+    def test_a_run_whose_record_was_edited_beyond_reading_is_historical(self):
+        import shutil
+
+        edited = self.dir / "edited-record"
+        shutil.copytree(self.dir / "a" / "run", edited)
+        path = edited / "local_validation.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "project_hash": "edited"}),
+                        encoding="utf-8")
+        result = wc.freshness(self.dir / "base.json", edited)
+        self.assertEqual((result["freshness"], result["reasons"]), ("HISTORICAL", ["RUN_UNVERIFIED"]))
+        self.assertTrue(any("local_validation.json" in problem for problem in result["problems"]), result["problems"])
+        document = cr.compare([self.dir / "a" / "run", edited], labels=["a", "edited"], project=self.dir / "base.json")
+        labels = {r["label"]: r for r in document["runs"]}
+        self.assertEqual(labels["a"]["freshness"]["freshness"], "CURRENT")
+        self.assertEqual(labels["edited"]["freshness"]["reasons"], ["RUN_UNVERIFIED"])
+        self.assertTrue(labels["edited"]["outcome_label"].startswith("HISTORICAL "))
+        rerun = ep.run_edited(self.dir / "base.json", edited)  # not reused: run again in place
+        self.assertEqual((rerun["reused"], rerun["outcome"]), (False, labels["a"]["outcome"]))
+        # a directory that never held a run is still refused
+        empty = self.dir / "no-run"
+        empty.mkdir()
+        with self.assertRaises(ValueError):
+            wc.freshness(self.dir / "base.json", empty)
+
     def test_cli_writes_json_and_csv(self):
         code, out, _err = invoke(cr.main, [str(self.dir / "a" / "run"), str(self.dir / "b" / "run"), "--labels",
                                            "a,b", "--project", str(self.dir / "current.json"), "--out",

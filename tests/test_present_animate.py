@@ -354,6 +354,7 @@ class SettingsTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"imageio_ffmpeg": None, "matplotlib": None, "PIL": None}):
             with self.assertRaises(pr.PresentationError) as caught:
                 an.media_modules(["gif"])
+        self.assertEqual(caught.exception.code, "PLOT_EXTRA_MISSING")
         self.assertEqual(caught.exception.details["recovery"], 'python -m pip install "os-optics-kit[plot]"')
         require(self, find_spec("matplotlib") is not None and find_spec("PIL") is not None, "matplotlib and Pillow")
         with mock.patch.dict(sys.modules, {"imageio_ffmpeg": None}):

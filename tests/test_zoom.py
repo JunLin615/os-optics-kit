@@ -217,6 +217,62 @@ class ContinuationTests(unittest.TestCase):
         self.assertNotIn("continuity", results[105.0])
         self.assertLess(results[110.0]["positions"][1], 60.0)  # the march above 105 mm follows the other branch
 
+    def solution(self, efl, guess):
+        result = zs.newton(thin_lens_zoom, efl, IMAGE, guess, SOLVER)
+        self.assertTrue(result["ok"], result["message"])
+        return result["positions"]
+
+    def test_an_anchor_on_another_branch_is_passed_over_between_two_that_agree(self):
+        efls = zs.sample_efls({"start": 30, "stop": 110, "step": 5})
+        good, _ = zs.continuation(thin_lens_zoom, efls, _anchors(ANCHORS), IMAGE, SOLVER)
+        other = self.solution(70.0, [0.0, 30.0])
+        self.assertLess(other[1], 0.0)
+        results, anchors = zs.continuation(thin_lens_zoom, efls, _anchors({**ANCHORS, 70.0: other}), IMAGE, SOLVER)
+        for efl in efls:  # below, between and above: wide and tele agree, so every other sample is confirmed
+            self.assertNotIn("continuity", results[efl], efl)
+            if efl != 70.0:
+                for got, want in zip(results[efl]["positions"], good[efl]["positions"]):
+                    self.assertAlmostEqual(got, want, delta=1e-5)
+        self.assertEqual(results[70.0]["positions"], other)  # the anchor passed over keeps its own solution
+        check = anchors[1]["branch_check"]
+        self.assertFalse(check["ok"])
+        self.assertEqual((check["confirmed_past"]["anchors"], check["confirmed_past"]["efl_mm"]),
+                         (["35.0", "105.0"], [35.0, 105.0]))
+        check = anchors[2]["branch_check"]
+        self.assertTrue(check["ok"])
+        self.assertLess(check["deviation_mm"], 1e-5)
+        self.assertEqual((check["from"], check["passed_over"]), ("anchor 35.0", ["70.0"]))
+
+    def test_two_anchors_that_agree_on_another_branch_are_not_passed_over(self):
+        efls = zs.sample_efls({"start": 35, "stop": 120, "step": 5})
+        table = {35.0: ANCHORS[35.0], 85.0: self.solution(85.0, [0.0, 30.0]), 105.0: self.solution(105.0, [0.0, 30.0]),
+                 120.0: self.solution(120.0, ANCHORS[105.0])}
+        results, anchors = zs.continuation(thin_lens_zoom, efls, _anchors(table), IMAGE, SOLVER)
+        self.assertEqual([a["branch_check"]["ok"] for a in anchors[1:]], [False, True, False])
+        self.assertEqual([e for e in efls if "continuity" in results[e]],
+                         [e for e in efls if 35.0 < e < 85.0 or 105.0 < e < 120.0])
+
+    def test_the_march_goes_on_past_several_anchors_to_the_next_that_agrees(self):
+        def model(positions):
+            return 50.0 + 10.0 * math.sin(positions[0]), positions[1]
+
+        def branch(k, efl):  # the solution at ``efl`` on the k-th branch of the sine
+            return k * math.pi + (-1) ** k * math.asin((efl - 50.0) / 10.0)
+
+        efls = [float(e) for e in range(45, 56)]
+        between = [e for e in efls if e not in (45.0, 48.0, 52.0, 55.0)]
+        # the last anchor on the branch of the first, of the second, and on one of its own
+        for last, passed_over, first_confirmed in ((0, ["48.0", "52.0"], 45.0), (1, ["52.0"], 48.0), (4, None, 60.0)):
+            table = {45.0: branch(0, 45.0), 48.0: branch(1, 48.0), 52.0: branch(2, 52.0), 55.0: branch(last, 55.0)}
+            results, checks = zs.continuation(model, efls, _anchors({e: (x, 200.0) for e, x in table.items()}),
+                                              200.0, SOLVER)
+            self.assertEqual([c["branch_check"]["ok"] for c in checks[1:]], [False, False, passed_over is not None])
+            self.assertEqual(checks[3]["branch_check"].get("passed_over"), passed_over)
+            for efl in between:
+                self.assertEqual("continuity" not in results[efl], efl > first_confirmed, (last, efl))
+                if efl > first_confirmed:
+                    self.assertAlmostEqual(results[efl]["positions"][0], branch(last, efl), delta=1e-6)
+
     def test_no_converging_anchor_leaves_every_sample_unsolved(self):
         results, anchors = zs.continuation(fold_model, [70.0, 75.0], _anchors({70.0: (30.0, 200.0)}), 200.0, SOLVER)
         self.assertFalse(anchors[0]["ok"])
