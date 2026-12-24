@@ -33,8 +33,8 @@ jobs:
           persist-credentials: false
           # the base and head of a pull request or push, for git diff
           fetch-depth: 0
-      # The job always runs, so its required check always reports. A pull request or push to main that changes no
-      # file of this language skips the analysis (scripts/ci_plan.py codeql).
+      # The job always runs, so its check always reports. A pull request or push to main that changes no file of this
+      # language skips the analysis (scripts/ci_plan.py codeql).
       - name: Does this change hold ${{ matrix.language }} code?
         id: select
         env:
