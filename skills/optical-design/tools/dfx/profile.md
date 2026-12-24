@@ -15,11 +15,11 @@ os-optics-kit dfx profile import my-profile --out mine.json
 
 - Files: `profile.csv` (`field,value`), `sources.csv`, `processes.csv`, `methods.csv`, `method_specs.csv`,
   `method_configurations.csv`, `rules.csv`, `limits.csv`; UTF-8 with BOM, `|` separates list items, an empty cell
-  is absent. `PROFILE.md` is a view, never read. Unknown files or columns are refused.
+  is absent. `PROFILE.md` is never read. Unknown files or columns are refused.
 - An edited export is a BASE (`--profile my-profile`). Set its `status` and the changed rows' `basis` to
   `USER_DEFINED` or `SUPPLIER_STATED` (`PUBLIC_STATUS_MISMATCH` otherwise).
 - An overlay directory: `profile.csv` with `kind` `OVERLAY`, its own `profile_id`, `profile_version` and `status`,
-  plus only the tables it changes (header row and the changed or new rows).
+  plus only the tables it changes.
 
 ## Limit rows
 
@@ -47,8 +47,8 @@ os-optics-kit dfx profile import my-profile --out mine.json
 
 `methods.csv` `expanded_uncertainty_value`, `_unit`, `_k`, `_basis` (`USER_QUALIFIED`, `CALIBRATION_REPORT`,
 `SUPPLIER_STATED`), `_source_refs` give the U of `T/(2U)`; `_applies_to` (`surface_shape=CONIC;test_diameter_mm=[0,40]`)
-and/or `_subjects` (`A1|A2/S1`) say where it applies (neither: no number). `_conditions` is a note only. Published
-accuracy or noise figures go to `method_specs.csv`, never U.
+and/or `_subjects` (`A1|A2/S1`) say where it applies (neither: no number;
+excluding nothing: a warning of `profile validate`). `_conditions` is a note only. Published accuracy or noise figures go to `method_specs.csv`, never U.
 
 ## Refusals
 

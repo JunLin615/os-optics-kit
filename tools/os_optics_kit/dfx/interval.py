@@ -31,7 +31,9 @@ sub-boxes is used or a sub-box is narrower than the minimum width. The result is
 evaluation and where), a certified upper bound (no value of ``f`` over the box exceeds it) and whether the two agree
 within the tolerance ``max(rtol * |value|, atol, NOISE_FACTOR * rounding noise)``, the rounding noise being the
 largest width of an interval enclosure of ``f`` at a single point (what evaluating ``f`` in binary floating point
-cannot resolve).
+cannot resolve). Noise that alone exceeds ``NOISE_LIMIT`` (a slope next to a vertical tangent) ends the search but
+settles nothing: the result is then not tight. A result that is not tight states certified ends on both sides: its
+value is the lower end of the enclosure of ``f`` where the incumbent was attained, not its floating-point value.
 
 **Certified sign changes** (``sign_changes``): ``[a, b]`` is split into sub-intervals until each is classified: the
 enclosure of ``g`` excludes 0 (one sign), or touches 0 from one side only (never of the other sign), or ``g'``
@@ -521,6 +523,11 @@ def _as_interval(x: Any) -> Interval:
 RTOL = 1e-12
 #: The rounding noise (width of a point enclosure) times this factor is the smallest tolerance.
 NOISE_FACTOR = 8.0
+#: The largest gap between the attained value and the bound a tight result may have, whatever the rounding noise:
+#: this fraction of the value (a hemisphere's 90 degrees is certified to 1.5e-8 of it) ...
+NOISE_LIMIT = 1e-6
+#: ... or, for a value near zero, this much in the function's own unit (mm, mm/mm, degrees).
+NOISE_FLOOR = 1e-9
 #: Default budget: sub-boxes evaluated by one branch and bound.
 BUDGET = 3000
 #: Split ratio of a sub-box (off centre, so that a split rarely lands exactly on a root or a nice number).
@@ -537,10 +544,12 @@ class Maximum:
     """A certified maximum (``certified_max``; for ``certified_min`` the same with signs reversed: ``value`` the
     smallest value attained, ``bound`` a certified lower bound).
 
-    ``value``: ``f`` evaluated in floating point at ``x`` (a real point of the domain, ``x[0]`` in one variable);
-    ``bound``: no value of ``f`` over the domain exceeds it (``bound >= value``; ``inf`` when the enclosures are not
-    finite); ``tight``: ``bound - value <= tolerance`` (``value`` is the maximum to rounding level); ``tolerance``: the
-    tolerance used; ``boxes``: the sub-boxes evaluated; ``exhausted``: the budget ran out."""
+    ``value``: ``f`` evaluated in floating point at ``x`` (a real point of the domain, ``x[0]`` in one variable), or,
+    when the result is not tight, a certified lower bound of ``f`` at ``x``, so that the maximum lies in
+    ``[value, bound]``; ``bound``: no value of ``f`` over the domain exceeds it (``bound >= value``; ``inf`` when the
+    enclosures are not finite); ``tight``: ``bound - value <= tolerance`` (``value`` is the maximum to rounding level);
+    ``tolerance``: the largest gap a tight result may have; ``boxes``: the sub-boxes evaluated; ``exhausted``: the
+    budget ran out."""
 
     value: float
     x: tuple[float, ...]
@@ -641,8 +650,11 @@ def certified_max_box(f: Callable[..., Any], box: Sequence[tuple[float, float]],
     bound = max(search.bound_seen, best)
     if math.isnan(best) or best == _INF or best == -_INF:
         bound = _INF
-    tight = math.isfinite(bound) and bound - best <= search.tol
-    return Maximum(best, search.where, bound, tight, search.tol, search.boxes, exhausted)
+    limit = max(NOISE_FLOOR, NOISE_LIMIT * abs(best)) if math.isfinite(best) else _INF
+    tolerance = min(search.tol, limit)
+    attained = search.attained()
+    tight = math.isfinite(bound) and bound - best <= tolerance and bound - attained <= limit
+    return Maximum(best if tight else attained, search.where, bound, tight, tolerance, search.boxes, exhausted)
 
 
 class _Search:
@@ -684,6 +696,16 @@ class _Search:
             except (ValueError, ZeroDivisionError, OverflowError):
                 pass
         self._retol()
+
+    def attained(self) -> float:
+        """A certified lower bound of ``f`` at the incumbent's point (its floating-point value where ``f`` cannot be
+        enclosed there)."""
+
+        try:
+            low = enclose(self.f, *((t, t) for t in self.where)).lo
+        except (ValueError, ZeroDivisionError, OverflowError):
+            return self.best
+        return min(self.best, low) if math.isfinite(low) else self.best
 
     def _taylor(self, box: tuple[float, float], centre: float) -> float:
         """The second-order Taylor bound ``f(m) + f'(m) (X - m) + f''(X) (X - m)^2 / 2`` over ``box`` (one variable):

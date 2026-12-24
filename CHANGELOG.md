@@ -17,6 +17,8 @@ that are not in a release yet come first, under "Unreleased".
 - The Live page says why a finished attempt shows no beam: still being checked, replaced, run folder gone, other input, or not current with the reason. Beside it is a command that recomputes the recorded Project as a new attempt. The closed Figure button gives the same reason (#250).
 - Live view: **HOLD VIEW** (保持视角, key `H`) keeps the camera on the framing you chose, still open to orbit, pan and zoom, while light, results and newer versions of the same design go on. Releasing it, or going to another design, gives the camera back. Off by default (#251).
 - `os-optics-kit live case style CASE [auto|optical|bench]` reads or sets how the Live page draws one design: as optics alone, or on a laboratory bench. Open pages follow in place. No Project, hash, run or design node changes. (#264)
+- `os-optics-kit dfx check` reads an optional `chamfer` and `polishing_overrun_mm` per surface from the requirements file. A chamfer (the width of its face and its angle to the surface, as on the `cad export` drawing) is deducted from the edge and minimum thickness of round parts. An overrun adds the `OVERRUN` domain to the surface metrics; the bundled profile sets no limits for it. A chamfer in `--spec` is now deducted too, and `export manufacturing` prefers the requirements file's chamfer to the spec's. (#120)
+- `os-optics-kit dfx profile validate` (`warnings`) and the DFX report (`notices`) name a test uncertainty whose `applies_to` excludes no surface. (#124)
 
 ### Changed
 
@@ -70,6 +72,7 @@ that are not in a release yet come first, under "Unreleased".
 - A sweep or candidate study in which every sample ends in ERROR reports `NO_RESULT` with exit code 4 instead of `COMPLETED`, or `NO_FEASIBLE` for a constrained sweep (#97).
 - A recorded run that cannot be shown gets the state `not-current` with its reason (`result_reasons`) instead of staying pending. An attempt with no Project left answers 404 `PROJECT_UNAVAILABLE` instead of an endless 503, and a verified result that fails a later check is withdrawn (#147).
 - The local viewer asks the browser for a process of its own (`Origin-Agent-Cluster`), so that a page embedding it can stay responsive while the viewer or the Live page prepares a heavy scene.
+- `os-optics-kit dfx check` reports a surface extreme as `BOUNDED` instead of `EXACT` where rounding noise near a vertical tangent dominates it, and analyses each surface and domain radius once per check. (#125, #126)
 
 ## 0.10.0
 
