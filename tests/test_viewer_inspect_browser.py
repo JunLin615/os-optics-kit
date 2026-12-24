@@ -981,7 +981,8 @@ def test_the_audit_page_words_the_engines_codes_and_keeps_them_exact(tmp_path):
                                 "issue_codes": ["BULK_LOSS_NOT_ESTABLISHED", "SOME_LATER_CODE"]}]
             snap["notices"] = [{"level": "warning", "code": c, "message": "Server words."} for c in
                                ("TREE_ARCHIVED_EVIDENCE", "INVALID_PROJECT", "SOME_LATER_CODE")]
-            snap["project_check"] = {"checked": True, "ok": False, "error_code": "INVALID_PROJECT", "problems": []}
+            snap["project_check"] = {"checked": True, "ok": False, "error_code": "INVALID_PROJECT", "problems": ["p"]}
+            snap["historical_run"] = {"run_dir": "run", "freshness_reasons": ["PROJECT_CHANGED"]}
         route.fulfill(response=answer, json=doc)
 
     def worded(pairs, locale):
@@ -1016,9 +1017,26 @@ def test_the_audit_page_words_the_engines_codes_and_keeps_them_exact(tmp_path):
                             assert "UNTRACED_REFLECTION" in booked, booked
                             for code, text in got["notices"]:
                                 assert code in text and len(text) > len(code) + 8, (locale, code, text)
+                        if every:
+                            # (the notice sends the reader to the problems in the source details: a heading they can read)
+                            boxes = page.evaluate("() => [...document.querySelectorAll('.historical-box')].map(b => b.textContent)")
+                            assert len(boxes) == 2 and ("Reasons" in boxes[0]) == ("Problems" in boxes[1]) == (locale == "en"), boxes
                         assert got["over"] <= 0, (locale, width, got["over"])
                         page.screenshot(path=str(shots / f"audit-codes-{'every' if every else 'run'}-{locale}-{theme}.png"),
                                         full_page=True)
                         page.close()
+
+                # nothing to show yet: the page says so in its language, with the server's words and the code
+                none = {"status": "error", "state_seq": 1, "revision": 0, "snapshot": None, "last_valid_snapshot": None,
+                        "error": {"code": "PREVIEW_FAILED", "message": "server words in $&"}}
+                for locale in ("en", "zh-CN"):
+                    page = browser.new_page(viewport={"width": 298, "height": 900}, locale=locale)
+                    page.route("**/api/snapshot*", lambda route: route.fulfill(json=none))
+                    page.goto(server.url, wait_until="domcontentloaded")
+                    page.wait_for_function("() => document.querySelector('#banner-error .banner-code')", timeout=15000)
+                    text = page.inner_text("#banner-error")
+                    assert "server words in $&" in text and "PREVIEW_FAILED" in text, (locale, text)
+                    assert ("无法显示此结果" in text) == (locale == "zh-CN"), (locale, text)
+                    page.close()
             finally:
                 browser.close()

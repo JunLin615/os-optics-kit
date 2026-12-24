@@ -176,10 +176,13 @@
       waitingTag: "Waiting",
       errorTag: "Error",
       waitingHolding: "Input is incomplete or failed verification — holding last verified snapshot (Rev #{rev}) so geometry and numbers stay consistent. Updates automatically once valid files settle.",
+      cannotShow: "{message}",
       waitingIntegrityHolding: "Run files failed manifest integrity check (incomplete or mixed write) — holding last verified snapshot (Rev #{rev}). Updates automatically once valid files settle.",
       exhaustedBudgets: "Compute budget reached: {list}. Bounded or indeterminate values reflect untraced power.",
       validationProblems: "Project validation reported {count} issue(s). Expand Snapshot & Source Details to inspect.",
       historicalTitle: "Withheld Historical Run Reference",
+      historicalReasons: "Reasons",
+      problemsTitle: "Project Validation Problems",
       detailInputPath: "Input path",
       detailProjectPath: "Project file",
       detailRunDir: "Run directory",
@@ -417,10 +420,13 @@
       waitingTag: "等待写入",
       errorTag: "读取异常",
       waitingHolding: "检测到文件未写齐或校验未通过——已保持上一份有效快照（Rev #{rev}），确保几何与数值严格一致；待文件写入完整后自动恢复更新。",
+      cannotShow: "暂时无法显示此结果。服务器说明：{message}",
       waitingIntegrityHolding: "运行目录未通过 manifest 完整性校验（可能处于半写入或新旧文件混杂状态）——已保持上一份有效快照（Rev #{rev}），待有效结果落盘后自动恢复。",
       exhaustedBudgets: "触发计算预算上限：{list}。部分物理量或目标判定为有界区间或待定状态。",
       validationProblems: "工程校验发现 {count} 项问题，可展开下方「快照绑定与来源详情」查看。",
       historicalTitle: "已隔离的历史运行记录（不代表当前工程）",
+      historicalReasons: "原因",
+      problemsTitle: "工程检查发现的问题",
       detailInputPath: "输入路径",
       detailProjectPath: "工程文件",
       detailRunDir: "运行目录",
@@ -595,7 +601,7 @@
     }
     if (typeof val === "string" && vars) {
       Object.keys(vars).forEach(function (k) {
-        val = val.replace("{" + k + "}", String(vars[k]));
+        val = val.replace("{" + k + "}", function () { return String(vars[k]); });
       });
     }
     return val;
@@ -967,7 +973,7 @@
     box.className = "banner " + (isErr ? "banner-error" : "banner-warning");
     var main = h("div", "banner-main");
     main.appendChild(h("span", "banner-tag", isErr ? t("errorTag") : t("waitingTag")));
-    var msgText = envelope.error.message || envelope.error.code || "";
+    var msgText = t("cannotShow", { message: envelope.error.message || envelope.error.code || "" });
     var heldSnap = displayedSnapshot || envelope.last_valid_snapshot;
     if (heldSnap) {
       var holdKey = envelope.error.code === "RUN_INTEGRITY_FAILED" ? "waitingIntegrityHolding" : "waitingHolding";
@@ -1574,7 +1580,7 @@
         [t("detailRunDir"), hist.run_dir || "—"],
         [t("detailProjectHash"), hist.project_hash || "—"],
         [t("detailInputHash"), hist.engine_input_hash || "—"],
-        ["Reasons", (hist.freshness_reasons || []).join(", ") || "—"]
+        [t("historicalReasons"), (hist.freshness_reasons || []).join(", ") || "—"]
       ].forEach(function (pair) {
         hKv.appendChild(h("div", "kv-key", pair[0]));
         hKv.appendChild(h("div", "kv-val", pair[1]));
@@ -1585,7 +1591,7 @@
 
     if (snap.project_check && snap.project_check.problems && snap.project_check.problems.length) {
       var pBox = h("div", "historical-box");
-      pBox.appendChild(h("h4", "", "Project Validation Problems"));
+      pBox.appendChild(h("h4", "", t("problemsTitle")));
       snap.project_check.problems.forEach(function (prob) {
         var line = typeof prob === "string" ? prob : JSON.stringify(prob);
         pBox.appendChild(h("div", "mono", line));

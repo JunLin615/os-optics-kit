@@ -419,6 +419,13 @@ _ORIGIN_ROWS_JS = """() => ({
   lanes: window.__live.panels.traceNames.map(n => [n.name, n.origin])})"""
 
 
+#: the reference banner: its words' width, its height, and whether all of it lies inside the frame and itself
+_BAR_JS = """() => { const b = document.getElementById('scope-bar'), r = b.getBoundingClientRect();
+  return {words: b.querySelector('.sb-text').getBoundingClientRect().width, height: r.height,
+          within: r.left >= 0 && r.right <= innerWidth && [...b.children].every(c => { const q = c.getBoundingClientRect();
+            return q.left >= r.left && q.right <= r.right + 0.5 && q.bottom <= r.bottom + 0.5; })}; }"""
+
+
 def test_command_rows_and_activity_lanes_say_whose_runs_they_are(tmp_path):
     """The Command Center of a new conversation, holding an example nobody's conversation made: its command and result
     rows and its activity lane carry the tag its tab has, in English and Chinese. Once the conversation publishes its own
@@ -456,10 +463,17 @@ def test_command_rows_and_activity_lanes_say_whose_runs_they_are(tmp_path):
                 s.shot(f"origin-rows-{locale}")
             seen = s.frame.evaluate(_ORIGIN_ROWS_JS)
             assert {r[1] for r in seen["rows"]} == {"run", "result"} and [x[0] for x in seen["lanes"]] == ["Beam expander"], seen
-            s.resize(wb._PANES[0])
-            s.settle(None)
-            s.page.wait_for_timeout(500)
-            s.shot("origin-rows-pane-554")
+            # the banner over the stage reads in lines, not letter by letter, and leaves the stage in view at every pane
+            for layout in ("workspace", "presentation"):
+                s.send({"type": "os-optics.layout", "layout": layout})
+                for locale in ("zh-CN", "en"):
+                    s.host("dark", locale)
+                    for pane in wb._PANES:
+                        s.resize(pane)
+                        s.settle(None)
+                        bar = s.frame.evaluate(_BAR_JS)
+                        s.shot(f"reference-{layout}-{pane[3]}-{locale}")
+                        assert bar["words"] >= 100 and bar["height"] <= 200 and bar["within"], (layout, locale, pane, bar)
             s.resize(("full-1194x1030", 1194, 1030, 0, 1))
             s.host("dark", "en")
 
