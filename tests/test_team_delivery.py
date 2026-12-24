@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 import os
+from pathlib import Path
 import queue
 import time
 from unittest import mock
@@ -859,6 +860,23 @@ def test_the_access_check_of_measured_work_does_not_grow_with_the_ledger(tmp_pat
     assert document["events"][-1]["reason"] == "DELIVERY_DENIED"
     document["events"][3]["args"]["job"] = "other"
     r.lead.path.write_text(wc.canonical_json(document))
+    refuse("DELIVERY_CORRUPT", guard_delivery, "measure")
+
+
+def test_an_edit_that_keeps_size_and_times_of_the_ledger_is_still_read(tmp_path, monkeypatch):
+    commit(tmp_path)
+    r = Run(tmp_path, "B1")
+    r.job("long")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    path = r.lead.path
+    before, stat = path.stat(), Path.stat
+    # As on a file system with coarse times, or on one that lets a program set them back.
+    monkeypatch.setattr(Path, "stat", lambda self, **how: before if self.name == path.name else stat(self, **how))
+    guard_delivery("measure")
+    text = path.read_text()
+    path.write_text(text.replace("choose-long", "choose-song"))
+    assert len(path.read_bytes()) == before.st_size and path.read_text() != text
     refuse("DELIVERY_CORRUPT", guard_delivery, "measure")
 
 
