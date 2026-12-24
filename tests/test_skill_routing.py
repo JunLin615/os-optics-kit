@@ -32,6 +32,7 @@ ROW_KEYWORDS = {
     "workflows/lens-starting-point.md": ("lens design", "starting point", "prescription", "镜头设计", "初始结构"),
     "tools/import-prescription.md": (".zmx", ".seq", "import", "导入"),
     "tools/cad.md": ("cad", "step", "stl", "mount", "镜架"),
+    "tools/barrel.md": ("barrel", "镜筒"),
     "tools/edit.md": ("edit", "修改"),
     "tools/summary.md": ("trac", "spot", "光路仿真", "光线追迹", "光斑"),
     "tools/sweep.md": ("sweep", "tolerance", "sensitivity", "扫描", "公差"),
@@ -54,6 +55,7 @@ REQUESTS = (
     ("find a starting point for a 50 mm f/2 lens", "workflows/lens-starting-point.md"),
     ("import this .zmx prescription", "tools/import-prescription.md"),
     ("trace my lens STEP file in its mount", "tools/cad.md"),
+    ("put a barrel around my lens and see the vignetting", "tools/barrel.md"),
     ("tolerance analysis of my doublet", "tools/tolerance.md"),
     ("MTF of my lens", "tools/mtf.md"),
     ("edit the thickness of L1 and rerun", "tools/edit.md"),
@@ -76,6 +78,7 @@ REQUESTS = (
     ("在空间光调制器上生成涡旋相位", "tools/modulator.md"),
     ("查看设计树里的分支", "workflows/design-tree.md"),
     ("把这个镜架的 CAD 模型放进光路", "tools/cad.md"),
+    ("给这个镜头加一个镜筒", "tools/barrel.md"),
     ("run a long design with a team and independent reviews", "workflows/design-team.md"),
     ("这是一个长任务，组织一个设计团队", "workflows/design-team.md"),
 )

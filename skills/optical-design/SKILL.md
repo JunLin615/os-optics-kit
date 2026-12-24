@@ -15,11 +15,11 @@ Use `os-optics` for physics and `os-optics-kit` for design. Never write a ray tr
    Follow any `farema.effective` controls first.
 2. Intake and delivery depth: `workflows/delivery-depth.md`. Fix units (nm, W, mm), IDs, the user's target
    bounds; record every assumption.
-3. Use a Kit case, lens, prescription or `os-optics project example`. Fields in
+3. Use a Kit case, lens, prescription or `os-optics project example`. Fields:
    `guides/project-schema.md`.
 4. Loop: `os-optics project check P.json`, `project run P.json --out-dir RUN`, `os-optics-kit summary RUN`,
    edit by ID, rerun or study; mark milestones.
-5. Output limits in `guides/context-budget.md`.
+5. Output limits: `guides/context-budget.md`.
 
 ## Route by task
 
@@ -29,6 +29,7 @@ Use `os-optics` for physics and `os-optics-kit` for design. Never write a ray tr
 | Lens design: a published prescription as starting point (镜头设计、初始结构) | `workflows/lens-starting-point.md` |
 | Import .zmx, .seq, .len (导入) | `tools/import-prescription.md` |
 | CAD parts: STEP, STL, mounts (镜架) | `tools/cad.md` |
+| Optional barrel: tight space, edge light (镜筒) | `tools/barrel.md` |
 | Edit by ID, units (修改) | `tools/edit.md` |
 | Run, ray tracing, spot, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md`, `tools/compare.md`, `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md`, `tools/sensitivity.md`, `tools/tolerance.md` |
@@ -50,5 +51,5 @@ All commands: `commands.md`; read a page before its command. Paths are relative 
 - A target is met only when a run assessed it `MET` (`summary RUN`); a Project without targets assesses none.
 - Quote values with `value_basis` and model-scope issues. `INDETERMINATE`, `UNKNOWN`, `OUT_OF_MODEL` and
   `PARTIAL` are not passes.
-- After an edit, earlier runs are `HISTORICAL` (`tools/compare.md`): rerun before citing.
+- After an edit, earlier runs are `HISTORICAL`: rerun before citing.
 - Name the engine version, catalog release and starting point.
