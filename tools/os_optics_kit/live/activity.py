@@ -10,8 +10,8 @@ the request, the command is an attempt of its Project's version for as long as i
   one;
 * the Engine's own progress records of every evaluation the command makes in its process reach the attempt's events
   (``run_control.monitored``: the Engine's active monitor), thinned to ``MAX_RECORDS_S`` a second;
-* the attempt ends with the command (exit code 0, else 1; 130 for Ctrl-C) and names no run: the page shows the
-  analysis while it runs and keeps the case's verified result afterwards.
+* the attempt ends with the command (exit code 0, that of a ``SystemExit``, else 1; 130 for Ctrl-C) and
+  names no run: the page shows the analysis while it runs and keeps the case's verified result afterwards.
 
 The feed is on with the request, and also where a Live channel exists for the Project's work (``provider.feed_channel``:
 a general agent's analyses show once the person has opened ``view --live``). The feed never costs an analysis:
@@ -243,7 +243,7 @@ def command_feed(command: str, argv: Sequence[str], environ: Mapping[str, str] |
         code = 130
         raise
     except SystemExit as exc:
-        code = 0 if exc.code in (None, 0) else 1
+        code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
         raise
     finally:
         if feed is not None:

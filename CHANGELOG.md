@@ -96,6 +96,8 @@ that are not in a release yet come first, under "Unreleased".
 - `fans --imaging` keeps the fans when the run cannot be described, `NO_FANS` carries the refused and unreached paths, and `field` tells a path that left the system from one that ended before the plane. (#45)
 - A compensated tolerance study refuses an evaluator that would skip the compensation before it writes a plan, an integer beyond the float range is `SPEC_INVALID`, and an exact curve below an MTF floor decides the constraint. (#45)
 - `compare --project` and `edit --run` treat a run whose edited record cannot be read as `HISTORICAL` with `RUN_UNVERIFIED`. (#45)
+- Live: a workspace that was moved or imported keeps its results. Its runs are found where the workspace lies now, a run that was really replaced still shows as replaced, and the older folder is only read. (#184)
+- Live feed: a script's attempt ends after a minute without an evaluation, or with the exit code of its process. The `multiprocessing` workers of a script share its one attempt, which counts their evaluations also when a `Pool` stops them. A folder's channel takes the work of that folder and the folders directly in it only, and `commands.jsonl` is bounded: at 1 MiB it becomes `commands.1.jsonl`. (#220)
 
 ## 0.10.0
 
