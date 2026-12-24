@@ -468,6 +468,7 @@
       "f6d22b9729bb097d58c347fbb5e1c0f2fc5ea9f00d69d1960bf950361784de43"
     ],
     "tools/field-points.md": [
+      "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f",
       "75fa77d08ee46949db5edb097996469e9c849948b56f8c935e2d373e76b6d477",
       "9e490632204578ee59b3948a8265a8e67ff2b8bd1e2dd1c699808b19076612db",
       "a61cc4780d30f78c5684a7f74413a93bae2aa455bf8d814cb72c1480aac93e96",
@@ -480,6 +481,7 @@
       "01ebcf9618257d5eb0896a5d4f4ca7ef8c435b07d1d85fb46e286666bb74414e"
     ],
     "tools/field-points/lens.md": [
+      "4163335d8fa495a8e12da32339eeec600b51e4e1d5a279620cd74fbe5b1f6c6e",
       "95b9d8fd133b38e126d0a0d612fc7189cafdcbe5e286acdff24fc23dec9ca656"
     ],
     "tools/field-points/traps.md": [
@@ -633,10 +635,12 @@
     ],
     "tools/optimize/interpret.md": [
       "6ead52a9bfea5e7ab591982a27b0ebc5c1ab2e57a36dd2ebfac2556d85ff09c6",
+      "ab3f339d8858ddc5214b497a1913d9123c00de45caa4702549c1a07cb3da431e",
       "c3fe85a02482d13872163f7c89aa9a0a7c393a8f880e2a159a514d32f73796f1",
       "e4b82a4b8890b1a1c526d059929c891765d854e8ccd1b09c2a31ba3e69025624"
     ],
     "tools/optimize/spec.md": [
+      "022256f576c24fe55e88427aa2843c5e0e2283ba81a9d9761c151254e4296be0",
       "eaa2ee165e586f0edec451b2552dc7ff28ae77026348ee6d2a8204aa37816b9d"
     ],
     "tools/plot.md": [

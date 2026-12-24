@@ -46,7 +46,8 @@ kind: tool
   `UNCONFIRMED` with `bound: UPPER` and `missing[]`; `limiting_sample`.
 - `evaluated-project.json`, `imaging.json` (`mtf --imaging` draws it), `run/` with `--write-run`.
 - Exit 0 `COMPLETED`, 2 `INCOMPLETE`, 4 refused: `FIELD_KIND_MIXED`, `FIELD_KIND_MISMATCH`, `OBJECT_AT_INFINITY`,
-  `CONJUGATE_UNDETERMINED`, `NO_APERTURE_STOP`, `SOURCE_REQUIRED`, `CONFIGURATION_REQUIRED`, `PLANE_NOT_FOUND`.
+  `CONJUGATE_UNDETERMINED`, `NO_APERTURE_STOP`, `SOURCE_REQUIRED`, `CONFIGURATION_REQUIRED`,
+  `CONFIGURATION_UNKNOWN`, `PLANE_NOT_FOUND`. Stdout `files` open from the cwd.
 
 ## Minimal example
 
@@ -63,5 +64,4 @@ os-optics-kit field-points project.json --plane image_plane --out fp --angles-de
 
 ## Version
 
-0.2.0 (os-optics-kit 0.10.0) adds nominal focus and aperture measurements.
-0.1.0 (os-optics-kit 0.6.0) introduced the command.
+0.2.0: nominal focus and aperture measurements. 0.1.0: first version.

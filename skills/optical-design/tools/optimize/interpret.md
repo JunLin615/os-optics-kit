@@ -2,7 +2,7 @@
 
 `result.json` answers what to do next. Read it in this order:
 
-1. `status` and `termination.reason`:
+1. `status`, `termination.reason`:
    - `CONVERGED` (exit 0): the solver met its tolerance at a feasible point. Check
      `verification.reproduction.status` (`REPRODUCED`: best-project.json gives the same numbers in a
      fresh session) and `verification.dense` (values and feasibility with denser sampling). A
@@ -20,14 +20,15 @@
 2. `best`: `candidate`, `objective`, `constraints` (value, margin, `active` when |margin| <=
    `active_margin`), `active_constraints` (the limits that hold the design back), `worst_residual`
    with its `conditions` (target, plane, source, wavelength: the worst field), `ray_loss`.
+   `geometry`: thinnest glass and closest air gaps, a report only. `GEOMETRY_ERROR`: surfaces cross;
+   `UNRESOLVED`: never a pass; `LIMIT_NOT_MET`: misses the spec's `geometry: {"profile": ...}`.
+   `findings`: elements, surfaces, location.
 3. `counts`: physical `evaluations` (by role: `start`, `step`, `jacobian`), `cache_hits`,
-   `iterations`, `seconds`. A run that spends most evaluations on `jacobian` with little progress
-   has a poorly scaled variable: revisit `scale`. When a costly source (solid check, MTF) dominates
-   each probe: `solver.difference: "forward"` first (n probes per Jacobian, not 2n; less accurate
-   derivatives), then opt-in `solver.lagged: {"sources": [...], "refresh_every": N}`, which reuses
-   those rows from the last full Jacobian (the first, then every N-th; steps, `best` and convergence
-   stay full; `slsqp` lags constraint sources only). `counts.lagged` shows what was reused. Skipping
-   a source is not offered: a zero row hides its constraint from the solver.
+   `iterations`, `seconds`. Most evaluations on `jacobian` with little progress: a poorly scaled
+   variable, revisit `scale`. When a costly source (solid check, MTF) dominates each probe:
+   `solver.difference: "forward"` first (half the probes; less accurate), then
+   `solver.lagged: {"sources": [...], "refresh_every": N}`, which reuses those rows between full
+   Jacobians (steps, `best` and convergence stay full; `slsqp` lags constraint sources only).
 
 Composing:
 

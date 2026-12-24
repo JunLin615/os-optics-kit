@@ -41,12 +41,16 @@ Press `Ctrl-C` to stop the server cleanly.
 
 Choose **Figure** on a computed result in either viewer. The drawing keeps the revision that was visible when you opened it, even while a new run arrives. Choose **Apply layout to new result** to pick up the new trace with your edits in place. For an archived node, open its inspection page first.
 
-1. Pick **Paper**, **Article** or **Video**. Paper columns are 90 or 180 mm wide with a 300 or 600 dpi PNG. Article images are 1200 or 2400 pixels wide. Video plates use transparent 1920 × 1080 or 3840 × 2160 frames designed for dark footage.
+1. Pick **Paper**, **Article** or **Video**. Paper columns are 90 or 180 mm wide with a 300 or 600 dpi PNG. Article images are 1200 or 2400 pixels wide. Video plates use transparent 1920 × 1080 or 3840 × 2160 frames designed for dark footage. While the studio is open, each preset keeps the size, line weight, color and annotation switches you last set for it. The section, enlarged detail and labels are shared by all three. **Reset** returns the current figure to the defaults of its preset, including the detail and labels. The other presets keep their settings.
 2. Choose a section and a wavelength. An oblique planar path uses a UV section with its physical basis saved in the layout. Two compatible orthogonal sections share one scale. Show all groups or select three or five evenly spaced records from a fan sorted by angle. The section uses the measured outlines and orthogonally projected ray samples.
 3. Enlarge an element or a crossing of the recorded marginal rays. The inset has its own scale bar. Read the calculated metrics for focal length and aberrations.
 4. Drag a label to reposition it, double-click to rename it, or use the controls to reset, undo, adjust line weight or switch to monochrome. **Save layout** records the section, component IDs, labels and their positions. **Load layout** matches those IDs on a subsequent result. **Lock frame** retains the physical bounds for a sequence. If a new result extends past those bounds, reframe the shot.
 
-The standalone viewer downloads an SVG with editable text or a PNG. In an embedded viewer the host handles PNG and layout JSON. **SVG source** opens selectable code for copying. The in-page studio works without a browser automation package.
+The standalone viewer downloads an SVG with editable text or a PNG. In an embedded viewer the host handles PNG and layout JSON. **SVG source** opens selectable code for copying.
+
+With the **Video** preset, **Export all layers** saves one ZIP with `composite`, `optics`, `rays` and `labels` PNG files from the figure on screen. All share one size and origin. The three layers are transparent, and the composite follows the **Transparent** switch. Empty layers are left out, and the page names them. An app that cannot save a ZIP receives the PNG files one by one. **Preview on** shows a transparent figure over a checkerboard, white or dark background. This affects the preview only, never a saved file.
+
+The in-page studio works without a browser automation package.
 
 ### Batch output
 
@@ -169,7 +173,8 @@ outside the run directory:
   exit status, and the attempt has no result for its version (`other-input`).
 - **Run directory:** one live run at a time per run directory. A `live run` into a run directory that another live
   run is still writing is refused with exit status 4 before anything is written (`RUN_DIR_BUSY`); give it another
-  `--out-dir`. Running into the same directory again later is fine: the later run replaces the earlier one, whose
+  `--out-dir`. On Linux and macOS this also holds while an Engine runs on after its `live run` was killed.
+  Running into the same directory again later is fine: the later run replaces the earlier one, whose
   result becomes `replaced`.
 - **Design case:** `--case ID` names the design the run works on: one tab and one seat on the page. Keep the same
   `--case` for every revision of a design, whatever the Project file is called. Give each new design its own
@@ -240,7 +245,8 @@ run with `live run`:
 - **The base file is gone or holds other content, and no case holds it:** `live run` refuses with exit status 4
   before anything is written (`BASE_NOT_REGISTERED`, with the case, the base's digest and file, and the case's
   versions). Declare the parent with `--parent VERSION` or `--parent-project FILE`, or start a new root with
-  `--root`.
+  `--root`. An ordinary run that a host feeds or publishes by itself is not refused: its version has no parent and
+  `parent_basis` `unknown`.
 
 After registration, `live run` writes one line to stderr, so an agent can read which version and attempt it got:
 
@@ -408,7 +414,12 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   command, activity and rate panels and collapses to a line in a close-up. In the workspace, open
   **Diagnostics** to see it. Very small frames can omit the strip.
 - **Results:** a result shows its targets and its spot diagrams, the run's own pupil rays on the image plane. The
-  results of its parent versions stay beside it, and every other case shows its newest result.
+  results of its parent versions stay beside it, and every other case shows its newest result. A run whose Project
+  declares no targets reads **Computation finished · no acceptance target set** (`done` in the rows, tabs and
+  version tree), in neither the met nor the unmet colour. While a later attempt runs, or after it failed, the
+  card says **Earlier run finished** instead. What the Engine says of the model stands on a line of its own
+  under the target count: **Outside the model's scope**, with the light paths still shown, or **Engine status:
+  undetermined**.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
@@ -699,16 +710,16 @@ requirements under `designs`: `id`, `name`, `statement` (and `title`, `spec` as 
 
 The page states what it shows twice, and both agree with `GET /api/snapshot` (the `snapshot` of its envelope):
 
-- **Attributes of `#app`** for the snapshot on screen: `data-revision`, `data-snapshot-id`, `data-status` (`ok`, `waiting`, `error`), `data-result-mode` (`computed_run`, `stale_run`, `geometry_preview`), `data-computed`, `data-freshness` (`CURRENT`, `HISTORICAL`, `UNDETERMINED`, `RUN_ONLY`, or empty when not checked), `data-project-hash`, `data-execution-outcome`, `data-requirement-outcome`, `data-power-available`, `data-power-conserved` (`true`, `false`, or empty when the ledger is withheld), `data-branch-count`, `data-geometry-only` and `data-drawable-ray-count`. Each is the value of the same field of the snapshot, empty where that field is null.
+- **Attributes of `#app`** for the snapshot on screen: `data-revision`, `data-snapshot-id`, `data-status` (`ok`, `waiting`, `error`), `data-result-mode` (`computed_run`, `stale_run`, `geometry_preview`), `data-computed`, `data-freshness` (`CURRENT`, `HISTORICAL`, `UNDETERMINED`, `RUN_ONLY`, or empty when not checked), `data-project-hash`, `data-execution-outcome`, `data-requirement-outcome`, `data-power-available`, `data-power-conserved` (`true`, `false`, or empty when the ledger is withheld), `data-branch-count`, `data-geometry-only` and `data-drawable-ray-count`. Each is the value of the same field of the snapshot, empty where that field is null. `data-requirement-outcome` is `execution.requirement_outcome`, or `target_summary.requirement_outcome` when the snapshot has no execution (a stale run or a geometry preview).
 - **The visible text**: a badge that does not apply is hidden **and empty** (`aria-hidden="true"`), so the page's text never holds the verdict of an earlier snapshot. On a stale run, for example, there is no "Power conserved" anywhere in the DOM.
 
 The active 3D frame (`iframe.engine-frame.active`) carries the same `data-snapshot-id`, and `data-camera` says whether it took over the previous frame's camera (`carried`) or starts on the engine's framing (`default`).
 
 ## Checking a release in a browser
 
-`python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0` (in a checkout of this repository) installs the published wheels into a fresh environment outside the checkout, checks their SHA-256 against PyPI, and follows a saved run, a Project edit and a re-run in one page of a local Chrome, comparing the page, `/api/snapshot` and the engine's `results` commands at each step. `OUT_DIR` receives a JSON record of every check (`released-viewer-check.json`), a screenshot per revision, the engine outputs and the viewer's log; `--kit-source .` checks a build of the checkout instead. No workflow runs it: run it by hand after a release, on each operating system to check (for example Linux and Windows).
+`python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0` (in a checkout of this repository) installs the published wheels into a fresh environment outside the checkout, checks their SHA-256 against PyPI, and follows a saved run, a Project edit and a re-run in one page of a local Chrome, comparing the page, `/api/snapshot` and the engine's `results` commands at each step, and requires that the page carries its camera from one revision to the next. `OUT_DIR` receives a JSON record of every check (`released-viewer-check.json`), a screenshot per revision, the engine outputs and the viewer's log; `--kit-source .` checks a build of the checkout instead. No workflow runs it: run it by hand after a release, on each operating system to check (for example Linux and Windows).
 
-The script never removes or overwrites anything it did not write. `OUT_DIR` and `--work-dir` must not be, contain or lie inside the checkout (or `--kit-source`), and neither may be the other or inside it; paths are compared after resolving `..`, links, junctions and, on Windows, letter case, and a directory that does not exist yet is compared through its deepest existing ancestor, so another spelling of the same place (a `\\?\` prefix, an administrative share) is recognised too. `OUT_DIR` must be new or empty, or a directory the script wrote before: it lists every file and directory it writes there in `released-viewer-check-files.json`, and a later run into that directory removes exactly those entries. A directory holding anything else, and a `--work-dir` that exists and is not empty, are refused with exit status 4 before anything is removed or written. Without `--work-dir` the environments go to a new temporary directory, removed at the end unless `--keep-work`.
+The script never removes or overwrites anything it did not write. `OUT_DIR` and `--work-dir` must not be, contain or lie inside the checkout (or `--kit-source`), and neither may be the other or inside it; paths are compared after resolving `..`, links, junctions and, on Windows, letter case, and a directory that does not exist yet is compared through its deepest existing ancestor, so another spelling of the same place (a `\\?\` prefix, an administrative share) is recognised too. `OUT_DIR` must be new or empty, or a directory the script wrote before: it lists every file and directory it writes there in `released-viewer-check-files.json`, and a later run into that directory removes exactly those entries. A directory holding anything else, and a `--work-dir` that exists and is not empty, are refused with exit status 4 before anything is removed or written. A record that cannot be written, for example because that list was damaged during the check, also gives exit status 4 (`SETUP_ERROR`). Without `--work-dir` the environments go to a new temporary directory, removed at the end unless `--keep-work`.
 
 ## Relation to other commands
 

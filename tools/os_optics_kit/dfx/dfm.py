@@ -254,7 +254,7 @@ def _annulus_note(part: LensPart, r: float) -> list[str]:
     return notes
 
 
-def _thickness_measurement(metric_id: str, what: str, part: LensPart, subject: Subject, context: dict[str, Any],
+def thickness_measurement(metric_id: str, what: str, part: LensPart, subject: Subject, context: dict[str, Any],
                            found: th.Minimum) -> Measurement:
     """An edge or minimum thickness (``thickness.Minimum``): EXACT when certified tight, else BOUNDED between the
     certified lower bound (rounded down) and the attained value (rounded up), ``NOT_TIGHT``."""
@@ -302,7 +302,7 @@ def wall_measurements(part: LensPart, minimum: th.Minimum, edge: th.Minimum, *,
     result = []
     for metric_id, name, found in (("min_thickness_mm", "Smallest glass thickness", minimum),
                                    ("edge_thickness_mm", "Edge thickness", edge)):
-        measure = _thickness_measurement(metric_id, name, part, subject, context, found)
+        measure = thickness_measurement(metric_id, name, part, subject, context, found)
         if rims:
             measure.details.pop("notes", None)  # an explicit shoulder can replace the nominal flat hold
             measure.details["rims"] = rims
@@ -323,7 +323,7 @@ def _element_measurements(part: LensPart) -> list[Measurement]:
         except sm.Unsupported as exc:
             out.append(_m(metric_id, subject, OUT_OF_MODEL_SCOPE, context, reason=exc.code, message=exc.message))
             continue
-        out.append(_thickness_measurement(metric_id, what, part, subject, context, found))
+        out.append(thickness_measurement(metric_id, what, part, subject, context, found))
     out.append(_oversize_edge(part, subject, context))
     diameter = _outline_diameter(part.outline)
     ratio = _exact(Fraction(diameter) / Fraction(ct))

@@ -63,7 +63,7 @@ def _declaration(item: Any, path: str, *, dfx: bool = False) -> None:
                     raise _invalid(path, f"{key} must be a positive finite number")
 
 
-def _layer(value: Any, spec_dir: Path | None) -> pf.Layer:
+def _layer(value: Any, spec_dir: Path | None, path: str = "policy.dfx.profile") -> pf.Layer:
     if isinstance(value, dict):
         # Use the same decimal and validation path as a DFX profile file.
         document = pf.parse_json(wc.canonical_json(value).encode(), "inline")
@@ -72,7 +72,25 @@ def _layer(value: Any, spec_dir: Path | None) -> pf.Layer:
         return pf.bundled_layer(value)
     if isinstance(value, str) and value.strip() and spec_dir is not None:
         return pf.read_layer(spec_dir / value)
-    raise _invalid("dfx.profile", "give an inline profile or a bundled name (files need a spec directory)")
+    raise wc.WorkflowError("SPEC_INVALID", f"{path}: give an inline profile or a bundled name (files need a spec "
+                           "directory)", path=path)
+
+
+def freeze_profile(dfx: dict, spec_dir: Path | None, inputs: list[Path] | None, *, path: str) -> pf.EffectiveProfile:
+    """The effective profile of ``dfx`` (``profile``, ``overlays``), its layers written into ``dfx`` inline so that the
+    spec replays by itself. ``path``: where ``dfx`` is in the spec."""
+
+    if not isinstance(dfx.get("overlays", []), list):
+        raise wc.WorkflowError("SPEC_INVALID", f"{path}.overlays: give a list of profile overlays",
+                               path=f"{path}.overlays")
+    layers = [_layer(v, spec_dir, f"{path}.profile") for v in (dfx.get("profile", pf.DEFAULT_PROFILE),
+                                                               *dfx.get("overlays", []))]
+    profile = pf.build(layers)
+    if inputs is not None:
+        inputs.extend(layer.path for layer in layers if layer.path is not None)
+    normalized = [pf.normalize(layer.document) for layer in layers]
+    dfx.update(profile=normalized[0], overlays=normalized[1:])
+    return profile
 
 
 def load_policy(raw: Any, *, spec_dir: Path | None = None, inputs: list[Path] | None = None) -> Policy:
@@ -94,15 +112,8 @@ def load_policy(raw: Any, *, spec_dir: Path | None = None, inputs: list[Path] | 
             raise _invalid("dfx.rules", "select at least one rule")
         for rule_id, item in rules.items():
             _declaration(item, f"dfx.rules.{rule_id}", dfx=True)
-        if not isinstance(dfx.get("overlays", []), list):
-            raise _invalid("dfx.overlays", "give a list of profile overlays")
-        layers = [_layer(v, spec_dir) for v in (dfx.get("profile", pf.DEFAULT_PROFILE), *dfx.get("overlays", []))]
-        profile = pf.build(layers)
-        if inputs is not None:
-            inputs.extend(layer.path for layer in layers if layer.path is not None)
+        profile = freeze_profile(dfx, spec_dir, inputs, path="policy.dfx")
         ev.check_selection(profile, ev.Selection(rules=tuple(rules), process=dfx.get("process")))
-        normalized = [pf.normalize(layer.document) for layer in layers]
-        dfx.update(profile=normalized[0], overlays=normalized[1:])
     elif not terms:
         raise _invalid("root", "declare terms or DFX rules")
     return Policy(data)

@@ -420,6 +420,28 @@ class Problem:
                 out.append(c.source["mtf"]["observation"])
         return out
 
+    def imaging_request(self, observation: str | None) -> dict[str, Any]:
+        """The imaging request of ``observation``'s MTF constraints: the problem's, its frequencies extended by 0 and
+        every constraint frequency, its fields narrowed to the ones every constraint names. ``None``: the problem's
+        request without a constraint's additions."""
+        request = {**DEFAULT_IMAGING, **self.imaging}
+        specs = self.mtf_specs(observation)
+        if not specs:
+            return request
+        wanted = sorted({float(spec["frequency_cyc_per_mm"]) for spec in specs})
+        request["frequencies_cyc_per_mm"] = sorted({0.0, *[float(f) for f in request.get("frequencies_cyc_per_mm") or []],
+                                                    *wanted})
+        sources = sorted({spec["source_id"] for spec in specs if "source_id" in spec})
+        if "fields" not in request and all("source_id" in spec for spec in specs) and \
+                0 < len(sources) <= MAX_IMAGING_FIELDS:
+            request["fields"] = sources
+        return request
+
+    def mtf_specs(self, observation: str | None) -> list[dict[str, Any]]:
+        """The ``mtf`` sources of the constraints that read ``observation``."""
+        return [c.source["mtf"] for c in self.constraints
+                if "mtf" in c.source and c.source["mtf"]["observation"] == observation]
+
     def uses(self, kind: str) -> bool:
         """Whether an objective or constraint reads a source of ``kind`` (``SOURCE_KINDS``)."""
         return any(kind in item.source for item in self.sourced())
@@ -781,18 +803,9 @@ class Adapter:
                               f"system.{quantity} ({system.get('input_plane')} to {system.get('output_plane')})"}
 
     def _imaging_request(self, ev: Any, observation: str) -> dict[str, Any]:
-        """The imaging request of ``observation``'s MTF constraints: the problem's, its frequencies extended by 0 and
-        every constraint frequency, its fields and lines narrowed to the ones every constraint names."""
-        request = {**DEFAULT_IMAGING, **self.problem.imaging}
-        specs = [c.source["mtf"] for c in self.problem.constraints
-                 if "mtf" in c.source and c.source["mtf"]["observation"] == observation]
-        wanted = sorted({float(spec["frequency_cyc_per_mm"]) for spec in specs})
-        request["frequencies_cyc_per_mm"] = sorted({0.0, *[float(f) for f in request.get("frequencies_cyc_per_mm") or []],
-                                                    *wanted})
-        sources = sorted({spec["source_id"] for spec in specs if "source_id" in spec})
-        if "fields" not in request and all("source_id" in spec for spec in specs) and \
-                0 < len(sources) <= MAX_IMAGING_FIELDS:
-            request["fields"] = sources
+        """:meth:`Problem.imaging_request` with its lines narrowed to the ones every constraint names."""
+        request = self.problem.imaging_request(observation)
+        specs = self.problem.mtf_specs(observation)
         if "wavelengths_nm" not in request and all("wavelength_nm" in spec for spec in specs):
             # the Engine matches a requested line within 1e-6 nm: ask for its own line wavelengths
             lines = sorted({float(p.wavelength_nm) for p in getattr(ev.result, "paths", ()) or ()})

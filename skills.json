@@ -242,8 +242,8 @@
         "tools/field-points/lens.md",
         "tools/field-points/traps.md"
       ],
-      "tokens": 898,
-      "sha256": "f4eda7a8ec5a7e03cdda320d96b8fed29113d70053c1a6dafdf76f263f6483b4"
+      "tokens": 899,
+      "sha256": "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f"
     },
     {
       "name": "figure",
@@ -795,8 +795,8 @@
     },
     {
       "path": "tools/field-points.md",
-      "sha256": "f4eda7a8ec5a7e03cdda320d96b8fed29113d70053c1a6dafdf76f263f6483b4",
-      "tokens": 898
+      "sha256": "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f",
+      "tokens": 899
     },
     {
       "path": "tools/field-points/focus.md",
@@ -805,8 +805,8 @@
     },
     {
       "path": "tools/field-points/lens.md",
-      "sha256": "95b9d8fd133b38e126d0a0d612fc7189cafdcbe5e286acdff24fc23dec9ca656",
-      "tokens": 507
+      "sha256": "4163335d8fa495a8e12da32339eeec600b51e4e1d5a279620cd74fbe5b1f6c6e",
+      "tokens": 537
     },
     {
       "path": "tools/field-points/traps.md",
@@ -905,13 +905,13 @@
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "6ead52a9bfea5e7ab591982a27b0ebc5c1ab2e57a36dd2ebfac2556d85ff09c6",
-      "tokens": 894
+      "sha256": "ab3f339d8858ddc5214b497a1913d9123c00de45caa4702549c1a07cb3da431e",
+      "tokens": 900
     },
     {
       "path": "tools/optimize/spec.md",
-      "sha256": "eaa2ee165e586f0edec451b2552dc7ff28ae77026348ee6d2a8204aa37816b9d",
-      "tokens": 879
+      "sha256": "022256f576c24fe55e88427aa2843c5e0e2283ba81a9d9761c151254e4296be0",
+      "tokens": 893
     },
     {
       "path": "tools/plot.md",

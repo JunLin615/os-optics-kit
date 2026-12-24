@@ -6,8 +6,10 @@ variables' bounds and returns every physical evaluation it made with the solver'
 * **Scaled variables.** The solvers work in ``z = (x - x_start) / scale`` per variable, so a unit step is one variable
   scale; ``x_scale: "variables"`` keeps that metric for ``trf`` (``"jac"`` lets SciPy rescale by the Jacobian).
 * **Finite differences are evaluations.** Derivatives are central differences (``difference: "forward"`` for one-sided)
-  with the step ``diff_step`` in variable scales, one-sided where a central probe would leave the bounds. Every probe is
-  an adapter evaluation: it is counted, cached and recorded like any other candidate, and it never leaves the bounds.
+  with the step ``diff_step`` in variable scales, one-sided where a central probe would leave the bounds, and between
+  the two bounds where they are closer than one step on either side; the quotient divides by the displacement
+  evaluated. Every probe is an adapter evaluation: it is counted, cached and recorded like any other candidate, and it
+  never leaves the bounds.
 * **Cache.** Evaluations are cached by the exact candidate vector: a repeated point costs nothing and is counted once
   (``cache_hits`` counts the repeats).
 * **Budget.** ``max_evaluations`` caps the physical evaluations (the start included). The evaluation that would exceed
@@ -48,6 +50,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import sys
 import time
 from typing import Any, Callable, Sequence
 
@@ -62,7 +65,12 @@ ROLES = ("start", "step", "jacobian")
 
 
 class SettingsError(ValueError):
-    """Solver settings that cannot run (raised when the settings are built)."""
+    """Solver settings that cannot run (raised when the settings are built). ``path``: the member of an optimize spec's
+    ``solver`` the refusal is about, where it has a name of its own there."""
+
+    def __init__(self, message: str, path: str | None = None) -> None:
+        super().__init__(message)
+        self.path = path
 
 
 def _positive(value: Any) -> bool:
@@ -128,6 +136,9 @@ class Settings:
         for name in ("ftol", "xtol", "gtol", "diff_step"):
             if not _positive(getattr(self, name)):
                 raise SettingsError(f"{name} must be a positive finite number")
+        if self.method == "trf" and max(self.ftol, self.xtol, self.gtol) < sys.float_info.epsilon:
+            raise SettingsError(f"ftol, xtol and gtol are all below machine epsilon ({sys.float_info.epsilon:.3g}), which "
+                                "turns every convergence test of trf off: raise at least one", "tolerances")
         if self.difference not in DIFFERENCES:
             raise SettingsError(f"difference is one of {', '.join(DIFFERENCES)}")
         if self.x_scale not in X_SCALES:
@@ -369,7 +380,8 @@ class _Space:
 
 
 def _probes(z: Sequence[float], space: _Space, step: float, difference: str) -> list[tuple[list[float], list[float], float]]:
-    """Per variable: ``(z_plus, z_minus, h)`` of a difference quotient, one-sided where a probe leaves the bounds."""
+    """Per variable: ``(z_plus, z_minus, h)`` of a difference quotient, one-sided where a probe leaves the bounds and
+    from bound to bound where a step fits on neither side. ``h`` is the displacement of the two probes."""
     out = []
     for i, zi in enumerate(z):
         up, down = list(map(float, z)), list(map(float, z))
@@ -379,9 +391,12 @@ def _probes(z: Sequence[float], space: _Space, step: float, difference: str) -> 
         elif zi + step <= space.high[i]:
             up[i] = zi + step
             out.append((up, down, step))
-        else:
+        elif zi - step >= space.low[i]:
             down[i] = zi - step
             out.append((up, down, step))
+        else:
+            up[i], down[i] = space.high[i], space.low[i]
+            out.append((up, down, space.high[i] - space.low[i]))
     return out
 
 

@@ -34,19 +34,18 @@ as a component named ``D1:G1`` next to the cemented ``D1``) and ``BAD_ARGUMENT``
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from .. import workflow_common as wc
 from .lens_model import (
-    BACK, CIRCLE, FRONT, RECTANGLE, Coating, ElementProblem, LensPart, LensSurface, Material, Outline, PartSource,
+    BACK, CIRCLE, FRONT, RECTANGLE, BodyFace, Coating, ElementProblem, GlassBody, LensPart, LensSurface, Material, Outline, PartSource,
     decimal_text,
 )
 
@@ -68,7 +67,7 @@ class Selection:
     ``{"requested", "element_ids"}``), ``lens_ids`` (every spelling of a lens element of the Project: components, units,
     ``UNIT/MEMBER`` and ``:Gn`` IDs), ``project`` (``{"name", "sha256", "catalog_version", "configuration"}``) and
     ``solids``: the Engine's optical-solid report of the lowered Project (``OpticalSolidsReport.as_dict()``; ``None``
-    when the lowering states none)."""
+    when the lowering states none) and ``bodies``: every placed glass body of the Project, selected or not."""
 
     parts: tuple[LensPart, ...]
     problems: tuple[ElementProblem, ...]
@@ -76,6 +75,7 @@ class Selection:
     lens_ids: frozenset[str]
     project: dict = field(default_factory=dict)
     solids: dict | None = None
+    bodies: tuple[GlassBody, ...] = ()
 
 
 # --------------------------------------------------------------------------------------------- reading
@@ -106,24 +106,11 @@ def _read_source(source: Path) -> tuple[dict, str, str | None]:
 
 
 def _configured(document: dict, configuration: str | None) -> dict:
-    """The Project of one configuration, or the Project itself when it declares none (``field_points.configured``)."""
-
-    ids = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
-    if not ids:
-        if configuration is not None:
-            raise wc.WorkflowError("CONFIGURATION_UNKNOWN", f"the Project declares no configurations, so there is no "
-                                   f"{configuration!r}", configurations=[])
-        return copy.deepcopy(document)
-    if configuration is None:
-        raise wc.WorkflowError("CONFIGURATION_REQUIRED", "the Project declares configurations: choose one with "
-                               "--configuration", configurations=ids)
-    if configuration not in ids:
-        raise wc.WorkflowError("CONFIGURATION_UNKNOWN", f"no configuration {configuration!r}", configurations=ids)
+    """``wc.configured``, with the Engine's refusal of the Project as ``PROJECT_INVALID``."""
     from os_optics.local import LocalRunError
-    from os_optics.local.configurations import configured_project
 
     try:
-        return configured_project(document, configuration).payload()
+        return wc.configured(document, configuration)
     except LocalRunError as exc:
         raise wc.WorkflowError("PROJECT_INVALID", f"the Engine refuses the Project: {exc}",
                                problems=_problems(exc)) from None
@@ -436,6 +423,16 @@ class _Builder:
     # ----------------------------------------------------------------------------- one glass element
 
     def build(self, glass_id: str) -> LensPart | ElementProblem:
+        part = self.geometry(glass_id)
+        if isinstance(part, ElementProblem):
+            return part
+        element, k = self.index.glass[glass_id]
+        invalid = self._body_problem(part, element, element.model.surfaces[k], element.model.surfaces[k + 1])
+        return part if invalid is None else replace(invalid, part=part)
+
+    def geometry(self, glass_id: str) -> LensPart | ElementProblem:
+        """The part as the Project states it, before the check that its glass is a valid body."""
+
         element, k = self.index.glass[glass_id]
         model = element.model
         front, back = model.surfaces[k], model.surfaces[k + 1]
@@ -457,14 +454,12 @@ class _Builder:
                 clear_aperture=_clear(s), edge=_own_edge(s, outline_dec),
                 coating=self.coating(element, s.coating_id)))
         group = self._group(element, k)
-        part = LensPart(
+        return LensPart(
             element_id=glass_id, source=self.source(element), material=self.material(element, model.media[k]),
             outline=outline, front=surfaces[0], back=surfaces[1],
             centre_thickness_text=decimal_text(Decimal(back.vertex_z_mm) - origin), model_vertex_z_mm=float(origin),
             glass_index=None if len(element.glass) == 1 else [g for g, _ in element.glass].index(glass_id) + 1,
             group=group, notes=self.notes(element))
-        invalid = self._body_problem(part, element, front, back)
-        return part if invalid is None else invalid
 
     def _group(self, element: _Element, k: int) -> tuple[str, ...]:
         media = element.model.media
@@ -563,6 +558,51 @@ class _Builder:
                               {"model_kind": element.model_kind, "optical_role": element.component.get("optical_role")})
 
 
+    # ----------------------------------------------------------------------------- placed bodies
+
+    def bodies(self) -> tuple[GlassBody, ...]:
+        """Every glass body where the Project places it, array cells included."""
+
+        from os_optics.optical_solids import placed_elements
+
+        poses = {c.instance_id: c.nominal_pose for c in self.index.project.components}
+        placed, _units = placed_elements(self.index.lowered.elements, poses)
+        found: list[GlassBody] = []
+        faces: dict[str, list[tuple[BodyFace, BodyFace]]] = {}
+        for item in placed:
+            instance = str(item.instance_id or item.element.instance_id)
+            own = instance if item.member_id is None else f"{instance}/{item.member_id}"
+            element = self.index.elements.get(self.index.cells.get(own, own))
+            if element is None or not element.glass:
+                continue
+            if element.element_id not in faces:
+                faces[element.element_id] = self._faces(element)
+            x, y, z = (float(v) for v in item.position_mm)
+            qw, qx, qy, qz = (float(v) for v in item.quaternion_wxyz)
+            found += [GlassBody(element.element_id, instance, item.member_id, front, back, (x, y, z), (qw, qx, qy, qz),
+                                element.array) for front, back in faces[element.element_id]]
+        return tuple(found)
+
+    def _faces(self, element: _Element) -> list[tuple[BodyFace, BodyFace]]:
+        """The outer faces of each run of glass gaps with no air between them."""
+
+        def face(glass_id: str, k: int, back: bool) -> BodyFace:
+            part, native = self.geometry(glass_id), element.model.surfaces[k + back]
+            outline = _outline(element.model.edge_radius_mm is not None, *element.model.gap_outline_mm(k))
+            vertex = Decimal(native.vertex_z_mm)
+            if isinstance(part, ElementProblem):
+                return BodyFace(native.surface_id, vertex, outline, problem=part.code)
+            return BodyFace(native.surface_id, vertex, outline, part.back if back else part.front)
+
+        runs: list[list[tuple[str, int]]] = []
+        for glass_id, k in element.glass:
+            if runs and runs[-1][-1][1] == k - 1:
+                runs[-1].append((glass_id, k))
+            else:
+                runs.append([(glass_id, k)])
+        return [(face(*run[0], False), face(*run[-1], True)) for run in runs]
+
+
 # --------------------------------------------------------------------------------------------- entry point
 
 def read_selection(source: Path, requested: Sequence[str], *, configuration: str | None = None,
@@ -625,7 +665,7 @@ def read_selection(source: Path, requested: Sequence[str], *, configuration: str
         lens_ids=lens_ids,
         project={"name": name, "sha256": sha256, "catalog_version": lowered.catalog_version,
                  "configuration": configuration},
-        solids=_solids_report(lowered))
+        solids=_solids_report(lowered), bodies=builder.bodies())
 
 
 def _lens_like(index: _Index, lens_ids: frozenset[str], ident: str) -> bool:
