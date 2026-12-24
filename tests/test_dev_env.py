@@ -88,6 +88,15 @@ class DevEnv(unittest.TestCase):
             code = dev_env.main(["--engine", str(self.engine), "--version", "next", "--out", str(self.tmp / "out")])
         self.assertEqual((code, json.loads(err.getvalue())["error"]["code"]), (4, "VERSION_INVALID"))
 
+    def test_the_indexes_of_the_kit_wheel_state_its_version(self):
+        for name in dev_env.VERSION_FILES[dev_env.KIT]:
+            (self.tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(dev_env.ROOT / name, self.tmp / name)
+        dev_env.set_version(dev_env.KIT, self.tmp, "", "9.9.9")
+        stated = {json.loads((self.tmp / name).read_text(encoding="utf-8"))["kit_version"]
+                  for name in ("skills.json", "cases.json")}
+        self.assertEqual(stated, {"9.9.9"})
+
     def test_a_source_that_is_not_there_is_refused(self):
         self.refused("REVISION_UNKNOWN", dev_env.named, "os-optics", f"{self.engine}@{'0' * 40}", False, self.scratch)
         self.refused("SOURCE_MISSING", dev_env.listed, "os-optics", {"commits": {}}, self.scratch)

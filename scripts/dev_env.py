@@ -55,9 +55,9 @@ KIT, ENGINE, LENS = "os-optics-kit", "os-optics", "os-optics-lens"
 REPO = "https://github.com/JunLin615/{}.git"
 RECORD = f"{KIT}.build.json"
 #: the files that state each version, and the line that does
-VERSION_FILES = {KIT: ("tools/os_optics_kit/_version.py",), ENGINE: ("src/os_optics/_version.py",),
-                 LENS: ("pyproject.toml", "src/os_optics_lens/__init__.py")}
-VERSION_LINE = re.compile(r"^(?P<name>__version__|version) = \"(?P<version>[^\"]+)\"", re.M)
+VERSION_FILES = {KIT: ("tools/os_optics_kit/_version.py", "skills.json", "cases.json"),
+                 ENGINE: ("src/os_optics/_version.py",), LENS: ("pyproject.toml", "src/os_optics_lens/__init__.py")}
+VERSION_LINE = re.compile(r"^(?P<lead>(?:__version__|version) = |  \"kit_version\": )\"(?P<version>[^\"]+)\"", re.M)
 ENGINE_RANGE = re.compile(r"\"os-optics(?P<range>[<>=!~][^\"]*)\"")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -260,7 +260,7 @@ def set_version(name: str, folder: Path, suffix: str, version: str | None = None
     for relative in VERSION_FILES[name]:
         path = folder / relative
         text = path.read_text(encoding="utf-8") if path.is_file() else ""
-        text, count = VERSION_LINE.subn(lambda m: f'{m["name"]} = "{version or m["version"] + suffix}"', text)
+        text, count = VERSION_LINE.subn(lambda m: f'{m["lead"]}"{version or m["version"] + suffix}"', text)
         if count != 1:
             raise Refused("VERSION_UNREADABLE", f"{name}: {relative} states {count or 'no'} versions")
         path.write_text(text, encoding="utf-8", newline="\n")
