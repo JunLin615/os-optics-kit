@@ -37,6 +37,9 @@ Ordinary `view` (without `--embed`) is unchanged: it publishes nothing and keeps
 An embedded viewer answers only requests whose `Host` header is its canonical `127.0.0.1:<port>`; any other host
 name, including `localhost`, gets `403 FORBIDDEN_HOST`.
 
+Every response asks the browser for a process of its own (`Origin-Agent-Cluster: ?1`). In Chromium a workbench served
+from `127.0.0.1` therefore keeps answering clicks and typing while the viewer draws a heavy scene.
+
 ## Frame policy
 
 Every response of an embedded viewer omits `X-Frame-Options` and sends
