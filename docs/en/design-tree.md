@@ -315,7 +315,8 @@ provenance line of such a commit carries `"auto": true` and `"kind": "run"`.
   print the same line, and stdout stays exactly what the Engine printed. `created` is false when the solution's
   newest node already records this content: the run returns that node and adds nothing.
 - **A commit that fails never fails the run.** The exit status stands. `live run` prints
-  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}` on stderr: `reason` is the refusal's code and
+  `{"warning": {"code": "NODE_NOT_RECORDED", "message", "reason"}}` on stderr: `reason` is the refusal's code
+  (`INTERRUPTED` for Ctrl-C after the run finished) and
   `message` ends with the command that records the run by hand, with its real paths: `os-optics-kit node commit
   <Project> --run <run>` (for a study `--artifact study.result=<summary>`), outside a host `--workspace W
   --requirement ID --branch S` naming where the run belonged, and `--no-mark`, since an automatic node is no

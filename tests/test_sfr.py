@@ -416,6 +416,21 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(summary["comparison"]["scalars"]["tangential"]["points"], len(rows))
         self.assertIn("not included", summary["comparison"]["statement"])
 
+    def test_an_unsettled_design_curve_is_named(self):
+        document = json.loads(DESIGN.read_text(encoding="utf-8"))
+        for quantity in document["quantities"]:
+            if quantity["quantity_id"] == "SRC0#0.mtf_tangential":
+                quantity["convergence"]["converged"] = False
+        design = self.tmp / "unsettled.json"
+        design.write_text(json.dumps(document), encoding="utf-8")
+        for path, status in ((DESIGN, "KNOWN"), (design, "NOT_CONVERGED")):
+            summary, comparison, _rows = self.compare("--design", path, "--design-line", "SRC0#0",
+                                                      "--design-direction", "tangential", "--pixel-pitch-um", "5")
+            self.assertEqual(summary["comparison"]["curve_status"], {"tangential": status})
+            self.assertEqual(comparison["design"]["curve_status"]["tangential"]["status"], status)
+            aspects = [row["aspect"] for row in comparison["input_differences"]]
+            self.assertEqual("convergence" in aspects, status != "KNOWN")
+
     def test_utf16_redirected_engine_json_is_read(self):
         utf16 = self.tmp / "imaging-utf16.json"
         utf16.write_bytes(DESIGN.read_text(encoding="utf-8").encode("utf-16"))

@@ -566,3 +566,19 @@ def test_the_hint_of_an_unrecorded_run_records_it_as_the_automatic_commit_would(
     store = _store(ws, design)
     label = sol.node_labels(store)[result["node_id"]]
     assert (label["label"], label["milestone"]) == ("s1\u00b72", False)
+
+
+@needs_engine
+def test_an_interrupt_during_the_automatic_commit_keeps_the_runs_exit_code(tmp_path):
+    """kit#201: Ctrl-C after the summary was printed. The run stands; one warning says that it was not recorded and
+    how to record it, and the attempt's end record keeps it."""
+    ws, design, project = _workspace(tmp_path)
+    expected, _out, _lines = _run(project, "r0")
+    tf.write_json(project, tf.radius_project(13.0))
+    with mock.patch("os_optics_kit.tree.commit", side_effect=KeyboardInterrupt):
+        code, out, lines = _run(project, "r1")
+    assert code == expected and json.loads(out)
+    [warning] = [line["warning"] for line in lines if "warning" in line]
+    assert (warning["code"], warning["reason"]) == ("NODE_NOT_RECORDED", "INTERRUPTED"), warning
+    assert "node commit" in warning["message"]
+    assert not [line for line in lines if "node" in line]
