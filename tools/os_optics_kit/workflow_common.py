@@ -1095,21 +1095,37 @@ def freshness(project, run_dir, *, verify=True, catalog=None):
     With ``verify`` (the default) the Engine also checks the run's files against their recorded hashes
     (``integrity``). A run whose files do not verify is ``HISTORICAL`` with the reason ``RUN_UNVERIFIED`` and its
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
-    it as the current result of ``project``.
+    it as the current result of ``project``. That includes a run whose edited record the Engine can no longer read.
 
     ``run_dir`` may also be the run's files already read (``{file name: bytes}``; ``run_dir`` is then null in the
     result): the answer is about exactly those bytes."""
-    from os_optics.local.freshness import run_freshness
+    from os_optics.local.freshness import RunNotReadable, run_freshness
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
     where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
-    result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify), catalog=catalog)}
+    try:
+        result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify), catalog=catalog)}
+    except RunNotReadable:
+        integrity = _integrity(run_dir) if verify else {}
+        if integrity.get("consistent") is not False:  # not a changed run: no run at all
+            raise
+        result = {"run_dir": where, "integrity": integrity}
     integrity = result.get("integrity") or {}
     if integrity.get("checked") and not integrity.get("consistent"):
         result["freshness"] = "HISTORICAL"
         result["reasons"] = [*(r for r in result.get("reasons") or [] if r != "RUN_UNVERIFIED"), "RUN_UNVERIFIED"]
         result["problems"] = list(integrity.get("problems") or [])[:5]
     return result
+
+
+def _integrity(run):
+    """The Engine's check of a run's files against their recorded hashes; ``{}`` when it cannot read the run."""
+    from os_optics.results import ResultsError, load_run
+
+    try:
+        return load_run(run, verify=True).describe()["integrity"]
+    except (ResultsError, OSError, ValueError):
+        return {}
 
 
 # --------------------------------------------------------------------------------------------- CLI output

@@ -1,6 +1,9 @@
 """Summarize a saved local run without rerunning the simulation.
 
-Usage: os-optics-kit summary RUN_DIR [--details]   (or: python -m os_optics_kit summary RUN_DIR)
+Usage: os-optics-kit summary RUN_DIR [--configuration ID] [--details]
+(or: python -m os_optics_kit summary RUN_DIR)
+
+A run of a Project with configurations holds one run per configuration: --configuration names the one to read.
 
 A run whose files do not match their recorded hashes is summarized as stored: "integrity" holds consistent false
 and the problems, and one JSON line {"warning": {"code": "RUN_INTEGRITY_FAILED", ...}} goes to stderr.
@@ -206,16 +209,20 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
     return summary
 
 
-def summarize_run(directory, *, details=False, verify=True):
+def summarize_run(directory, *, details=False, verify=True, configuration=None):
     """Read a native local run and, with ``verify`` (the default), check its files against their recorded hashes
     (``integrity``); do not modify its files. ``verify=False`` reads the run as stored: ``integrity.checked`` is
-    then false."""
+    then false. ``configuration``: the one to read of a run of a Project with configurations."""
     from .design_scope import guard_delivery
 
     guard_delivery("summary")
     from os_optics.results import load_run
 
     directory = Path(directory)
+    if configuration is not None:
+        from .mtf import resolve_run
+
+        directory = resolve_run(directory, configuration)
     results = load_run(directory, verify=bool(verify))
     artifacts = {"run_directory": directory, "manifest": directory / "manifest.json"}
     artifacts.update({item["role"]: directory / item["name"]
@@ -241,7 +248,8 @@ def emit_cli(workflow, *, exit_status_key="requirement_outcome", include_exit_co
     except SystemExit as exc:  # --help
         return exit_status(exc)
     except Exception as exc:  # noqa: BLE001 - every failure becomes a JSON error
-        print(json.dumps({"error": error_document(exc)}, ensure_ascii=True), file=sys.stderr)
+        error = exc.as_dict() if hasattr(exc, "as_dict") else error_document(exc)
+        print(json.dumps({"error": error}, ensure_ascii=True), file=sys.stderr)
         return ERROR_EXIT
     print(output)
     return code
@@ -251,14 +259,15 @@ def main(argv=None):
     def workflow():
         parser = ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
         parser.add_argument("directory", type=Path, help="Saved local run directory")
+        parser.add_argument("--configuration", metavar="ID", help="Configuration of a run of a Project with them")
         parser.add_argument("--details", action="store_true", help="Include the complete power ledger")
         args = parser.parse_args(argv)
         require_engine()
-        summary = summarize_run(args.directory, details=args.details)
+        summary = summarize_run(args.directory, details=args.details, configuration=args.configuration)
         integrity = summary["integrity"]
         if integrity["checked"] and not integrity["consistent"]:
             print(json.dumps({"warning": {"code": "RUN_INTEGRITY_FAILED", "problems": integrity["problems"],
-                                          "check": f'os-optics project verify "{args.directory}"'}},
+                                          "check": f'os-optics project verify "{summary["artifacts"]["run_directory"]}"'}},
                              ensure_ascii=True, separators=(",", ":")), file=sys.stderr)
         return summary
 

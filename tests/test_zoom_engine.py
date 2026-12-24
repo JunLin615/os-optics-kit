@@ -234,6 +234,27 @@ class ZoomEngineTests(unittest.TestCase):
         self.assertIn("| wide | PASS |", (self.root / "out" / "report.md").read_text(encoding="utf-8").replace(
             "| z001 ", ""))
 
+    def test_summary_reads_one_configuration_of_a_run(self):
+        from os_optics.local import run_configured_project
+        from os_optics_kit.cli import main
+
+        def summary(*argv):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(["summary", *map(str, argv)])
+            return code, json.loads(out.getvalue() or err.getvalue())
+
+        run = self.root / "configured-run"
+        run_configured_project(zoom_project(), output_dir=run)
+        self.assertEqual(summary(run, "--configuration", "mid"), summary(run / "configurations" / "mid"))
+        spots = [next(t["value"] for t in summary(run, "--configuration", cid)[1]["targets"] if t["id"] == "axis_spot")
+                 for cid in ("wide", "tele")]
+        self.assertLess(spots[0], spots[1])
+        code, reply = summary(run, "--configuration", "efl_040p00")
+        self.assertEqual((code, reply["error"]["code"]), (4, "CONFIGURATION_UNKNOWN"))
+        self.assertEqual(reply["error"]["configurations"], ["wide", "mid", "tele"])
+        self.assertEqual(summary(run)[0], 4)
+
     def test_existing_output_is_refused_without_overwrite(self):
         code, summary, stderr = _zoom(self.spec, self.root / "out", self.base)
         self.assertEqual(code, 4)
