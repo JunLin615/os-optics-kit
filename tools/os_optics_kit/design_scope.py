@@ -27,11 +27,13 @@ The values are the host's word, like the team's actor: they keep honest agents a
 
 What is registered is a *requirement* (what is to be designed; "design" is its name in storage: ``designs/``,
 ``design.json``, ``d-...`` ids, ``DSH_OSO_DESIGN_*``). Its registration (schema ``os-optics.design``, ``v`` 1) holds
-``name`` (short, at most ``NAME_MAX`` characters), ``requirement`` (the full statement, at most ``STATEMENT_MAX``) and
-``revisions`` (``[{"at", "requirement"}]``: the earlier statements, oldest first, ``at`` the time each was replaced;
-the newest ``REVISIONS_MAX`` kept). Writers keep ``title`` equal to the name and ``spec`` to the start of the
-statement, and a reader of a registration written before these fields takes ``title`` and ``spec`` in their place
-(``requirement_view``).
+``name`` (short, at most ``NAME_MAX`` characters), ``requirement`` (the full statement, at most ``STATEMENT_MAX``),
+``revisions`` (``[{"at", "requirement", "by"}]``: the earlier statements, oldest first, ``at`` the time each was
+replaced and ``by`` who replaced it; the newest ``REVISIONS_MAX`` kept) and ``original`` (``{"requirement", "by"}``:
+the first statement and who wrote it, never dropped). ``by`` is one of ``AUTHORS`` and absent where nobody recorded
+it. Writers keep ``title`` equal to the name and ``spec`` to the start of the statement, and a reader of a
+registration written before these fields takes ``title`` and ``spec`` in their place (``requirement_view``). What a
+host writes: ``docs/design-tree/README.md``.
 
 Outside a host (no binding in the environment) the workspace names its own current requirement and solution in
 ``<workspace>/.os-optics/current.json`` (``{"schema": "os-optics-kit.current", "v": 1, "requirement": "d-...",
@@ -255,6 +257,8 @@ NAME_MAX = 60
 STATEMENT_MAX = 4000
 SPEC_MAX = 300
 REVISIONS_MAX = 20
+#: Who wrote a statement: the person (in the host's own interface) or the assistant (a tool or a command).
+AUTHORS = ("user", "assistant")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -276,25 +280,45 @@ def requirement_statement(record: Mapping[str, Any]) -> str:
     return ""
 
 
+def _author(entry: Mapping[str, Any]) -> dict[str, str]:
+    """``{"by"}`` when the entry records one of ``AUTHORS``, else nothing: a missing author is never guessed."""
+    return {"by": entry["by"]} if entry.get("by") in AUTHORS else {}
+
+
 def requirement_revisions(record: Mapping[str, Any]) -> list[dict[str, str]]:
-    """The earlier statements of a requirement, oldest first (``[{"at", "requirement"}]``); entries of another shape
-    are skipped."""
+    """The earlier statements of a requirement, oldest first (``[{"at", "requirement", "by"}]``, ``by`` only where it
+    was recorded); entries of another shape are skipped."""
     found = record.get("revisions")
     if not isinstance(found, list):
         return []
-    return [{"at": entry["at"], "requirement": entry["requirement"]} for entry in found
+    return [{"at": entry["at"], "requirement": entry["requirement"], **_author(entry)} for entry in found
             if isinstance(entry, dict) and isinstance(entry.get("at"), str)
             and isinstance(entry.get("requirement"), str)]
 
 
+def requirement_original(record: Mapping[str, Any]) -> dict[str, str] | None:
+    """The first statement of a requirement (``{"requirement", "by"}``, ``by`` only where it was recorded). A
+    registration without ``original`` still holds it while its ``revisions`` are all there; once they are full or
+    damaged the oldest one may not be the first, and the answer is None, as it is without any statement."""
+    kept = record.get("original")
+    if isinstance(kept, dict) and isinstance(kept.get("requirement"), str) and kept["requirement"].strip():
+        return {"requirement": kept["requirement"], **_author(kept)}
+    listed, revisions = record.get("revisions") or [], requirement_revisions(record)
+    if not isinstance(listed, list) or len(listed) != len(revisions) or len(listed) >= REVISIONS_MAX:
+        return None
+    first = revisions[0]["requirement"] if revisions else requirement_statement(record)
+    return {"requirement": first} if first else None
+
+
 def requirement_view(record: Mapping[str, Any]) -> dict[str, Any]:
     """What a reader shows of a registration (``read_design``), whichever kit or host wrote it: ``{"id", "name",
-    "statement", "revisions", "created_at", "updated_at"}``. ``name`` falls back to ``title`` and ``statement`` to
-    ``spec``; ``updated_at`` to ``created_at``."""
+    "statement", "revisions", "original", "created_at", "updated_at"}``. ``name`` falls back to ``title`` and
+    ``statement`` to ``spec``; ``updated_at`` to ``created_at``; ``original``: ``requirement_original``."""
     created = record.get("created_at") if isinstance(record.get("created_at"), str) else None
     updated = record.get("updated_at") if isinstance(record.get("updated_at"), str) else created
     return {"id": record.get("id"), "name": requirement_name(record), "statement": requirement_statement(record),
-            "revisions": requirement_revisions(record), "created_at": created, "updated_at": updated}
+            "revisions": requirement_revisions(record), "original": requirement_original(record),
+            "created_at": created, "updated_at": updated}
 
 
 # --------------------------------------------------------------------------------------------- outside a host
@@ -445,6 +469,13 @@ def check_statement(statement: Any) -> str:
     return text
 
 
+def check_author(by: Any) -> str:
+    """Who wrote a statement, one of ``AUTHORS`` (``ARGUMENTS_INVALID`` otherwise)."""
+    if by not in AUTHORS:
+        raise WorkflowError("ARGUMENTS_INVALID", f"by {by!r}: one of {', '.join(AUTHORS)}", choices=list(AUTHORS))
+    return by
+
+
 def default_name(text: Any) -> str:
     """A name made from any text (a Project's name, a file stem): its first line, cut to ``NAME_MAX`` characters."""
     lines = text.strip().splitlines() if isinstance(text, str) else []
@@ -460,15 +491,15 @@ def _write_design(workspace: str | os.PathLike, record: dict[str, Any]) -> None:
     write_text_atomic(path, json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 
 
-def create_requirement(workspace: str | os.PathLike, *, name: str, statement: str = "",
+def create_requirement(workspace: str | os.PathLike, *, name: str, statement: str = "", by: str = "assistant",
                        environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Register a new requirement in a workspace used outside a host and return its record. The id is ``d-`` and 12
     hex characters; ``created_by`` is the session the environment attests, else ``kit``; ``title`` and ``spec`` repeat
-    the name and the start of the statement for a reader that predates ``name`` and ``requirement``. It is not made
-    current (``write_current``)."""
+    the name and the start of the statement for a reader that predates ``name`` and ``requirement``; ``original`` keeps
+    a statement given here and who wrote it (``by``). It is not made current (``write_current``)."""
     if current(environ) is not None:
         raise host_owned("a new requirement")
-    name, statement = check_name(name), check_statement(statement)
+    name, statement, by = check_name(name), check_statement(statement), check_author(by)
     env = os.environ if environ is None else environ
     session = _value(env, "DSH_OSO_ROOT_SESSION_ID") or _value(env, "DSH_SESSION_ID") or _KIT_ACTOR
     at = timestamp()
@@ -479,22 +510,28 @@ def create_requirement(workspace: str | os.PathLike, *, name: str, statement: st
             folder.mkdir(parents=True, exist_ok=False)  # a taken id (another writer's, this instant) is never reused
         except FileExistsError:
             continue
-        record = {"schema": DESIGN_SCHEMA, "v": 1, "id": design, "name": name, "requirement": statement,
-                  "revisions": [], "title": name, "spec": _spec(statement), "created_at": at, "updated_at": at,
-                  "created_by": {"root": session[:200]}, "source": None}
+        record: dict[str, Any] = {
+            "schema": DESIGN_SCHEMA, "v": 1, "id": design, "name": name, "requirement": statement, "revisions": [],
+            "title": name, "spec": _spec(statement), "created_at": at, "updated_at": at,
+            "created_by": {"root": session[:200]}, "source": None}
+        if statement:
+            record["original"] = {"requirement": statement, "by": by}
         _write_design(workspace, record)
         return record
     raise WorkflowError("REQUIREMENT_NOT_CREATED", "no free requirement id was found in 16 tries; try again")
 
 
 def update_requirement(workspace: str | os.PathLike, design: str, *, name: str | None = None,
-                       statement: str | None = None, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+                       statement: str | None = None, by: str = "assistant",
+                       environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Change a requirement's name and/or statement (outside a host) and return the registration as it is now. A
     changed statement moves the earlier one to ``revisions`` (``{"at": <time of this change>, "requirement": <the
-    earlier text>}``, oldest first, the newest ``REVISIONS_MAX`` kept). Every other member of the registration is
-    kept as it is; nothing is written when nothing changes."""
+    earlier text>, "by": <who made this change>}``, oldest first, the newest ``REVISIONS_MAX`` kept) and leaves the
+    first one in ``original``, which a registration that still knows it gains here. Every other member of the
+    registration is kept as it is; nothing is written when nothing changes."""
     if current(environ) is not None:
         raise host_owned("a requirement's name and statement")
+    by = check_author(by)
     record = read_design(workspace, design)
     if record is None:
         raise requirement_not_found(workspace, design)
@@ -507,10 +544,14 @@ def update_requirement(workspace: str | os.PathLike, design: str, *, name: str |
     if statement is not None:
         new, old = check_statement(statement), requirement_statement(record)
         if new != old:
-            revisions = requirement_revisions(record)
-            if old:
-                revisions.append({"at": at, "requirement": old})
+            revisions, original = requirement_revisions(record), requirement_original(record)
+            if old or revisions:  # a cleared statement is a revision too: its successor has another author
+                revisions.append({"at": at, "requirement": old, "by": by})
+            elif not record.get("revisions"):
+                original = {"requirement": new, "by": by}
             updated["revisions"] = revisions[-REVISIONS_MAX:]
+            if original is not None and "original" not in record:
+                updated["original"] = original
         updated["requirement"], updated["spec"] = new, _spec(new)
     if updated != record:
         updated["updated_at"] = at

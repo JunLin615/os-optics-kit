@@ -205,7 +205,7 @@ class RequirementCommandTests(RequirementCase):
         self.assertEqual((done["requirement"]["name"], done["requirement"]["statement"], done["changed"],
                           done["revisions"]), ("2x expander", "v2", True, 1))
         record = ds.read_design(self.ws, made)
-        self.assertEqual(record["revisions"], [{"at": "2026-01-01T00:01:00Z", "requirement": "v1"}])
+        self.assertEqual(record["revisions"], [{"at": "2026-01-01T00:01:00Z", "requirement": "v1", "by": "assistant"}])
         self.assertEqual((record["title"], record["spec"], record["updated_at"], record["created_at"]),
                          ("2x expander", "v2", "2026-01-01T00:01:00Z", "2026-01-01T00:00:00Z"))
         # the same values again change nothing; only a changed statement adds a revision
@@ -224,6 +224,60 @@ class RequirementCommandTests(RequirementCase):
                      statement_file=self.tmp / "f", workspace=self.ws)
         self.refused("REQUIREMENT_NOT_FOUND", requirement_tool.set_requirement, "d-000000000000", name="x",
                      workspace=self.ws)
+
+    def test_the_record_says_who_changed_the_statement_and_keeps_the_first_one(self):
+        code, out, err = self.run_tool("new", "--name", "Expander", "--statement", "v1", "--by", "user")
+        self.assertEqual(code, 0, err)
+        made = out["requirement"]["id"]
+        self.assertEqual(self.run_tool("set", "--statement", "v2")[0], 0)
+        self.assertEqual(self.run_tool("set", "--statement", "v3", "--by", "user")[0], 0)
+        view = ds.requirement_view(ds.read_design(self.ws, made))
+        self.assertEqual([(r["requirement"], r["by"]) for r in view["revisions"]], [("v1", "assistant"), ("v2", "user")])
+        for index in range(4, 40):
+            requirement_tool.set_requirement(made, statement=f"v{index}", workspace=self.ws)
+        view = ds.requirement_view(ds.read_design(self.ws, made))
+        self.assertEqual((len(view["revisions"]), view["revisions"][0]["requirement"]), (20, "v19"))
+        self.assertEqual(view["original"], {"requirement": "v1", "by": "user"})
+        self.refused("ARGUMENTS_INVALID", requirement_tool.set_requirement, made, statement="x", by="somebody",
+                     workspace=self.ws)
+
+    def test_a_statement_that_was_empty_or_cleared_keeps_the_right_author(self):
+        made = requirement_tool.new("Expander", workspace=self.ws)["requirement"]["id"]
+        self.assertNotIn("original", ds.read_design(self.ws, made), "nothing was stated yet")
+        requirement_tool.set_requirement(made, statement="v1", by="user", workspace=self.ws)
+        record = ds.read_design(self.ws, made)
+        self.assertEqual((record["original"], record["revisions"]), ({"requirement": "v1", "by": "user"}, []))
+        requirement_tool.set_requirement(made, statement="", by="user", workspace=self.ws)
+        requirement_tool.set_requirement(made, statement="v2", workspace=self.ws)
+        record = ds.read_design(self.ws, made)
+        self.assertEqual([(r["requirement"], r["by"]) for r in record["revisions"]], [("v1", "user"), ("", "assistant")])
+        self.assertEqual(record["original"]["requirement"], "v1")
+
+    def test_an_earlier_record_is_given_no_author_and_no_guessed_original(self):
+        made = requirement_tool.new("Expander", statement="now", workspace=self.ws)["requirement"]["id"]
+        path = ds.design_dir(self.ws, made) / "design.json"
+
+        def earlier(count: int) -> dict:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record.pop("original", None)
+            record.update(requirement="now", revisions=[{"at": "2026-12-02T00:00:00Z", "requirement": f"old {i}"}
+                                                        for i in range(count)])
+            path.write_text(json.dumps(record), encoding="utf-8")
+            return record
+
+        self.assertEqual(ds.requirement_original(earlier(0)), {"requirement": "now"})
+        self.assertEqual(ds.requirement_original({**earlier(2), "revisions": ["damaged"]}), None)
+        self.assertEqual(ds.requirement_original(earlier(2)), {"requirement": "old 0"})
+        requirement_tool.set_requirement(made, name="Renamed", workspace=self.ws)
+        self.assertNotIn("original", ds.read_design(self.ws, made), "a new name leaves the statements alone")
+        requirement_tool.set_requirement(made, statement="next", workspace=self.ws)
+        record = ds.read_design(self.ws, made)
+        self.assertEqual(record["original"], {"requirement": "old 0"})
+        self.assertEqual([r.get("by") for r in record["revisions"]], [None, None, "assistant"])
+        # with 20 revisions the first statement may be gone already: none is claimed, then or later
+        self.assertIsNone(ds.requirement_original(earlier(20)))
+        requirement_tool.set_requirement(made, statement="next", workspace=self.ws)
+        self.assertNotIn("original", ds.read_design(self.ws, made))
 
     def test_set_keeps_what_a_host_wrote(self):
         """A registration the host wrote (``workdir``, its own ``created_by``, no ``name``) keeps every member the
