@@ -212,8 +212,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/fans.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "a86246f5c7d17eda4bfc394354788106c664c1a920edd988851ac3cce4ce7ca5"
+      "tokens": 896,
+      "sha256": "f53ae21f1a580f169bc51000969703ed4fa057f9f92ff97f5bb6bc28872f7678"
     },
     {
       "name": "field",
@@ -226,8 +226,8 @@
       "pages": [
         "tools/field/stop.md"
       ],
-      "tokens": 898,
-      "sha256": "ae9b331e3d9a9fd086e6b9036858b672a51bc2d4e2356b7a7e7efd3fe1d2a4c5"
+      "tokens": 897,
+      "sha256": "b7abd39936f6ad5bfcebce3802c7b54d581dcdaca9d15faaaac425173b4ffaf8"
     },
     {
       "name": "field-points",
@@ -394,8 +394,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[plot] for figures",
       "path": "tools/mtf.md",
       "pages": [],
-      "tokens": 790,
-      "sha256": "8bee2e5f28526aeeea6f2069a41641a288ea812c9938065d4209055c82da769b"
+      "tokens": 831,
+      "sha256": "e51cbd02ad035287ccab9579bf3bcd5802c9f84d7f4ea627455d7beb86e18cd4"
     },
     {
       "name": "node",
@@ -790,8 +790,8 @@
     },
     {
       "path": "tools/fans.md",
-      "sha256": "a86246f5c7d17eda4bfc394354788106c664c1a920edd988851ac3cce4ce7ca5",
-      "tokens": 900
+      "sha256": "f53ae21f1a580f169bc51000969703ed4fa057f9f92ff97f5bb6bc28872f7678",
+      "tokens": 896
     },
     {
       "path": "tools/field-points.md",
@@ -815,13 +815,13 @@
     },
     {
       "path": "tools/field.md",
-      "sha256": "ae9b331e3d9a9fd086e6b9036858b672a51bc2d4e2356b7a7e7efd3fe1d2a4c5",
-      "tokens": 898
+      "sha256": "b7abd39936f6ad5bfcebce3802c7b54d581dcdaca9d15faaaac425173b4ffaf8",
+      "tokens": 897
     },
     {
       "path": "tools/field/stop.md",
-      "sha256": "83e8cad7d8822e3ac3e688a977675c42584afaf788b85e1da681ec572eaf996a",
-      "tokens": 619
+      "sha256": "5135904838aa64955d01d5069d14e62b386c911002e9ce4be241eb8c88c8ad61",
+      "tokens": 847
     },
     {
       "path": "tools/figure.md",
@@ -875,8 +875,8 @@
     },
     {
       "path": "tools/mtf.md",
-      "sha256": "8bee2e5f28526aeeea6f2069a41641a288ea812c9938065d4209055c82da769b",
-      "tokens": 790
+      "sha256": "e51cbd02ad035287ccab9579bf3bcd5802c9f84d7f4ea627455d7beb86e18cd4",
+      "tokens": 831
     },
     {
       "path": "tools/node.md",

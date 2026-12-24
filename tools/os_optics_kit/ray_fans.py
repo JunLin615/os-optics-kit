@@ -35,6 +35,10 @@ wavelength. For each path:
 * OPD is the engine's own per-ray OPD ('results wavefront', reference plane through the chief ray, piston removed), in
   waves; when the engine refuses the wavefront, its status, reason and message are kept and OPD is null.
 
+Each path states whether its chief ray meets the same surfaces in the same order as the on-axis field's
+(chief_ray_path): CHIEF_RAY_PATH_DIFFERS names what it missed, for example a lens it passes beside. The fans of such
+a path are kept as that path's own aberrations; they are not a field of the lens.
+
 Every result also records: the RMS spot radius of all pupil rays about their centroid, beside the engine's
 'geometric_spot_rms_radius' when an imaging document is given (--imaging FILE, from 'results imaging'); the RMS of the
 per-ray OPD beside the engine's 'rms_waves' of the same path (a consistency check: both come from the same per-ray
@@ -79,6 +83,13 @@ GRAZING_DIRECTION_N = 1e-6
 FIRST_ORDER_MIN_CONDITION = 0.2
 # The first-order orientation and the transported source axes must agree within this (deg), modulo 180 deg.
 FRAME_AGREEMENT_DEG = 45.0
+
+# A chief ray that lands within this of the plane origin is the on-axis field's.
+AXIS_TOLERANCE_MM = 1e-3
+# chief_ray_routes: a path's chief ray against the on-axis field's.
+ROUTE_AS_ON_AXIS = "AS_ON_AXIS"
+ROUTE_DIFFERS = "CHIEF_RAY_PATH_DIFFERS"
+ROUTE_NOT_CHECKED = "NOT_CHECKED"
 
 REFLECTION_EVENTS = ("reflect", "reflection", "tir")
 
@@ -702,6 +713,47 @@ def _source_poses(run_dir: Path) -> dict[str, dict]:
     return poses
 
 
+def route_difference(steps: list[str], references: list[list[str]]) -> dict | None:
+    """What one chief ray's interactions (``<surface>:<event>``, in order) have against the nearest of the
+    ``references``: ``missed`` (interactions of the reference it does not have) and ``other`` (its own that the
+    reference does not have; both empty when only the order differs). None when they equal a reference."""
+    if steps in references:
+        return None
+    options = [{"missed": [s for s in reference if s not in steps], "other": [s for s in steps if s not in reference]}
+               for reference in references]
+    return min(options, key=lambda option: len(option["missed"]) + len(option["other"]))
+
+
+def chief_ray_routes(arrivals: list[dict]) -> dict[str, dict]:
+    """path_id -> how the path's chief ray reaches the plane against the on-axis field, from the monitor's
+    ``arrivals`` (``lineage``: the interactions up to the plane). On axis are the arrivals within ``AXIS_TOLERANCE_MM``
+    of the plane origin; at each wavelength every one of them is a reference, so the arms of a system that splits and
+    recombines each count. ``status``: ``AS_ON_AXIS``; ``CHIEF_RAY_PATH_DIFFERS`` with ``missed`` and ``other``
+    (:func:`route_difference`), e.g. a ray that passes beside a lens; ``NOT_CHECKED`` without an on-axis arrival at
+    the wavelength or without a stated lineage."""
+    def wavelength(arrival: dict) -> Any:
+        return arrival["beam"].get("wavelength_nm")
+
+    first = [a for a in arrivals if isinstance(a, dict) and a.get("crossing_index", 0) == 0
+             and isinstance(a.get("beam"), dict)]
+    references: dict[Any, list[list[str]]] = {}
+    for arrival in first:
+        uv = arrival.get("uv_mm")
+        if uv and arrival.get("lineage") and math.hypot(*uv) <= AXIS_TOLERANCE_MM:
+            references.setdefault(wavelength(arrival), []).append(list(arrival["lineage"]))
+    routes = {}
+    for arrival in first:
+        steps, known = arrival.get("lineage"), references.get(wavelength(arrival))
+        if steps is None or known is None:
+            route = {"status": ROUTE_NOT_CHECKED, "missed": [], "other": []}
+        else:
+            difference = route_difference(list(steps), known)
+            route = {"status": ROUTE_AS_ON_AXIS, "missed": [], "other": []} if difference is None else {
+                "status": ROUTE_DIFFERS, **difference}
+        routes[arrival["beam"].get("path_id")] = route
+    return routes
+
+
 def collect(run_dir: Path, monitor: str, paths: list[str] | None = None, runner=subprocess.run) -> dict:
     """Everything the fans of ``monitor`` need from the engine and the run: rays, plane, arrivals, path tree, OPD."""
     rows = load_rays(run_dir, monitor, runner)
@@ -766,6 +818,7 @@ def assemble(collected: dict, zones: int | None = None, imaging: dict | None = N
         spots = imaging_spots(imaging, collected["monitor"])
         run_check = imaging_run_check(imaging, collected.get("run_identity"))
     results, refused = [], []
+    routes = chief_ray_routes(list(collected["arrivals"].values()))
     for path_id in collected["selected"]:
         rays = collected["rays"][path_id]
         try:
@@ -790,6 +843,7 @@ def assemble(collected: dict, zones: int | None = None, imaging: dict | None = N
                                                 fan["source_id"], fan["wavelength_nm"])
         fan["engine"]["spot_rms_um"] = value
         fan["engine"]["spot_rms_comparison"] = comparison
+        fan["chief_ray_path"] = routes.get(path_id) or {"status": ROUTE_NOT_CHECKED, "missed": [], "other": []}
         results.append(fan)
     if not results:
         reasons = [f"{item['path_id']}: {item['code']}" for item in refused]
@@ -810,6 +864,10 @@ def assemble(collected: dict, zones: int | None = None, imaging: dict | None = N
                               "in the pupil azimuth (fit_residual_um); a path with a fan without points is refused "
                               "(FAN_AXIS_NOT_SAMPLED)",
                 "transverse_um": "displacement from the chief ray along the fan direction",
+                "chief_ray_path": "the chief ray's surfaces and events up to the plane against those of the on-axis "
+                                  "field (the arrivals on the plane origin): CHIEF_RAY_PATH_DIFFERS names what it "
+                                  "missed, so its fans are not those of the same lens; NOT_CHECKED without an "
+                                  "on-axis field at that wavelength",
                 "longitudinal_mm": "where a fan ray crosses the chief ray, from the plane along its normal in the "
                                    "direction of the light; positive behind the plane",
                 "opd_rms_waves": "RMS of the engine's per-ray OPD; equals engine.opd_rms_waves by construction "
@@ -890,7 +948,11 @@ def main(argv: list[str] | None = None) -> int:
     except FanError as exc:
         return _error(exc.code, str(exc), exc.engine_code, exc.details)
     if args.out:
-        print(json.dumps({"status": "WRITTEN", "path": str(args.out), "paths": len(document["paths"])}))
+        written = {"status": "WRITTEN", "path": str(args.out), "paths": len(document["paths"])}
+        differing = [p["path_id"] for p in document["paths"] if p["chief_ray_path"]["status"] == ROUTE_DIFFERS]
+        if differing:
+            written["path_differs"] = differing
+        print(json.dumps(written))
     else:
         print(text)
     return 0
