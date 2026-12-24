@@ -2595,7 +2595,7 @@ def test_live_finished_attempts_without_a_result_say_why_and_the_case_strip_is_n
 def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_stage_curtained(tmp_path):
     """A featured attempt with no snapshot is asked for at once (a version-tree pin, a held tab) and again while it has
     none, so its view comes in seconds, not at the next keep-alive. An attempt that cannot get one (its Project is no
-    Project; no Project at all, past the wait) never keeps the stage curtained: the stage shows the home bench and a note
+    Project) or does not get one within the wait never keeps the stage curtained: the stage shows the home bench and a note
     says why."""
     browser_path = _live_browser_path()
     from playwright.sync_api import sync_playwright
@@ -2648,8 +2648,10 @@ def test_live_featured_attempt_without_a_view_asks_for_it_and_never_holds_the_st
                     assert (st["caseKey"], st["attemptKey"], st["owner"]) == ("gamma", "gamma/1", "~home"), st
                     assert st["note"] == "Gamma · v1 · a1: its Project cannot be shown · showing the home bench", st
 
-                    # no Project at all (the hub keeps preparing): dark while it may still come, asked for again, then
-                    # the home bench with a note
+                    # a hub that keeps preparing: dark while the view may still come, asked for again, then the home
+                    # bench with a note
+                    page.route("**/cases/delta/attempts/1/snapshot", lambda route: route.fulfill(
+                        status=503, json={"error": {"code": "STREAM_SESSION_PENDING", "message": "preparing"}}))
                     page.evaluate("() => window.__live.hold('delta')")
                     page.wait_for_function("() => document.getElementById('curtain').classList.contains('hold')",
                                            timeout=5000)
