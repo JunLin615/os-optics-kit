@@ -40,6 +40,11 @@ UNRESOLVED_ERRORS = {"CAMERA_UNDEFINED", "FOCUS_UNKNOWN", "FRAMING_EMPTY"}
 
 #: classes that are not optics: they would dominate a close-up, so the optics framing drops them
 NOT_OPTICS = ("SOURCE", "DETECTOR", "OBSERVATION_PLANE", "TARGET_PLANE", "OTHER_OPTICAL")
+#: The engine gives a prism, a grating or a modulator the same class as imported mechanics and a beam dump. Mechanics are
+#: opaque bodies and a dump is a bare marker: a part drawn with any other material acts on the light, so it is an optic.
+OTHER_CLASS = "OTHER_OPTICAL"
+OPTIC_CLASS = "OPTIC"
+NO_OPTIC_MATERIALS = frozenset({"stop_plate", "element_marker"})
 
 DEFAULT_SIZE = "1920x1080"
 CHROME_CANDIDATES = (
@@ -180,14 +185,26 @@ def straight_layout(box, axis, world_up=(0.0, 0.0, 1.0), classes=None):
 
 
 def part_points(scene):
-    """``part_id -> (class, [(x, y, z), ...])`` for every drawn part, in world millimetres."""
+    """``part_id -> (class, [(x, y, z), ...])`` for every drawn part, in world millimetres. An optic the engine only calls
+    ``OTHER_OPTICAL`` has the class ``OPTIC``."""
     parts = {}
     for part in scene.parts:
         points = []
         for mesh in part.meshes:
             points.extend([tuple(float(v) for v in row) for row in mesh.positions])
-        parts[part.part_id] = (part.part_class, points)
+        part_class = part.part_class
+        if part_class == OTHER_CLASS and any(mesh.material not in NO_OPTIC_MATERIALS for mesh in part.meshes):
+            part_class = OPTIC_CLASS
+        parts[part.part_id] = (part_class, points)
     return parts
+
+
+def hidden_parts(parts, focus):
+    """What the page of a shot leaves out: with the ``optics`` framing, everything that framing drops."""
+    if focus != "optics":
+        return {"hide_classes": [], "hide_parts": []}
+    return {"hide_classes": [name for name in NOT_OPTICS if name != OTHER_CLASS],
+            "hide_parts": sorted(part_id for part_id, (part_class, _points) in parts.items() if part_class == OTHER_CLASS)}
 
 
 def framing_box(parts, focus):
@@ -325,6 +342,7 @@ SCRIPT = """
     // and its own Save PNG makes the same choice.
     if (typeof viewer.applyLook === "function" && viewer.documentLook) viewer.applyLook(viewer.documentLook);
     (SHOT.hide_classes || []).forEach(function (name) { viewer.hiddenClasses[name] = true; });
+    (SHOT.hide_parts || []).forEach(function (id) { viewer.hiddenParts[id] = true; });
     viewer.showEdges = !!SHOT.edges;
     viewer.labelMode = SHOT.labels ? "key" : "off";
     viewer.applyVisibility();
@@ -556,7 +574,7 @@ def run(args):
     for shot in shots:
         direction, up = camera_direction(axis, shot["azimuth_deg"], shot["elevation_deg"], up_axis)
         config = {"direction": direction, "up": up, "box_min": box_min, "box_max": box_max,
-                  "roll_deg": shot["roll_deg"], "hide_classes": list(NOT_OPTICS) if args.focus == "optics" else [],
+                  "roll_deg": shot["roll_deg"], **hidden_parts(parts, args.focus),
                   "edges": bool(args.edges), "labels": bool(args.labels), "beams": bool(args.beams),
                   "timeout_ms": args.timeout_s * 1000}
         page = inject(page_html, config, background)
@@ -730,7 +748,7 @@ def render_shots(run_dir, shots, out_dir, *, size=DEFAULT_SIZE, background="stud
         prepared.append((shot, {"direction": direction, "up": up, "box_min": list(shot_box[0]),
                                 "box_max": list(shot_box[1]), "roll_deg": float(shot.get("roll_deg", 0.0)),
                                 "distance_mm": float(distance) if distance else None,
-                                "hide_classes": list(NOT_OPTICS) if focus == "optics" else [],
+                                **hidden_parts(view.parts, focus),
                                 "edges": bool(edges), "labels": bool(labels), "beams": bool(beams),
                                 "timeout_ms": timeout_s * 1000}))
     if not prepared:

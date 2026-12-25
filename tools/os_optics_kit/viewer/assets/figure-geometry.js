@@ -7,21 +7,26 @@
   // The viewer rounds ray positions to 4 decimal places and stores world vertices
   // as float32. Keep the tolerance for ray planarity separate from mesh welding.
   const TRACE_MM = 0.00011;
+  const CHORD_MM = 0.002; // The Engine's mesh follows a curved surface within this distance.
   const AXES = 'XYZ';
   const CLASSES = new Set([
     'SOURCE', 'LENS', 'OPTICAL_UNIT', 'WINDOW', 'APERTURE', 'FILTER', 'MIRROR',
-    'BEAMSPLITTER', 'WAVEPLATE', 'POLARIZER', 'OTHER_OPTICAL', 'TARGET_PLANE', 'OBSERVATION_PLANE'
+    'BEAMSPLITTER', 'WAVEPLATE', 'POLARIZER', 'DETECTOR', 'OTHER_OPTICAL', 'TARGET_PLANE', 'OBSERVATION_PLANE'
   ]);
   const FACES = new Map([
     ['mirror_face', 'mirror'], ['filter_face', 'filter'], ['splitter_face', 'splitter'],
-    ['polarization_plane', 'polarization']
+    ['polarization_plane', 'polarization'], ['attenuator_plane', 'filter'], ['grating_face', 'grating'],
+    ['faraday_plane', 'rotator']
   ]);
   const MATERIALS = new Set([
     ...FACES.keys(), 'optic_glass', 'optic_rim', 'aperture_outline', 'optic_edge', 'thin_lens',
-    'mirror_substrate', 'optic_substrate', 'waveplate_body', 'polarizer_body', 'stop_plate'
+    'mirror_substrate', 'optic_substrate', 'waveplate_body', 'polarizer_body', 'stop_plate',
+    'grating_body', 'faraday_body'
   ]);
   const isReceiver = m => /^plane_(?:target|observation)(?:_absorbing)?$/.test(m);
-  const decoration = m => m.startsWith('footprint_') || m === 'polarization_axis';
+  // An element marker shows where a part without a declared shape stands. It is no body to cut.
+  const decoration = m => m.startsWith('footprint_') || m === 'polarization_axis' || m === 'grating_rule' ||
+    m === 'element_marker';
   const vec3 = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const clamp = t => Math.max(0, Math.min(1, t));
@@ -172,9 +177,7 @@
       check(identifier(part?.id) && !ids.has(part.id),
         'Each element needs a unique ID.', '每个元件都需要独立的标识。');
       ids.add(part.id);
-      const modulator = Array.isArray(part.surfaces) && part.surfaces.some(s => s?.role === 'MODULATOR');
-      check(CLASSES.has(part.class) &&
-            (part.class !== 'OTHER_OPTICAL' || part.facts?.optical_role === 'prism' || modulator),
+      check(CLASSES.has(part.class),
         'Unsupported element ' + name + ' (' + clean(part.class) + ').',
         '暂不支持元件 ' + name + '（' + clean(part.class) + '）。');
       if (part.class === 'SOURCE') continue;
@@ -241,8 +244,11 @@
       const dims = [0, 1, 2].filter(j => j !== coord);
       const name = dims.map(i => AXES[i]).join('');
       const [u, v] = dims.sort((a, b) => spans[b] - spans[a]);
-      const pl = {name, u, v, coord, offset, normal: AXES[coord], horizontal: AXES[u], vertical: AXES[v],
-        xy: p => [p[u], -p[v]]};
+      // A bench layout is seen from above (+Z). With Y along the page, X points down it:
+      // X up would be the view from below, the mirror image of the bench.
+      const up = coord === 2 && u === 1 ? -1 : 1;
+      const pl = {name, u, v, up, coord, offset, normal: AXES[coord], horizontal: AXES[u],
+        vertical: (up < 0 ? '-' : '') + AXES[v], xy: p => [p[u], -up * p[v]]};
       if (cylinders.size === 1 && cylinders.has(coord)) planes.unshift(pl);
       else planes.push(pl);
     }
@@ -259,7 +265,7 @@
       if (!Number.isFinite(xyz[i])) check(false, 'Non-finite mesh vertex on ' + name + '.', name + ' 的网格顶点无效。');
     }
     let {u, v, coord} = pl;
-    const {basis, offset} = pl;
+    const {basis, offset, up = 1} = pl;
     let eps = Math.max(1e-7, Math.abs(offset) * 7e-8);
     if (basis) {
       // Rotate the already-world-space vertices once per mesh without mutating
@@ -285,11 +291,11 @@
       const points = [];
       function intersect(j, k, s, t) {
         if (Math.abs(s) <= eps) {
-          points.push([xyz[j + u], -xyz[j + v]]);
+          points.push([xyz[j + u], -up * xyz[j + v]]);
         } else if (Math.abs(t) > eps && s * t < 0) {
           const f = s / (s - t);
           points.push([xyz[j + u] + f * (xyz[k + u] - xyz[j + u]),
-            -xyz[j + v] - f * (xyz[k + v] - xyz[j + v])]);
+            -up * (xyz[j + v] + f * (xyz[k + v] - xyz[j + v]))]);
         }
       }
       intersect(a, b, da, db); intersect(b, c, db, dc); intersect(c, a, dc, da);
@@ -432,6 +438,50 @@
     check(obj.profiles.length, 'No glass volume on ' + name + '.', name + ' 没有可确认的玻璃截面。');
   }
 
+  // The front of a plate, ordered along its width and split only where the surface has an opening.
+  // A triangulated region with holes can leave a cut in fragments that end within the mesh tolerance.
+  function pieces(edges, eps) {
+    const whole = paths(edges, eps);
+    if (whole.length < 2) return whole;
+    const points = edges.flat(), far = p => points.reduce((a, b) => dist(a, p) >= dist(b, p) ? a : b);
+    const a = far(points[0]), b = far(a), length = dist(a, b);
+    const across = p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length;
+    const runs = [];
+    for (const edge of edges.map(e => e.slice().sort((l, r) => across(l) - across(r)))
+      .sort((l, r) => across(l[0]) - across(r[0]))) {
+      const last = runs.at(-1);
+      if (!last || across(edge[0]) - last.end > CHORD_MM) runs.push({end: across(edge[1]), points: edge});
+      else { last.points.push(...edge); last.end = Math.max(last.end, across(edge[1])); }
+    }
+    return runs.map(run => run.points.sort((l, r) => across(l) - across(r))
+      .filter((p, i, all) => !i || dist(p, all[i - 1]) > eps)).filter(line => line.length > 1);
+  }
+
+  // A hole goes through the element. Each piece of the front keeps the part of the body behind it, cut
+  // straight back from the rim of the hole. Null when the body is not a simple plate.
+  function pierced(front, back) {
+    const a = front[0][0], b = front.at(-1).at(-1), length = dist(a, b);
+    const across = p => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length;
+    if (across(back[0]) > across(back.at(-1))) back.reverse();
+    function behind(p) {
+      const s = across(p), found = [];
+      for (let i = 1; i < back.length; i++) {
+        const u = across(back[i - 1]), v = across(back[i]);
+        if (u === v || Math.min(u, v) > s || Math.max(u, v) <= s) continue;
+        const t = (s - u) / (v - u);
+        found.push({i, at: [0, 1].map(k => back[i - 1][k] + t * (back[i][k] - back[i - 1][k]))});
+      }
+      return found.length === 1 ? found[0] : null;
+    }
+    const cuts = front.map((line, i) => [i ? behind(line[0]) : {i: 1, at: back[0]},
+      i + 1 < front.length ? behind(line.at(-1)) : {i: back.length - 1, at: back.at(-1)}]);
+    if (!cuts.every(c => c[0] && c[1] && c[0].i <= c[1].i)) return null;
+    return front.map((line, i) => {
+      const [from, to] = cuts[i];
+      return line.concat([to.at], back.slice(from.i, to.i).reverse(), [from.at]);
+    });
+  }
+
   function component(part, member, section, pl, check) {
     const name = clean(member), points = section.flatMap(m => m.edges.flat());
     const box = extend(newBox(), points);
@@ -468,25 +518,26 @@
         Math.abs(obj.axis[0][0] - obj.axis[1][0]) <= powerTolerance ? 'thin' : 'plane';
     } else if (face && surfaces.length <= 1) {
       obj.type = face.material === 'polarization_plane' ? part.class.toLowerCase() : FACES.get(face.material);
-      const active = paths(face.edges, eps);
-      check(active.length === 1, 'A divided optical face is unsupported on ' + name + '.',
-        name + ' 的工作面不连续，无法可靠表示。');
-      obj.face = active[0];
+      const active = pieces(face.edges, eps);
+      obj.faces = active;
       const body = section.filter(m => !m.surface);
       const back = paths(body.flatMap(m => m.edges), eps);
       if (back.length) {
         // Follow both physical contours. A convex hull would flatten a curved
-        // coated mirror or bridge a cut-out. The polarization axis is decorative.
-        const front = paths(section.filter(m => m.surface).flatMap(m => m.edges), eps);
-        check(front.length === 1 && back.length === 1,
+        // coated mirror or bridge a cut-out. The polarization axis is decorative. A block with all its
+        // sides, such as a deflector, is its own outline.
+        const block = back.length === 1 && dist(back[0][0], back[0].at(-1)) <= eps;
+        const front = pieces(section.filter(m => m.surface).flatMap(m => m.edges), eps);
+        const solid = block ? [back[0].slice(0, -1)] : front.length > 1 && back.length === 1 ? pierced(front, back[0]) : null;
+        check(solid || (front.length === 1 && back.length === 1),
           'Incomplete plate on ' + name + '.', name + ' 的片体轮廓不完整。');
         const a = front[0], b = back[0];
-        if (dist(a[0], b[0]) < dist(a[0], b.at(-1))) b.reverse();
-        obj.profiles = [a.concat(b)];
+        if (!solid && dist(a[0], b[0]) < dist(a[0], b.at(-1))) b.reverse();
+        obj.profiles = solid || [a.concat(b)];
       } else {
         // A modulator or a single reflective surface has no substrate in
         // the scene. Retrace the face so closing the path adds no material.
-        obj.profiles = [obj.face.concat(obj.face.slice().reverse())];
+        obj.profiles = active.map(line => line.concat(line.slice().reverse()));
       }
     } else {
       glass(obj, section, surfaces, eps, check, name, !!pl.basis);
@@ -551,7 +602,7 @@
   }
 
   function contacts(o) {
-    if (o.face) return [o.face];
+    if (o.faces) return o.faces;
     if (o.axis) return [o.axis];
     if (o.type === 'prism') return o.profiles.map(p => p.concat([p[0]]));
     return o.type === 'stop' ? o.lines : o.surfaces;
@@ -575,13 +626,14 @@
         Math.hypot(...sub(plane.basis[k], p.basis[k])) < 1e-7);
     });
     check(pl, 'Choose a valid section of this scene.', '请选择当前场景的有效截面。');
-    const rays = readRays(scene, pl, check), optics = [], box = newBox();
+    const rays = readRays(scene, pl, check), optics = [], omitted = [], box = newBox();
     for (const ray of rays) {
       extend(box, ray.chief);
       if (ray.pupils.length) { extend(box, ray.pupils[0]); extend(box, ray.pupils.at(-1)); }
     }
     for (const part of scene.parts) {
       if (part.class === 'SOURCE') continue;
+      if (part.meshes.every(m => decoration(m.material))) { omitted.push(part.id); continue; }
       const groups = surfaceGroups(part, pl, check);
       const observer = part.class === 'OBSERVATION_PLANE';
       check(groups.size || observer, 'This plane misses ' + clean(part.id) + '.',
@@ -589,17 +641,20 @@
       for (const [member, section] of groups) {
         const obj = component(part, member, section, pl, check);
         const lines = contacts(obj), fp = part.facts.footprints;
-        // A secondary path may share an ID with its primary. Require an
-        // actual chief vertex on the bounded measuring plane, not its extension.
+        // A secondary path may share an ID with its primary. Require an actual vertex of a
+        // drawn ray on the bounded measuring plane, not its extension. The chief ray of a
+        // telescope ends at the central obstruction while the rays around it go on.
         if (observer && Array.isArray(fp) && fp.length &&
             !rays.some(r => fp.some(f => r.sourceIds.includes(f.path_id)) &&
-              r.chief.some(p => touches(p, lines, TRACE_MM)))) continue;
+              [r.chief, ...r.pupils].some(line => line.some(p => touches(p, lines, TRACE_MM))))) { omitted.push(part.id); continue; }
         obj.id = 'item-' + (optics.length + 1);
         obj.partId = obj.id;
         optics.push(obj);
         extend(box, [[obj.box[0], obj.box[1]], [obj.box[2], obj.box[3]]]);
         const weld = pl.basis ? Math.max(...obj.box.map(v => Math.abs(v) * 1.3e-7)) : 0;
-        const tol = (obj.surfaces.length ? 0.002 : 0) + TRACE_MM + weld;
+        // The section of a curved face is a polyline within the mesh's chord tolerance of the traced surface.
+        const curved = obj.surfaces.length || obj.faces?.some(line => line.length > 2);
+        const tol = (curved ? CHORD_MM : 0) + TRACE_MM + weld;
         for (const r of rays) {
           for (const [i, p] of r.chief.entries()) {
             if (p[0] < obj.box[0] - tol || p[0] > obj.box[2] + tol ||
@@ -635,7 +690,7 @@
     check(optics.length && width > TRACE_MM && height > TRACE_MM && box.every(Number.isFinite),
       'No optical section with a finite area.', '未找到具有有效宽高的光学截面。');
     const wave = [...new Set(rays.map(r => r.lambda))].sort((a, b) => a - b);
-    return {k: 'import', pl, optics, rays, wave, box};
+    return {k: 'import', pl, optics, omitted, rays, wave, box};
   }
 
   function paired(a, b, locale = 'en') {
@@ -647,7 +702,7 @@
     const rows = [a, b].sort((l, r) => l.pl.name < r.pl.name ? -1 : 1);
     const wave = rows[0].wave.filter(n => rows[1].wave.includes(n));
     const left = Math.min(a.box[0], b.box[0]), right = Math.max(a.box[2], b.box[2]);
-    const centres = rows.map((_, i) => -rows[1 - i].pl.offset);
+    const centres = rows.map((r, i) => -r.pl.up * rows[1 - i].pl.offset);
     const half = Math.max(...rows.flatMap((r, i) => [centres[i] - r.box[1], r.box[3] - centres[i]]));
     if (!wave.length || !(right - left > TRACE_MM && half > TRACE_MM && half / (right - left) < 0.83)) return null;
     const sides = rows.map((r, i) => ({...r, box: [left, centres[i] - half, right, centres[i] + half]}));
