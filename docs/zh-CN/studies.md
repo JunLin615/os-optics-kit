@@ -39,12 +39,13 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 `--workers 4` 一次启动四个工作进程，每个进程只导入一次引擎，随后持续评估样本直到研究完成。结果与串行
 运行相同：`table.csv` 和 `summary.json` 按规划顺序列出样本，数值和结果哈希一致；只有 `seconds`、每条
 记录的 `timing`、运行它的工作进程以及 `study.json` 中的执行信息不同。`--workers auto` 根据待运行的样本数
-及其运行时间估算总耗时：加 `--resume` 时取本研究已完成样本 `timing.run_s` 的中位数，否则按每个样本 0.2 s
-计。只有当工作进程（每个启动约 4 s）至少节省 10 % 时才并行，最多 4 个；因此 31 个及以下样本的新规划串行
-运行。该估算按串行的单样本速度计算每个工作进程，每个工作进程的启动时间（4 s）和内存（150 MiB）也是固定
-估计值，加 `--resume` 时同样如此；下文的实测显示工作进程更慢，因此 `auto` 可能高估较多工作进程的收益。
-指定 `--scheduler serial` 时，`--workers auto` 串行运行。试验显示样本更耗时时，请自己指定
-工作进程数。
+及其运行时间估算总耗时。加 `--resume` 时取本研究已完成样本 `timing.run_s` 的中位数。新研究先逐个运行最初的
+样本并计时，通常为两个：其中最长的一个包含一次性的启动时间，因此不计入。一旦工作进程（每个启动约 4 s）能为
+其余样本至少节省 10 % 的时间，就由最多 4 个工作进程接手；否则继续串行，`auto` 在每个样本之后重新判断。
+`study.json` 的 `execution.workers_choice` 记录所依据的数值（`seconds_per_sample`、
+`seconds_per_sample_source`、`measured_samples`，以及选择时剩余的 `samples`）。该估算按串行的单样本速度计算
+每个工作进程，每个工作进程的启动时间（4 s）和内存（150 MiB）也是固定估计值；下文的实测显示工作进程更慢，
+因此 `auto` 可能高估较多工作进程的收益。指定 `--scheduler serial` 时，`--workers auto` 串行运行。
 
 每个工作进程只使用一个数值库线程（`OPENBLAS_NUM_THREADS`、`OMP_NUM_THREADS`、`MKL_NUM_THREADS`），使
 工作进程数 x 线程数不超过逻辑 CPU 数；超过时请求被拒绝。工作进程启动之前，命令先取得每个 Project 指定的

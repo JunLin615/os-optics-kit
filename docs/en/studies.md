@@ -44,13 +44,15 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 study is done. The results equal the serial run: `table.csv` and `summary.json` list the samples in plan order with
 the same values and result hashes; only `seconds`, the `timing` of each record, the worker that ran it and the
 execution block of `study.json` differ. `--workers auto` estimates the elapsed time from the number of samples to
-run and their run time: with `--resume`, the median `timing.run_s` of the study's completed samples; otherwise
-0.2 s per sample. It stays serial unless worker processes (about 4 s of start-up each) save at least 10 %, and
-uses at most 4 workers; a new plan of 31 or fewer samples therefore runs serially. The estimate counts every
+run and their run time. With `--resume` that is the median `timing.run_s` of the study's completed samples. A new
+study runs its first samples one at a time and measures them, usually two: the longest one is left out, because it
+includes the one-time start-up. As soon as worker processes (about 4 s of start-up each) would save at least 10 %
+of the time for the rest, at most 4 of them take over; otherwise the study stays serial, and `auto` looks again
+after every sample. `study.json` `execution.workers_choice` records the figures (`seconds_per_sample`,
+`seconds_per_sample_source`, `measured_samples`, the `samples` left at the choice). The estimate counts every
 worker at the serial per-sample speed, and the start-up (4 s) and memory (150 MiB) per worker are fixed
-estimates, also on `--resume`; the measurements below show slower workers, so `auto` can overrate a larger
-count. With `--scheduler serial`, `--workers auto` runs serially. When a pilot shows heavier samples, give the
-worker count yourself.
+estimates; the measurements below show slower workers, so `auto` can overrate a larger count. With
+`--scheduler serial`, `--workers auto` runs serially.
 
 Each worker uses one numerical-library thread (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`), so
 workers x threads stay within the logical CPUs; more workers than CPUs are refused. Before the workers start, the

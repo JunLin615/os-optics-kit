@@ -4,7 +4,8 @@
 logical CPUs (``blas_threads`` = 1 when there is more than one worker), and the budget is recorded in
 ``study.json`` ``execution``. ``suggest_workers`` picks a worker count from measured costs: a worker process pays a
 start-up (importing the Engine, about 4 s and 150 MiB on a desktop machine) before its first sample, so a study whose
-serial time is not well above that start-up runs serially.
+serial time is not well above that start-up runs serially. ``further_sample_seconds`` gives the cost from the first
+samples of a study.
 
 ``peak_memory_bytes`` / ``available_memory_bytes`` read this process's peak memory and the memory the operating
 system can still hand out (Windows, Linux and macOS; None where it cannot be read); the benchmark uses them.
@@ -15,6 +16,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import math
 import os
+import statistics
 import sys
 
 from .. import workflow_common as wc
@@ -86,6 +88,15 @@ class ResourceBudget:
 
     def as_dict(self):
         return {**asdict(self), "cpus": cpu_count()}
+
+
+def further_sample_seconds(times):
+    """Seconds one more sample takes, from the run times (s) of the samples one process evaluated so far.
+
+    The process pays its one-time start-up (imports, catalog) inside one of them, so the longest is left out and the
+    rest give the median. A single run time counts only beyond ``DEFAULT_STARTUP_S``."""
+    times = sorted(times)
+    return statistics.median(times[:-1]) if len(times) > 1 else max(0.0, times[0] - DEFAULT_STARTUP_S)
 
 
 def suggest_workers(samples, seconds_per_sample=DEFAULT_SECONDS_PER_SAMPLE, startup_s=DEFAULT_STARTUP_S,

@@ -27,6 +27,9 @@ studies (and of any caller that planned requests with ``store.plan_study``):
   the default evaluator wrote it (``store.recoverable_run``; another evaluator's interrupted sample runs again), and
   runs the rest; without it a study with results is refused (``STUDY_STARTED``). An evaluator without an importable
   ``module:function`` name has no identity: a resume runs its samples again;
+* ``workers="auto"`` runs the samples one at a time until their run times show that worker processes would save time
+  for the rest, and then hands the rest over (``resources.further_sample_seconds``, ``resources.suggest_workers``);
+  a resume with completed samples chooses from their run times before it starts;
 * a cancellation (``scheduler.cancel()``, Ctrl-C) stops handing out work, stops running evaluations at their next
   Engine checkpoint and records unfinished samples ``CANCELLED`` / ``NOT_RUN``; ``study.json`` ``execution.state``
   is then ``CANCELLED`` and the study can be resumed (with a new scheduler, or the same one after its ``reset()``).
@@ -42,11 +45,13 @@ attribute states its own (``study.compensation:run_compensated``: the as-built r
 run), and the largest value over the plan is used.
 
 Every step is appended to ``journal.jsonl`` (``execution_started``, ``reused``, ``recovered``, ``refused``,
-``started``, ``finished``, ``failed``, ``cancelled``, ``not_run``, ``stopped``, ``execution_finished``).
+``started``, ``finished``, ``failed``, ``cancelled``, ``not_run``, ``stopped``, ``workers_chosen``,
+``execution_finished``).
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass, field
 import functools
 import os
@@ -57,7 +62,7 @@ import time
 from .. import workflow_common as wc
 from ..design_scope import guard_delivery
 from . import evaluators, result_binding, schedulers, store
-from .resources import ResourceBudget, suggest_workers
+from .resources import ResourceBudget, cpu_count, further_sample_seconds, suggest_workers
 
 FINAL_STATES = ("COMPLETED", "REFUSED")
 #: Scheduler error codes of a job that was stopped -> the problem code of its ``RUN_STOPPED`` record (state
@@ -385,7 +390,8 @@ def execute_study(study_dir, *, workers=1, scheduler=None, evaluator=None, limit
 
     ``workers``: worker count (1 = serial in this process unless ``scheduler`` says otherwise; ``"auto"``:
     ``resources.suggest_workers`` for the samples still to run, with the median run time of the study's completed
-    samples as their cost, 0.2 s per sample when none completed yet; one with ``scheduler="serial"``);
+    samples as their cost; when none completed yet, the first samples run one at a time and the workers for the rest
+    are chosen from their run times; one with ``scheduler="serial"``);
     ``scheduler``: ``"serial"``, ``"process"`` or a scheduler object (not closed here, so one pool can serve several
     studies; after ``cancel()`` it runs nothing until ``reset()``); ``evaluator``: ``"module:function"`` or a function
     (default: the evaluator ``study.json`` records, else ``evaluators.run_project``; a study that records one refuses
@@ -396,8 +402,8 @@ def execute_study(study_dir, *, workers=1, scheduler=None, evaluator=None, limit
     ``{sample_id, state, outcome, done, total}``; ``blas_threads``: threads per worker (default 1 with several
     workers). Refuses with ``STUDY_RUNNING`` while another execution owns the study.
 
-    With worker processes (``workers`` > 1 or ``scheduler="process"``) each worker imports the calling script, as
-    every ``spawn`` process does: a script calls ``execute_study`` under ``if __name__ == "__main__":``."""
+    With worker processes (``workers`` > 1, ``"auto"`` or ``scheduler="process"``) each worker imports the calling
+    script, as every ``spawn`` process does: a script calls ``execute_study`` under ``if __name__ == "__main__":``."""
     guard_delivery("execute_study")
     t0 = time.perf_counter()
     study_dir = Path(study_dir).resolve()
@@ -459,29 +465,32 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
     # Verification can read large run directories. The automatic worker choice uses the same decision once.
     reused, recoverable, pending = store.resume_selection(study_dir, entries, evaluator_name) if resume else (
         [], [], entries)
+    owned = scheduler is None or isinstance(scheduler, str)
     choice = None
+    measuring = False  # one process runs the first samples to learn their cost (``choose_workers``)
     if workers == "auto" and scheduler == "serial":
         workers = 1  # the serial scheduler answers what "auto" would decide
     elif workers == "auto":
         to_run = len(pending)
         measured = measured_seconds(study_dir, entries) if resume else None
         if measured is None:
-            workers, choice = suggest_workers(to_run)
+            measuring = owned and evaluator_name is not None  # worker processes import the evaluator by name
+            workers, choice = suggest_workers(to_run, max_workers=1) if owned else suggest_workers(to_run)
         else:
             workers, choice = suggest_workers(to_run, measured)
         choice["seconds_per_sample_source"] = "assumed" if measured is None else "measured"
-    owned = scheduler is None or isinstance(scheduler, str)
-    if owned:
+
+    def own_scheduler(workers):
         budget = ResourceBudget.resolve(workers, blas_threads=blas_threads, max_memory_mib=limits["max_memory_mib"],
                                         time_limit_s=limits["time_limit_s"])
         timeout = None
         if limits["time_limit_s"] is not None:  # the time limit applies to each Engine run of an evaluation
             runs = engine_runs_per_evaluation(entries, evaluator_name, evaluator_function)
             timeout = limits["time_limit_s"] * runs + TIME_LIMIT_GRACE_S
-        sched = schedulers.make_scheduler(scheduler, budget.workers, blas_threads=budget.blas_threads,
-                                          job_timeout_s=timeout)
-    else:
-        sched = schedulers.make_scheduler(scheduler)
+        return schedulers.make_scheduler(scheduler, budget.workers, blas_threads=budget.blas_threads,
+                                         job_timeout_s=timeout)
+
+    sched = own_scheduler(workers) if owned else schedulers.make_scheduler(scheduler)
     in_process = bool(getattr(sched, "in_process", False))
     if not in_process and evaluator_name is None:
         raise wc.WorkflowError("EVALUATOR_INVALID", "worker processes import the evaluator by name: pass "
@@ -551,14 +560,49 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
     source = _CancelSource(sched)
     state = {"cancelled": False}
     requests = {entry["sample_id"]: request for entry, request, _attempt in runnable}
+    waiting = deque(runnable)  # a sample leaves it when it is handed out: a change of scheduler takes over the rest
+    times = []  # seconds of the evaluations of this call, in the order they ended
+
+    def note_execution(**fields):
+        study = store.read_study(study_dir)
+        study["execution"].update(fields)
+        store.write_study(study_dir, study)
+
+    def choose_workers():
+        """Whether the run times so far ask for worker processes for the waiting samples (``choice`` has them)."""
+        nonlocal choice, measuring
+        if not measuring or not times:
+            return False
+        count, reasons = suggest_workers(len(waiting), further_sample_seconds(times),
+                                         cpus=cpu_count() // (blas_threads or 1))
+        if count > 1 or (len(times) > 1 and choice["seconds_per_sample_source"] == "assumed"):
+            choice = {**reasons, "seconds_per_sample_source": "measured", "measured_samples": len(times)}
+            note_execution(workers_choice=choice)
+        measuring = count == 1  # the cost can change along the plan: look again after the next sample
+        return count > 1
+
+    def use_workers():
+        summary.workers = sched.workers
+        summary.scheduler, summary.blas_threads = sched.name, sched.blas_threads
+        note_execution(scheduler=summary.scheduler, workers=summary.workers, blas_threads=summary.blas_threads)
+        store.append_journal(study_dir, "workers_chosen", scheduler=summary.scheduler, workers=summary.workers,
+                             seconds_per_sample=choice["seconds_per_sample"], execution=owner["id"])
 
     def jobs():
-        for entry, _request, attempt in runnable:
+        while waiting:
             if state["cancelled"] or source.is_set():
                 return
+            entry, _request, attempt = waiting[0]
             stop = first_stop() if stop_on else None
             if stop is not None and order[entry["sample_id"]] > stop:
+                waiting.popleft()
                 continue
+            if choose_workers():
+                if in_process:
+                    return  # the caller hands the waiting samples to worker processes
+                sched.workers = choice["workers"]  # a pool of one process starts the others
+                use_workers()
+            waiting.popleft()
             summary.ran += 1
             store.append_journal(study_dir, "started", entry["sample_id"], attempt=attempt,
                                  request_hash=entry["request_hash"], execution=owner["id"])
@@ -591,6 +635,8 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
         event = {"COMPLETED": "finished", "CANCELLED": "cancelled"}.get(record["state"], "failed")
         # Keep the cost even when a retry or stop rule subsequently replaces this sample's record.
         worker_s = (record.get("timing") or {}).get("worker_s", (error or {}).get("worker_s"))
+        if worker_s is not None:
+            times.append(worker_s)
         store.append_journal(study_dir, event, sample_id, state=record["state"], outcome=record["outcome"],
                              code=(record.get("error") or {}).get("code"), execution=owner["id"],
                              request_hash=job["request_hash"], attempt=job["attempt"], worker_s=worker_s)
@@ -604,6 +650,14 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
         if runnable:
             resolve_catalog([request for _entry, request, _attempt in runnable] if not in_process else [])
             sched.run(jobs(), worker, on_result=on_result)
+            if in_process and owned and waiting and not source.is_set():  # jobs() ended for worker processes
+                resolve_catalog([request for _entry, request, _attempt in waiting])
+                evaluators.set_cancel_event(previous_source)
+                in_process = False
+                sched = own_scheduler(choice["workers"])
+                source = _CancelSource(sched)
+                use_workers()
+                sched.run(jobs(), run_job, on_result=on_result)
     except KeyboardInterrupt:
         state["cancelled"] = True
         sched.cancel()
