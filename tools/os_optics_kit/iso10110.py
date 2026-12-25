@@ -29,7 +29,8 @@ publishes hold these clauses of the 1996, 2007 and 2015 editions. The 2026 editi
   introduction.
 * The forms, the dash and ``(all Ø ...)``: 1996 7.3, 2007 5.3 and clause 6, 2015 5.2.3.
 * With A = 0 the irregularity B holds the power too (2015 5.2.3), and by the earlier texts no power is allowed beside
-  it: in both, B then bounds the whole deviation.
+  it: in both, B then bounds the whole deviation. For the earlier editions this is an inference: they give no code for
+  a peak-to-valley tolerance of the total deviation and ask for a note on the drawing (1996 7.3, 2007 5.3).
 
 1996: https://cdn.standards.iteh.ai/samples/18091/bab82f9168ac4fd0ad94e9fc3c170fca/ISO-10110-5-1996.pdf
 2007: https://cdn.standards.iteh.ai/samples/42362/31fa7cfd527c4bd58d500c06e15ab7c1/ISO-10110-5-2007.pdf
@@ -88,7 +89,7 @@ class Deviation:
             return self.number * 1000 if self.unit == UM else self.number
 
     def text(self) -> str:
-        return _plain(self.number) + ("" if self.unit == FRINGE or not self.number else f" {self.unit}")
+        return _plain(self.number) + ("" if self.unit == FRINGE else f" {self.unit}")
 
 
 @dataclass(frozen=True)
@@ -205,7 +206,8 @@ def in_nanometres(form: FormIndication) -> FormIndication:
 
 
 def format_form(form: FormIndication) -> str:
-    """The indication as a drawing writes it, with a decimal point; ``parse_form`` reads it back unchanged."""
+    """The indication as a drawing writes it, with a decimal point. ``parse_form`` reads it back unchanged, except
+    numbers of more than 9 digits before or after the point (a conversion can make them), which it does not read."""
 
     def term(value: Deviation | None) -> str:
         return "—" if value is None else value.text()

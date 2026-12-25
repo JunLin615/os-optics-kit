@@ -345,7 +345,7 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
 ### ISO 10110 面形标注
 
 要求文件的 `form.indication` 和透镜规格的 `form` 写的是 ISO 10110-5 标注：`3/A(B/C) RMSx < D; λ = E`。检查器把其中的
-不规则度 B 换算为纳米，作为 PV 公差使用，定义为 `IRREGULARITY`。该行的消息写出换算过程：
+不规则度 B 换算为纳米，作为 PV 公差使用，定义为 `IRREGULARITY`。该行的消息和 `dfx.md` 中的测量值都写出换算过程：
 
 ```text
 Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does not meet >= 158.2 nm

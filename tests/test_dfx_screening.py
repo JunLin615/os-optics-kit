@@ -16,7 +16,7 @@ from tests.workflow_fixtures import TempDir, invoke, requires_engine
 from os_optics_kit import dfx_tool
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.cad import lens_model as lm
-from os_optics_kit.dfx import evaluate as ev, metrics, model, profile as pf, requirements as rq, screening
+from os_optics_kit.dfx import evaluate as ev, metrics, model, profile as pf, report, requirements as rq, screening
 
 
 def measure(parts, requirements_doc=None, spec=None, problems=()):
@@ -132,12 +132,16 @@ class ScreeningTests(unittest.TestCase):
         self.assertEqual((no_power.value, no_power.context["form_definition"]), (Decimal("273.035"), "TOTAL"))
 
     def test_report_row_shows_the_conversion_beside_the_limit(self):
-        rows = ev.evaluate(measure([fx.part()], None, spec_document(SPEC)), pf.load(),
-                           ev.Selection(rules=("SCR.FORM_PV.PRECISION",)))["rows"]
-        row = next(r for r in rows if r["subject"]["id"] == "L1/S1")
+        body = ev.evaluate(measure([fx.part()], None, spec_document(SPEC)), pf.load(),
+                           ev.Selection(rules=("SCR.FORM_PV.PRECISION",)))
+        row = next(r for r in body["rows"] if r["subject"]["id"] == "L1/S1")
         self.assertEqual((row["outcome"], row["metric"]["value"]), ("ADVISORY", "136.5175"))
         self.assertIn("136.5175 nm does not meet >= 158.2 nm", row["message"])
         self.assertIn("'3/ 2(0.5)' states B = 0.5 fringe spacings of 546.07 nm / 2", row["message"])
+        markdown = report.render_markdown(report.build_report(body, {}, {}))
+        line = next(text for text in markdown.splitlines() if "| L1/S1 |" in text)
+        self.assertIn("| 136.518 nm; '3/ 2(0.5)' states B = 0.5 fringe spacings of 546.07 nm / 2 = 136.5175 nm PV "
+                      "(wavelength not stated: the ISO 10110-5 default) |", line)
 
     def test_indication_without_a_usable_pv(self):
         for text, reason, why in (

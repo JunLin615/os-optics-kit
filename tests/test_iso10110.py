@@ -28,6 +28,8 @@ class ParseTests(unittest.TestCase):
                 ("3/ 600 nm (300 nm/150 nm) (all ∅ 20)",
                  iso.FormIndication(*(iso.Deviation(Decimal(n), "nm") for n in ("600", "300", "150")),
                                     test_field_mm=Decimal("20"))),
+                ("3/0 nm (100 nm/0 nm)",
+                 iso.FormIndication(*(iso.Deviation(Decimal(n), "nm") for n in ("0", "100", "0")))),
                 ("3/RMSi < 12 nm", iso.FormIndication(rms=(("i", iso.Deviation(Decimal("12"), "nm")),))),
                 ("3/—", iso.FormIndication())):
             with self.subTest(text=text):
@@ -66,6 +68,9 @@ class ConversionTests(unittest.TestCase):
 
         form = iso.in_nanometres(iso.parse_form("3/3(1/0,5) RMSi < 0,05; λ = 632,8 nm (all Ø 20)"))
         self.assertEqual(iso.format_form(form), "3/949.2 nm (316.4 nm/158.2 nm) RMSi < 15.82 nm (all Ø 20)")
+        no_power = iso.in_nanometres(iso.parse_form("3/0(1)"))
+        self.assertEqual(iso.format_form(no_power), "3/0 nm (273.035 nm)")
+        self.assertEqual(iso.parse_form(iso.format_form(no_power)), no_power)
 
     def test_default_wavelength_is_marked(self):
         self.assertEqual((iso.parse_form("3/2(1)").wavelength, iso.parse_form("3/2(1)").wavelength_stated),

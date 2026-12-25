@@ -412,7 +412,7 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
 
 `form.indication` in the requirements file, and `form` in the lens spec, hold the text of ISO 10110-5:
 `3/A(B/C) RMSx < D; λ = E`. The checker converts its irregularity B to nanometres and uses it as the PV tolerance, with
-the definition `IRREGULARITY`. The row's message shows the conversion:
+the definition `IRREGULARITY`. The row's message, and the measured value in `dfx.md`, show the conversion:
 
 ```text
 Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does not meet >= 158.2 nm
@@ -430,8 +430,7 @@ Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does no
 | C, `RMSt`, `RMSi`, `RMSa` | reported in nm. An RMS value never becomes a PV: the ratio depends on the error's shape |
 
 `details.requirement.reading` in `dfx.json` holds the text as read, the same indication in nanometres and the
-wavelength. A
-text that gives no PV is `NOT_EVALUATED`, and the message says why:
+wavelength. A text that gives no PV is `NOT_EVALUATED`, and the message says why:
 
 - `NO_PV_TOLERANCE`: B is a dash or zero, or the tolerance holds for every small field, `(all Ø 20)`.
 - `UNINTERPRETED_DECLARATION`: the text is not read. Examples are waves (`λ/4`, which may mean surface or wavefront),

@@ -273,7 +273,7 @@ class Measurement:
     ``reason``: a stable code for a state without a value (``NO_SPEC``, ``SURFACE_SHAPE_UNSUPPORTED``, ...) or a
     qualifier of a value; ``message``: one sentence for a person.
     ``conversion``: how the value follows from a text of the inputs (an ISO 10110 indication, its wavelength); every
-    row with the value shows it.
+    row with the value shows it, in its message, its ``details.conversion`` and the Markdown report.
     ``location``: where the value occurs (``{"r_mm": "17.098", "region": "INTERIOR"}``), as JSON-safe texts.
     ``context``: the scope attributes (``SCOPE_ATTRIBUTES``) of this subject: numbers as ``Decimal``, enums as text.
     ``details``: anything else a reader needs (the candidate methods of a DFT row, the Engine finding of a DFA row),
