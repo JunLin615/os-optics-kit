@@ -587,12 +587,13 @@ def draw_power(left, right, monitors, budget, style):
     """Received power per observation plane (left) and power-ledger sinks (right)."""
     names = [m["observation_id"] for m in monitors]
     color = style.line(0)
-    drawn = False
+    highest = 0.0
     for index, monitor in enumerate(monitors):
         state, value = monitor["quantity_state"], monitor["total_power_W"]
         if state == "BOUNDED" and value is None and monitor.get("power_upper_bound_W") is not None:
             value = 0.0  # the plane receives between nothing and its upper bound
-        drawn = drawn or (state in ("KNOWN", "KNOWN_ZERO", "BOUNDED") and value is not None)
+        if state in ("KNOWN", "KNOWN_ZERO", "BOUNDED") and value is not None:
+            highest = max(highest, value, (state == "BOUNDED" and monitor.get("power_upper_bound_W")) or 0.0)
         if state in ("KNOWN", "KNOWN_ZERO") and value is not None:
             left.bar(index, value, color=color, width=0.6, edgecolor="white")
         elif state == "BOUNDED" and value is not None:
@@ -621,7 +622,7 @@ def draw_power(left, right, monitors, budget, style):
         style.title(left, f"{style.t('title.power_planes')}\n{style.t('title.power_planes_note')}",
                     fontsize=style.fs(9, "body"))
     total = budget.get("total_input_W")
-    if total and not drawn:  # without a value the axis would span 0 to 1 W whatever the source emits
+    if total and not highest:  # with nothing above zero the axis has a scale of its own, whatever the source emits
         left.set_ylim(0.0, total * 1.12)
     if total:
         left.axhline(total, color="#555555", linestyle="--", linewidth=0.9,

@@ -250,11 +250,12 @@ class PlotAndReportTests(unittest.TestCase):
         self.assertIn("bounded", svg)
 
     def test_power_plot_without_a_value_keeps_the_scale_of_the_source(self):
-        """A plane behind an untraced diffraction order has an upper bound only, and the source emits milliwatts."""
+        """A plane behind an untraced diffraction order has an upper bound only and one behind a block receives nothing,
+        while the source emits milliwatts."""
         from matplotlib.figure import Figure
-        for state, upper in (("BOUNDED", 0.002), ("UNKNOWN", None)):
+        for state, value, upper in (("BOUNDED", None, 0.002), ("UNKNOWN", None, None), ("KNOWN_ZERO", 0.0, None)):
             left, right = Figure().subplots(1, 2)
-            self.pr.draw_power(left, right, [{"observation_id": "screen", "total_power_W": None, "quantity_state": state,
+            self.pr.draw_power(left, right, [{"observation_id": "screen", "total_power_W": value, "quantity_state": state,
                                               "power_complete": False, "power_upper_bound_W": upper}],
                                {"total_input_W": 0.003, "total_sinks": {}}, self.pr.Style(None))
             with self.subTest(state=state):
