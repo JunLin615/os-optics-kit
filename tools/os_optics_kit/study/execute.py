@@ -29,7 +29,8 @@ studies (and of any caller that planned requests with ``store.plan_study``):
   ``module:function`` name has no identity: a resume runs its samples again;
 * ``workers="auto"`` runs the samples one at a time until their run times show that worker processes would save time
   for the rest, and then hands the rest over (``resources.further_sample_seconds``, ``resources.suggest_workers``);
-  a resume with completed samples chooses from their run times before it starts;
+  a resume with completed samples chooses from their run times before it starts. When no worker process starts (a
+  script without the ``__main__`` guard), the rest runs in this process too;
 * a cancellation (``scheduler.cancel()``, Ctrl-C) stops handing out work, stops running evaluations at their next
   Engine checkpoint and records unfinished samples ``CANCELLED`` / ``NOT_RUN``; ``study.json`` ``execution.state``
   is then ``CANCELLED`` and the study can be resumed (with a new scheduler, or the same one after its ``reset()``).
@@ -46,7 +47,7 @@ run), and the largest value over the plan is used.
 
 Every step is appended to ``journal.jsonl`` (``execution_started``, ``reused``, ``recovered``, ``refused``,
 ``started``, ``finished``, ``failed``, ``cancelled``, ``not_run``, ``stopped``, ``workers_chosen``,
-``execution_finished``).
+``workers_not_started``, ``execution_finished``).
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ import functools
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 
 from .. import workflow_common as wc
@@ -384,6 +386,14 @@ def _evaluator_choice(evaluator, recorded=None):
     return name, function
 
 
+def workers_can_import(evaluator_name):
+    """Whether a worker process finds the evaluator by its name: not one without a name, and not a function of an
+    interactive session or ``python -c`` (a ``__main__`` module without a file)."""
+    if evaluator_name is None:
+        return False
+    return not evaluator_name.startswith("__main__:") or hasattr(sys.modules["__main__"], "__file__")
+
+
 def execute_study(study_dir, *, workers=1, scheduler=None, evaluator=None, limits=None, resume=False, stop_on=None,
                   on_progress=None, blas_threads=None):
     """Run the planned study in ``study_dir`` (module docstring) and return an ``ExecutionSummary``.
@@ -403,7 +413,8 @@ def execute_study(study_dir, *, workers=1, scheduler=None, evaluator=None, limit
     workers). Refuses with ``STUDY_RUNNING`` while another execution owns the study.
 
     With worker processes (``workers`` > 1, ``"auto"`` or ``scheduler="process"``) each worker imports the calling
-    script, as every ``spawn`` process does: a script calls ``execute_study`` under ``if __name__ == "__main__":``."""
+    script, as every ``spawn`` process does: a script calls ``execute_study`` under ``if __name__ == "__main__":``
+    (without it no worker starts: ``"auto"`` then runs a new study in this process, a given count fails)."""
     guard_delivery("execute_study")
     t0 = time.perf_counter()
     study_dir = Path(study_dir).resolve()
@@ -474,7 +485,7 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
         to_run = len(pending)
         measured = measured_seconds(study_dir, entries) if resume else None
         if measured is None:
-            measuring = owned and evaluator_name is not None  # worker processes import the evaluator by name
+            measuring = owned and workers_can_import(evaluator_name)
             workers, choice = suggest_workers(to_run, max_workers=1) if owned else suggest_workers(to_run)
         else:
             workers, choice = suggest_workers(to_run, measured)
@@ -652,12 +663,23 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
             sched.run(jobs(), worker, on_result=on_result)
             if in_process and owned and waiting and not source.is_set():  # jobs() ended for worker processes
                 resolve_catalog([request for _entry, request, _attempt in waiting])
-                evaluators.set_cancel_event(previous_source)
-                in_process = False
-                sched = own_scheduler(choice["workers"])
-                source = _CancelSource(sched)
-                use_workers()
-                sched.run(jobs(), run_job, on_result=on_result)
+                pool = own_scheduler(choice["workers"])
+                try:
+                    started_workers = pool.wait_until_ready()
+                except BaseException:
+                    pool.close()
+                    raise
+                if started_workers:
+                    evaluators.set_cancel_event(previous_source)
+                    in_process = False
+                    sched, source = pool, _CancelSource(pool)
+                    use_workers()
+                    sched.run(jobs(), run_job, on_result=on_result)
+                else:
+                    choice = {**choice, "workers": 1}
+                    note_execution(workers_choice=choice)
+                    store.append_journal(study_dir, "workers_not_started", execution=owner["id"])
+                    sched.run(jobs(), worker, on_result=on_result)
     except KeyboardInterrupt:
         state["cancelled"] = True
         sched.cancel()

@@ -339,7 +339,8 @@ if __name__ == "__main__":
 ```
 
 With more than one worker the executor starts worker processes that import the calling script: keep the calls
-under `if __name__ == "__main__":`. Give each batch a new study directory: `execute_study` refuses a directory
+under `if __name__ == "__main__":`. Without it no worker process starts: a given count records every sample as
+failed, and `workers="auto"` runs a new study in the calling process. Give each batch a new study directory: `execute_study` refuses a directory
 whose samples already ran (`STUDY_STARTED`) unless it is called with `resume=True`. The evaluator (one Engine
 run per request) and the scheduler are parameters of `execute_study`; a caller may pass its own function
 `f(request, sample_dir, limits) -> record`. A scheduler object that was cancelled (`cancel()`, or Ctrl-C during

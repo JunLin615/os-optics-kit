@@ -1049,6 +1049,38 @@ class WorkerChoiceTests(unittest.TestCase):
             ids = [entry["sample_id"] for entry in store.read_plan(study_dir)]
             self.assertEqual(events(study_dir, "started"), ids)
 
+    def test_auto_finishes_in_this_process_when_no_worker_starts(self):
+        """A script read from standard input: worker processes cannot import it, so none becomes ready."""
+        script = """
+from tests.test_study import FAKE, fake_requests, header
+from os_optics_kit.study import execute, resources, store
+import sys
+suggest = resources.suggest_workers
+execute.suggest_workers = lambda n, s=0.2, **kw: suggest(n, s, 0.1, cpus=4, available_mib=6000,
+                                                         max_workers=kw.get("max_workers", 2))
+store.plan_study(sys.argv[1], header(), fake_requests([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], sleep=0.2))
+execute.execute_study(sys.argv[1], evaluator=FAKE, workers="auto")
+"""
+        with TempDir() as tmp:
+            study_dir = tmp / "study"
+            environment = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), str(REPO / "tools")])}
+            done = subprocess.run([sys.executable, "-", str(study_dir)], input=script, capture_output=True, text=True,
+                                  cwd=tmp, env=environment, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            execution = store.read_study(study_dir)["execution"]
+            self.assertEqual((execution["state"], execution["scheduler"], execution["counts"]["states"]),
+                             ("COMPLETED", "serial", {"COMPLETED": 6}))
+            self.assertEqual((execution["workers"], execution["workers_choice"]["workers"]), (1, 1))
+            self.assertEqual(len(events(study_dir, "started")), 6)
+            self.assertIn("workers_not_started", [event["event"] for event in store.read_journal(study_dir)])
+
+    def test_auto_keeps_a_function_of_an_interactive_session_in_this_process(self):
+        with mock.patch.dict(sys.modules, {"__main__": SimpleNamespace()}):
+            self.assertFalse(execute.workers_can_import("__main__:evaluate"))
+            self.assertTrue(execute.workers_can_import(FAKE))
+        with mock.patch.dict(sys.modules, {"__main__": SimpleNamespace(__file__="script.py")}):
+            self.assertTrue(execute.workers_can_import("__main__:evaluate"))
+
     def test_benchmark_counts_stop_at_the_cpus(self):
         self.assertEqual(bench.worker_counts(None, cpus=2),
                          ([1, 2], [{"workers": 4, "reason": "above the 2 logical CPUs"}]))
