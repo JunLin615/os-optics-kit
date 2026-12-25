@@ -137,6 +137,8 @@ that are not in a release yet come first, under "Unreleased".
 - `live run`: Ctrl-Break on Windows now ends the attempt (exit 130) and removes the private copy beside the Project (not yet run on Windows). Engine output in another code page, such as GBK, names your Project file and not that copy.
 - The metasurface example's step 4 counts the 1.5 degree test case in `test_max_abs`, and its field-angle rows state the relative focus error.
 - `modulator place`: light that leaves a DMD along the face normal reads 0 degrees off it. Depending on how the platform rounds, it could read about 1e-6 degrees, which also failed a test on some computers.
+- Live page in the workbench: in a narrow or crowded pane the design tabs no longer run over one another or get cut off at the top. The strip scrolls, and in the narrowest panes a name takes at most two lines.
+- Live page in the workbench: the banner over a reference result no longer covers the seats and the result in a narrow pane; they start under it. The tag that says whose a seat or a result is stays inside its column, and the line for folded seats no longer lies over the seats.
 
 ## 0.10.0
 
