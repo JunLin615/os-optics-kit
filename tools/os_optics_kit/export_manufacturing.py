@@ -351,6 +351,12 @@ def _surface(part: Any, surface: Any, index: int, row: dict, spec: Any, requirem
     if row["r2_coefficient"] is not None or row["aspheric_mm"]:
         entry["asphere"] = _field({"r2": row["r2_coefficient"], "coefficients_mm": list(row["aspheric_mm"])}, None,
                                   None, f"{at}.aspheric_mm")
+    phase = row.get("diffractive")
+    if phase is not None:
+        entry["diffractive"] = _field({k: v for k, v in phase.items() if k != "relief"}, None, None, f"{at}.diffractive")
+        entry["diffractive_relief"] = _field(phase.get("relief"), None, None, f"{at}.diffractive.relief")
+        entry["diffractive_tolerance"] = _text_field(spec, f"surfaces.{sid}.diffractive_tolerance",
+                                                     surface_spec.diffractive_tolerance, iso=False)
     if surface.radius_text is not None:
         entry["radius_tolerance"] = _tolerance_field(surface_req.radius_tolerance)
     entry["clear_aperture_diameter"] = _field(_double(row["clear_semi_diameter_mm"]), "mm", None,
@@ -443,6 +449,9 @@ def _missing_detail(element_id: str, path: str, required: bool, glass: dict) -> 
     leaf = path.rsplit(".", 1)[-1]
     if path in ("material.nd", "material.vd"):
         return _glass_detail(element_id, leaf, glass)
+    if leaf == "diffractive_relief":
+        return (f"{element_id} states no {path}: required for a production drawing; the relief is the design's: state its "
+                "depth_um or design_wavelength_nm in the Project")
     if leaf in REQUIREMENTS_ONLY:
         where = "--requirements"
     elif leaf in REQUIREMENT_FIELDS:
@@ -543,6 +552,12 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
                         f"surfaces.{sid}.model_coating",
                         f"the design coats {sid} with {surface['model_coating']['value']}, a performance record for "
                         "the simulation, not a coating specification; state the coating in --spec"))
+                if "diffractive" in surface:
+                    sid = surface["surface_id"]
+                    entries.append(_kit_entry(
+                        "DIFFRACTIVE_BASE_SURFACE", "DEGRADED", f"{part.element_id}/{sid}", f"surfaces.{sid}.diffractive",
+                        f"{sid} has a diffractive structure, listed as the design states it; the radius, sags and "
+                        "thicknesses are those of its base surface"))
     return {"elements": elements, "apertures": apertures, "other_elements": others}, entries
 
 
@@ -638,6 +653,19 @@ SURFACE_COLUMNS = ("surface", "table_index", "radius_mm", "radius_iso10110", "co
                    "chamfer")
 COLUMNS = (PART_COLUMNS + tuple(f"{side}_{c}" for side in ("front", "back") for c in SURFACE_COLUMNS)
            + ("missing_fields",))
+#: Added after ``COLUMNS`` when a surface of the table is diffractive.
+DIFFRACTIVE_FIELDS = ("diffractive", "diffractive_relief", "diffractive_tolerance")
+DIFFRACTIVE_COLUMNS = tuple(f"{side}_{name}" for side in ("front", "back") for name in DIFFRACTIVE_FIELDS)
+
+
+def _element_table(model: dict) -> tuple[tuple[str, ...], list[list[str]]]:
+    elements = model["elements"]
+    rows = [_row(element) for element in elements]
+    if not any("diffractive" in surface for element in elements for surface in element["surfaces"]):
+        return COLUMNS, rows
+    return COLUMNS + DIFFRACTIVE_COLUMNS, [
+        row + [_cell(surface.get(name)) for surface in element["surfaces"] for name in DIFFRACTIVE_FIELDS]
+        for element, row in zip(elements, rows)]
 
 
 def _row(element: dict) -> list[str]:
@@ -674,7 +702,7 @@ def _csv(columns: tuple[str, ...], rows: list[list[str]]) -> str:
 
 def csv_text(model: dict) -> str:
     """One row per glass element, in table order; UTF-8 text with LF line ends."""
-    return _csv(COLUMNS, [_row(element) for element in model["elements"]])
+    return _csv(*_element_table(model))
 
 
 TOLERANCE_COLUMNS = ("element_id", "surface", "field", "parameter", "unit", "nominal", "low", "high", "tolerance",
@@ -711,7 +739,7 @@ def xlsx_bytes(model: dict, entries: list[dict]) -> bytes:
     """The tables and the loss log as one workbook."""
     from .export_xlsx import workbook
 
-    sheets: list[Any] = [("Elements", COLUMNS, [_row(e) for e in model["elements"]], NUMBER_COLUMNS)]
+    sheets: list[Any] = [("Elements", *_element_table(model), NUMBER_COLUMNS)]
     if model["study"] is not None:
         sheets.append(("Tolerances", TOLERANCE_COLUMNS, tolerance_rows(model), NUMBER_COLUMNS))
     sheets.append(("Losses", LOSS_COLUMNS, [[_render(e.get(c)) for c in LOSS_COLUMNS] for e in entries], ()))

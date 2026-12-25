@@ -972,7 +972,9 @@ def _iso_table_block(tables: dict) -> _Block:
     return _Block("iso_table", draw)
 
 
-def _asphere_block(table: dict) -> _Block:
+def _asphere_block(table: dict, name: str = "asphere") -> _Block:
+    """The table of an asphere, or of a diffractive structure (``name``)."""
+
     def draw(x: float, top: float, width: float) -> tuple[list[Primitive], float]:
         title = str(table.get("title") or f"Asphere {table.get('surface_id', '')}")
         items, height = _heading(x, top, title, width)
@@ -993,7 +995,7 @@ def _asphere_block(table: dict) -> _Block:
             height += th
         return items, height
 
-    return _Block(f"asphere:{table.get('surface_id', '')}", draw)
+    return _Block(f"{name}:{table.get('surface_id', '')}", draw)
 
 
 def _notes_block(notes: Sequence[str]) -> _Block:
@@ -1185,7 +1187,7 @@ def layout(part: LensPart, spec: PartSpec, tables: dict, context: DrawingContext
     which they are legible together (``layout_problems``); when none is, a layout that shows what is not.
 
     The title block is in the frame's lower right corner with a text column above it (the missing production data of
-    a draft, the asphere tables, the notes). The ISO 10110 table goes under the views (tried first) or into the text
+    a draft, the asphere and diffractive tables, the notes). The ISO 10110 table goes under the views (tried first) or into the text
     column; a block the column cannot hold goes above the views. The views take the left of the sheet, or the whole
     width under the text column, whichever holds them at the larger scale."""
 
@@ -1246,6 +1248,7 @@ def _place_text(part: LensPart, spec: PartSpec, tables: dict, context: DrawingCo
     if iso_place == "column":
         column.append(iso)
     column += [_asphere_block(a) for a in tables.get("asphere_tables", [])]
+    column += [_asphere_block(d, "diffractive") for d in tables.get("diffractive_tables", [])]
     notes = [str(n) for n in tables.get("notes", [])]
     if notes:
         column.append(_notes_block(notes))

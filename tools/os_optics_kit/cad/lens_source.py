@@ -22,9 +22,12 @@ exported): ``NOT_A_LENS`` (a stop, mirror, prism, source or any model without gl
 ``THIN_LENS_HAS_NO_BODY`` (an ideal or tabulated thin lens), ``SURFACE_SHAPE_UNSUPPORTED`` (a two-variable ``sag``:
 Zernike, XY polynomial, biconic, toroid), ``CLEAR_APERTURE_UNSUPPORTED`` (a shaped or off-centre clear aperture, holes),
 ``SURFACE_NOT_TRANSMITTING`` (a reflecting surface), ``MATERIAL_UNSUPPORTED`` (a gradient-index or birefringent
-medium), ``OWN_EDGE_UNSUPPORTED`` (a rectangular own edge smaller than the outline: the Engine holds it flat along the
-ray from the axis, which is no manufacturable shape), ``GLASS_BODY_INVALID`` (a profile not defined over the outline,
+medium), ``FIELD_UNSUPPORTED`` (a surface or element field this kit does not know),
+``OWN_EDGE_UNSUPPORTED`` (a rectangular own edge smaller than the outline: the Engine holds it flat along the ray from the axis, which is no manufacturable shape), ``GLASS_BODY_INVALID`` (a profile not defined over the outline,
 or a thickness that is not positive somewhere, found by the Engine's solid check or by sampling the part).
+
+``lens_fields`` holds what becomes of every field of the Engine's records. A diffractive surface is a part with its base
+surface as geometry and the structure as data (``LensSurface.diffractive``).
 
 Refusals (``WorkflowError``, before anything is written): ``PROJECT_UNREADABLE``, ``PROJECT_INVALID``,
 ``CONFIGURATION_REQUIRED`` / ``CONFIGURATION_UNKNOWN``, ``CATALOG_UNAVAILABLE``, ``ELEMENT_NOT_FOUND`` (an ID naming
@@ -44,9 +47,10 @@ from pathlib import Path
 from typing import Any
 
 from .. import workflow_common as wc
+from . import lens_fields
 from .lens_model import (
-    BACK, CIRCLE, FRONT, RECTANGLE, BodyFace, Coating, ElementProblem, GlassBody, LensPart, LensSurface, Material, Outline, PartSource,
-    decimal_text,
+    BACK, CIRCLE, FRONT, RECTANGLE, BodyFace, Coating, Diffractive, ElementProblem, GlassBody, LensPart, LensSurface, Material,
+    Omission, Outline, PartSource, decimal_text,
 )
 
 #: The file a saved run directory keeps its Project in (``os_optics.local.PROJECT_FILE``).
@@ -186,6 +190,7 @@ class _Element:
     model_id: str | None = None
     cells: int = 1
     array: Any = None
+    member: Any = None          # the compound member record
     glass: list[tuple[str, int]] = field(default_factory=list)  # (glass element id, gap index)
 
     @property
@@ -257,7 +262,7 @@ class _Index:
                 model = None if body is None else body.model
                 self._add(_Element(element_id, component, member.member_id, body, model,
                                    None if model is None else _value(model.model_kind), member.model_id,
-                                   len(cells), member.array))
+                                   len(cells), member.array, member))
                 ids.append(element_id)
         else:  # a catalog unit of joined bodies
             for member_id, body in bodies.items():
@@ -324,6 +329,23 @@ def _own_edge(surface: Any, outline: tuple[Decimal, Decimal]) -> Outline | None:
         hx, hy = (Decimal(v) for v in surface.edge_half_widths_mm)
         return _outline(False, hx, hy) if hx < outline[0] or hy < outline[1] else None
     return None
+
+
+def _diffractive(surface: Any) -> Diffractive | None:
+    phase = getattr(surface, "diffractive", None)
+    if phase is None:
+        return None
+    relief = phase.relief
+
+    def text(value: Any) -> str | None:
+        return None if value is None else decimal_text(value)
+
+    return Diffractive(
+        decimal_text(phase.normalization_radius_mm), tuple(decimal_text(a) for a in phase.coefficients_rad), phase.order,
+        **({} if relief is None else {
+            "depth_um_text": text(relief.depth_um), "design_wavelength_nm_text": text(relief.design_wavelength_nm),
+            "blaze_order": relief.blaze_order, "levels": relief.levels}),
+        ideal_efficiency=bool(phase.ideal_efficiency))
 
 
 def _nonzero(value: Any) -> str | None:
@@ -422,6 +444,26 @@ class _Builder:
                 notes.append(f"catalog notice: {notice}")
         return tuple(notes)
 
+    def omissions(self, element: _Element, k: int) -> tuple[Omission, ...]:
+        """What the Project states of the glass element and an export leaves out (``lens_fields``)."""
+
+        instance = str(element.component.get("instance_id"))
+        material_id = element.model.media[k]
+        material = (self.index.catalog.material(material_id) if self._catalog(element) and self.index.catalog is not None
+                    else self.materials.get(material_id))
+        model = self.models.get(element.model_id or "")
+        unit = self.index.elements.get(instance) if element.member is not None else None
+        records = [("surface", s.surface_id, s) for s in element.model.surfaces[k:k + 2]]
+        records += [("sequence", element.element_id, element.model), ("material", material_id, material),
+                    ("model", element.model_id or "", model), ("member", element.element_id, element.member),
+                    ("unit", instance, None if unit is None else unit.model),
+                    ("component", instance, next((c for c in self.index.project.components
+                                                  if c.instance_id == instance), None))]
+        return tuple(o for scope, where, record in records if record is not None
+                     for o in lens_fields.omissions(scope, where, record)
+                     if not (o.field == "design_geometry"
+                             and lens_fields.is_outline(record.design_geometry, element.model)))
+
     # ----------------------------------------------------------------------------- one glass element
 
     def build(self, glass_id: str) -> LensPart | ElementProblem:
@@ -454,14 +496,14 @@ class _Builder:
                 linear_text=_nonzero(s.linear_sag_coefficient),
                 cylinder_axis=None if s.cylinder_axis is None else str(_value(s.cylinder_axis)),
                 clear_aperture=_clear(s), edge=_own_edge(s, outline_dec),
-                coating=self.coating(element, s.coating_id)))
+                coating=self.coating(element, s.coating_id), diffractive=_diffractive(s)))
         group = self._group(element, k)
         return LensPart(
             element_id=glass_id, source=self.source(element), material=self.material(element, model.media[k]),
             outline=outline, front=surfaces[0], back=surfaces[1],
             centre_thickness_text=decimal_text(Decimal(back.vertex_z_mm) - origin), model_vertex_z_mm=float(origin),
             glass_index=None if len(element.glass) == 1 else [g for g, _ in element.glass].index(glass_id) + 1,
-            group=group, notes=self.notes(element))
+            group=group, notes=self.notes(element), omissions=self.omissions(element, k))
 
     def _group(self, element: _Element, k: int) -> tuple[str, ...]:
         media = element.model.media
@@ -474,6 +516,15 @@ class _Builder:
         return tuple(gid for gid, gap in element.glass if lo <= gap <= hi and gap != k)
 
     def _unsupported(self, glass_id: str, element: _Element, k: int, front: Any, back: Any) -> ElementProblem | None:
+        phases = [(s.surface_id, getattr(s, "diffractive", None)) for s in (front, back)]
+        for scope, where, record in (
+                *(("surface", s.surface_id, s) for s in (front, back)), ("sequence", None, element.model),
+                *(("diffractive", sid, phase) for sid, phase in phases),
+                *(("relief", sid, getattr(phase, "relief", None)) for sid, phase in phases)):
+            for name in lens_fields.unknown(scope, record):
+                return ElementProblem(glass_id, "FIELD_UNSUPPORTED", f"{where or glass_id} states {name}, which this "
+                                      "os-optics-kit does not know: it may change the part. Update os-optics-kit", where,
+                                      {"field": name})
         for s in (front, back):
             sid = s.surface_id
             if s.sag is not None:

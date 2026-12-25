@@ -86,6 +86,8 @@ A bare Project holds neither traced rays nor a mount, so the rules that need the
 (`worst_status`, `counts`, `families`, `profile`, `gate`).
 Each row of `dfx.csv` ends with a `notice` column. It carries the profile statement and any public-screening
 notices so that a row copied into a spreadsheet still identifies the limits of the screening.
+A lens with a diffractive structure is measured as its base surface: a notice names the surface, and no row checks its
+zones, steps or relief depth.
 
 - `summary.status`: the worst status of the selected families; `summary.by_family`: each family's status and counts.
 - `rows[]`: `rule_id`, `family`, `subject.id` (`L1`, `L1/S2`, `L1/S2@CLEAR`, `L1+L2`, `plan:r0002/mnt-1`),

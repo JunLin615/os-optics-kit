@@ -27,15 +27,15 @@ coaxial Project, in sequence. Not requested: offer it (`workflows/delivery-depth
   needs.
 - n_d needs the d line and V_d the d, F and C lines inside the glass's declared `valid_band_nm`; else the field is
   `null` and `SPEC_FIELD_MISSING` names the lines outside. A `CONSTANT_INDEX` glass has no V_d.
-- `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
-  one table per element with sources, missing fields).
+- `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (one
+  table per element).
 - With `--tolerance`: per element `tolerances` (the parameters that perturb it, their sampled offsets, contribution and
   RSS share per target) and `not_simulated`; `other_tolerances` belong to no element. Also
   `DIR/manufacturing-tolerances.csv`. Drawing tolerances come from `--spec`.
-- With `--xlsx`, `DIR/manufacturing.xlsx`: tables and loss log as sheets.
+- `--xlsx`: `DIR/manufacturing.xlsx`, tables and loss log.
 - `DIR/loss-log.json`: the `export zmx` loss log shape with `export: "manufacturing"`. It holds the Engine's table
   entries (`source: "engine"`) and the kit's (`source: "kit"`): `SPEC_FIELD_MISSING` (DEGRADED, one per element and
-  field) and `COATING_PERFORMANCE_ONLY`.
+  field), `COATING_PERFORMANCE_ONLY` and `DIFFRACTIVE_BASE_SURFACE` (sags without the relief).
 
 ## Exit codes
 
