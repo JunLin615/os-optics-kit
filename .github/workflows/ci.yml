@@ -529,7 +529,30 @@ jobs:
                           print((child.text or "")[-6000:])
               for suite in root.iter("testsuite"):
                   print("SUITE", {k: suite.get(k) for k in ("tests", "failures", "errors", "skipped", "time")})
+              catalog = []
+              for case in root.iter("testcase"):
+                  for child in case:
+                      if child.tag == "skipped":
+                          print(f"SKIPPED {case.get('classname')}::{case.get('name')}: {(child.get('message') or '')[:200]}")
+                          if "catalog release" in (child.get("message") or ""):
+                              parts = case.get("classname").split(".")
+                              k = next(i for i, part in enumerate(parts) if part.startswith("test_"))
+                              catalog.append("::".join(["/".join(parts[:k + 1]) + ".py", *parts[k + 1:], case.get("name")]))
+              Path("run-windows/catalog-skipped.txt").write_text("\n".join(catalog), encoding="utf-8")
+              print("CATALOG-SKIPPED", catalog)
           PY
+      - name: "Probe: the tests that skipped for want of the pinned catalog, with it"
+        if: ${{ !cancelled() }}
+        run: |
+          PY=run-windows/.venv/Scripts/python.exe
+          export OPENSCI_CATALOG_DIR="$PWD/run-windows/.catalog-probe" OPENSCI_CATALOG_CHECK_INTERVAL=0 MPLBACKEND=Agg
+          export PYTHONIOENCODING=utf-8 PYTHONNOUSERSITE=1
+          release=$(python -c "import json; print(json.load(open('baseline.json'))['catalog']['version'])")
+          "$PY" -m os_optics catalog sync --release "$release" | tail -c 2000
+          mapfile -t ids < <(tr -d '\r' < run-windows/catalog-skipped.txt)
+          if (( ${#ids[@]} )); then
+            "$PY" -m pytest -q -p no:cacheprovider -rfEs "${ids[@]}" 2>&1 | tail -c 60000
+          fi
       - name: Installed engine (version and wheel SHA-256)
         if: ${{ !cancelled() }}
         env:
