@@ -50,6 +50,7 @@ import time
 from typing import Any
 import uuid
 
+from . import _output
 from .result_summary import ArgumentParser  # noqa: F401 - the tools' parser (usage errors exit 4)
 from .result_summary import EXIT_CODES, ERROR_EXIT, error_document, exit_status, json_cli_stdout, summarize_results
 from .result_summary import EXECUTION_INCOMPLETE_EXIT, requirement_exit_code  # noqa: F401 - used by the tools
@@ -73,13 +74,6 @@ class WorkflowError(Exception):
 
     def as_dict(self):
         return {"code": self.code, "message": str(self), **json_safe(self.details)}
-
-
-class UsageParser(ArgumentParser):
-    """A command's parser whose usage errors are refusals with the code ``BAD_ARGUMENT``."""
-
-    def error(self, message):
-        raise WorkflowError("BAD_ARGUMENT", message)
 
 
 #: ``errno`` of a refused write that waiting does not end: no permission (a read-only sandbox, folder or file) or a
@@ -109,44 +103,76 @@ def _denied_write(exc):
     return write_denied(exc.filename, exc, sure=sure)
 
 
+def _unreadable(path):
+    """The file or folder that keeps this process from reading ``path``: ``path`` itself, or a folder on the way that it
+    may not look into. None when it can read it, or nothing is there."""
+    if not isinstance(path, (str, bytes, os.PathLike)):
+        return None
+    path = Path(os.fsdecode(path))
+    try:
+        os.lstat(path)
+    except PermissionError:
+        for folder in path.parents:
+            with contextlib.suppress(PermissionError):
+                os.lstat(folder)
+                return folder
+        return path
+    except OSError:
+        return None
+    try:
+        if path.is_dir():
+            os.scandir(path).close()
+        else:
+            open(path, "rb").close()
+    except PermissionError:
+        return path
+    except OSError:
+        return None
+    return None
+
+
+def denied_read(exc):
+    """``READ_DENIED`` for ``exc`` (a ``PermissionError``) on a path this process may not read, else None."""
+    from ._filelock import WriteDenied
+
+    closed = None if isinstance(exc, WriteDenied) else _unreadable(exc.filename)
+    if closed is None:
+        return None
+    where = Path(os.fsdecode(exc.filename)).as_posix()
+    return WorkflowError("READ_DENIED", f"cannot open {where} ({exc.strerror or exc}): this process may not read "
+                         f"{closed.as_posix()}", path=where)
+
+
 def refuse_denied_writes(action):
     """``action()``; a write the operating system refuses (``WRITE_DENIED_ERRNOS``) is refused with
-    ``write_denied`` instead of a bare ``PermissionError``. For the commands that write: a read's ``PermissionError``
-    (an unreadable file) is not a refused write."""
+    ``write_denied`` instead of a bare ``PermissionError``, and a path this process may not read with ``READ_DENIED``.
+    For the commands that write."""
     try:
         return action()
     except OSError as exc:
         denied = _denied_write(exc)
         if denied is None:
             raise
-        raise denied from None
-
-
-def _unreadable(path) -> bool:
-    """Whether ``path`` is there and is not a file this process can open for reading: a folder (Windows refuses to
-    open one with ``PermissionError``), or a file it may not read."""
-    if not isinstance(path, (str, bytes, os.PathLike)) or not os.path.lexists(path):
-        return False
-    if os.path.isdir(path):
-        return True
-    try:
-        with open(path, "rb"):
-            return False
-    except OSError:
-        return True
+        raise denied_read(exc) or denied from None
 
 
 def denied_output(exc):
-    """The ``WRITE_DENIED`` refusal of ``exc`` (an ``OSError``) for a command that reads its inputs and writes
-    results, figures or Projects (kit#212), else None: a ``PermissionError`` on a path this process cannot read (a
-    folder named where a file goes, an input it may not read) is not a refused write."""
+    """The refusal of ``exc`` (an ``OSError``) for a command that reads its inputs and writes results, figures or
+    Projects (kit#212): ``READ_DENIED`` for a path this process may not read, else ``WRITE_DENIED``. None when it is no
+    refused access: another error, or a folder named where a file goes (Windows refuses to open one with
+    ``PermissionError``)."""
     denied = _denied_write(exc)
-    return None if denied is None or _unreadable(exc.filename) else denied
+    if denied is None:
+        return None
+    refused = denied_read(exc)
+    if refused is None and exc.filename and os.path.isdir(exc.filename):
+        return None
+    return refused or denied
 
 
 def refuse_denied_output(action):
-    """``action()``; a refused write of an output is ``WRITE_DENIED`` (``denied_output``) instead of a bare
-    ``PermissionError``."""
+    """``action()``; a refused write of an output is ``WRITE_DENIED`` and an input this process may not read
+    ``READ_DENIED`` (``denied_output``) instead of a bare ``PermissionError``."""
     try:
         return action()
     except OSError as exc:
@@ -1212,15 +1238,16 @@ def emit(workflow, exit_codes=None, *, execution_of=None, include_exit_code=Fals
         code = requirement_exit_code(summary["status"], execution, exit_codes)
         if include_exit_code:
             summary = {**summary, "exit_code": code}
-        output = json.dumps(json_safe(summary), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        output = _output.readable(json.dumps(json_safe(summary), allow_nan=False, separators=(",", ":")), sys.stdout)
     except SystemExit as exc:  # --help
         return exit_status(exc)
     except KeyboardInterrupt:  # Ctrl-C outside a study execution (which handles it itself)
-        print(json.dumps({"error": {"code": "INTERRUPTED", "message": "interrupted (Ctrl-C)"}}), file=sys.stderr)
+        _output.print_json({"error": {"code": "INTERRUPTED", "message": "interrupted (Ctrl-C)"}}, sys.stderr,
+                           separators=None)
         return INTERRUPTED_EXIT
     except Exception as exc:  # noqa: BLE001 - every failure becomes a JSON error
         error = exc.as_dict() if isinstance(exc, WorkflowError) else error_document(exc)
-        print(json.dumps({"error": json_safe(error)}, ensure_ascii=True), file=sys.stderr)
+        _output.print_json({"error": json_safe(error)}, sys.stderr, separators=None)
         return ERROR_EXIT
     print(output)
     return code

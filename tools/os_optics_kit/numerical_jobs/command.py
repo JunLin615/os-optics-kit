@@ -18,6 +18,7 @@ import sys
 import time
 from typing import Any
 
+from .. import _output
 from .. import workflow_common as wc
 from . import boundary as bounds
 from .meter import Meter
@@ -207,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         code = wc.emit(workflow, EXIT_CODES)
-    sys.stdout.write(printed.getvalue() if lines is None else "".join(lines))
+    sys.stdout.write(_output.readable(printed.getvalue(), sys.stdout) if lines is None else "".join(lines))
     return code
 
 

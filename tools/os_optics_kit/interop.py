@@ -15,6 +15,7 @@ import sys
 
 from . import _engine
 from ._engine import ENGINE_REQUIREMENT, engine_version, version_tuple  # noqa: F401 - part of this module's API
+from . import _output
 from .result_summary import ArgumentParser, error_document, exit_status, json_cli_stdout  # noqa: F401
 
 #: the engine requirement as a distribution specifier, e.g. 'os-optics>=0.19,<0.20' (for reports and --help)
@@ -107,11 +108,11 @@ def emit(workflow):
         with json_cli_stdout():
             summary = workflow()
         code = EXIT_CODES[summary["outcome"]]
-        output = json.dumps(json_safe(summary), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        output = _output.readable(json.dumps(json_safe(summary), allow_nan=False, separators=(",", ":")), sys.stdout)
     except SystemExit as exc:  # --help
         return exit_status(exc)
     except Exception as exc:  # noqa: BLE001 - every failure becomes a JSON error
-        print(json.dumps({"error": json_safe(error_document(exc))}, ensure_ascii=True), file=sys.stderr)
+        _output.print_json({"error": json_safe(error_document(exc))}, sys.stderr, separators=None)
         return ERROR_EXIT
     print(output)
     return code

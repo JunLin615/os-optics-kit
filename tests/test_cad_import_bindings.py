@@ -309,7 +309,7 @@ class CadImportBindingTests(unittest.TestCase):
 
     def test_a_usage_error_is_a_json_refusal(self):
         step = self.step("plane_mirror", mirror())
-        error = self.refused("ValueError", "import", step, "--role", "mirror", "--position", "1,0", "--out", self.dir / "u.json")
+        error = self.refused("BAD_ARGUMENT", "import", step, "--role", "mirror", "--position", "1,0", "--out", self.dir / "u.json")
         self.assertIn("--position", error["message"])
 
     def test_two_materials_under_one_material_id_are_refused(self):

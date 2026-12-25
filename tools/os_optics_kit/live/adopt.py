@@ -60,6 +60,7 @@ import sys
 import time
 from typing import Any, Mapping
 
+from .. import _output
 from . import registry
 from .channel import CHANNEL_ENV, default_label, design_channel, file_identity, project_channel
 
@@ -324,7 +325,7 @@ def _publish(channel: Path, run_dir: Path, project_path: Path, data: bytes, proj
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
-        print(json.dumps({"error": {"code": "USAGE", "message": message}}), file=sys.stderr, flush=True)
+        _output.print_json({"error": {"code": "USAGE", "message": message}}, sys.stderr, separators=None)
         raise SystemExit(2)
 
 
@@ -335,8 +336,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", type=Path, default=None, help="the Project file the run ran")
     args = parser.parse_args(argv)
     result = adopt_run(args.run_dir, args.project)
-    sys.stdout.write(json.dumps(result, ensure_ascii=True, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    _output.print_json(result)
     return 0
 
 

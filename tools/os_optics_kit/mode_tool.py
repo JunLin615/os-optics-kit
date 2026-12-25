@@ -27,7 +27,6 @@ import os
 
 from . import design_mode, farema
 from . import workflow_common as wc
-from .result_summary import exit_status
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,13 +91,11 @@ def _write(args) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    try:
+    def workflow() -> dict:
         args = build_parser().parse_args(argv)
-    except SystemExit as exc:
-        return exit_status(exc)
-    if args.action in ("set", "clear"):
-        return wc.emit(lambda: _write(args))
-    return wc.emit(lambda: _dispatch(args))
+        return _write(args) if args.action in ("set", "clear") else _dispatch(args)
+
+    return wc.emit(workflow)
 
 
 if __name__ == "__main__":  # pragma: no cover

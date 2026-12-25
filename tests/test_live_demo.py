@@ -276,7 +276,7 @@ class ChoiceAndInputTests(unittest.TestCase):
                 self.assertEqual(json.loads(err)["error"]["code"], code, argv)
             self.assertFalse(dest.exists())
             status, _out, err = _main(["--bogus"])
-            self.assertEqual((status, json.loads(err)["error"]["code"]), (4, "USAGE"))
+            self.assertEqual((status, json.loads(err)["error"]["code"]), (4, "BAD_ARGUMENT"))
 
     def test_signal_handlers_are_restored(self):
         before = signal.getsignal(signal.SIGTERM)

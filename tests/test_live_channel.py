@@ -956,6 +956,19 @@ class PathMapTests(unittest.TestCase):
             self.assertRegex(Path(attempt["engine_project"]).name, r"^\.lentille-é\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
             self.assertEqual(sorted(p.name for p in folder.iterdir()), [project.name])
 
+    def test_the_engines_summary_shows_names_where_the_stream_can(self):
+        """The Engine escapes them; the numbers, the order and the layout of its summary stay as it printed them."""
+        for encoding, readable in (("utf-8", True), ("gbk", False)):
+            with self.subTest(encoding=encoding), TempDir() as tmp:
+                done = subprocess.run(
+                    [sys.executable, "-c", RUN_LIVE_TOOL, "run", str(_project(tmp)), "--out-dir", "run", "--channel",
+                     "channel", "--", "镜头"], capture_output=True, timeout=60, cwd=tmp,
+                    env={**fake_env(tmp, "ok"), "PYTHONIOENCODING": encoding})
+                self.assertEqual(done.returncode, 1, done.stderr)
+                summary = {"status": "FAIL", "execution": {"outcome": "COMPLETED"}, "extra": "镜头"}
+                self.assertEqual(done.stdout.decode(encoding).replace("\r\n", "\n"),
+                                 json.dumps(summary, indent=1, ensure_ascii=not readable) + "\n")
+
     def test_the_engines_output_in_another_code_page_names_the_project_as_given(self):
         """The Engine writes in the locale's code page (a Chinese Windows: GBK), not in the file system's encoding,
         and escapes on stderr what that page does not hold."""

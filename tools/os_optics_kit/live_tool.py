@@ -101,12 +101,12 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import os
 from pathlib import Path
 import sys
 from typing import Any
 
+from . import _output
 from .live.capture import AGENT_ENV, LiveRunError, clean_name, fitted_name, run_stream
 from .live.registry import ChannelUnavailable
 from .result_summary import ERROR_EXIT, ArgumentParser, error_document, exit_status
@@ -170,7 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _error(payload: dict) -> int:
-    print(json.dumps({"error": payload}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
+    _output.print_json({"error": payload}, sys.stderr)
     return ERROR_EXIT
 
 
@@ -259,8 +259,7 @@ def _case(args: argparse.Namespace) -> int:
         if agent is None and (os.environ.get(AGENT_ENV) or "").strip():
             agent = fitted_name(os.environ[AGENT_ENV])
         document = registry.set_current(channel, args.case, args.version, agent)
-    sys.stdout.write(json.dumps(document, ensure_ascii=True, indent=1) + "\n")
-    sys.stdout.flush()
+    _output.print_json(document, separators=None, indent=1)
     return 0
 
 

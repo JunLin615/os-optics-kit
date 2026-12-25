@@ -1569,7 +1569,7 @@ def summary(report: dict, out_dir: str | Path) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", help="the input Project (never modified)")
     parser.add_argument("--plane", required=True, help="observation plane (fixed image plane) to read")
     parser.add_argument("--out", required=True, help="output directory (new or empty)")

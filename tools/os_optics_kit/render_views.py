@@ -30,8 +30,9 @@ import re
 import shutil
 import sys
 
+from . import _output
 from ._engine import install_hint
-from .result_summary import json_cli_stdout
+from .result_summary import ArgumentParser, json_cli_stdout
 from . import workflow_common as wc
 
 PROG = "os-optics-kit render"
@@ -59,13 +60,6 @@ CHROME_CANDIDATES = (
 #: browser that comes with Windows.
 WINDOWS_CHROME = ("Google", "Chrome", "Application", "chrome.exe")
 WINDOWS_EDGE = ("Microsoft", "Edge", "Application", "msedge.exe")
-
-
-class ArgumentParser(argparse.ArgumentParser):
-    """Usage errors raise ValueError so they map to exit 4, not to argparse's exit 2."""
-
-    def error(self, message):
-        raise ValueError(message)
 
 
 class RenderError(RuntimeError):
@@ -529,19 +523,19 @@ def main(argv=None):
         with json_cli_stdout():
             manifest = run(args)
     except RenderError as error:
-        print(json.dumps({"status": "ERROR", "error": {"code": error.code, "message": str(error), **error.details}},
-                         separators=(",", ":")), file=sys.stderr)
+        _output.print_json({"status": "ERROR", "error": {"code": error.code, "message": str(error), **error.details}},
+                           sys.stderr)
         return 2 if error.code in UNRESOLVED_ERRORS else ERROR_EXIT
     except ValueError as error:
-        print(json.dumps({"status": "ERROR", "error": {"code": "USAGE", "message": str(error)}},
-                         separators=(",", ":")), file=sys.stderr)
+        code = getattr(error, "code", "USAGE")  # the parser's BAD_ARGUMENT, else a value this command cannot use
+        _output.print_json({"status": "ERROR", "error": {"code": code, "message": str(error)}}, sys.stderr)
         return ERROR_EXIT
     except OSError as error:
         denied = wc.denied_output(error)
         refusal = denied.as_dict() if denied is not None else {"code": "FILE_ERROR", "message": str(error)}
-        print(json.dumps({"status": "ERROR", "error": refusal}, separators=(",", ":")), file=sys.stderr)
+        _output.print_json({"status": "ERROR", "error": refusal}, sys.stderr)
         return ERROR_EXIT
-    print(json.dumps(manifest, separators=(",", ":")), flush=True)
+    _output.print_json(manifest)
     return 1 if manifest["failed"] else 0
 
 

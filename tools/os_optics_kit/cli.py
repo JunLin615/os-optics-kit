@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import difflib
 import importlib
-import json
 import os
 import sys
 import time
 
+from . import _output
 from ._version import __version__
 
 
@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             guard_access(name)
         except WorkflowError as exc:
-            print(json.dumps({"error": exc.as_dict()}), file=sys.stderr)
+            _output.print_json({"error": exc.as_dict()}, sys.stderr, separators=None)
             return 4
     if name in MATPLOTLIB_COMMANDS:
         from . import _mplconfig
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         refusal = _engine_refusal(exc)
         if refusal is None:
             raise
-        print(json.dumps({"error": refusal}), file=sys.stderr)
+        _output.print_json({"error": refusal}, sys.stderr, separators=None)
         code = 4
         return 4
     finally:

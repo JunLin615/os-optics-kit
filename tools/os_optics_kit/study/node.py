@@ -28,13 +28,12 @@ study's folder holds them), with their lengths under ``lists_left_out``.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 from pathlib import Path
 import sys
 from typing import Any, Iterator
 
-from .. import _tempdir
+from .. import _output, _tempdir
 from .. import workflow_common as wc
 
 __all__ = ["RESULT_MAX_BYTES", "UNFINISHED", "record", "record_optimize", "record_planned", "record_zoom"]
@@ -54,7 +53,7 @@ _PLANNED_KINDS = {"opensci-example.parameter-sweep": "sweep", "opensci-example.s
 
 def _warn(warning: dict[str, Any]) -> None:
     with contextlib.suppress(OSError, ValueError):
-        print(json.dumps({"warning": warning}, separators=(",", ":"), default=str), file=sys.stderr, flush=True)
+        _output.print_json({"warning": warning}, sys.stderr, default=str)
 
 
 @contextlib.contextmanager

@@ -47,6 +47,7 @@ import threading
 import time
 from typing import Any
 
+from .. import _output
 from ..result_summary import ArgumentParser, ERROR_EXIT, error_document, exit_status
 
 PROG = "os-optics-kit live demo"
@@ -844,18 +845,13 @@ def _stop_all(streams: list[_Workstream], viewer: subprocess.Popen | None, stop:
             viewer.kill()
 
 
-def _print(record: dict[str, Any]) -> None:
-    print(json.dumps(record, ensure_ascii=True, separators=(",", ":")), flush=True)
-
-
 def main(argv: list[str] | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
     except SystemExit as exc:
         return exit_status(exc)
     except ValueError as exc:  # a usage error
-        print(json.dumps({"error": {"code": "USAGE", "message": str(exc)}}, ensure_ascii=True,
-                         separators=(",", ":")), file=sys.stderr, flush=True)
+        _output.print_json({"error": error_document(exc)}, sys.stderr)
         return ERROR_EXIT
     streams: list[_Workstream] = []
     viewers: list[subprocess.Popen] = []
@@ -886,12 +882,12 @@ def main(argv: list[str] | None = None) -> int:
         peers: dict[str, _Workstream] = {}
         streams = [_Workstream(ws, bases[ws["case"]], dest, show, peers) for ws in plan]
         peers.update((stream.ws["id"], stream) for stream in streams)
-        _print({"status": "READY", "url": ready.get("url"), "dest": dest.as_posix(),
-                "channel": (dest / "channel").as_posix(), "cases": case_table(plan), "seats": seat_table(plan),
-                "max_heavy": args.max_heavy,
-                "streams": [{"id": w["id"], "case": w["case_id"], "seat": w["seat"], "title": w["title"],
-                             "label": w["label"], "runs": len(w["attempts"]), "heavy": w["heavy"],
-                             "start_s": w["delay_s"]} for w in plan]})
+        _output.print_json({"status": "READY", "url": ready.get("url"), "dest": dest.as_posix(),
+                            "channel": (dest / "channel").as_posix(), "cases": case_table(plan), "seats": seat_table(plan),
+                            "max_heavy": args.max_heavy,
+                            "streams": [{"id": w["id"], "case": w["case_id"], "seat": w["seat"], "title": w["title"],
+                                         "label": w["label"], "runs": len(w["attempts"]), "heavy": w["heavy"],
+                                         "start_s": w["delay_s"]} for w in plan]})
         show.start()
         for stream in streams:
             stream.start()
@@ -899,10 +895,10 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(0.5)
             if viewer.poll() is not None:
                 raise DemoError("VIEWER_STOPPED", "the viewer stopped; see logs/viewer.log")
-        _print({"status": "RUNS_ENDED", "url": ready.get("url"), "elapsed_s": show.now(),
-                "cases": ended_cases(plan, streams),
-                "streams": [{"id": s.ws["id"], "case": s.ws["case_id"], "seat": s.ws["seat"], "runs": s.results,
-                             "error": s.error} for s in streams]})
+        _output.print_json({"status": "RUNS_ENDED", "url": ready.get("url"), "elapsed_s": show.now(),
+                            "cases": ended_cases(plan, streams),
+                            "streams": [{"id": s.ws["id"], "case": s.ws["case_id"], "seat": s.ws["seat"], "runs": s.results,
+                                         "error": s.error} for s in streams]})
         if not args.exit_when_done:
             while viewer.poll() is None:
                 time.sleep(0.5)
@@ -911,7 +907,7 @@ def main(argv: list[str] | None = None) -> int:
         return INTERRUPTED_EXIT
     except Exception as exc:  # noqa: BLE001
         error = exc.as_dict() if hasattr(exc, "as_dict") else error_document(exc)
-        print(json.dumps({"error": error}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
+        _output.print_json({"error": error}, sys.stderr)
         return ERROR_EXIT
     finally:
         held = _hold_signals()

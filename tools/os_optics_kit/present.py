@@ -45,11 +45,11 @@ from __future__ import annotations
 
 import argparse
 import copy
-import json
 from pathlib import Path
 import sys
 from typing import Any
 
+from . import _output
 from . import presentation as pres
 from . import workflow_common as wc
 from ._version import __version__
@@ -125,8 +125,8 @@ class BuildContext:
         step = max(1, total // 10)
         if done == total or done - self._progress_mark.get(asset_id, 0) >= step:
             self._progress_mark[asset_id] = done
-            print(json.dumps({"progress": {"asset": asset_id, "done": done, "total": total}}), file=sys.stderr,
-                  flush=True)
+            _output.print_json({"progress": {"asset": asset_id, "done": done, "total": total}}, sys.stderr,
+                               separators=None)
 
 
 # --------------------------------------------------------------------------------------------- handlers
@@ -719,8 +719,8 @@ def build(spec_path, *, settings=(), only=None, out_dir=None, gallery=True, brow
         ctx._built[asset["id"]] = entry
         entries[asset["id"]] = entry
         if not quiet:
-            print(json.dumps({"progress": {"assets_done": index + 1, "assets_total": len(order), "asset": asset["id"],
-                                           "status": entry["status"]}}), file=sys.stderr, flush=True)
+            _output.print_json({"progress": {"assets_done": index + 1, "assets_total": len(order), "asset": asset["id"],
+                                             "status": entry["status"]}}, sys.stderr, separators=None)
     _remove_stale(out_dir, previous, entries)
     ordered = [{k: v for k, v in entries[a["id"]].items() if k != "_abs"} for a in assets]
     counts = {status: sum(1 for e in ordered if e["status"] == status)

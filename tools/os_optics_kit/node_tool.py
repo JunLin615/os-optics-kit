@@ -315,7 +315,8 @@ def _writes(args: argparse.Namespace) -> bool:
 
 def _emit_document(produce: Callable[[], Any]) -> int:
     """``wc.emit`` for a command whose output is a document of its own (a Project, a schema): errors and exit codes
-    as every tool, the document printed as compact JSON with sorted keys."""
+    as every tool, the document printed as compact JSON with sorted keys: its canonical form, the same bytes whatever
+    the stream, so names beyond ASCII stay JSON escapes here."""
     holder: dict = {}
 
     def workflow() -> dict:

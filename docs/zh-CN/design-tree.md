@@ -65,7 +65,7 @@ requirement use ID` 选一个。在宿主内，`--requirement` 指向绑定需�
 自己的工具，而不是这些命令（见[对话](requirements-and-solutions.md#对话)）。
 
 每条命令在 stdout 打印一个紧凑 JSON 文档（`"status": "COMPLETED"`）并以 0 退出；拒绝时在 stderr 打印
-`{"error": {"code", "message", ...}}` 并以 4 退出。`node show --project` 打印 Project 本身，`node schema X` 打印
+`{"error": {"code", "message", ...}}` 并以 4 退出（命令不接受的参数为 `BAD_ARGUMENT`）。`node show --project` 打印 Project 本身，`node schema X` 打印
 JSON Schema。
 
 ## 目录布局
@@ -622,6 +622,7 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `TREE_OBJECT_MISSING` | 节点引用的文件已不存在（`kind`、`path`） |
 | `TREE_LOCK_BUSY` | 另一个写入方持锁达 30 秒 |
 | `TREE_LOCK_UNAVAILABLE` | 文件系统不提供字节锁 |
+| `READ_DENIED` | 本进程不能读取输入文件或工作区；消息会指出哪个文件或文件夹不可读 |
 | `WRITE_DENIED` | 本进程不能写工作区或命令要写的文件（只读沙箱、只读文件夹或文件）；消息保留系统原话（"Permission denied"、"Read-only file system"）；读取照常 |
 | `REF_CHANGED` | 比较并交换发现了另一个头节点（`branch`、`expected`、`actual`） |
 | `REF_NOT_FOUND`、`REF_AMBIGUOUS` | 引用不指向任何节点（"'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)"），或指向多个节点（`candidates`） |

@@ -1,7 +1,7 @@
 """kit#212: the commands that write results and figures refuse an output folder this process may not write with
 ``WRITE_DENIED`` (the system's own words kept, "reading works as usual"), as the tree commands do, instead of a bare
-``PermissionError``; a ``PermissionError`` on a path the process cannot read (a folder named as an input file) is not
-a refused write.
+``PermissionError``; a ``PermissionError`` on a path the process cannot read is ``READ_DENIED``, and a folder named as an
+input file is no refused access.
 
 Each command test failed before: ``{"error": {"code": "PermissionError", "message": "[Errno 13] Permission denied:
 ..."}}`` (``field``: a traceback)."""
@@ -18,7 +18,7 @@ from unittest import mock
 from tests.test_tree_read_only import refusal, unwritable
 from tests.workflow_fixtures import TempDir, invoke, requires_matplotlib
 
-from os_optics_kit import (analyze_measurements, cad_tool, cases, dfx_tool, edit_project, field_aberrations, modulator, node_tool,
+from os_optics_kit import (analyze_measurements, cad_tool, cases, compare_runs, dfx_tool, edit_project, field_aberrations, figure, modulator, node_tool,
                            plot_results, ray_fans, render_views, sfr, skills, study_tool, team_tool)
 from os_optics_kit import workflow_common as wc
 
@@ -56,11 +56,40 @@ class DeniedOutputTests(unittest.TestCase):
         self.assertIsNone(wc.denied_output(denied(self.tmp)))  # Windows: a folder opened as a file
         self.assertIsNone(wc.denied_output(FileNotFoundError(errno.ENOENT, "No such file", str(readable))))
         with mock.patch("builtins.open", side_effect=denied(readable)):
-            self.assertIsNone(wc.denied_output(denied(readable)))  # an input this process may not read
+            self.assertEqual(wc.denied_output(denied(readable)).code, "READ_DENIED")  # an input it may not read
         with self.assertRaises(PermissionError):
             wc.refuse_denied_output(lambda: (_ for _ in ()).throw(denied(self.tmp)))
         with self.assertRaises(wc.WorkflowError):
             wc.refuse_denied_output(lambda: (_ for _ in ()).throw(denied(self.tmp / "new")))
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs POSIX permissions")
+    def test_an_input_this_process_may_not_read_is_no_refused_write(self):
+        """A closed file, a closed folder (a run in it was "cannot write .../manifest.json ... reading works as
+        usual") and anything inside it are ``READ_DENIED``, whichever command meets them."""
+        run = self.locked / "run"
+        run.mkdir()
+        (run / "manifest.json").write_text("{}", encoding="utf-8")
+        closed = self.tmp / "closed.json"
+        closed.write_text("{}", encoding="utf-8")
+        out = ["--out", str(self.tmp / "out")]
+        for shut, path, main, argv in (
+                (self.locked, run, figure.main, [str(run), *out, "--format", "html"]),
+                (closed, closed, figure.main, [str(closed), *out, "--format", "html"]),
+                (closed, closed, analyze_measurements.main, [str(closed), *out, *MEASURE]),
+                (run, run, compare_runs.main, [str(run), str(run)]),
+                (self.locked, self.locked, node_tool.main, ["status", "--workspace", str(self.locked)]),
+                (self.locked, self.locked, cases.main, ["list", "--root", str(self.locked)])):
+            with self.subTest(main.__module__, shut=shut.name):
+                shut.chmod(0)
+                try:
+                    code, stdout, err = invoke(main, argv)
+                finally:
+                    shut.chmod(0o700)
+                self.assertIsNone(stdout)
+                error = refusal(err)
+                self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "READ_DENIED"), err)
+                self.assertIn(f"may not read {shut.as_posix()}", error["message"])
+                self.assertTrue(error["path"].startswith(path.as_posix()), error)
 
     @requires_matplotlib
     def test_measurements(self):
