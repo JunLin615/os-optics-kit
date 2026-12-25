@@ -39,3 +39,12 @@ def configuration_directory(run: str | Path, configuration: str | None = None) -
         raise wc.WorkflowError("RUN_UNREADABLE", f"configuration {configuration} of {run} was not written",
                                run=run.as_posix(), configuration_id=configuration)
     return run / str(entry.get("directory") or f"configurations/{configuration}")
+
+
+def configuration_of(run: str | Path) -> str | None:
+    """The configuration whose results ``run`` holds when it is a directory in a run of a Project with configurations
+    (``configuration_directory``), else ``None``."""
+    run = Path(run).absolute()
+    whole = run.parent.parent
+    return next((str(entry.get("configuration_id")) for entry in _configurations(whole) or []
+                 if whole / str(entry.get("directory") or f"configurations/{entry.get('configuration_id')}") == run), None)

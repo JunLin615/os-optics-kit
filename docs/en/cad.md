@@ -338,8 +338,10 @@ replaces the spec's. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band
 is left out, and its loss-log entry names the band and the missing lines. A glass with a constant index
-(`CONSTANT_INDEX`, such as an imported glass that no catalog names) has no V_d. A folded or decentred system writes only
-the loss log and exits 1. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
+(`CONSTANT_INDEX`, such as an imported glass that no catalog names) has no V_d. A folded or decentred system, or one
+whose axis is not +Z, writes only the loss log and exits 1 (`NON_COAXIAL_POSE`), as does a
+[lens record](lens-starts.md), which is one compound unit (`COMPOUND_UNSUPPORTED`): draw its elements with `cad export`,
+which takes both. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
 components changes. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`. PDF is not written.
 
 With `--tolerance STUDY_DIR`, and optionally `--sensitivity STUDY_DIR`, each element also lists the parameters of a

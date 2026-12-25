@@ -13,8 +13,8 @@ import sys
 import unittest
 from unittest import mock
 
-from tests.workflow_fixtures import (TempDir, catalog_available, expander, invoke, plane, quiet_environment,
-                                     requires_engine)
+from tests.workflow_fixtures import (TempDir, catalog_available, expander, invoke, pinned_catalog, plane,
+                                     quiet_environment, requires_engine)
 
 quiet_environment()
 
@@ -597,14 +597,17 @@ class SessionParityTests(unittest.TestCase):
         self.assertEqual(compared & set(parity.EXCLUDED), set())
 
     def test_case_spec_agrees(self):
-        catalog = catalog_available()
+        release = pinned_catalog(REPO / "cases" / "beam-expander" / "project.json")
+        catalog = catalog_available(release)
         with TempDir() as tmp:
             for name in parity.CASE_SPECS:
                 with self.subTest(name):
                     if parity.needs_catalog(name) and not catalog:
-                        self.skipTest("no catalog release is installed")
+                        self.skipTest(f"catalog release {release}, which the case pins, is not stored here")
                     report = parity.compare(name, tmp, samples=2)
                     self.assertEqual((report["table"], report["records"], report["summary"]), ({}, {}, []))
+                    # (two studies whose every run is refused agree as well)
+                    self.assertNotEqual(report["session"]["status"], "NO_RESULT")
                     for _entry, record in aggregate.collect_records(tmp / f"{name}-session"):
                         if record.get("error") is None:
                             # selective: the session never builds the run record or the view (what else it skips

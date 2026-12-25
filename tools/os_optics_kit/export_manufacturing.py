@@ -71,7 +71,8 @@ LIMITATIONS = (
 )
 WITHOUT_STUDY = "No tolerance study was given (--tolerance): the simulated tolerances of the elements are not stated."
 WITH_STUDY = ("The tolerances of an element are the offsets a study sampled, not drawing tolerances: those are the *_tolerance "
-              "fields, stated in --spec or --requirements. A contribution is |sensitivity x tolerance|, to first order.")
+              "fields, stated in --spec or --requirements. A contribution is |sensitivity x "
+              "tolerance|, plus the second-order term where the first derivative is near zero.")
 
 
 def _limitations(study: bool) -> list[str]:
@@ -573,8 +574,9 @@ def join_tolerances(body: dict, report: dict) -> None:
         for row in budget["rows"]:
             budgets.setdefault(row["parameter"], []).append(
                 {"target": budget["target"], "unit": budget["unit"],
-                 **{k: row[k] for k in ("sensitivity", "sensitivity_unit", "contribution", "rss_share",
-                                        "inverse_tolerance", "flags")},
+                 **{k: row[k] for k in ("sensitivity", "sensitivity_unit", "second_difference",
+                                        "second_difference_unit", "contribution", "rss_share", "inverse_tolerance",
+                                        "flags")},
                  "reason": row["reason"] or row["inverse_tolerance_reason"]})
 
     def holders(component: str | None, surface: str | None) -> list[dict]:

@@ -71,7 +71,8 @@ FAKE_ENGINE = textwrap.dedent('''
     if mode == "wait":
         try:
             rec("phase_started", "untraced_light")
-            while True:
+            give_up = time.monotonic() + 120  # (no test that fails leaves it behind for good)
+            while time.monotonic() < give_up:
                 time.sleep(0.05)
         except KeyboardInterrupt:
             print(json.dumps({"status": "CANCELLED", "execution": {"outcome": "CANCELLED"}}, indent=1))
@@ -667,11 +668,11 @@ class LiveRunTests(unittest.TestCase):
             self.assertFalse(odd.active)
 
     @unittest.skipIf(os.name == "nt", "POSIX signals")
-    def _stopped(self, signum: int) -> tuple[subprocess.Popen, str, dict]:
+    def _stopped(self, signum: int, tool: str = RUN_LIVE_TOOL) -> tuple[subprocess.Popen, str, dict]:
         with TempDir() as tmp:
             project, channel = _project(tmp), tmp / "channel"
             proc = subprocess.Popen(
-                [sys.executable, "-c", RUN_LIVE_TOOL,
+                [sys.executable, "-c", tool,
                  "run", str(project), "--out-dir", str(tmp / "run"), "--channel", str(channel), "--case", "s"],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self._env(tmp, "wait"))
             events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
@@ -691,6 +692,7 @@ class LiveRunTests(unittest.TestCase):
                         proc.kill()
                         proc.communicate()
             end = _read(channel / "designs" / "s" / "attempts" / "end-1.json")
+            self.assertEqual([p.name for p in project.parent.iterdir()], [project.name])  # its private copy is gone
             return proc, out, end
 
     def test_ctrl_c_cancels_the_run_as_it_cancels_a_plain_run(self):
@@ -705,6 +707,15 @@ class LiveRunTests(unittest.TestCase):
         proc, out, end = self._stopped(signal.SIGTERM)
         self.assertEqual((proc.returncode, out), (128 + signal.SIGTERM, ""))
         self.assertEqual((end["exit_code"], end["execution_outcome"]), (128 + signal.SIGTERM, None))
+
+    def test_ctrl_break_ends_the_attempt_and_leaves_nothing_behind(self):
+        """Windows' Ctrl-Break, played by a signal a POSIX system can send."""
+        played = "import signal\nsignal.SIGBREAK = signal.SIGUSR1\n" + RUN_LIVE_TOOL
+        proc, _out, end = self._stopped(signal.SIGUSR1, played)
+        self.assertEqual((proc.returncode, end["exit_code"]), (128 + signal.SIGUSR1,) * 2)
+
+    def test_an_engine_windows_ended_for_ctrl_break_is_a_cancelled_run(self):
+        self.assertEqual(capture._exit_code(0xC000013A), 130)  # STATUS_CONTROL_C_EXIT, no exit code sys.exit takes
 
 
 
@@ -944,6 +955,32 @@ class PathMapTests(unittest.TestCase):
             attempt = _read(tmp / "channel" / "designs" / "c" / "attempts" / "1.json")
             self.assertRegex(Path(attempt["engine_project"]).name, r"^\.lentille-é\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
             self.assertEqual(sorted(p.name for p in folder.iterdir()), [project.name])
+
+    def test_the_engines_output_in_another_code_page_names_the_project_as_given(self):
+        """The Engine writes in the locale's code page (a Chinese Windows: GBK), not in the file system's encoding,
+        and escapes on stderr what that page does not hold."""
+        for encoding, name in (("gbk", "透镜.json"), ("ascii:backslashreplace", "é透镜.json"),
+                               ("latin-1:replace", "é透镜.json")):
+            with self.subTest(encoding=encoding), TempDir() as tmp:
+                (tmp / name).write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
+                done = subprocess.run(
+                    [sys.executable, "-c", RUN_LIVE_TOOL, "run", name, "--out-dir", "run", "--channel", "channel",
+                     "--case", "c"], capture_output=True, timeout=60, cwd=tmp,
+                    env={**fake_env(tmp, "echo"), "PYTHONIOENCODING": encoding})
+                self.assertEqual(done.returncode, 64)
+                self.assertNotIn(b".live-", done.stdout + done.stderr)
+                codec, _, errors = encoding.partition(":")
+                self.assertIn(b"error: cannot read the project: '" + name.encode(codec, "backslashreplace") + b"'",
+                              done.stderr)
+                self.assertIn(b"/" + name.encode(codec, errors or "strict") + b'"}',
+                              done.stdout.replace(b"\\\\", b"/"))
+
+    def test_the_code_page_of_the_locale_is_mapped(self):
+        with mock.patch.dict(os.environ), mock.patch("locale.getencoding", return_value="cp936"):
+            os.environ.pop("PYTHONIOENCODING", None)
+            pairs = capture._path_map(".透镜.live-0123456789ab.json", "透镜.json")
+        self.assertEqual(capture._mapped("x .透镜.live-0123456789ab.json".encode("gbk"), pairs),
+                         "x 透镜.json".encode("gbk"))
 
     def test_mapping_pairs(self):
         pairs = capture._path_map(os.path.join("d", ".a b.live-0123456789ab.json"), os.path.join("d", "a b.json"))

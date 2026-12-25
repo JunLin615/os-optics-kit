@@ -122,21 +122,42 @@ def invoke(main, argv):
     return code, (json.loads(text) if text else None), err.getvalue()
 
 
-def catalog_available():
-    """True when a public catalog release is installed for this environment (catalog tests skip otherwise).
+def catalog_available(release=None):
+    """True when a public catalog release (``release``: that one) is stored for this environment (catalog tests skip
+    otherwise).
 
     With OS_OPTICS_KIT_REQUIRE_CATALOG=1 (set by the alignment runner's catalog-tests check) a missing catalog
     raises instead, so the catalog tests fail rather than skip."""
     try:
-        from os_optics.local import json_api
+        from os_optics import catalog
 
-        available = bool(json_api.catalog_status().get("available"))
+        status = catalog.status().as_dict()  # the local store only: no network
+        available = bool(status["available"]) if release is None else release in {
+            stored["catalog_version"] for stored in status["releases"]}
     except Exception:  # noqa: BLE001
         available = False
     if not available and os.environ.get("OS_OPTICS_KIT_REQUIRE_CATALOG") == "1":
-        raise RuntimeError("OS_OPTICS_KIT_REQUIRE_CATALOG=1 but no catalog release is installed "
+        raise RuntimeError(f"OS_OPTICS_KIT_REQUIRE_CATALOG=1 but {release or 'no catalog release'} is "
+                           f"{'not ' if release else ''}installed "
                            f"(OPENSCI_CATALOG_DIR={os.environ.get('OPENSCI_CATALOG_DIR')!r})")
     return available
+
+
+def pinned_catalog(project_file):
+    """The catalog release the products of ``project_file`` pin (one for all of them), or None without products."""
+    project = json.loads(Path(project_file).read_text(encoding="utf-8"))
+    (release,) = {component["product"]["catalog_version"] for component in project["components"]
+                  if component.get("product")} or {None}
+    return release
+
+
+def requires_catalog_of(project_file):
+    """Skip a test that runs ``project_file`` unless the catalog release its products pin is stored: the values the
+    test expects are of that release, whichever one is active."""
+    release = pinned_catalog(project_file)
+    return unittest.skipUnless(catalog_available(release),
+                               f"catalog release {release}, which {Path(project_file).parent.name} pins, is not stored "
+                               f"here: os-optics catalog sync --release {release}")
 
 
 def quiet_environment():

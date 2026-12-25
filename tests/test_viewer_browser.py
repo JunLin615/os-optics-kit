@@ -1399,6 +1399,7 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     monkeypatch.setattr(rvc, "setup_product", this_environment)
     monkeypatch.setattr(rvc, "setup_harness", this_harness)
+    monkeypatch.setenv("OPENSCI_CATALOG_URL", "http://127.0.0.1:9/api/v1/catalog")  # no catalog service is needed
     # The script refuses an evidence or work directory inside the checkout, and CI puts pytest's basetemp there
     # (--basetemp=run-alignment/viewer-proof): then the run goes to a new temporary directory outside the checkout.
     area = tmp_path
@@ -1415,7 +1416,7 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     status = rvc.main([str(out), "--work-dir", str(area / "work"), "--browser", browser_path,
                        "--engine-version", os_optics.__version__, "--kit-version", os_optics_kit.__version__,
-                       "--input", "example:focus", "--no-known-defects"])
+                       "--no-known-defects"])
 
     printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     record = json.loads((out / "released-viewer-check.json").read_text(encoding="utf-8"))
@@ -1490,10 +1491,11 @@ def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     import io
 
     from os_optics_kit.live.capture import run_stream
-    from tests.workflow_fixtures import catalog_available
+    from tests.workflow_fixtures import catalog_available, pinned_catalog
 
-    if re.search(r'"catalog_version":\s*"', project.read_text(encoding="utf-8")) and not catalog_available():
-        pytest.skip("no catalog release is installed")
+    release = pinned_catalog(project)
+    if release is not None and not catalog_available(release):
+        pytest.skip(f"catalog release {release}, which {project.name} pins, is not stored here")
     err = io.StringIO()
     code = run_stream(project, out_dir, channel=channel, stdout=io.StringIO(), stderr=err, **options)
     assert code in (0, 1, 2, 3), (code, err.getvalue())
