@@ -25,6 +25,7 @@ from typing import Any, Iterable, Sequence
 from .. import _tempdir, design_scope
 from .. import project_diff
 from .. import workflow_common as wc
+from . import criteria
 from . import nodes as nd
 from . import prescriptions
 from . import schemas
@@ -559,7 +560,8 @@ def commit(project: PathLike, *, workspace: PathLike | None = None, branch: str 
     ``solution`` (also as ``branch``) and ``requirement`` (the id; None for the workspace-wide tree), and
     ``requirement_created`` (``{"id", "name", "created": True}``) when this commit started the requirement (a
     refusal after that point says so too, in its message and details). ``shared_with``: only when the node was first
-    committed on another solution (the same state committed to a second one: its label names the first)."""
+    committed on another solution (the same state committed to a second one: its label names the first).
+    ``criteria_changes``: only with the mark ``delivery`` (``mark``)."""
     from ..delivery.portfolio import guard_access
 
     guard_access("commit", workspace=workspace, requirement=requirement)
@@ -691,6 +693,8 @@ def _commit(store: st.TreeStore, loaded: nd.LoadedProject, found: list, metric_d
                                     forked if result["ref_updated"] else None)})
         if result.get("shared_with") is None:
             result.pop("shared_with", None)
+        if "delivery" in extra_marks:
+            result["criteria_changes"] = criteria.changes(store, result["node_id"])
         if store.created:
             result["requirement_created"] = store.created
         return _with_recovered(result, recovered)
@@ -1849,7 +1853,8 @@ def mark(ref: str, name: str, *, on: bool = True, message: str | None = None, wo
     """Set (``on``) or withdraw a mark of a node: ``milestone`` (worth a person's attention: a baseline, an accepted
     change) or ``delivery`` (what was delivered). A mark is a line appended to ``marks.jsonl``; the node is never
     rewritten. Returns ``{"node_id", "label", "mark", "on", "changed", "milestone", "marks"}`` (``marks``: the marks
-    the node carries now)."""
+    the node carries now); setting ``delivery`` also returns ``criteria_changes``: how what the node is judged by
+    differs from what the requirement was first judged by (``criteria.changes``)."""
     if name not in sol.NODE_MARKS:
         raise wc.WorkflowError("ARGUMENTS_INVALID", f"unknown mark {name!r}: one of {', '.join(sol.NODE_MARKS)}",
                                marks=list(sol.NODE_MARKS))
@@ -1870,6 +1875,8 @@ def mark(ref: str, name: str, *, on: bool = True, message: str | None = None, wo
     return _with_recovered({"status": "COMPLETED", "node_id": node_id,
                             "label": sol.lines(store, provenance=provenance).label(node_id), "mark": name, "on": on,
                             "changed": changed, "milestone": milestone, "marks": active,
+                            **({"criteria_changes": criteria.changes(store, node_id)}
+                               if on and name == "delivery" else {}),
                             "requirement": store.design or None, "workspace": store.workspace.as_posix()}, recovered)
 
 
