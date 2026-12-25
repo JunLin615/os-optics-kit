@@ -15,4 +15,4 @@ os-optics catalog materials --covers-nm 8000 12000
 os-optics catalog budget-options Ge --band-nm 8000 12000
 ```
 
-Record the material ID or grade, source conditions, evidenced quantities and the implications of substituting a material or skipping its optional loss evidence. Follow `budget.md` to apply a choice to a component.
+Record the material ID or grade, source conditions, evidenced quantities and the implications of substituting a material or skipping its optional loss evidence. Follow `guides/infrared/budget.md` to apply a choice to a component.
