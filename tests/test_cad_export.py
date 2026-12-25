@@ -158,6 +158,15 @@ class OneLensOfSeveral(ExportCase):
         self.assertIn(part_id, pdf_texts((out / "OSK-1001.pdf").read_bytes()))
         self.assertIn(part_id, dxf_visible_texts(out / "OSK-1001.dxf"))
 
+    def test_the_part_id_is_the_one_of_the_manufacturing_table(self):
+        data = ROOT / "tests/data/manufacturing"
+        self.project = data / "5000548a.json"
+        code, _, err = self.export("--lens", "L1,L4")
+        self.assertEqual(code, 2, err)  # drafts: no spec
+        table = json.loads((data / "golden/manufacturing.json").read_text(encoding="utf-8"))["elements"]
+        self.assertEqual({e["element_id"]: e["part_id"] for e in self.report()["elements"]},
+                         {e["element_id"]: e["part_id"] for e in table if e["element_id"] in ("L1", "L4")})
+
     def test_iso_10110_texts_are_stated_in_fixed_units_or_reported_as_not_read(self):
         document = json.loads(json.dumps(SPEC))
         document["parts"]["L1"].update(centering="4/ 2", material={"stress_birefringence": "00/ 20"})

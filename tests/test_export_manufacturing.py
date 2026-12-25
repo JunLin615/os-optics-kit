@@ -559,6 +559,22 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertIsNone(surfaces["L1"][1]["chamfer"]["value"])
         self.assertEqual(surfaces["L2"][0]["chamfer"]["source"], "spec:defaults.surfaces.*.chamfer")
 
+    def test_a_form_indication_of_the_requirements_is_converted_or_named_as_not_read(self):
+        requirements = self.temp / "indication-requirements.json"
+        requirements.write_text(json.dumps({
+            "schema": "os-optics-kit.dfx-requirements", "schema_version": 1,
+            "parts": {"L1": {"surfaces": {"S1": {"form": {"indication": "3 / 2(0.5)"}},
+                                          "S2": {"form": {"indication": "3 / λ/4"}}}}}}), encoding="utf-8")
+        out = self.temp / "indication"
+        code, _, err = _export(MANUFACTURING / "5000548a.json", out, "--requirements", requirements)
+        self.assertEqual((code, err), (0, ""))
+        model, log, _ = _read(out)
+        front, back = (surface["form"] for surface in model["elements"][0]["surfaces"])
+        self.assertEqual((front["iso10110"], front["reading"]["terms"]["irregularity"]["value"]), ("3 / 2(0.5)", "136.5175"))
+        self.assertEqual((back["iso10110"], back["reading"]["terms"]), ("3 / λ/4", {}))
+        entry, = (e for e in log["entries"] if e["code"] == "INDICATION_NOT_READ")
+        self.assertIn("L1 states '3 / λ/4' for surfaces.S2.form", entry["detail"])
+
     def test_a_spec_part_that_names_no_lens_is_refused(self):
         spec = json.loads((MANUFACTURING / "spec.json").read_text(encoding="utf-8"))
         spec["parts"]["L9"] = {"part_number": "X"}

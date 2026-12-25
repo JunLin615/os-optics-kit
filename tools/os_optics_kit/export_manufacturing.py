@@ -298,7 +298,7 @@ def _form_field(form: Any) -> dict:
                  "rms": None if form.rms is None else form.rms.as_dict(),
                  "definition": form.definition,
                  "test_domain": {key: item for key, item in form.domain.as_dict().items() if key != "source"}}
-    iso = form.text if form.text is not None and form.text.startswith("3/") else None
+    iso = form.text if form.text is not None and (form.reading is not None or form.text.startswith("3/")) else None
     if form.text is not None and iso is None:
         value = form.text if value is None else {**value, "text": form.text}
     # (form.text of a requirements file is a declaration, which nothing interprets: it has no reading)
