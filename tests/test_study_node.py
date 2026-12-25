@@ -320,3 +320,36 @@ def test_a_planned_study_run_from_another_folder_is_recorded(tmp_path, monkeypat
     assert code == 0, err
     assert len(st.open_store(ws, design=design).node_ids()) == recorded + 1
     assert not (tmp_path / ".os-optics").exists()  # no stray requirement where the command ran
+
+
+def test_a_tolerance_study_records_its_yield_goal_and_a_delivery_compares_it(tmp_path):
+    ws, design = _workspace(tmp_path)
+    first = {**TOLERANCE, "yield_goal": {"pass_fraction": 0.95, "stage": "as_built"}}
+    code, document, err = invoke(ts.main, [str(_spec(ws, "tol-a", first)), "--out", str(ws / "tol-a"),
+                                           "--no-plots", "--no-report"])
+    assert code in (0, 1), err
+    summary = json.loads((ws / "tol-a" / "summary.json").read_text(encoding="utf-8"))
+    assert {k: summary["yield_goal"][k] for k in ("pass_fraction", "stage")} == {"pass_fraction": 0.95,
+                                                                                 "stage": "as_built"}
+    assert document["yield_goal"] == summary["yield_goal"]
+    lowered = {**TOLERANCE, "yield_goal": {"pass_fraction": 0.5}}
+    code, document, err = invoke(ts.main, [str(_spec(ws, "tol-b", lowered)), "--out", str(ws / "tol-b"),
+                                           "--no-plots", "--no-report"])
+    assert code in (0, 1), err
+    found = tree.mark(document["node"]["node_id"], "delivery", workspace=ws, requirement=design)["criteria_changes"]
+    [row] = found["studies"]
+    assert row["changes"] == [{"path": "yield_goal.pass_fraction", "before": 0.95, "after": 0.5}]
+    result = row["original_result"]["yields"]["as_built"]
+    assert (result["samples"], row["original_result"]["node_id"]) == (3, document["node"]["node_id"])
+    assert result["status"] in ("FAIL", "UNKNOWN")  # three samples cannot show 95 %
+
+
+@pytest.mark.parametrize("goal, problem", [({"pass_fraction": 0}, "above 0"), ({"pass_fraction": 1.5}, "above 0"),
+                                           ({"pass_fraction": 0.9, "stage": "compensated"}, "needs compensation"),
+                                           ({"fraction": 0.9}, "pass_fraction required")])
+def test_a_yield_goal_is_refused_before_any_run(tmp_path, goal, problem):
+    ws, _design = _workspace(tmp_path, requirement=False)
+    code, _document, err = invoke(ts.main, [str(_spec(ws, "tol", {**TOLERANCE, "yield_goal": goal})), "--out",
+                                            str(ws / "tol"), "--no-plots", "--no-report"])
+    assert code == 4 and "SPEC_INVALID" in err and problem in err, err
+    assert not (ws / "tol").exists()

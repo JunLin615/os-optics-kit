@@ -1,7 +1,7 @@
 ---
 name: tolerance
 description: Draw or replay tolerance samples and count designs meeting selected targets. Supports independent parameters, physical error groups and compensation.
-version: 0.7.0
+version: 0.8.0
 command: os-optics-kit tolerance
 requires: os-optics>=0.19,<0.20
 kind: tool
@@ -23,19 +23,19 @@ kind: tool
 `SPEC.json`:
 
 - `base_project` or `design`, `configuration` (as in `sensitivity`); `--base` overrides.
-- `targets` (all must PASS), `samples`, `seed` (integer >= 0), optional `max_evaluations` (at least samples + 1).
-- `parameters`: `{name, unit, ops, nominal? (as in sensitivity), distribution, binds?}` with distribution
+- `targets` (all must PASS), `samples`, `seed` (integer >= 0), optional `max_evaluations` (>= samples + 1).
+- `parameters`: `{name, unit, ops, nominal? (as sensitivity), distribution, binds?}`, distribution
   `{"kind": "uniform", "low", "high"}` or `{"kind": "normal", "sigma", "mean_offset"?, "truncate_sigma" | "bounds"}`
   (offsets from nominal, parameter unit). Optional `value_use` (`exact` default, or `reported`). `binds`:
-  `tools/export/tolerance-report.md`.
-- For shared, radial or surface PV errors use `physical_groups` and optional `--replay-samples DIR`.
-  See `tools/tolerance/physical-groups.md`.
-- For per-sample `compensation` and both result stages, see `tools/tolerance/compensation.md`.
+  `tools/export/tolerance-report.md`. Optional `yield_goal` `{pass_fraction, stage?}`: recorded, not judged.
+- Shared, radial or surface PV errors: `physical_groups`, optional `--replay-samples DIR`
+  (`tools/tolerance/physical-groups.md`).
+- Per-sample `compensation`, both result stages: `tools/tolerance/compensation.md`.
 
 Options: `--out STUDY_DIR`, `--seed N`, `--samples N`, `--zero-tolerance` (all offsets 0),
-`--draw-only` (incompatible with `--plan-only`), `--verify-seed STUDY_DIR`,
+`--draw-only` (not with `--plan-only`), `--verify-seed STUDY_DIR`,
 `--overwrite`, `--no-plots`, `--no-report`, `--no-compensation` (same samples, as-built only).
-See `tools/study.md` for `--workers N|auto`, `--resume`, `--plan-only`, `--time-limit-s`,
+`tools/study.md`: `--workers N|auto`, `--resume`, `--plan-only`, `--time-limit-s`,
 `--max-memory-mib` and `--ray-data summary`. Increase `--samples` with `--resume` to extend a draw.
 For `--evaluator session` see `tools/study/session.md`.
 
@@ -44,8 +44,7 @@ For `--evaluator session` see `tools/study/session.md`.
 `sampling.json` and `samples.csv` (written before any run), `samples/`, `table.csv`, `summary.json`,
 `plots/`, `report/`. Stdout: counts per outcome, PASS fraction, per-target percentiles,
 unsuccessful samples, the `compensation` block, `node` (`tools/node/runs.md`). Exit 0 at least one PASS sample (or drawn,
-planned), 1 no PASS sample or a `--verify-seed` mismatch, 4 refused spec or invalid input, 130 cancelled
-(resumable).
+planned), 1 no PASS sample or a `--verify-seed` mismatch, 4 refused spec or input, 130 cancelled (resumable).
 
 ## Minimal example
 
@@ -69,12 +68,12 @@ os-optics-kit tolerance --verify-seed tol
 
 - Fractions describe simulated samples under the declared distributions. Report apart, a row each: the yield of the
   metrics the Engine perturbed; estimates derived per sample; independent checks; a yield conditional on an assumed
-  budget (name it); effects not verified. A yield goal you chose is not a delivery condition.
+  budget (name it); effects not verified. Your own goal is no delivery condition.
 - For each sampling rule, the same seed and spec reproduce `samples.csv`.
 
 ## Version
 
-os-optics-kit 0.10.0 adds physical groups and replay.
+0.8.0: `yield_goal`. Kit 0.10.0: physical groups, replay.
 0.7.0: `node`.
 0.6.0: optional `binds`.
 0.5.0: `--evaluator session`, `--keep-runs`.

@@ -99,6 +99,38 @@ def describe_distribution(parameter):
     return text.replace("  ", " ").strip()
 
 
+#: Stages a yield goal may name: the as-built outcome of every sample, or with compensation the compensated outcome of
+#: a solved sample and the as-built outcome of any other (``compensated_or_as_built``).
+YIELD_STAGES = ("as_built", "compensated")
+
+
+def yield_goal(spec, *, compensated=None):
+    """The spec's optional ``yield_goal`` (``{"pass_fraction": x, "stage": "as_built" | "compensated"}``, ``0 < x <= 1``,
+    stage default ``as_built``) normalized, or None. It is a statement the study records in its summary (``yield_goal``)
+    so that a delivery can tell when it changed; the study never judges a sample, its counts or its exit code by it.
+    ``compensated``: whether the study solves compensators (a ``compensated`` goal needs them); None skips that check."""
+    goal = spec.get("yield_goal")
+    if goal is None:
+        return None
+    if not isinstance(goal, dict) or set(goal) - {"pass_fraction", "stage", "note"} or "pass_fraction" not in goal:
+        raise wc.WorkflowError("SPEC_INVALID", 'yield_goal is {"pass_fraction": x, "stage": "as_built" | '
+                               '"compensated", "note": text}, pass_fraction required')
+    fraction = goal["pass_fraction"]
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0 < fraction <= 1:
+        raise wc.WorkflowError("SPEC_INVALID", "yield_goal.pass_fraction must be a number above 0 and at most 1",
+                               value=fraction)
+    stage = goal.get("stage", "as_built")
+    if stage not in YIELD_STAGES:
+        raise wc.WorkflowError("SPEC_INVALID", f"yield_goal.stage must be one of {', '.join(YIELD_STAGES)}", value=stage)
+    if stage == "compensated" and compensated is False:
+        raise wc.WorkflowError("SPEC_INVALID", "a compensated yield_goal needs compensation in the spec (and no "
+                               "--no-compensation)")
+    note = goal.get("note")
+    if note is not None and (not isinstance(note, str) or len(note) > 200):
+        raise wc.WorkflowError("SPEC_INVALID", "yield_goal.note is a text of at most 200 characters")
+    return {"pass_fraction": float(fraction), "stage": stage, **({"note": note} if note else {})}
+
+
 def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero_tolerance=False, nominals=None):
     """Validated parameters with distributions, sample count, seed and budget (WorkflowError before any run).
     ``base``: the base Project an omitted nominal is read from (as in os-optics-kit sensitivity); ``nominals``:
@@ -138,6 +170,7 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise wc.WorkflowError("SPEC_INVALID", "seed must be an integer >= 0 (spec seed or --seed)")
     budget = wc.evaluation_cap(spec, count + 1, f"the study needs {count + 1} runs ({count} samples + nominal)")
+    yield_goal(spec)  # refused before any run; recorded from the spec in the summary, never part of the samples
     return {**physical, "parameters": out, "samples": count, "seed": seed, "max_evaluations": budget,
             "targets": spec.get("targets"), "zero_tolerance": bool(zero_tolerance),
             "value_use": wc.value_use_setting(spec.get("value_use"))}

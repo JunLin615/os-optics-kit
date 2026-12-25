@@ -232,6 +232,11 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 （例如研究尚未记录评估器时留下的记录）报告为 `NOT_EVALUATED`（`COMPENSATION_NOT_RUN`）。规格的键、求解器、检查和运行次数见
 `os-optics-kit skills show tolerance compensation.md`。
 
+规格可以写明自己的目标 `"yield_goal": {"pass_fraction": 0.9, "stage": "as_built"}`（`stage` 为 `as_built`（默认）或
+`compensated`，后者需要补偿）。它在任何运行之前检查（`SPEC_INVALID`），并作为 `yield_goal` 记录在 `summary.json` 和标准输出中；
+研究不以它评判任何东西，计数和退出码都不变。把设计标记为交付时，会将它与该需求第一个公差研究的目标比较
+（[验收标准改了什么](design-tree.md#验收标准改了什么)）。
+
 若要为每件产品在各物距上分别锁焦，见[分工况锁焦与逐件验收](locked-focus.md)。
 可选的 `conditions` 模式将光学与装配结论分列，并按工况分别计算运行预算。
 

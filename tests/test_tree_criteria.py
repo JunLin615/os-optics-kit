@@ -146,3 +146,102 @@ class DeliveryCriteriaTests(SolutionCase):
         found = self.delivered()
         self.assertEqual((found["unread"], found["targets"]), (1, []))
         self.assertNotIn("criteria_changes", tree.mark("s1", "delivery", on=False, workspace=self.ws))
+
+
+def tolerance_summary(*, passes: int = 18, samples: int = 20, goal: dict | None = None, sigma: float = 0.02,
+                      compensated_passes: int | None = None, zero: bool = False) -> dict:
+    """The parts of a tolerance study's ``summary.json`` that say what it judged by and what it found."""
+    summary = {
+        "kind": "opensci-example.tolerance-study-summary", "status": "COMPLETED",
+        "sampling": {"generator": "numpy.random.Generator(PCG64)", "seed": 7, "samples": samples,
+                     "zero_tolerance": zero},
+        "parameters": [{"name": "L2_axial", "unit": "mm", "nominal": 0,
+                        "distribution": {"kind": "normal", "sigma": sigma, "mean_offset": 0, "bounds": [-0.06, 0.06]},
+                        "description": f"normal sigma {sigma}"}],
+        "selected_targets": ["spot_radius"],
+        "counts": {"requested": samples, "pass_fraction": {"numerator": passes, "denominator": samples}},
+    }
+    if goal is not None:
+        summary["yield_goal"] = {**goal, "definition": "..."}
+    if compensated_passes is not None:
+        summary["compensation"] = {
+            "objective": [{"target": "spot_radius", "unit": "mm", "goal": 0, "scale": 0.02}],
+            "compensators": [{"name": "refocus", "unit": "mm", "nominal": 0, "bounds": [-2, 2], "tolerance": 0.002}],
+            "solver": {"solver": "coordinate", "max_evaluations": 100, "max_sweeps": 4, "cost_tolerance": 1e-6},
+            "requested": samples, "compensated_or_as_built": {"by_outcome": {"PASS": compensated_passes}}}
+    return summary
+
+
+@requires_engine
+class DeliveryStudyCriteriaTests(SolutionCase):
+    """A tolerance study's yield goal, compensation and method, compared at delivery (#229 item 1)."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = tf.write_json(self.tmp / "in" / "p.json", tf.radius_project())
+        self.count = 0
+
+    def study(self, summary: dict, message: str | None = None, **kwargs) -> dict:
+        self.count += 1
+        path = tf.write_json(self.tmp / "studies" / f"{self.count}.json", summary)
+        return tree.commit(str(self.project), artifacts=[f"study.result={path}"], message=message,
+                           workspace=self.ws, **kwargs)
+
+    def delivered(self) -> dict:
+        return tree.mark("s1", "delivery", workspace=self.ws)["criteria_changes"]
+
+    def test_a_lowered_yield_goal_is_judged_again_under_the_original(self):
+        """S3: 95 % was the agent's own goal; the study reached 18 of 20, and the goal became 85 %."""
+        self.study(tolerance_summary(goal={"pass_fraction": 0.95, "stage": "as_built"}), "tolerance study")
+        lowered = self.study(tolerance_summary(goal={"pass_fraction": 0.85, "stage": "as_built"}),
+                             "95 % is out of reach without a focus adjustment")
+        found = self.delivered()
+        self.assertEqual(found["targets"], [])
+        (row,) = found["studies"]
+        self.assertEqual((row["id"], row["change"], row["changes"]),
+                         ("tolerance", "changed", [{"path": "yield_goal.pass_fraction", "before": 0.95, "after": 0.85}]))
+        self.assertEqual([(s["node_id"], s["message"]) for s in row["nodes"]],
+                         [(lowered["node_id"], "95 % is out of reach without a focus adjustment")])
+        self.assertEqual((row["study"]["node_id"], row["study"]["same_project"]), (lowered["node_id"], True))
+        result = row["original_result"]["yields"]["as_built"]
+        # 18 / 20 = 0.9: the Wilson 95 % interval (0.699, 0.972) holds 0.95, so the original goal is not decided
+        self.assertEqual((result["passes"], result["samples"], result["fraction"], result["status"]),
+                         (18, 20, 0.9, "UNKNOWN"))
+        self.assertAlmostEqual(result["wilson_95"]["low"], 0.6990, places=3)
+        self.assertEqual(row["original_result"]["node_id"], lowered["node_id"])
+
+    def test_a_tightened_budget_or_an_added_compensation_finds_the_original_result_where_it_was_evaluated(self):
+        first = self.study(tolerance_summary(passes=8, goal={"pass_fraction": 0.9, "stage": "as_built"}))
+        self.study(tolerance_summary(passes=19, sigma=0.01, compensated_passes=20,
+                                     goal={"pass_fraction": 0.9, "stage": "compensated"}), "tighter spacing, refocus")
+        (row,) = self.delivered()["studies"]
+        paths = [c["path"] for c in row["changes"]]
+        self.assertEqual(paths, ["yield_goal.stage", "compensation", "method.parameters.L2_axial.distribution.sigma"])
+        self.assertEqual(row["changes"][0], {"path": "yield_goal.stage", "before": "as_built", "after": "compensated"})
+        self.assertIsNone(row["changes"][1]["before"])
+        original = row["original_result"]
+        self.assertEqual(original["node_id"], first["node_id"])
+        self.assertEqual((original["yields"]["as_built"]["fraction"], original["yields"]["as_built"]["status"]),
+                         (0.4, "FAIL"))
+
+    def test_no_change_no_study_and_a_zero_tolerance_study(self):
+        self.study(tolerance_summary())
+        self.study(tolerance_summary(passes=15))  # another result under the same criteria: nothing to tell
+        self.assertEqual(self.delivered()["studies"], [])
+        tree.solution_start("fresh", workspace=self.ws)
+        self.study(tolerance_summary(zero=True), branch="fresh")
+        (row,) = tree.mark("fresh", "delivery", workspace=self.ws)["criteria_changes"]["studies"]
+        self.assertEqual(row["changes"], [{"path": "method.zero_tolerance", "before": False, "after": True}])
+        self.assertEqual(set(row["original_result"]["yields"]), {"as_built"})
+        moved = tf.radius_project()
+        by_id(moved["components"], "instance_id", "L2")["nominal_pose"]["position_mm"][0] += 0.5
+        project = tf.write_json(self.tmp / "in" / "q.json", moved)
+        tree.solution_start("bare", workspace=self.ws)
+        tree.commit(str(project), message="a design without a study", branch="bare", workspace=self.ws)
+        (absent,) = tree.mark("bare", "delivery", workspace=self.ws)["criteria_changes"]["studies"]
+        self.assertEqual((absent["change"], absent["criterion"]["yield_goal"]), ("absent", None))
+        self.assertEqual(absent["original_result"]["same_project"], False)
+
+    def test_a_tree_without_studies_answers_as_before(self):
+        tree.commit(str(self.project), message="baseline", workspace=self.ws)
+        self.assertNotIn("studies", self.delivered())

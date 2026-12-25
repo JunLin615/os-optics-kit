@@ -311,11 +311,34 @@ took its place:
 | `conditions` | changes of the system aperture and the sources since the first evaluation |
 | `planes` | moved planes of targets that both designs state |
 | `unread` | how many nodes could not be read; only when there are any |
+| `studies` | only when the requirement's history holds a [tolerance study](studies.md#tolerance-studies-with-compensation) node: how the newest one on the delivered node's line judges otherwise than the first (next table) |
 
 A criterion counts from the first node that evaluated it, in any solution of the requirement, up to the delivered node.
 Tightened criteria are listed like loosened ones. Targets named `assumed_...` that only steered a search, and targets added
-to the ones there were, are not listed. The yield goal, compensation and method of a tolerance study are not compared.
-From Python: `tree.mark(REF, "delivery")["criteria_changes"]`.
+to the ones there were, are not listed. From Python: `tree.mark(REF, "delivery")["criteria_changes"]`.
+
+A tolerance study judges a design by more than its targets: its yield goal (`yield_goal` in the spec), the
+compensation it solves, and its method (the perturbed parameters with their distributions, the samples, the selected
+targets, the generator, the value use, physical groups). Its node archives the study's `summary.json`, so these are
+compared too. The seed is not: another seed draws other samples of the same distributions. For example, a goal of
+95 % that became 85 %:
+
+```json
+"studies": [{
+  "id": "tolerance", "change": "changed",
+  "changes": [{"path": "yield_goal.pass_fraction", "before": 0.95, "after": 0.85}],
+  "nodes": [{"node_id": "...", "label": "s1·3", "message": "95 % is out of reach without a focus adjustment"}],
+  "study": {"node_id": "...", "label": "s1·3", "message": "...", "same_project": true},
+  "original_result": {"node_id": "...", "label": "s1·3", "same_project": true, "yields": {"as_built": {
+    "passes": 18, "samples": 20, "fraction": 0.9, "wilson_95": {"low": 0.699, "high": 0.972}, "status": "UNKNOWN"}}}}]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `studies[].change` | `changed`: `changes` lists `path` (under `yield_goal`, `compensation` or `method`), `before` and `after`; `absent`: the delivered node's line has no tolerance study, `criterion` is the first one's |
+| `studies[].study` | the newest study on the line, and whether it studied the delivered Project (`same_project`) |
+| `studies[].nodes` | the study nodes on the line where the criteria changed, with their messages |
+| `studies[].original_result` | the yield of the newest study with the original compensation and method (the first study itself if no later one), per stage: `as_built` (PASS of all requested samples) or `compensated` (the compensated outcome of a solved sample, the as-built one of any other; a locked-focus study's joint decisions), for the stage of the original goal, both without one. With a goal, `status` is `PASS` when the Wilson 95 % interval lies at or above it, `FAIL` when below, else `UNKNOWN`. A study run with `--zero-tolerance` has no yield (`reason`) |
 
 ## Finished runs become nodes
 

@@ -1,7 +1,7 @@
 ---
 name: delivery-depth
 description: Choose how deep a design goes from the user's intent - requirements, assumptions and optional extras kept apart; stop when the requested outcome is supported.
-version: 0.3.0
+version: 0.3.1
 command: none
 requires: none
 kind: workflow
@@ -56,8 +56,8 @@ of acceptance; a tighter tolerance or an added adjustment is a decision to name,
 
 - The Project, its evidence (node or run ids), limitations, unresolved requirements, the criteria you revised,
   what each review covered, and optional next steps (`workflows/design-tree.md`, step 8).
-- `node mark REF delivery` lists changed criteria: tell the user each, with its result under the original. Add a
-  study's changed yield goal, compensation or method.
+- `node mark REF delivery` lists changed criteria and a tolerance study's (`studies`): tell the user each, with its
+  result under the original.
 
 ## Minimal example
 
@@ -71,4 +71,4 @@ of acceptance; a tighter tolerance or an added adjustment is a decision to name,
 
 ## Version
 
-0.3.0: changed criteria, notes.
+0.3.1: studies' criteria. 0.3.0: changed criteria, notes.

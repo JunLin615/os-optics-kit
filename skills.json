@@ -135,15 +135,15 @@
       "name": "delivery-depth",
       "kind": "workflow",
       "description": "Choose how deep a design goes from the user's intent - requirements, assumptions and optional extras kept apart; stop when the requested outcome is supported.",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "command": "none",
       "requires": "none",
       "path": "workflows/delivery-depth.md",
       "pages": [
         "workflows/delivery-depth/intake-notes.md"
       ],
-      "tokens": 899,
-      "sha256": "000e51d122dbde3a96ffe0d0e1608b3d8f7551a11e928f7bc7f93f8d4e826e74"
+      "tokens": 900,
+      "sha256": "d656ffc972200831ae2db158c222aea01307e68fe58729895ab7dd328b5c836e"
     },
     {
       "name": "design-team",
@@ -635,7 +635,7 @@
       "name": "tolerance",
       "kind": "tool",
       "description": "Draw or replay tolerance samples and count designs meeting selected targets. Supports independent parameters, physical error groups and compensation.",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "command": "os-optics-kit tolerance",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/tolerance.md",
@@ -644,7 +644,7 @@
         "tools/tolerance/physical-groups.md"
       ],
       "tokens": 900,
-      "sha256": "ee3c7cf16825e4f4a2d3b0281e2581d3eec5f079d569c9731143615c28ea3658"
+      "sha256": "97b65a394f9ece818525690940046630d006c3143666995990e749c7e845aebf"
     },
     {
       "name": "view",
@@ -926,8 +926,8 @@
     },
     {
       "path": "tools/node/solutions.md",
-      "sha256": "9f11f836396fc69a06468e68d994c3b1c47370d9b19dac4c81c4c6c973c14ac6",
-      "tokens": 899
+      "sha256": "c0923087a64a25d35abaac6688ab5c9378a651f8529da8239c62b62928f155f8",
+      "tokens": 900
     },
     {
       "path": "tools/optimize.md",
@@ -1051,7 +1051,7 @@
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "ee3c7cf16825e4f4a2d3b0281e2581d3eec5f079d569c9731143615c28ea3658",
+      "sha256": "97b65a394f9ece818525690940046630d006c3143666995990e749c7e845aebf",
       "tokens": 900
     },
     {
@@ -1081,8 +1081,8 @@
     },
     {
       "path": "workflows/delivery-depth.md",
-      "sha256": "000e51d122dbde3a96ffe0d0e1608b3d8f7551a11e928f7bc7f93f8d4e826e74",
-      "tokens": 899
+      "sha256": "d656ffc972200831ae2db158c222aea01307e68fe58729895ab7dd328b5c836e",
+      "tokens": 900
     },
     {
       "path": "workflows/delivery-depth/intake-notes.md",
