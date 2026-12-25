@@ -1,8 +1,8 @@
 """End-to-end checks of the three parameterized workflow cases and of the JSON specs in cases/*/studies.
 
 The workflows (cases/expansion-focus, cases/polarization-control, cases/mirror-alignment) are catalog-free (native
-ideal models) and run here with reduced studies. The catalog beam-expander case is skipped when no catalog release
-is installed; without the engine the whole module is skipped.
+ideal models) and run here with reduced studies. The catalog beam-expander case is skipped unless the catalog
+release it pins is stored; without the engine the whole module is skipped.
 Run from the repository root: python -m unittest discover -s tests -v
 """
 

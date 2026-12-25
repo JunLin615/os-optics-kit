@@ -143,11 +143,18 @@ def catalog_available(release=None):
     return available
 
 
+def pinned_catalog(project_file):
+    """The catalog release the products of ``project_file`` pin (one for all of them), or None without products."""
+    project = json.loads(Path(project_file).read_text(encoding="utf-8"))
+    (release,) = {component["product"]["catalog_version"] for component in project["components"]
+                  if component.get("product")} or {None}
+    return release
+
+
 def requires_catalog_of(project_file):
     """Skip a test that runs ``project_file`` unless the catalog release its products pin is stored: the values the
     test expects are of that release, whichever one is active."""
-    project = json.loads(Path(project_file).read_text(encoding="utf-8"))
-    (release,) = {component["product"]["catalog_version"] for component in project["components"] if component.get("product")}
+    release = pinned_catalog(project_file)
     return unittest.skipUnless(catalog_available(release),
                                f"catalog release {release}, which {Path(project_file).parent.name} pins, is not stored "
                                f"here: os-optics catalog sync --release {release}")

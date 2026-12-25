@@ -1488,6 +1488,11 @@ def _live_project(path: Path, power_w: float, *, compute_budget: dict | None = N
 
 def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     """``live run`` of ``project`` (the Engine for real, a verified result); returns its ``{"live": ...}`` identity."""
+    from tests.workflow_fixtures import catalog_available, pinned_catalog
+
+    release = pinned_catalog(project)
+    if release is not None and not catalog_available(release):
+        pytest.skip(f"catalog release {release}, which {project} pins, is not stored here")
     import io
 
     from os_optics_kit.live.capture import run_stream
