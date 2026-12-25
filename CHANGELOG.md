@@ -42,6 +42,7 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit render --cut ID` opens a part such as a closed barrel along the optical axis on the side facing the camera, and `--hide ID` leaves it out. Presentation views take the same `cut` and `hide` lists. `--label-px` sets the label size. (#308)
 - `os-optics-kit figure --input-mm N`, also in the figure studio, draws only the last N mm of the incoming light, so that a long object space no longer squeezes the lenses. (#308)
 - The `targets` plot has a `layout`: `panels`, `table`, or `auto` (default), which draws a table when many targets make the panels too small to read. (#308)
+- `dfx geometry PROJECT` prints the thinnest glass and the closest optics of a Project, without a profile. Tilted, decentred and folded lenses and mirrors are measured by the shortest distance between the bodies, with the point on each and the uncertainty (#192).
 
 ### Changed
 
@@ -72,6 +73,7 @@ that are not in a release yet come first, under "Unreleased".
 - First-use errors say what is wrong and what to do next: a mistyped command names the one meant, `os-optics-kit help COMMAND` shows that command's help, a path without a run says what it is and how a run is made (a file inside a run names its folder), a file that is not JSON is named, and `edit --describe` refuses a file that is not a Project. `cases verify` adds a `note` when the design is reproduced and only the input hash recorded with the images differs. The Viewer page shows the Engine's message for the first problem of a Project, such as a mistyped key.
 - `present init` gives a run much smaller than the others a view in its own framing besides the one at the common scale of the comparison. (#308)
 - Labels in renders grow with the image height instead of staying at 11 px. Figures with more than eight elements keep the element names when each fits next to its element. (#308)
+- `min_air_gap_mm` and the optimizer's `best.geometry` measure tilted and decentred neighbours instead of giving loose bounds, count mirrors as neighbours, and find lenses whose rims come close around a smaller lens between them. Bodies that share volume are reported as `BODIES_OVERLAP`; `not_measured` lists the optics that take part in no gap, such as prisms and stops (#192).
 
 ### Fixed
 

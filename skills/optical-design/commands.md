@@ -13,7 +13,7 @@ Prefix commands with `os-optics-kit`.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — STEP, ISO 10110.
 - `tools/barrel.md` — `barrel generate` — optional.
-- `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT, pose.
+- `tools/dfx.md` — `dfx check P.json` — DFM/DFA/DFT, gaps, pose.
 - `tools/candidates.md` — `candidates --category ...` — catalog parts.
 
 ## Edit and run
