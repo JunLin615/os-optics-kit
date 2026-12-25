@@ -859,8 +859,11 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 @keyframes thinkpulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.15); } }
 .seat-think { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 500 9.5px/1 var(--mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; }
 .seat-think:empty { display: none; }
-.seat.thinking .seat-think { animation: thinkfade 1.8s ease-in-out infinite; }
-/* While a result is on the seat, give its score or outcome the available line. The thinking pulse remains
+.seat.thinking .seat-think:not(.rest) { animation: thinkfade 1.8s ease-in-out infinite; }
+/* In a narrow seat the agent gives way to the seat's name and the word, then the name does. */
+:root:not([data-os-optics-embedded]) .seat.thinking .seat-who { flex-shrink: 1000; }
+:root:not([data-os-optics-embedded]) .seat.thinking .seat-think { flex-shrink: 0; }
+/* While a result is on the seat, give its score or outcome the available line. The pulse remains
    beside Activity. Embedded seats have their own wrapping layout. */
 :root:not([data-os-optics-embedded]) .seat-head.acting:has(.seat-act:is(.met, .unmet, .neutral)) { gap: 6px; }
 :root:not([data-os-optics-embedded]) .seat-act:is(.met, .unmet, .neutral).show { flex: 1 0 auto; gap: 5px; }

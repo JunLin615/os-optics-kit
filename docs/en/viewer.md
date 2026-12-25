@@ -445,10 +445,10 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   one conversation or requirement, a command row or lane of other work says whose it is, as its tab does (`Not linked to
   a conversation`, `From another conversation`, `earlier conversation`). In the workbench the deck is as tall as its
   instruments need, up to about a fifth of the frame.
-- **Thinking pulse:** between two calls of the agent's (nothing runs, nothing reported for 3 seconds) the activity
-  panel shows a quiet pulse with the time since the last call, `thinking, 12 s`, and the seat of that call says
-  `thinking`. After 3 minutes without a call it reads `waiting`. It claims nothing more: no text of the agent's, no
-  progress, only the time.
+- **Time since the last call:** when nothing runs and nothing was reported for 3 seconds, the activity panel shows a
+  quiet pulse with the time since the last call, `last call 12 s ago`, and the seat of that call says `last call`. After
+  3 minutes without a call the pulse rests. The page cannot tell whether the agent is thinking or has finished, so it
+  states only the time.
 - **History (04).** The strip covers the entire session, scaled to fit (the newest
   stretch of activity without a pause of an hour, up to 12 hours): every seat's events as one area, each finished
   run as a marker coloured by its targets met, the nodes runs became, milestones and deliveries, each solution's
