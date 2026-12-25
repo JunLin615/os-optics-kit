@@ -1291,6 +1291,30 @@ class EmbedCLITests(unittest.TestCase):
         self.assertEqual(viewer.proc.wait(20), 0)
         self.assertFalse(self.descriptor_path.exists())
 
+    @unittest.skipIf(POSIX, "Windows' own Ctrl-Break")
+    def test_a_real_ctrl_break_is_a_clean_stop_on_windows(self):
+        """kit#197 item 2 on Windows itself: a Viewer in a process group of its own is sent Ctrl-Break (the only
+        console signal it can be sent there) and stops cleanly, removing its descriptor."""
+        python, env = _child_python(ENV)
+        proc = subprocess.Popen([python, "-m", "os_optics_kit", "view", str(self.ws / "p.json"), "--no-open", "--embed"],
+                                cwd=self.ws, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)  # type: ignore[attr-defined]
+        try:
+            line = proc.stdout.readline() if proc.stdout else ""
+            self.assertTrue(line, "the viewer did not start")
+            self.assertTrue(self.descriptor_path.exists())
+            try:
+                os.kill(proc.pid, signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
+            except OSError as exc:  # no console to send it through (a service without one)
+                self.skipTest(f"no console for Ctrl-Break: {exc}")
+            code = proc.wait(30)
+            self.assertEqual(code, 0, proc.stderr.read() if proc.stderr else "")
+            self.assertFalse(self.descriptor_path.exists())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=30)
+
     @requires_posix
     def test_a_stop_as_soon_as_the_startup_line_is_read_is_clean(self):
         """The stop signals are the Viewer's before it prints its startup line: a SIGTERM that follows the line at
