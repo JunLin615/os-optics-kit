@@ -7,8 +7,9 @@ For every selected glass element the command writes, into a new output directory
   Project's geometry; approximated surfaces re-measured);
 * ``<stem>.pdf`` and ``<stem>.dxf``: the same dimensioned, toleranced drawing (printable and editable);
 * ``export.json``: per element its status, files and hashes, geometry facts, approximations, the read-back check, the
-  callouts drawn, missing production data, what the Project states and the files leave out (``omitted``, by
-  ``lens_fields``) and problems. A diffractive structure is data on the drawing and in the report, never in the solid.
+  callouts drawn, missing production data, what each ISO 10110 text states in fixed units (or why it is not read),
+  what the Project states and the files leave out (``omitted``, by ``lens_fields``) and problems. A diffractive
+  structure is data on the drawing and in the report, never in the solid.
 
 ``<stem>`` is the part number (the spec's ``part_number``, else a safe form of the element id). Manufacturing values
 come only from ``--spec``: the Engine's Project states geometry, material, clear apertures and coatings' optical
@@ -150,6 +151,14 @@ def _geometry(part: lm.LensPart, step: Any) -> dict[str, Any]:
     return facts
 
 
+def _unread(entry: dict[str, Any]) -> list[dict[str, str]]:
+    """The ISO 10110 texts of an element's specification that are not read, with the reason."""
+
+    indications = entry.get("specification", {}).get("indications", {})
+    return [{"field": path, "text": read["text"], "message": read["message"]} for path, read in indications.items()
+            if read["indication"] is None]
+
+
 def export_lenses(args: Any) -> dict[str, Any]:
     from .. import _version
     from . import lens_drawing, lens_source, lens_spec, lens_step
@@ -195,8 +204,8 @@ def export_lenses(args: Any) -> dict[str, Any]:
     for part in selection.parts:
         pspec = specs[part.element_id]
         stem = stems[part.element_id]
-        entry: dict[str, Any] = {"element_id": part.element_id, "part_number": pspec.part_number,
-                                 "source": _source_facts(part)}
+        entry: dict[str, Any] = {"element_id": part.element_id, "part_id": part.part_id,
+                                 "part_number": pspec.part_number, "source": _source_facts(part)}
         try:
             step = lens_step.build_step(part, product_name=pspec.part_number, file_name=f"{stem}.step",
                                         max_deviation_mm=max_deviation)
@@ -216,7 +225,8 @@ def export_lenses(args: Any) -> dict[str, Any]:
             continue
         names = {"step": f"{stem}.step", "pdf": f"{stem}.pdf", "dxf": f"{stem}.dxf"}
         datas = {"step": step.data}
-        specification = {"missing": list(pspec.missing), "sources": dict(sorted(pspec.sources.items()))}
+        specification = {"missing": list(pspec.missing), "sources": dict(sorted(pspec.sources.items())),
+                         "indications": lens_spec.indications(part, pspec)}
         tables = lens_spec.drawing_tables(part, pspec)
         try:
             drawing = lens_drawing.build_drawing(part, pspec, tables, context)
@@ -287,6 +297,7 @@ def export_lenses(args: Any) -> dict[str, Any]:
                           **({"missing_files": e["missing_files"]} if "missing_files" in e else {}),
                           **({"missing": e["specification"]["missing"]} if e.get("specification", {}).get("missing")
                              else {}),
+                          **({"indications_not_read": unread} if (unread := _unread(e)) else {}),
                           **({"not_in_solid": hidden} if (hidden := [
                               f"{s['surface_id']}.diffractive" for s in e.get("geometry", {}).get("surfaces", [])
                               if "diffractive" in s]) else {}),

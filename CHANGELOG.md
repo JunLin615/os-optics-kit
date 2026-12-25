@@ -37,6 +37,8 @@ that are not in a release yet come first, under "Unreleased".
 - `edit --describe --ids` lists the numbers of an optical model by the pointer `set_optical_model_value` takes, and the members of a compound unit. An optical model id is accepted as an id.
 - `export.json` lists per element what the Project states and the files leave out (`omitted`). A surface's scatter, an outer body that differs from the lens's outline and power ratings are also noted on the drawing and in the `dfx check` notices. A surface or element field of a newer Engine that the Kit does not know is refused (`FIELD_UNSUPPORTED`). (#305)
 - `node verify --repair` restores a `VERSION`, branch or `HEAD` file that a power loss left empty or unreadable, when the tree's records leave one possible content. The damaged file stays beside it as `NAME~damaged`. Where a branch may have held several nodes, or the journal lost its last event, nothing is written and the answer names the `node ref` command to choose with.
+- `os_optics_kit.iso10110` reads and writes the ISO 10110 indications `0/`, `1/`, `2/`, `4/`, `5/` and `6/` beside `3/`. `export manufacturing` states each text of the lens spec as written and converted to fixed units, naming the reference wavelength of a form in fringe spacings (`reading` in the JSON, `*_converted` CSV columns, the Value column of the Markdown, an `Indications` workbook sheet). `cad export` does the same in `export.json`. A text that is unclear is kept as written and reported with the reason (`INDICATION_NOT_READ`, `indications_not_read`), never guessed. The lens spec also accepts the raw-material codes `00/`, `01/` and `02/`. No conformity with the standard is claimed (#134).
+- Each lens part has a part ID made from its nominal glass, thickness, outline, surfaces and coatings. It is the same in the manufacturing table, on the drawing, in `export.json` and in the STEP product description, and it stays when elements are renumbered (#134).
 
 ### Changed
 
@@ -155,6 +157,7 @@ that are not in a release yet come first, under "Unreleased".
 - A damaged `VERSION`, branch or `HEAD` file is reported short and escaped, with the exact command to run next. While such a branch file is damaged, the next writer no longer drops the record of an interrupted change or the cut-off last line of the journal.
 - Two reviewers working in one folder no longer end up with one judgement counted twice: the guidance names judgement files after the review (`R3-initial.md`), and `team review submit` refuses a text that another review already holds (`REVIEW_JUDGEMENT_DUPLICATE`). Submitting the same text to the same review again returns the recorded submission.
 - The `prompt` from `team brief` and `team review start` names the brief by its full path, so a helper working in another folder can open it. `team review history` returns such a prompt too for reviews without `--inputs`.
+- `cad export` no longer refuses a lens whose product name is very long (58 characters or more), and no longer fails on a long name with accented letters.
 
 ## 0.10.0
 
