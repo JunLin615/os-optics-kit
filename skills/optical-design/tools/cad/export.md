@@ -21,7 +21,7 @@ version 1): `defaults` for every part (`surfaces: {"*": ...}`), `parts` keyed by
 Surface (`S1`...): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}`, `{"percent"}`), `form` (`3/`),
 `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg"}` or `"none"`),
 `roughness`, `diffractive_tolerance` (text, diffractive surface only). `null` hides a default. An unclear ISO text
-(`5/ 60-40`) is drawn as written and listed in `indications_not_read`: ask the user.
+(`5/ 60-40`) is drawn as written and listed in `indications_not_read`: report it.
 Bad field: `SPEC_INVALID`; key naming no lens: `SPEC_PART_UNKNOWN`.
 
 Required for production: outline, centre thickness and radius tolerances, `4/`, and per surface `3/` and `5/`, plus a
