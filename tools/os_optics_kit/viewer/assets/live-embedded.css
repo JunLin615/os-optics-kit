@@ -23,6 +23,7 @@
 
 /* ---------------------------------------------------------------- tabs: the whole name */
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab { max-width: none; }
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] :is(.tabw, .tab) { flex-shrink: 0; }
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab :is(.label, .who, .act) {
   max-width: none; overflow: visible; text-overflow: clip;
 }
@@ -48,6 +49,10 @@
   line-height: 1.25;
 }
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-act { flex-basis: 100%; }
+/* whose it is, on a seat and on the result: a tag longer than its column takes further lines in it */
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] :is(.seat-org, .f-org) {
+  flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .run {
   height: auto; min-height: 19px; flex-wrap: wrap;
 }
@@ -104,6 +109,10 @@
     order: 3; flex: 0 0 100%; max-width: 100%; font: 600 10px/1.2 var(--sans); letter-spacing: 0;
     overflow-wrap: break-word;
   }
+  /* (whose it is under the name, in words without their frame: the longest of them fits the rail) */
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-org {
+    order: 4; flex: 0 0 100%; padding: 0; border: 0; font-size: 8.5px; line-height: 1.2; letter-spacing: 0; overflow-wrap: break-word;
+  }
   /* a tab at most as wide as the strip (beside its disclosure): a name longer than that takes a second line (the bar
      a little taller for it) */
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tabs { container-type: inline-size; }
@@ -113,6 +122,9 @@
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .label {
     white-space: normal; overflow-wrap: anywhere; line-height: 1.15;
   }
+  /* the small line ends at the tab's edge: what the case is doing gives way first, then its agent */
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab :is(.who, .act) { overflow: hidden; text-overflow: ellipsis; }
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .act { flex-shrink: 1000; }
   /* the deck: the commands and the activity lanes, half the width each (the rate is at each lane's end, the counts
      on the tabs and the seats) */
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .status {
