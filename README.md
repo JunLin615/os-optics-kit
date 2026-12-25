@@ -151,6 +151,7 @@ fonts, comparisons, animations and handoff.
 | --- | --- | --- | --- | --- |
 | [achromatic-imaging](https://github.com/JunLin615/os-optics-kit/tree/main/cases/achromatic-imaging) | Three-colour imaging with a declared achromatic objective | Imaging, Dispersion, Diffraction | Small | no |
 | [aspheric-lens](https://github.com/JunLin615/os-optics-kit/tree/main/cases/aspheric-lens) | Even aspheres widen the field of a five-element lens, compared at f/15.6 | Imaging, Diffraction | Medium | no |
+| [cooled-mwir-imager](https://github.com/JunLin615/os-optics-kit/tree/main/cases/cooled-mwir-imager) | A cooled 3-5 µm imager with the cold stop as its aperture stop | Imaging | Medium | no |
 | [cylindrical-light-sheet](https://github.com/JunLin615/os-optics-kit/tree/main/cases/cylindrical-light-sheet) | Cylindrical light-sheet thickness and range | Gaussian beams, Beam shaping | Small | no |
 | [dfx-review](https://github.com/JunLin615/os-optics-kit/tree/main/cases/dfx-review) | A condenser that meets its target and is hard to make | Gaussian beams | Small | no |
 | [ideal-lens-focus](https://github.com/JunLin615/os-optics-kit/tree/main/cases/ideal-lens-focus) | Gaussian focus of an ideal thin lens | Gaussian beams | Small | no |

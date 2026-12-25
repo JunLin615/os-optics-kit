@@ -1,73 +1,59 @@
 ---
 name: cooled-mwir-imager
 title: A cooled 3-5 um imager with the cold stop as its aperture stop
-summary: A four-element F/2 imager for 3-5 um, EFL 100 mm, half field 1.5 deg, whose aperture stop is the cold stop of a cooled detector in image space (CSH 13 mm).
+summary: Four-element F/2 imager for 3-5 um, EFL 100 mm, half field 1.76 deg on a 320x256, 15 um detector. Its aperture stop is the detector's 10 mm cold stop, 20 mm (CSH) before the focal plane, behind a Si window and cold filter.
 class: lens
 domain: imaging
 provenance: self-built
 publication: own-work
-engine: 0.14.0
+engine: 0.19.0
 catalog: none
 project: project.json
 tools: summary
-tags: mid-infrared, aperture-stop, detector
+tags: mid-infrared, aperture-stop, detector, full-aperture
 license: MIT
 ---
 
 ## What it shows
 
-A four-element imager for the 3-5 um band (Si, ZnSe, CaF2, Sapphire), F/2,
-EFL 100 mm, half field 1.5 deg, at 3/4/5 um.
+A direct (non-reimaging) cooled layout: L1 Si, L2 ZnSe, L3 CaF2, L4 sapphire, then the dewar: a 1 mm Si
+window (warm), a 0.5 mm Si cold-filter substrate and the cold stop, a 10 mm opening in a plate to the 12 mm
+shield wall, CSH = 20 mm in front of the focal plane. Detector: 320 x 256, 15 um pixels, half diagonal
+3.073 mm, so half field atan(3.073/100) = 1.76 deg.
 
-The point is **where the aperture stop sits**. In a cooled infrared camera the
-stop is the cold shield opening of the detector: a 77 K plate in *image* space,
-`CSH` in front of the focal plane. Everything the detector sees through it is
-scene; everything outside it is cold metal.
-
-That placement has two consequences a visible-band layout never meets.
-
-**The focal ratio follows from the stop and its distance.** With `CSH = 13 mm`,
-the on-axis cone subtends `atan(D / (2 CSH))`, so the smallest stop that passes
-it is `D = CSH / F# = 6.5 mm` at F/2. The entrance pupil, `D = EFL / F# = 50 mm`,
-is the image of that stop through the front group, so the front elements carry a
-25 mm beam while the stop itself stays small.
-
-**A stop at that minimum vignettes every off-axis field.** The beam walks across
-the stop as the field angle grows; at 1.5 deg the marginal ray lands outside the
-axial footprint. This design uses 9.0 mm, measured from the traced pupil rays
-rather than assumed. The focal ratio stays 2.0 because the entrance pupil sets
-it, not the stop's own diameter.
-
-A 1 mm silicon detector window sits between the stop and the focal plane.
+- **F# = CSH / D = 20 / 10 = 2.** The entrance pupil is the cold stop's image: Ø49.8 mm (`system_aperture`
+  `FLOAT_BY_STOP`), so EFL / EPD = 2.0.
+- **The pupil is virtual, 411 mm behind L1**, about EFL² / CSH = 500 mm beyond the front focal point. The chief
+  ray of 1.76 deg crosses L1 12.6 mm off axis, so L1 is Ø73 mm for a 50 mm beam: the price of a direct layout.
+- **Every field fills the stop.** Each source is aimed through the pupil centre and its waist (25.9 mm) puts
+  the outer ring past the stop, so the targets read the F/2 cone, not a paraxial core.
 
 ## Run
 
 ```bash
 os-optics project run project.json --out-dir run
 os-optics results targets run
+os-optics project pupil project.json --source SRC_f1p76deg_4000nm
+os-optics results imaging run --monitor focal_plane --request imaging-request.json
 ```
 
 ## Targets
 
-Every target is `spot_rms_mm` on `focal_plane`, bounded at 0.08 mm, one per
-field and wavelength. All nine are MET, 0.0034-0.0261 mm.
+`spot_rms_mm` on `focal_plane`, ≤ 0.020 mm, per field (0, 1.25, 1.76 deg) and wavelength (3, 4, 5 um):
+all nine MET, 0.0034-0.0157 mm (4 um worst).
 
 ## Baseline
 
-EFL 99.07 mm (target 100), F/2 by the 50 mm entrance pupil, half field 1.5 deg,
-cold stop 9.0 mm at CSH 13 mm.
+os-optics 0.19.0. EFL 100.01 mm at 4 um. `results imaging`, stop filled: image-space NA 0.239-0.242,
+Strehl 0.67-0.92 at 3 and 5 um, 0.10-0.32 at 4 um. These four materials leave a secondary spectrum: 4 um
+focuses 0.08 mm behind 3 and 5 um, beyond the ±0.032 mm depth of focus at F/2.
 
-The status is `OUT_OF_MODEL_SCOPE`: a stop necessarily clips the pupil of an
-off-axis field, and the engine follows each beam along its chief ray, so it can
-report that part of a beam is cut but not the power of the surviving part. The
-spot values are geometric and remain valid.
-
-`BULK_LOSS_NOT_ESTABLISHED` for all four materials: the catalog's 3-5 um entries
-carry dispersion and a validity band but no measured bulk absorption there, so
-transmitted power is an upper bound.
+Status `OUT_OF_MODEL_SCOPE`: beams this wide have no valid Gaussian state at these surfaces
+(`GAUSSIAN_SURFACE_TOO_STRONG`); spots and imaging come from the traced pupil rays and stay valid.
+`BULK_LOSS_NOT_ESTABLISHED` for all four materials; the faces are uncoated.
 
 ## Files
 
-- `prescription.csv`: the surface table
-- `project.json`, `expected.json`: the Project and the verified outcome
-- `README.md`, `README.zh-CN.md`: the illustrated pages
+- `prescription.csv` (with its four Sellmeier materials), `project.json`, `expected.json`
+- `imaging-request.json`: the launch disc that fills the cold stop
+- `README.md`, `README.zh-CN.md`; `images/` recorded in `images.json`

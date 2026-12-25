@@ -270,7 +270,7 @@
     {
       "name": "cooled-mwir-imager",
       "title": "A cooled 3-5 um imager with the cold stop as its aperture stop",
-      "summary": "A four-element F/2 imager for 3-5 um, EFL 100 mm, half field 1.5 deg, whose aperture stop is the cold stop of a cooled detector in image space (CSH 13 mm).",
+      "summary": "Four-element F/2 imager for 3-5 um, EFL 100 mm, half field 1.76 deg on a 320x256, 15 um detector. Its aperture stop is the detector's 10 mm cold stop, 20 mm (CSH) before the focal plane, behind a Si window and cold filter.",
       "path": "cases/cooled-mwir-imager",
       "class": "lens",
       "domain": [
@@ -280,11 +280,11 @@
       "publication": "own-work",
       "scale": {
         "band": "medium",
-        "elements": 5,
+        "elements": 6,
         "sources": 9,
         "branches": 0
       },
-      "engine": "0.14.0",
+      "engine": "0.19.0",
       "catalog": null,
       "tools": [
         "summary"
@@ -292,7 +292,8 @@
       "tags": [
         "mid-infrared",
         "aperture-stop",
-        "detector"
+        "detector",
+        "full-aperture"
       ],
       "images": [
         {
@@ -314,10 +315,11 @@
         "images.json",
         "images/iso.png",
         "images/section.png",
+        "imaging-request.json",
         "prescription.csv",
         "project.json"
       ],
-      "project_sha256": "5931b294e265f4b2e6b07a4e27a64b50137a1a06b596ccc5e809cc2544e29a28"
+      "project_sha256": "cbd1fcf306b43f2ee205434b4f393bbdabf523bac0c39eb91573793154ee7061"
     },
     {
       "name": "cylindrical-light-sheet",
@@ -950,7 +952,7 @@
     {
       "name": "midwave-infrared-imager",
       "title": "A five-element 3-5 um imager with manufacturable element thicknesses",
-      "summary": "Five-element F/2 imager for 3-5 um, EFL 100 mm, half field 3 deg, every element held to a 2-12 mm centre and 1.5-3 mm edge. The engine reports a scalar diffraction MTF at every field and wavelength.",
+      "summary": "Five-element 3-5 um imager with a front stop (not a cooled-detector design), EFL 100 mm, half field 3 deg, elements held to a 2-12 mm centre and 1.5-3 mm edge. Scalar diffraction MTF at the evaluated NA 0.060 (about F/8.3).",
       "path": "cases/midwave-infrared-imager",
       "class": "lens",
       "domain": [

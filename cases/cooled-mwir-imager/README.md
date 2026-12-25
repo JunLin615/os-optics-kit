@@ -1,76 +1,107 @@
 # A cooled 3-5 µm imager with the cold stop as its aperture stop
 
-English · [简体中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md) · [Agent case sheet](CASE.md)
 
-A four-element F/2 imager for 3-5 µm whose **aperture stop is the cold stop of
-a cooled detector**, in image space 13 mm in front of the focal plane.
+A four-element F/2 imager for 3-5 µm in front of a cooled detector, laid out the way a direct (non-reimaging)
+cooled camera has to be: **the aperture stop is the detector's cold stop**, in image space, and the F-number,
+the entrance pupil and the size of the front element all follow from where that stop sits.
+
+![3D view: the nine field and wavelength sources, the four lenses, the dewar window, the cold filter, the cold stop and the focal plane](images/iso.png)
 
 | | |
-|---|---|
-| Band | 3-5 µm (3.0 / 4.0 / 5.0 µm traced) |
-| EFL | 99.07 mm (target 100 mm) |
-| Focal ratio | F/2 (entrance pupil 50 mm) |
-| Half field | 1.5° |
-| Elements | 4: Si, ZnSe, CaF2, Sapphire |
-| Cold stop | 9.0 mm at CSH = 13 mm |
-| Detector window | 1 mm Si |
+| --- | --- |
+| Band | 3-5 µm, traced at 3.0, 4.0 and 5.0 µm |
+| EFL | 100.01 mm at 4 µm |
+| Detector | 320 × 256, 15 µm pixels: 4.80 × 3.84 mm, half diagonal 3.073 mm |
+| Field | half field 1.76° = atan(3.073 / 100), evaluated at 0, 1.25 and 1.76° |
+| Cold stop | Ø10.0 mm opening, CSH = 20.0 mm in front of the focal plane |
+| Focal ratio | F/2 = CSH / D; entrance pupil Ø49.8 mm |
+| Dewar | 1.0 mm Si window (warm), 9 mm gap, 0.5 mm Si cold-filter substrate, 0.5 mm, cold stop |
 
+## The layout
 
-![System view](images/iso.png)
+![Section through the lens axis, true scale: L1-L4, the window L5, the cold filter L6, the cold stop and the focal plane](images/section.png)
 
-![Section](images/section.png)
+| element | material | R1 / R2 (mm) | centre thickness | clear radius | role |
+| --- | --- | --- | --- | --- | --- |
+| L1 | Si | 294.48 / 370.46 | 10.85 mm | 36.6 mm | weak positive meniscus |
+| L2 | ZnSe | 84.41 / 166.75 | 9.30 mm | 33.7 mm | carries most of the power |
+| L3 | CaF2 | -88.70 / -83.72 | 12.00 mm | 30.7 mm | thick meniscus, near zero power |
+| L4 | sapphire | 281.35 / 228.01 | 3.24 mm | 24.3 mm | weak negative: colour |
+| L5 | Si | flat | 1.00 mm | 12.0 mm | dewar window, warm |
+| L6 | Si | flat | 0.50 mm | 8.0 mm | cold-filter substrate |
 
-## Why the stop placement is the point
+The cold stop is a 5 mm radius opening in a plate that reaches the 12 mm cold-shield wall: light outside the
+opening is blocked, not passed around it.
 
-In a cooled infrared camera the aperture stop is the **cold shield opening of
-the detector** — a 77 K plate in *image* space. Everything the detector sees
-through it is scene; everything outside it is cold metal. That is not a bench
-convenience, it is the physical definition of the stop, and it changes two
-things a visible-band layout does not have to think about.
+## Why the stop decides the rest
 
-**The focal ratio follows from the stop and its distance.** With the stop
-`CSH = 13 mm` before the focal plane, the on-axis cone subtends
-`atan(D / (2·CSH))`, so the smallest stop that passes it is `D = CSH / F# =
-6.5 mm` at F/2. The entrance pupil, `D = EFL / F# = 50 mm`, is the *image* of
-that stop through the front group — so the front elements carry a 25 mm beam
-even though the stop itself is small.
+**The focal ratio follows from the stop and its distance.** With the stop in the converging beam and nothing
+refracting behind it, the axial cone that fills a Ø10 mm opening 20 mm from focus has F# = CSH / D = 2.0. The
+engine's first-order image of that stop (`system_aperture` with `FLOAT_BY_STOP`, `os-optics project pupil`) is
+an entrance pupil of Ø49.8 mm, so EFL / EPD = 2.0 from the other side.
 
-**A stop at that minimum vignettes every off-axis field.** The beam walks
-across the stop as the field angle grows. At 1.5° the marginal ray lands
-outside the axial footprint, so a stop at 6.5 mm would cut the outer field.
-This design uses **9.0 mm**, measured from the traced pupil rays rather than
-assumed. The focal ratio stays 2.0 because it is set by the entrance pupil,
-not by the stop's own diameter — a distinction that is easy to miss when the
-stop is drawn as "just another aperture".
+**The entrance pupil is virtual and far away.** By Newton's equation, a stop CSH in front of the rear focal point
+images to EFL² / CSH = 500 mm beyond the front focal point. The engine puts the pupil 411 mm behind L1 (the front
+focal point is 86.5 mm in front of it). Every off-axis beam therefore crosses L1 displaced: the 1.76° chief ray
+at 12.6 mm, so L1 is Ø73 mm for a Ø50 mm beam. This is the price of a direct cooled layout, and the reason a
+wider field uses a relay that puts a real pupil image on the cold stop.
 
-## Results
+**The window is warm, the filter is cold.** The window is the vacuum boundary of the dewar and lies in front of
+the cold stop; the cold-filter substrate sits inside the cold shield. Both are flat Si plates in the converging
+beam, so they are in the traced path and the design focuses through them.
 
-Spot RMS on the focal plane, all nine field/wavelength pairs (bound 0.08 mm):
+## What the engine reports
 
-| field | 3.0 µm | 4.0 µm | 5.0 µm |
-|---|---|---|---|
-| 0° | 0.0261 | 0.0045 | 0.0177 |
-| 0.75° | 0.0248 | 0.0043 | 0.0167 |
-| 1.5° | 0.0207 | 0.0034 | 0.0141 |
+Each source is aimed along its chief ray through the pupil centre, with a 25.9 mm waist: the engine's
+equal-power pupil rings then reach the rim of the real pupil and the outermost ring falls on the stop plate. The
+spot targets therefore measure the whole F/2 cone at every field, not a paraxial core.
 
-All nine targets are MET.
+| field | 3 µm | 4 µm | 5 µm |
+| --- | --- | --- | --- |
+| 0° | 3.4 µm | 15.7 µm | 4.3 µm |
+| 1.25° | 5.0 µm | 13.3 µm | 5.7 µm |
+| 1.76° | 7.3 µm | 13.0 µm | 8.2 µm |
 
-## What the engine reports, and why
+All nine `spot_rms_mm` targets (≤ 0.020 mm) are MET. `results imaging` with `imaging-request.json`, whose launch
+disc is wider than the pupil so the cold stop alone bounds it, measures the full aperture:
 
-`OUT_OF_MODEL_SCOPE` — some pupil rays of the outer field meet the stop's rim
-while the chief ray does not. A stop *necessarily* clips the pupil for an
-off-axis field; the engine follows each beam along its chief ray, so it can
-say "part of this beam is cut" but cannot compute the power of the surviving
-part. The spot values above are geometric and remain valid.
+| quantity | 3 µm | 4 µm | 5 µm |
+| --- | --- | --- | --- |
+| image-space NA | 0.240-0.242 | 0.239-0.241 | 0.240-0.242 |
+| Strehl ratio | 0.67-0.86 | 0.10-0.32 | 0.84-0.92 |
+| spot RMS radius, uniform pupil | 3.9-7.8 µm | 14.6-17.6 µm | 5.0-9.0 µm |
 
-`BULK_LOSS_NOT_ESTABLISHED` for all four materials — the public catalog's
-3-5 µm entries carry dispersion and a validity band but no measured bulk
-absorption at these wavelengths. The transmitted power is therefore an upper
-bound; the spot values do not depend on it.
+The NA, sin(atan(5 / 20)) = 0.243 for the paraxial cone, confirms that the cold stop is the aperture stop.
 
-## Run
+**4 µm is the residual.** Si, ZnSe, CaF2 and sapphire correct the primary colour but leave a secondary spectrum:
+3 and 5 µm come to focus together while 4 µm focuses about 0.08 mm behind them, beyond the ±0.032 mm depth of
+focus at F/2 and 4 µm. Removing it needs a material with a different partial dispersion; this case keeps the four
+the catalog publishes across the band and states the cost.
+
+The run status is `OUT_OF_MODEL_SCOPE`: beams of 26 mm radius have no valid Gaussian state at these curvatures
+(`GAUSSIAN_SURFACE_TOO_STRONG`), so the engine withholds the Gaussian beam metrics. The spots and the imaging
+quantities come from the traced pupil rays and remain valid. Every material reports `BULK_LOSS_NOT_ESTABLISHED`:
+the catalog's 3-5 µm records carry dispersion but no measured absorption, and the faces are uncoated, so
+transmitted power is an upper bound.
+
+## Reproducing it
 
 ```bash
+os-optics project check project.json
 os-optics project run project.json --out-dir run
 os-optics results targets run
+os-optics project pupil project.json --source SRC_f1p76deg_4000nm
+os-optics results imaging run --monitor focal_plane --request imaging-request.json
+os-optics view run --no-browser --snapshot views --views iso --size 960x540
+os-optics view run --no-browser --snapshot views --section ALL --frame=scene --size 1200x420
+```
+
+The two images are the engine's snapshots of a run of `project.json`; in a kit checkout
+`os-optics-kit cases images cooled-mwir-imager` renders them as recorded in `images.json`. `prescription.csv`
+carries the four materials' Sellmeier coefficients (copied from the public optical catalog), so it imports
+without a catalog:
+
+```bash
+os-optics project import-prescription prescription.csv --model-id prescription --glass-source inline
 ```
