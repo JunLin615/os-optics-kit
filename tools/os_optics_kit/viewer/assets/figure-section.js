@@ -82,10 +82,9 @@
       } else if (e.substrate && profiles.length === 1 && e.surfaces?.length === 1 && lines.length) {
         const s = e.surfaces[0];
         o.type = s.role === 'REFLECT' ? 'mirror' : s.role === 'SPLIT' ? 'splitter' : 'filter';
-        // The middle of a face can be absent outside its surface domain.
-        if (lines.every((seg, i) => !i || seg[0].every((v, j) => v === lines[i - 1].at(-1)[j]))) {
-          o.face = lines.flat();
-        }
+        // The middle of a face can be absent, at a hole or outside its surface domain.
+        o.faces = lines.every((seg, i) => !i || seg[0].every((v, j) => v === lines[i - 1].at(-1)[j])) ?
+          [lines.flat()] : lines;
       }
       add(o, e.element_id, e.member_id, e.label);
     }
