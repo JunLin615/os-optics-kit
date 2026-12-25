@@ -333,6 +333,20 @@ class RequestTests(unittest.TestCase):
             fp.reference_source(two, "NOPE")
         self.assertEqual(unknown.exception.code, "SOURCE_NOT_FOUND")
 
+    def test_the_summary_says_why_mtf_samples_have_no_value(self):
+        coarse = [{**sample(i, 587.0, d, None, kind="NO_VALUE", reason="PUPIL_UNDERSAMPLED"),
+                   "message": f"phase step {i}: raise launch_grid"} for i in (0, 1) for d in ("tangential", "sagittal")]
+        point = {"index": 0, "requested": 0.0, "status": "EVALUATED", "reason": None, "field": {"angle_deg": 0.0},
+                 "chief_ray": {"image_height_mm": 0.0, "angle_deg": 0.0, "aim": "AIMED"},
+                 "first_order": {"difference_mm": 0.0}, "mtf": [sample(0, 486.0, "sagittal", 0.5), *coarse]}
+        report = {"status": "INCOMPLETE", "evaluated": {"file": "evaluated-project.json", "run": None},
+                  "points": [point], "imaging": [], "conditions": {"field_kind": "ANGULAR"},
+                  "plane": {"widened": False}, "minima": [], "execution": {}}
+        self.assertEqual(fp.summary(report, "out")["mtf_unavailable"],
+                         [{"reason": "PUPIL_UNDERSAMPLED", "samples": 4, "message": "phase step 0: raise launch_grid"}])
+        point["mtf"] = point["mtf"][:1]
+        self.assertNotIn("mtf_unavailable", fp.summary(report, "out"))
+
     def test_the_stdout_files_open_from_the_working_directory(self):
         # a report saved before these members existed is summarized too
         report = {"status": "COMPLETED", "evaluated": {"file": "evaluated-project.json", "run": None}, "points": [],

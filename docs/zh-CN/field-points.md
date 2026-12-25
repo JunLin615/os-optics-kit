@@ -75,7 +75,9 @@ os-optics-kit field-points objective.json --source SRC --plane sensor --out tabl
 分别记录焦距与近轴入瞳直径之比，以及按像方数值孔径计算的实通工作 F 数
 `1/(2 NA)`。工具在主波长上沿 ±Y 方向追迹到近轴入瞳半径的两倍，细分首个
 由通到止的区间，并逐条核对轴上光线经过的表面顺序。未找到边界、采样发现通光
-间断或两侧不对称时，边缘读数保留为未确认。`field_domain.samples` 对应列出
+间断或两侧不对称时，边缘读数保留为未确认。镜头可沿设计坐标系中任意直线方向
+放置，例如镜头记录常用的 +X。玻璃未给出体吸收也不影响测量，因为这里不读取功率。
+焦表仍要求光轴沿设计 +Z。`field_domain.samples` 对应列出
 实测物方角、实际像高和主光线入射角。`sampled_max_*` 包含扩展观测面上的采样，
 `in_aperture_max_*` 限于原有有效区域。两者都只描述已测点。无穷远畸变以 `EFL tan(角度)` 为基准，分别比较
 近轴焦平面的主光线投影高度（`distortion_pct`）和传感器的实际像高
@@ -150,8 +152,9 @@ stdout 是一份紧凑的 JSON；其中的 `files`（以及焦表每行的 `fiel
   `OUTSIDE_PLANE`、`STOP_NOT_REACHED`、`CHIEF_RAY_PATH_DIFFERS`、`AIM_NOT_CONVERGED`、
   `HEIGHT_NOT_REACHED`、`TRACE_BUDGET_EXHAUSTED`）、`field`（角度、物高）、`pose`、`chief_ray`（`image_point_uv_mm`、
   `image_height_mm`、`image_azimuth_deg`、相对像面法线的 `angle_deg`、`stop_offset_mm`、`aim`、
-  `iterations`、`within_declared_aperture`）、`first_order`、`spot`（发射和到达的光瞳光线数）、
-  `lines`（逐谱线的同类数据）以及 `mtf[]`。
+  `iterations`、`within_declared_aperture`）、`first_order`、`spot`（发射和到达的光瞳光线数及其
+  RMS 半径）、`lines`（逐谱线的同类数据）以及 `mtf[]`。光斑与光斑目标一样，取所声明高斯光源的等功率光线；
+  MTF 则均匀充满光阑。因此光束比光阑窄时，光斑会比 MTF 所示的小。
 - `minima[]` 按频率给出：`per_line`（每个波长）和 `all_lines`，附 `field_grid`、`directions`、
   `value`、`status` 和 `limiting_sample`。只有每个采样都是 `EXACT` 时才是 `CONFIRMED`；否则为
   `UNCONFIRMED`，`value` 是精确采样中的最小值并标 `bound: UPPER`，`missing[]` 列出其余每个采样及
@@ -159,7 +162,7 @@ stdout 是一份紧凑的 JSON；其中的 `files`（以及焦表每行的 `fiel
 - `imaging[]`：每个成像文件、其身份信息和请求。`scope` 说明支持的范围。
 
 退出码：0 `COMPLETED`（所有视场点都已评估，所有 MTF 采样都是精确值），2 `INCOMPLETE`（仍会写出全部
-文件），4 拒绝，并在 stderr 输出 JSON 错误。
+文件；没有值的 MTF 采样在标准输出的 `mtf_unavailable` 中按原因计数，并给出引擎的提示），4 拒绝，并在 stderr 输出 JSON 错误。
 
 `CHIEF_RAY_PATH_DIFFERS` 的视场点与轴上主光线经过的表面不同（漏过某个元件，或发生反射）：它在系统
 视场之外。

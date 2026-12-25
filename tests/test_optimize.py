@@ -1684,6 +1684,24 @@ def test_engine_vignetted_field_loses_pupil_rays():
 
 
 @engine
+def test_engine_start_that_loses_rays_says_what_to_do(tmp_path):
+    """Every candidate near such a start is infeasible, whatever its value: a search would spend its budget on nothing."""
+    from tests.workflow_fixtures import invoke
+
+    spec = {"project": _case("aspheric-lens"), "solver": {"max_evaluations": 1},
+            "variables": json.loads((ROOT / "cases" / "aspheric-lens" / "studies" / "optimize-aspheric.json")
+                                    .read_text(encoding="utf-8"))["variables"][:1],
+            "objectives": [{"name": "spot", "source": {"target": "spot_rms_f25deg_587.562nm"}, "scale": 0.01}]}
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    code, stdout, _ = invoke(optimize.main, [str(path), "--out", str(tmp_path / "out")])
+    assert code == 1 and stdout["best"] is None
+    start = stdout["start"]
+    assert (start["feasible"], start["infeasible"]) == (False, ["RAYS_LOST"])
+    assert "spot_rms_f25deg_587.562nm 7 of 96" in start["next"] and '"ray_loss": "report"' in start["next"]
+
+
+@engine
 def test_engine_narrowed_mtf_request_gives_the_full_requests_numbers():
     """aspheric-lens at 587.56 nm, on axis and at 25 deg: the request the adapter narrows to the 25 deg field and line
     gives that line exactly the curves the whole request gives it."""
