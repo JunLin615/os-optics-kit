@@ -356,8 +356,8 @@ def _diffractive(surface: Any) -> Diffractive | None:
         ideal_efficiency=bool(phase.ideal_efficiency))
 
 
-#: What a dispersion record says beside the law itself: where a table comes from and how well it holds.
-_LAW_NOTES = ("origin", "measurement", "max_interpolation_error")
+#: What a dispersion record says beside the law itself: where a table comes from, how well it holds and at which temperatures.
+_LAW_NOTES = ("origin", "measurement", "max_interpolation_error", "temperature_k_range")
 #: Paired lists of a law whose order means nothing (the terms of a sum).
 _LAW_TERMS = {"SELLMEIER": ("b", "c_um2"), "POWER_SERIES": ("exponents", "coefficients"),
               "TEMPERATURE_SELLMEIER": ("s_coefficients", "pole_coefficients_um")}

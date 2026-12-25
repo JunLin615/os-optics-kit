@@ -268,7 +268,8 @@ os-optics-kit cad spec edited.json --from spec.json --out spec-new.json
 
 它会列出对每个条目的处理：`KEPT`（保留）、`MOVED`（移动）、`RECORDED`（条目没有写零件 ID，视为针对现在使用该 ID 的透镜）、
 `ADDED`（为没有条目的透镜新增）。另有两种需要人工处理，此时状态为 `INCOMPLETE`（退出码 2）：`CHECK` 表示透镜本身已改变，
-`LEFT_OUT` 表示该条目的透镜已不在设计中。`--from` 给出的文件不会被修改。
+`LEFT_OUT` 表示该条目的透镜已不在设计中。如果 `MOVED` 的条目写明了曲面，而它的玻璃在胶合透镜中的位置改变了或已从中拆出，也需要人工核对并给出
+`INCOMPLETE`：此时 S2 可能是另一个面。`--from` 给出的文件不会被修改。
 
 | 命令 | 条目所写的零件 ID 与透镜不符时 |
 | --- | --- |

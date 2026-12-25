@@ -300,8 +300,9 @@ os-optics-kit cad spec edited.json --from spec.json --out spec-new.json
 
 It prints what it did with each entry: `KEPT`, `MOVED`, `RECORDED` (the entry stated no part ID: it is taken as written for the lens
 that has its id now), `ADDED` (a lens without an entry), or the two that need you and make the status `INCOMPLETE` (exit 2):
-`CHECK`, the lens itself has changed, and `LEFT_OUT`, the entry's lens is no longer in the design. The file given with `--from` is
-not modified.
+`CHECK`, the lens itself has changed, and `LEFT_OUT`, the entry's lens is no longer in the design. A `MOVED` entry
+needs you too when it names surfaces and its glass is now at another place in a cemented lens, or has left it: S2 can then be the
+other face. The file given with `--from` is not modified.
 
 | Command | An entry states another part ID than the lens has |
 | --- | --- |

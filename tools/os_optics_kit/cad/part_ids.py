@@ -93,10 +93,13 @@ def mismatches(parts: Mapping[str, Mapping], current: Mapping[str, str | None]) 
 
 
 def _next(found: list[Mismatch], name: str, project: Mapping[str, Any]) -> str:
+    def word(text: str) -> str:
+        return f'"{text}"' if " " in text else text
+
     steps = []
     if any(m.now for m in found):
-        configuration = f" --configuration {project['configuration']}" if project.get("configuration") else ""
-        steps.append(f"run 'os-optics-kit cad spec {project.get('name') or 'PROJECT.json'}{configuration} --from {name} --out "
+        configuration = f" --configuration {word(project['configuration'])}" if project.get("configuration") else ""
+        steps.append(f"run 'os-optics-kit cad spec {word(project.get('name') or 'PROJECT.json')}{configuration} --from {word(name)} --out "
                      "NEW.json' to put each entry at the lens it was written for")
     steps += [f"check the values of parts.{m.entry} for the changed lens, then set its {FIELD} to {m.current}"
               for m in found if not m.now]
@@ -128,11 +131,19 @@ def notices(doc: Any, selection: Any, selected: Collection[str]) -> list[str]:
 
 # --------------------------------------------------------------------------------------------- cad spec
 
+def _glass_number(element_id: str) -> int:
+    """The place of a glass in its component: 2 for ``D1:G2``, 1 for a single lens."""
+
+    match = re.search(r":G(\d+)$", element_id)
+    return 1 if match is None else int(match[1])
+
+
 def place(parts: Mapping[str, dict], current: Mapping[str, str | None]) -> tuple[dict[str, dict], list[dict[str, Any]]]:
     """``parts`` with every entry at the element that is the part it was written for, and what became of each entry.
 
     An entry moves only when one element and one entry share the part ID. An entry whose part is gone or ambiguous stays at
-    its id with its old part ID (``CHECK``), or is left out when that id is no element or belongs to another entry."""
+    its id with its old part ID (``CHECK``), or is left out when that id is no element or belongs to another entry. A moved entry that
+    names surfaces has a message when its glass is now at another place in its component, where they are numbered otherwise."""
 
     settled = _settled(parts, current)
     away = {m.entry: m for m in mismatches(parts, current)}
@@ -153,8 +164,11 @@ def place(parts: Mapping[str, dict], current: Mapping[str, str | None]) -> tuple
             placed[key] = entry
             note(key, KEPT, key)
         elif key in moves:
-            placed[moves[key]] = entry
-            note(key, MOVED, moves[key])
+            to = moves[key]
+            placed[to] = entry
+            named = [sid for sid in entry.get("surfaces") or () if sid != "*"]
+            note(key, MOVED, to, f"The surfaces of {to} are not numbered as those of {key} were: check which surface the values "
+                 f"of {', '.join(named)} are for" if named and _glass_number(key) != _glass_number(to) else None)
         elif key in taken or key not in current:
             why = (f"{key} is another lens now, which has its own entry" if key in taken else
                    f"{key} names no single lens element of the Project")
@@ -184,7 +198,11 @@ _NUMBER = re.compile(r'"\\u0000(-?[0-9][0-9.eE+-]*)"')
 
 
 def _read(path: Path) -> dict:
-    """A spec or requirements file as a JSON object, its decimals kept as written (``_text``)."""
+    """A spec or requirements file as a JSON object, its decimals kept as written (``_text``); one that its own commands
+    refuse is refused alike."""
+
+    from ..dfx import requirements
+    from . import lens_spec
 
     try:
         document = json.loads(path.read_bytes().decode("utf-8-sig"), parse_float=lambda text: f"\0{text}")
@@ -192,13 +210,10 @@ def _read(path: Path) -> dict:
         raise wc.WorkflowError("SPEC_UNREADABLE", f"cannot read {path.name} as UTF-8 JSON: {exc}", spec=path.name) from None
     if not isinstance(document, dict) or document.get("schema") not in SCHEMAS:
         raise wc.WorkflowError("SPEC_INVALID", f"{path.name}: schema must be {' or '.join(SCHEMAS)}", field="schema")
-    parts = document.get("parts", {})
-    if not isinstance(parts, dict) or not all(isinstance(entry, dict) for entry in parts.values()):
-        raise wc.WorkflowError("SPEC_INVALID", f"{path.name}: parts must be an object of objects keyed by element ID",
-                               field="parts")
-    for key, entry in parts.items():
-        if entry.get(FIELD) is not None and not valid(entry[FIELD]):
-            raise wc.WorkflowError("SPEC_INVALID", f"parts.{key}.{FIELD}: {RULE}", field=f"parts.{key}.{FIELD}")
+    if document["schema"] == SPEC_SCHEMA:
+        lens_spec.load_spec(path)
+    else:
+        requirements.load_requirements(path)
     return document
 
 
@@ -213,7 +228,8 @@ def write_spec(args: Any) -> dict[str, Any]:
 
     source, out = Path(args.project), Path(args.out)
     wc.refuse_directory(out)
-    if any(path is not None and wc._same_file(path, out) for path in (source, args.source_file)):
+    project = source / lens_source.RUN_PROJECT_FILE if source.is_dir() else source
+    if any(path is not None and wc._same_file(path, out) for path in (project, args.source_file, args.catalog)):
         raise wc.WorkflowError("OUTPUT_IS_INPUT", f"{out.name} is an input; choose another --out", out=out.as_posix())
     if out.exists() and not args.overwrite:
         raise wc.WorkflowError("OUTPUT_EXISTS", f"{out.name} exists; choose another --out or use --overwrite",
@@ -224,6 +240,6 @@ def write_spec(args: Any) -> dict[str, Any]:
                                            all_lenses=True)
     parts, done = place(document.get("parts", {}), selection.part_ids)
     wc.write_text_atomic(out, _text({**document, "parts": parts}))
-    open_entries = any(record["action"] in (CHECK, LEFT_OUT) for record in done)
+    open_entries = any("message" in record for record in done)
     return {"status": INCOMPLETE if open_entries else WRITTEN, "out": out.as_posix(), "schema": document["schema"],
             "parts": done}
