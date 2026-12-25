@@ -178,6 +178,7 @@ that are not in a release yet come first, under "Unreleased".
 - A file or folder this process may not read is refused with `READ_DENIED` and the name of what is closed. `figure`, `compare`, `report`, `study`, `mtf`, `export` and others answered `WRITE_DENIED` "cannot write", or a bare `PermissionError`.
 - `cases verify` reports the overall status `ERROR`, not `MISMATCH`, when no case differs but one could not be compared, such as a catalog case without its catalog. The exit code stays 1.
 - `mode` with an unknown option is a refusal with exit 4 instead of a traceback.
+- **Live page.** A count of met targets that the Engine leaves undetermined, or puts outside the model's scope, no longer reads as a plain pass in the tabs, seats, rows, version tree and deck: it has a dotted line under it, and its tooltip gives the Engine's words. In short frames the toolbar keeps its controls, an open Diagnostics drawer keeps a row of instruments, and a long presentation result scrolls in its column. Before the first live run the page shows the `live run` command that brings a run to it. (#306)
 
 ## 0.10.0
 
