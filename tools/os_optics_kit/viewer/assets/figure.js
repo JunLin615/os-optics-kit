@@ -284,9 +284,9 @@
   select('plane',v => {
     const other = state.choose(cuts,v,locale);
     // Only what belongs to the cut comes back with it. The use and its settings stay as they are.
-    const {plane,basis,offset_mm,labels,frame_mm,detail,magnification,wavelength_nm} = lastPlane.get(v) ||
+    const {plane,basis,offset_mm,vertical,labels,frame_mm,detail,magnification,wavelength_nm} = lastPlane.get(v) ||
       {...state.defaults(other),magnification:layout.magnification};
-    change({plane,basis,offset_mm,labels,frame_mm,detail,magnification,wavelength_nm});
+    change({plane,basis,offset_mm,vertical,labels,frame_mm,detail,magnification,wavelength_nm});
   });
   select('layer',v => {
     if (v==='labels' && !layout.annotate && !layout.scale) notify(t('unlabelled'));

@@ -112,6 +112,7 @@ VIEWER_TESTS = (
     "tests/test_live_instruments_browser.py",
     "tests/test_figure_browser.py",
     "tests/test_figure_output_browser.py",
+    "tests/test_figure_systems_browser.py",
 )
 PRESENTATION_TESTS = (
     "tests/test_render_browser.py",
@@ -121,7 +122,8 @@ PRESENTATION_TESTS = (
     "tests/test_present_animate.py",
 )
 BROWSER_TESTS = frozenset(VIEWER_TESTS + PRESENTATION_TESTS)
-FIGURE_TESTS = ("tests/test_figure_browser.py", "tests/test_figure_output_browser.py")
+FIGURE_TESTS = ("tests/test_figure_browser.py", "tests/test_figure_output_browser.py",
+                "tests/test_figure_systems_browser.py")
 LIVE_PROFILE_TESTS = ("tests/test_live_path_reveal_browser.py", "tests/test_live_instruments_browser.py")
 # What a change that only reaches the pages through other modules runs: real runs, the design tree, both pages, the
 # embedding proof, the drawn light, a figure export, a rendered view and a composed figure. A change to the pages
@@ -172,6 +174,7 @@ BROWSER_SECONDS = {
     "tests/test_viewer_classic_theme_browser.py": 60,
     "tests/test_figure_browser.py": 41,
     "tests/test_figure_output_browser.py": 9,
+    "tests/test_figure_systems_browser.py": 10,
     "tests/test_live_path_reveal_browser.py": 5,
     "tests/test_live_result_card_browser.py": 50,
     "tests/test_live_instruments_browser.py": 1,

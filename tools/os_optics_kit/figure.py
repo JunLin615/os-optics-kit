@@ -202,6 +202,7 @@ _PREPARE = """({file, options, locale}) => {
         width_mm:sheet.width, height_mm:sheet.height, section:state.view.pl.name,
         matched:state.matched, overlaps:sheet.risk, visible:sheet.visible, ray_groups:sheet.channels.rays.length,
         elements:state.view.optics.length,
+        omitted:[...new Set((state.view.sides || [state.view]).flatMap(s => s.omitted || []))],
     };
 }"""
 
