@@ -1399,6 +1399,7 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     monkeypatch.setattr(rvc, "setup_product", this_environment)
     monkeypatch.setattr(rvc, "setup_harness", this_harness)
+    monkeypatch.setenv("OPENSCI_CATALOG_URL", "http://127.0.0.1:9/api/v1/catalog")  # no catalog service is needed
     # The script refuses an evidence or work directory inside the checkout, and CI puts pytest's basetemp there
     # (--basetemp=run-alignment/viewer-proof): then the run goes to a new temporary directory outside the checkout.
     area = tmp_path
@@ -1415,7 +1416,7 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     status = rvc.main([str(out), "--work-dir", str(area / "work"), "--browser", browser_path,
                        "--engine-version", os_optics.__version__, "--kit-version", os_optics_kit.__version__,
-                       "--input", "example:focus", "--no-known-defects"])
+                       "--no-known-defects"])
 
     printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     record = json.loads((out / "released-viewer-check.json").read_text(encoding="utf-8"))

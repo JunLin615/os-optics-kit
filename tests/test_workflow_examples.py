@@ -16,8 +16,8 @@ import subprocess
 import sys
 import unittest
 
-from tests.workflow_fixtures import (ENGINE_MISSING, HAS_ENGINE, ROOT, TempDir, catalog_available, invoke,
-                                     quiet_environment)
+from tests.workflow_fixtures import (ENGINE_MISSING, HAS_ENGINE, ROOT, TempDir, invoke, quiet_environment,
+                                     requires_catalog_of)
 
 if not HAS_ENGINE:  # the workflows and the design builders (os_optics_kit.optical_designs) run the engine
     raise unittest.SkipTest(ENGINE_MISSING)
@@ -444,7 +444,7 @@ class PolarizationSpecDemoTests(unittest.TestCase):
         self.assertIn("| 0 | set_target | target transmitted_power | minimum | 0.0008 | 0.00085 |", text)
 
 
-@unittest.skipUnless(catalog_available(), "no catalog release is installed")
+@requires_catalog_of(CASES / "beam-expander" / "project.json")
 class CatalogBeamExpanderDemoTests(unittest.TestCase):
     """#5 primary demonstration on the catalog beam-expander case (catalog-gated)."""
 
