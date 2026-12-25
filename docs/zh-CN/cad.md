@@ -361,7 +361,8 @@ os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
 `handoff-check/comparison.md` 列出差异。每个面：面形、通光直径、曲面终止处的直径和机械直径，以及衍射结构的
 相位、级次和浮雕；面与面之间：中心厚度或空气间隔、玻璃的最小厚度和边缘厚度、最小空气间隙；此外还有玻璃、镀膜、顺序和系统数据。只有一侧给出的量列为未比较。相交的面
 即使两侧一致也会列出；面表不包含的内容（例如目标、探测器数据和机械件）同样会列出。退出码 0 为
-`MATCH`，1 为 `DIFFERENT`（折返或偏心系统为 `REFUSED`），2 为 `INCOMPLETE`：没有差异，但有的量无法比较。对只含一个透镜的
+`MATCH`，1 为 `DIFFERENT`（折返或偏心系统为 `REFUSED`：请改为对两个 Project 分别运行
+[`dfx geometry`](dfx.md#壁厚与空气间隙)），2 为 `INCOMPLETE`：没有差异，但有的量无法比较。对只含一个透镜的
 STEP 文件，先用 `cad import` 导入，再用 `--lens ID` 比较得到的 Project。两侧都由同一个引擎读取，因此结果不能说明其他程序
 如何读取该文件。
 
