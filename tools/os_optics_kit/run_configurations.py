@@ -1,4 +1,4 @@
-"""The folder that holds the results of one configuration of a saved run."""
+"""The folders that hold the results of the configurations of a saved run."""
 
 from __future__ import annotations
 
@@ -20,6 +20,18 @@ def _configurations(run: Path) -> list[dict[str, Any]] | None:
     return [entry for entry in manifest.get("configurations") or [] if isinstance(entry, dict)]
 
 
+def configuration_runs(run: str | Path) -> list[tuple[dict[str, Any], Path | None]]:
+    """The configurations a run of a Project with configurations holds: each manifest entry with its run directory
+    (None: not written, the entry has its ``problems``); empty for any other run."""
+    run = Path(run)
+    return [(entry, None if entry.get("manifest_sha256") is None else _directory(run, entry))
+            for entry in _configurations(run) or []]
+
+
+def _directory(run: Path, entry: dict[str, Any]) -> Path:
+    return run / str(entry.get("directory") or f"configurations/{entry.get('configuration_id')}")
+
+
 def configuration_directory(run: str | Path, configuration: str | None = None) -> Path:
     """The run directory holding the results: ``run`` itself, or ``run/configurations/<id>`` of a run of a Project
     with configurations (``CONFIGURATION_REQUIRED`` without a ``configuration``, ``CONFIGURATION_UNKNOWN`` for one
@@ -38,7 +50,7 @@ def configuration_directory(run: str | Path, configuration: str | None = None) -
     if entry.get("manifest_sha256") is None:
         raise wc.WorkflowError("RUN_UNREADABLE", f"configuration {configuration} of {run} was not written",
                                run=run.as_posix(), configuration_id=configuration)
-    return run / str(entry.get("directory") or f"configurations/{configuration}")
+    return _directory(run, entry)
 
 
 def configuration_of(run: str | Path) -> str | None:
@@ -47,4 +59,4 @@ def configuration_of(run: str | Path) -> str | None:
     run = Path(run).absolute()
     whole = run.parent.parent
     return next((str(entry.get("configuration_id")) for entry in _configurations(whole) or []
-                 if whole / str(entry.get("directory") or f"configurations/{entry.get('configuration_id')}") == run), None)
+                 if _directory(whole, entry) == run), None)

@@ -115,6 +115,26 @@ def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence
     return found
 
 
+def run_geometry(args: Any) -> dict[str, Any]:
+    """The thinnest glass and the closest air gaps of a Project, printed; no files written."""
+
+    from ..cad import lens_source
+    from . import clearance
+
+    document, name, digest = lens_source._read_source(args.source)
+    limits = args.profile is not None or args.overlay
+    if args.process is not None and not limits:
+        raise wc.WorkflowError("BAD_ARGUMENT", "--process selects limits of a profile: give --profile or --overlay")
+    profile = pf.load(args.profile, args.overlay) if limits else None
+    if profile is not None and not clearance.rules(profile):
+        raise wc.WorkflowError("BAD_ARGUMENT", f"the profile {profile.profile_id} has no enabled rule on "
+                               f"{', '.join(clearance.METRICS)}")
+    found = clearance.check(wc.configured(document, args.configuration), profile=profile, process=args.process,
+                            catalog=args.catalog)
+    return {"status": "REPORTED", "project": {"name": name, "sha256": digest, "configuration": args.configuration},
+            "geometry": found}
+
+
 def run_pose(args: Any) -> dict[str, Any]:
     """One explicit command on a Project. No files written and no historical plan findings substituted."""
 

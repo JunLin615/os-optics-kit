@@ -16,6 +16,7 @@ from . import geometry3d as g
 
 QUANTUM = Decimal("0.000001")  # mm, the Engine's own step for a derived envelope
 SAG_SAMPLES = 33
+TILTED_SAMPLES = 2049  # a tilted profile reaches furthest between its vertex and its rim: found to the quantum
 
 
 def _sag(surface: dict, r: float) -> float:
@@ -25,14 +26,14 @@ def _sag(surface: dict, r: float) -> float:
     return base + sum(float(a) * r ** (2 * i + 4) for i, a in enumerate(surface.get("aspheric_coefficients") or []))
 
 
-def _rings(model: dict) -> Iterator[tuple[float, float]] | None:
+def _rings(model: dict, samples: int = SAG_SAMPLES) -> Iterator[tuple[float, float]] | None:
     """``(radius, z)`` of circles that bound the member's body in its own frame, or None for a kind not described."""
     if model.get("model_kind") == "APERTURE_STOP":
         return iter([(float(model["edge_radius_mm"]), float(model.get("plane_z_mm") or 0.0))])
     if model.get("model_kind") != "SURFACE_SEQUENCE" or model.get("edge_radius_mm") is None:
         return None
     edge = float(model["edge_radius_mm"])
-    radii = [edge * i / (SAG_SAMPLES - 1) for i in range(SAG_SAMPLES)]
+    radii = [edge * i / (samples - 1) for i in range(samples)]
     return ((r, float(s["vertex_z_mm"]) + _sag(s, r)) for s in model["surfaces"] for r in radii)
 
 
@@ -41,12 +42,12 @@ def _extent(unit: dict, models: dict[str, dict]) -> tuple[float, float, float] |
     member is an array or of a kind ``_rings`` does not describe."""
     radius, low, high = 0.0, math.inf, -math.inf
     for member in unit["members"]:
-        rings = _rings(models.get(member["model_id"]) or {})
+        axis = g.rotate(member["pose"]["quaternion_wxyz"], (0.0, 0.0, 1.0))
+        tilt = math.hypot(axis[0], axis[1])
+        rings = _rings(models.get(member["model_id"]) or {}, TILTED_SAMPLES if tilt else SAG_SAMPLES)
         if rings is None or member.get("array"):
             return None
         x, y, z = (float(v) for v in member["pose"]["position_mm"])
-        axis = g.rotate(member["pose"]["quaternion_wxyz"], (0.0, 0.0, 1.0))
-        tilt = math.hypot(axis[0], axis[1])
         for r, along in rings:
             centre = z + along * axis[2]
             low, high = min(low, centre - r * tilt), max(high, centre + r * tilt)

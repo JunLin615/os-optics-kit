@@ -71,8 +71,10 @@ class Selection:
     ``{"requested", "element_ids"}``), ``lens_ids`` (every spelling of a lens element of the Project: components, units,
     ``UNIT/MEMBER`` and ``:Gn`` IDs), ``project`` (``{"name", "sha256", "catalog_version", "configuration"}``) and
     ``solids``: the Engine's optical-solid report of the lowered Project (``OpticalSolidsReport.as_dict()``; ``None``
-    when the lowering states none), ``bodies``: every placed glass body of the Project, selected or not, and ``part_ids``:
-    the part ID of every glass element, selected or not (``None``: it is no exportable part)."""
+    when the lowering states none), ``bodies``: every placed glass body of the Project, selected or not, ``mirrors``:
+    every placed reflecting surface with the substrate behind it, and ``other_solids``: the IDs of the other optical
+    bodies (prisms, stops, plates without a surface sequence, mirrors with a surface the parts do not describe), and
+    ``part_ids``: the part ID of every glass element, selected or not (``None``: it is no exportable part)."""
 
     parts: tuple[LensPart, ...]
     problems: tuple[ElementProblem, ...]
@@ -81,6 +83,8 @@ class Selection:
     project: dict = field(default_factory=dict)
     solids: dict | None = None
     bodies: tuple[GlassBody, ...] = ()
+    mirrors: tuple[GlassBody, ...] = ()
+    other_solids: tuple[str, ...] = ()
     part_ids: dict[str, str | None] = field(default_factory=dict)
 
     @property
@@ -399,6 +403,21 @@ def solid_gaps(report: Mapping[str, Any]) -> dict[tuple[str, str | None, str, st
             for body in report.get("elements") or () for gap in body.get("gaps") or ()}
 
 
+def _shape_problem(surface: Any, outline: tuple[Decimal, Decimal]) -> str | None:
+    """The code of a surface whose shape ``LensSurface`` does not describe."""
+
+    if lens_fields.unknown("surface", surface):
+        return "FIELD_UNSUPPORTED"
+    if surface.sag is not None:
+        return "SURFACE_SHAPE_UNSUPPORTED"
+    if surface.holes:
+        return "CLEAR_APERTURE_UNSUPPORTED"
+    own = surface.edge_half_widths_mm
+    if own is not None and any(Decimal(a) < b for a, b in zip(own, outline)):
+        return "OWN_EDGE_UNSUPPORTED"
+    return None
+
+
 class _Builder:
     """Parts and problems of glass elements, from the index's contract models."""
 
@@ -528,17 +547,7 @@ class _Builder:
         outline_dec = model.gap_outline_mm(k)
         outline = _outline(model.edge_radius_mm is not None, *outline_dec)
         origin = Decimal(front.vertex_z_mm)
-        surfaces = []
-        for s, role in ((front, FRONT), (back, BACK)):
-            surfaces.append(LensSurface(
-                surface_id=s.surface_id, role=role, vertex_z_mm=float(Decimal(s.vertex_z_mm) - origin),
-                radius_text=None if s.radius_mm is None else decimal_text(s.radius_mm),
-                conic_text=_nonzero(s.conic),
-                coefficients_text=tuple(decimal_text(a) for a in s.aspheric_coefficients or ()),
-                linear_text=_nonzero(s.linear_sag_coefficient),
-                cylinder_axis=None if s.cylinder_axis is None else str(_value(s.cylinder_axis)),
-                clear_aperture=_clear(s), edge=_own_edge(s, outline_dec),
-                coating=self.coating(element, s.coating_id), diffractive=_diffractive(s)))
+        surfaces = [self._surface(element, s, role, origin, outline_dec) for s, role in ((front, FRONT), (back, BACK))]
         group = self._group(element, k)
         return LensPart(
             element_id=glass_id, source=self.source(element), material=self.material(element, model.media[k]),
@@ -546,6 +555,17 @@ class _Builder:
             centre_thickness_text=decimal_text(Decimal(back.vertex_z_mm) - origin), model_vertex_z_mm=float(origin),
             glass_index=None if len(element.glass) == 1 else [g for g, _ in element.glass].index(glass_id) + 1,
             group=group, notes=self.notes(element), omissions=self.omissions(element, k))
+
+    def _surface(self, element: _Element, s: Any, role: str, origin: Decimal,
+                 outline: tuple[Decimal, Decimal]) -> LensSurface:
+        return LensSurface(
+            surface_id=s.surface_id, role=role, vertex_z_mm=float(Decimal(s.vertex_z_mm) - origin),
+            radius_text=None if s.radius_mm is None else decimal_text(s.radius_mm), conic_text=_nonzero(s.conic),
+            coefficients_text=tuple(decimal_text(a) for a in s.aspheric_coefficients or ()),
+            linear_text=_nonzero(s.linear_sag_coefficient),
+            cylinder_axis=None if s.cylinder_axis is None else str(_value(s.cylinder_axis)),
+            clear_aperture=_clear(s), edge=_own_edge(s, outline), coating=self.coating(element, s.coating_id),
+            diffractive=_diffractive(s))
 
     def _group(self, element: _Element, k: int) -> tuple[str, ...]:
         media = element.model.media
@@ -661,47 +681,85 @@ class _Builder:
         found = {glass_id: self.geometry(glass_id) for glass_id in self.index.glass if glass_id not in self.index.ambiguous}
         return {glass_id: part.part_id if isinstance(part, LensPart) else None for glass_id, part in found.items()}
 
-    def bodies(self) -> tuple[GlassBody, ...]:
-        """Every glass body where the Project places it, array cells included."""
+    def bodies(self) -> tuple[tuple[GlassBody, ...], tuple[GlassBody, ...], tuple[str, ...]]:
+        """Every glass body and every mirror where the Project places it, array cells included, and the IDs of the other
+        optical bodies (``Selection``)."""
 
         from os_optics.optical_solids import placed_elements
+        from os_optics.optical_solids.bodies import body_of
 
         poses = {c.instance_id: c.nominal_pose for c in self.index.project.components}
         placed, _units = placed_elements(self.index.lowered.elements, poses)
-        found: list[GlassBody] = []
-        faces: dict[str, list[tuple[BodyFace, BodyFace]]] = {}
+        glass: list[GlassBody] = []
+        mirrors: list[GlassBody] = []
+        others: dict[str, None] = {}
+        faces: dict[str, list[Any]] = {}  # per element: the runs of glass sections, or the mirror's one
         for item in placed:
             instance = str(item.instance_id or item.element.instance_id)
             own = instance if item.member_id is None else f"{instance}/{item.member_id}"
             element = self.index.elements.get(self.index.cells.get(own, own))
-            if element is None or not element.glass:
+            if element is None:
                 continue
-            if element.element_id not in faces:
-                faces[element.element_id] = self._faces(element)
+            if element.element_id not in faces and element.glass:
+                faces[element.element_id] = self._runs(element)
+            elif element.element_id not in faces:
+                solid = body_of(item.element, member_id=item.member_id, design_geometry=item.design_geometry,
+                                instance_id=instance)
+                faces[element.element_id] = self._mirror(element, solid)
+                if not faces[element.element_id] and solid.pieces:
+                    others[element.element_id] = None
             x, y, z = (float(v) for v in item.position_mm)
             qw, qx, qy, qz = (float(v) for v in item.quaternion_wxyz)
-            found += [GlassBody(element.element_id, instance, item.member_id, front, back, (x, y, z), (qw, qx, qy, qz),
-                                element.array) for front, back in faces[element.element_id]]
-        return tuple(found)
+            (glass if element.glass else mirrors).extend(
+                GlassBody(element.element_id, instance, item.member_id, run[0][0], run[-1][1], (x, y, z),
+                          (qw, qx, qy, qz), element.array, run if len(run) > 1 else ()) for run in faces[element.element_id])
+        return tuple(glass), tuple(mirrors), tuple(others)
 
-    def _faces(self, element: _Element) -> list[tuple[BodyFace, BodyFace]]:
-        """The outer faces of each run of glass gaps with no air between them."""
+    def _face(self, element: _Element, surface: Any, outline: tuple[Decimal, Decimal], role: str) -> BodyFace:
+        """A face by its shape alone: what its glass or coating is does not matter here."""
 
-        def face(glass_id: str, k: int, back: bool) -> BodyFace:
-            part, native = self.geometry(glass_id), element.model.surfaces[k + back]
-            outline = _outline(element.model.edge_radius_mm is not None, *element.model.gap_outline_mm(k))
-            vertex = Decimal(native.vertex_z_mm)
-            if isinstance(part, ElementProblem):
-                return BodyFace(native.surface_id, vertex, outline, problem=part.code)
-            return BodyFace(native.surface_id, vertex, outline, part.back if back else part.front)
+        vertex, shape = Decimal(surface.vertex_z_mm), _outline(element.model.edge_radius_mm is not None, *outline)
+        problem = _shape_problem(surface, outline)
+        if problem is not None:
+            return BodyFace(surface.surface_id, vertex, shape, problem=problem)
+        return BodyFace(surface.surface_id, vertex, shape, self._surface(element, surface, role, vertex, outline))
 
-        runs: list[list[tuple[str, int]]] = []
-        for glass_id, k in element.glass:
-            if runs and runs[-1][-1][1] == k - 1:
-                runs[-1].append((glass_id, k))
+    def _runs(self, element: _Element) -> list[tuple[tuple[BodyFace, BodyFace], ...]]:
+        """Each run of glass gaps with no air between them, as the faces of every stretch of it that has one outline."""
+
+        runs: list[list[list[int]]] = []
+        for _, k in element.glass:
+            if not runs or runs[-1][-1][-1] != k - 1:
+                runs.append([[k]])
+            elif element.model.gap_outline_mm(k) == element.model.gap_outline_mm(k - 1):
+                runs[-1][-1].append(k)
             else:
-                runs.append([(glass_id, k)])
-        return [(face(*run[0], False), face(*run[-1], True)) for run in runs]
+                runs[-1].append([k])
+        surfaces, outline = element.model.surfaces, element.model.gap_outline_mm
+        return [tuple((self._face(element, surfaces[gaps[0]], outline(gaps[0]), FRONT),
+                       self._face(element, surfaces[gaps[-1] + 1], outline(gaps[-1]), BACK)) for gaps in run)
+                for run in runs]
+
+    def _mirror(self, element: _Element, solid: Any) -> list[tuple[tuple[BodyFace, BodyFace], ...]]:
+        """The reflecting surface of a mirror and the far face of its substrate (twice the surface when the Project states
+        no substrate); nothing for any other element, or for a surface the parts do not describe."""
+
+        model = element.model
+        if element.model_kind != "SURFACE_SEQUENCE" or len(model.surfaces) != 1 or \
+                str(_value(model.surfaces[0].traced)) != "REFLECTED":
+            return []
+        round_ = model.edge_radius_mm is not None
+        hx, hy = (model.edge_radius_mm,) * 2 if round_ else model.edge_half_widths_mm
+        outline = Decimal(hx), Decimal(hy)
+        face = self._face(element, model.surfaces[0], outline, BACK)
+        if face.surface is None:
+            return []
+        far = getattr(solid.pieces[0], "front", None)  # the light meets the reflecting surface from +Z
+        if far is None:
+            return [((face, face),)]
+        vertex = Decimal(repr(float(far.vertex_z)))
+        plane = LensSurface(far.surface_id, FRONT, 0.0)
+        return [((BodyFace(far.surface_id, vertex, face.outline, plane), face),)]
 
 
 # --------------------------------------------------------------------------------------------- entry point
@@ -760,13 +818,15 @@ def read_selection(source: Path, requested: Sequence[str], *, configuration: str
             seen.add(element_id)
             result = builder.build(element_id) if element_id in index.glass else builder.problem(element_id)
             (parts if isinstance(result, LensPart) else problems).append(result)  # type: ignore[arg-type]
+    bodies, mirrors, others = builder.bodies()
     return Selection(
         parts=tuple(parts), problems=tuple(problems),
         selected=tuple({"requested": rid, "element_ids": ids} for rid, ids in expanded),
         lens_ids=lens_ids,
         project={"name": name, "sha256": sha256, "catalog_version": lowered.catalog_version,
                  "configuration": configuration},
-        solids=_solids_report(lowered), bodies=builder.bodies(), part_ids=builder.part_ids())
+        solids=_solids_report(lowered), bodies=bodies, mirrors=mirrors, other_solids=others,
+        part_ids=builder.part_ids())
 
 
 def _lens_like(index: _Index, lens_ids: frozenset[str], ident: str) -> bool:

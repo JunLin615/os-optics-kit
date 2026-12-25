@@ -2,7 +2,7 @@
 
 `os-optics-kit export manufacturing P.json --out DIR [--configuration ID] [--spec SPEC.json] [--requirements
 REQ.json] [--tolerance TOL_DIR [--sensitivity SENS_DIR]] [--xlsx] [--overwrite]` writes one row per glass element of a
-coaxial Project, in sequence. Not requested: offer it.
+coaxial Project. Not requested: offer it.
 
 ## Inputs
 
@@ -40,7 +40,7 @@ coaxial Project, in sequence. Not requested: offer it.
 - 0 `EXPORTED`.
 - 1 `REFUSED`: only `DIR/loss-log.json` is written. For a system off the +Z
   axis (`NON_COAXIAL_POSE`) or a lens record (`COMPOUND_UNSUPPORTED`; `cad export` takes both), a mirror
-  (`REFLECTION_UNSUPPORTED`) or an unbuildable lens.
+  (`REFLECTION_UNSUPPORTED`) or an unbuildable lens. Reasons: `refused.details`.
 - 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
   quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
 - 4: input error: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),

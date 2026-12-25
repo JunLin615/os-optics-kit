@@ -1,7 +1,6 @@
 # tolerance: compensation
 
-Read this page when a tolerance spec declares `compensation`: for every sample, the compensator offsets that
-minimise the objective are solved and the compensated Project is run.
+For every sample, the compensator offsets that minimise the objective are solved and the compensated Project is run.
 
 ## Spec
 
@@ -17,10 +16,11 @@ minimise the objective are solved and the compensated Project is run.
 
 - Objective: `sum(((value - goal) / scale)^2)` over exact target values only; goal and scale in the target unit.
 - `bounds`: offsets from the as-built state, low < 0 < high. `"$value"` = nominal + offset, as for parameters.
-- Solver: coordinate descent with golden-section line searches within the bounds, starting at offset 0. A trial
-  whose objective value is not exact is never selected. A search takes about `2 + 2.1 ln(range / tolerance)`
-  trials; several compensators: 2+ sweeps.
-- `"enabled": false` or `--no-compensation`: the same samples, as-built only.
+- Solver: coordinate descent within the bounds, starting at offset 0; several compensators: 2+ sweeps. A trial
+  without an exact objective is never selected.
+- `line_search`: `"parabolic"` (default; 5 and 16 trials a sample on the two examples below) or `"golden"` (18 and 53;
+  about `2 + 2.1 ln(range / tolerance)` a search), as in earlier studies. `--resume` keeps the recorded one.
+- `"enabled": false` or `--no-compensation`: as-built only.
 
 ## Checks before any run
 
@@ -36,7 +36,7 @@ minimise the objective are solved and the compensated Project is run.
   and `summary.json`) holds the stage counts, `compensated_or_as_built`, `states` and `failure_reasons`.
 - `states`: `SOLVED`; `FAILED` with a reason (`AS_BUILT_ERROR`, `EVALUATION_ERROR`, `NOT_CONVERGED`, `BOUNDS_HIT`,
   `RUN_STOPPED`, `WORSE_THAN_AS_BUILT`), keeping the as-built result; `NOT_EVALUATED` (`COMPENSATION_NOT_RUN`): its
-  record was written by another evaluator, for example before studies recorded theirs. `solved_without_improvement` counts SOLVED samples no better than
+  record was written by another evaluator. `solved_without_improvement` counts SOLVED samples no better than
   as-built.
 
 ## Running

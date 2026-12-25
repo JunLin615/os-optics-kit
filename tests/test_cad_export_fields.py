@@ -262,9 +262,12 @@ class EveryField(unittest.TestCase):
         document = SAMPLES["surface"]["scatter"][0]
         rules = {**lf.FIELDS, "surface": {k: v for k, v in lf.FIELDS["surface"].items() if k != "scatter"}}
         with mock.patch.object(lf, "FIELDS", rules):
-            [problem] = selection(document).problems
+            found = selection(document)
+            [problem] = found.problems
             self.assertEqual((problem.code, problem.surface_id, problem.details), ("FIELD_UNSUPPORTED", "S2",
                                                                                    {"field": "scatter"}))
+            [body] = found.bodies  # its gap to a neighbour is not measured at that face either
+            self.assertEqual((body.front.problem, body.back.problem), (None, "FIELD_UNSUPPORTED"))
             self.assertEqual(selection(lens()).problems, ())
         rules = {**lf.FIELDS, "model": {k: v for k, v in lf.FIELDS["model"].items() if k != "power_ratings"}}
         with mock.patch.object(lf, "FIELDS", rules):

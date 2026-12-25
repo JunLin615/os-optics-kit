@@ -36,11 +36,11 @@ written from. `DIR/loss-log.json`: the inputs and their SHA-256 (without `--cata
 the active one), the producer (kit, Engine version and build), each file's SHA-256, and every entry
 `{source, code, status, where, field, detail}`. `status` is `EXACT`, `DEGRADED`
 (written as a valid approximation; `detail` says what changes) or `REFUSED`. `read_back` reports the Engine's own
-reader reopening the file. That reader is not independent.
+reader reopening the file. It is not independent.
 
 Exit 0 is `EXPORTED`; `export_status` is the worst entry (`EXACT` or `DEGRADED`) and `degraded` lists the codes.
-Exit 1 is `REFUSED`: no `.zmx` or surface table is written, only the loss log, and `refused` names each code with its
-component, surface or field (for example `NON_COAXIAL_POSE` at `M1`). Exit 4 is an input error on stderr. An invalid
+Exit 1 is `REFUSED`: only the loss log is written, and `refused.shown` names each code with its
+component, surface or field (for example `NON_COAXIAL_POSE` at `M1`), `refused.details` the reasons in that order. Exit 4 is an input error on stderr. An invalid
 Project (`PROJECT_INVALID`) or an unknown or missing `--configuration` (`CONFIGURATION_UNKNOWN`,
 `CONFIGURATION_REQUIRED`) also writes the loss log. The Engine needs `os_optics.prescription.export_prescription`;
 else `ENGINE_FEATURE_UNAVAILABLE`.

@@ -17,6 +17,8 @@ Status: DEGRADED (EXACT 3, DEGRADED 23, REFUSED 0); every entry is in loss-log.j
 
 RSS total: 0.05 mm (not every parameter has a contribution). Margin: 0.03 mm (nominal 0.02, bounds n/a to 0.05); RSS / margin: 1.66667. Inverse tolerances use share 0.5 (equal split 1/N).
 
+The budget is uncompensated: its RSS total and inverse tolerances leave out the study's compensators. Compare it with the as-built yield, not with the compensated one.
+
 | parameter | tolerance | sensitivity | sensitivity unit | contribution | RSS share | inverse tolerance | flags | note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | R2 | 0.1 mm | 0.3 | mm/mm | 0.03 | 0.36 | 0.0707107 | ONE_SIDED | - |

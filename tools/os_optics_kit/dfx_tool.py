@@ -5,6 +5,7 @@ against a capability profile. All checks leave the inputs unchanged.
                               [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
                               [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                               [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+  os-optics-kit dfx geometry PROJECT [--configuration ID] [--profile NAME|FILE|DIR] [--process ID]
   os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F [--profile NAME|FILE|DIR]
   os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
   os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
@@ -41,9 +42,9 @@ EXIT_CODES = {"REPORTED": 0, "GATED": 1, "LISTED": 0, "SHOWN": 0, "WRITTEN": 0, 
 FAIL_ON = ("none", "warning", "unknown", "fail", "error")
 
 
-def _profile_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--profile", metavar="NAME|FILE|DIR", help="the base profile: a bundled name "
-                        "(public-screening, the default), a profile JSON or a table directory")
+def _profile_options(parser: argparse.ArgumentParser, default: str = "public-screening, the default") -> None:
+    parser.add_argument("--profile", metavar="NAME|FILE|DIR", help=f"the base profile: a bundled name ({default}), a "
+                        "profile JSON or a table directory")
     parser.add_argument("--overlay", action="append", default=[], type=Path, metavar="FILE|DIR",
                         help="an OVERLAY profile (JSON or table directory) layered on the base; repeatable, later "
                         "ones win")
@@ -52,7 +53,7 @@ def _profile_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit dfx", description=__doc__,
                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{check,pose,rules,profile,metrics}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{check,geometry,pose,rules,profile,metrics}")
 
     check = commands.add_parser("check", help="screen a Project and write dfx.json, dfx.md and dfx.csv",
                                 description="Screen a Project's lens elements, optical bodies and assembly plan "
@@ -90,6 +91,17 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--overwrite", action="store_true", help="replace an earlier report in --out")
     check.add_argument("--fail-on", choices=FAIL_ON, default="none", help="exit 1 when the worst selected status "
                        "reaches this level (default none: a written report exits 0)")
+
+    geometry = commands.add_parser("geometry", help="the thinnest glass and the closest air gap of a Project, tilted, "
+                                   "decentred and folded layouts included", description="Measure every glass element's "
+                                   "smallest thickness and the smallest gap between neighbouring lenses and mirrors; "
+                                   "print what is not sound and the limiting pair. Writes nothing.")
+    geometry.add_argument("source", type=Path, metavar="PROJECT", help="a Project JSON or a saved run directory")
+    geometry.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")
+    geometry.add_argument("--catalog", type=Path, help="public optical catalog JSON for catalog parts (default: the "
+                          "local catalog store)")
+    geometry.add_argument("--process", metavar="ID", help="a declared process id whose limits apply")
+    _profile_options(geometry, "public-screening; without a profile no limit applies")
 
     pose = commands.add_parser("pose", help="recheck named clearances at one signed focus command",
                                description="Check finite rims, air gaps, seats and a hood against this Project.")
@@ -150,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "check":
             return command.run_check(args)
+        if args.command == "geometry":
+            return command.run_geometry(args)
         if args.command == "pose":
             return command.run_pose(args)
         if args.command == "metrics":

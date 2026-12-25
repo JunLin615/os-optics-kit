@@ -430,9 +430,10 @@ class BodyFace:
 
 @dataclass(frozen=True)
 class GlassBody:
-    """Glass without air inside (a singlet, a cemented group) at its place in the Project: the two outer faces and the
-    pose of the model frame. ``element_id`` is without ``:Gn``; ``cell_id`` names the placed member (of an array: the
-    cell), ``array`` the array's layout."""
+    """Glass without air inside (a singlet, a cemented group) or a mirror at its place in the Project: the two outer
+    faces and the pose of the model frame. ``element_id`` is without ``:Gn``; ``cell_id`` names the placed member (of an
+    array: the cell), ``array`` the array's layout. ``sections``: the faces of each run of glass gaps with one outline,
+    when there are several. Equal faces: a reflecting surface with nothing stated behind it."""
 
     element_id: str
     instance_id: str
@@ -442,6 +443,13 @@ class GlassBody:
     position_mm: tuple[float, float, float]
     quaternion_wxyz: tuple[float, float, float, float]
     array: Any = None
+    sections: tuple[tuple[BodyFace, BodyFace], ...] = ()
+
+    @property
+    def solids(self) -> tuple[tuple[BodyFace, BodyFace], ...]:
+        """The front and back face of every part of the body that has one outline."""
+
+        return self.sections or ((self.front, self.back),)
 
 
 @dataclass(frozen=True)

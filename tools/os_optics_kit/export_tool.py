@@ -110,6 +110,14 @@ def _counts(entries: list[dict]) -> dict:
     return counts
 
 
+def refused_entries(entries: list[dict]) -> dict:
+    """The refused loss-log entries a command prints: ``shown`` and ``omitted`` (``wc.bounded``), and ``details``, the text
+    of each shown entry in the same order: what is wrong and what to do."""
+    refused = [e for e in entries if e["status"] == "REFUSED"]
+    out = wc.bounded([{"code": e["code"], "where": e.get("where"), "field": e.get("field")} for e in refused], 10)
+    return {**out, "details": [e["detail"] for e in refused[:len(out["shown"])]]}
+
+
 def export_zmx(args) -> dict:
     project_path = project_file(args.project)
     out_dir = Path(args.out).absolute()
@@ -158,8 +166,7 @@ def export_zmx(args) -> dict:
         "out": out_dir.as_posix(),
         "files": {key: value["name"] for key, value in files.items()} | {"loss_log": LOSS_LOG_NAME},
         "counts": loss_log["counts"],
-        "refused": wc.bounded([{"code": e["code"], "where": e.get("where"), "field": e.get("field")}
-                               for e in entries if e["status"] == "REFUSED"], 10),
+        "refused": refused_entries(entries),
         "degraded": sorted({e["code"] for e in entries if e["status"] == "DEGRADED"}),
     }
     return summary
