@@ -216,7 +216,8 @@ class RouteTaskBriefTests(TeamCase):
         for needle in ("# Tactical commander", REQUEST.strip(), "drive galilean", "also keep length",
                        "aspherise L2", "RMS WFE under 0.05 waves"):
             self.assertIn(needle, text)
-        self.assertEqual(result["prompt"], f"Read {result['path']} and follow it. Work in {self.ws.as_posix()}.")
+        self.assertEqual(result["prompt"], f"Read {(self.ws / result['path']).as_posix()} and follow it. "
+                                           f"Work in {self.ws.as_posix()}.")
         self.assertEqual(result["tokens"], fm.token_estimate(text))
         api.task_close("gal-opt", "reached 0.045 waves", workspace=self.ws)
         self.refused("TASK_CLOSED", api.task_handoff, "gal-opt", self.ws / "h.md", workspace=self.ws)
@@ -279,8 +280,11 @@ class ReviewTests(TeamCase):
                      stage="final", workspace=self.ws)
         api.review_submit("R1", self.write("i.md", "the goal is a short expander"), stage="initial",
                           workspace=self.ws)
-        self.refused("REVIEW_STAGE_SUBMITTED", api.review_submit, "R1", self.ws / "i.md", stage="initial",
-                     workspace=self.ws)
+        lines = len(TeamStore(self.ws).events())
+        again = api.review_submit("R1", self.ws / "i.md", stage="initial", workspace=self.ws)
+        self.assertEqual((again["repeated"], again["seq"], len(TeamStore(self.ws).events())), (True, lines, lines))
+        self.refused("REVIEW_STAGE_SUBMITTED", api.review_submit, "R1", self.write("i.md", "another text"),
+                     stage="initial", workspace=self.ws)
         history = (self.ws / api.review_history("R1", workspace=self.ws)["path"]).read_text(encoding="utf-8")
         for secret in ("SECRET-CRITERION", "SECRET-VIEW", "SECRET-STRATEGY", "SECRET-REASON"):
             self.assertIn(secret, history)
@@ -343,13 +347,56 @@ class ReviewCase(TeamCase):
         with self.as_agent(starter[0], **starter[1]):
             rid = api.review_start(kind, workspace=self.ws)["id"]
         with self.as_agent(initial[0], **initial[1]):
-            api.review_submit(rid, self.write(f"{rid}-i.md", "first"), stage="initial", workspace=self.ws)
+            api.review_submit(rid, self.write(f"{rid}-initial.md", f"first of {rid}"), stage="initial", workspace=self.ws)
         reader, final = reader or initial, final or initial
         with self.as_agent(reader[0], **reader[1]):
             api.review_history(rid, workspace=self.ws)
         with self.as_agent(final[0], **final[1]):
-            api.review_submit(rid, self.write(f"{rid}-f.md", "second"), stage="final", workspace=self.ws)
+            api.review_submit(rid, self.write(f"{rid}-final.md", f"second of {rid}"), stage="final", workspace=self.ws)
         return rid
+
+
+class SharedFolderTests(ReviewCase):
+    """Reviewers that work in one folder, or in another folder than the workspace."""
+
+    def test_one_judgement_never_counts_for_two_reviews(self):
+        """Both reviewers wrote initial.md in one folder, and the second submit recorded the first one's text."""
+        with self.as_agent("lead-1", **LEAD):
+            optical, mission = (api.review_start(kind, workspace=self.ws)["id"] for kind in ("optical", "mission"))
+        with self.as_agent("st-1", **staff("st-1")):
+            shared = self.write("initial.md", "the optical judgement")
+            first = api.review_submit(optical, shared, stage="initial", workspace=self.ws)
+        with self.as_agent("st-2", **staff("st-2")):
+            error = self.refused("REVIEW_JUDGEMENT_DUPLICATE", api.review_submit, mission, shared, stage="initial",
+                                 workspace=self.ws)
+            self.assertEqual((error.details["review"], error.details["review_stage"]), (optical, "initial"))
+            self.assertIn(f"{mission}-initial.md", str(error))
+            self.assertEqual(self.review(mission)["stage"], "pending")
+            self.refused("REVIEW_STAGE_SUBMITTED", api.review_submit, optical, shared, stage="initial",
+                         workspace=self.ws)  # another writer's same text is no retry
+            api.review_submit(mission, self.write(f"{mission}-initial.md", "the mission judgement"), stage="initial",
+                              workspace=self.ws)
+        with self.as_agent("st-1", **staff("st-1")):
+            again = api.review_submit(optical, shared, stage="initial", workspace=self.ws)
+            self.assertEqual(again, {**first, "repeated": True})
+            # the final judgement may confirm the first one word for word
+            api.review_history(optical, workspace=self.ws)
+            api.review_submit(optical, shared, stage="final", workspace=self.ws)
+
+    def test_the_prompt_opens_the_brief_from_any_folder(self):
+        elsewhere = self.ws / "elsewhere"
+        elsewhere.mkdir()
+        with self.as_agent("lead-1", **LEAD):
+            prompts = [api.brief("secretary", workspace=self.ws)]
+            prompts += [api.review_start("optical", workspace=self.ws) for _ in range(2)]  # opened, then reused
+        self.assertTrue(prompts[2]["reused"])
+        with self.as_agent("st-1", **staff("st-1")):
+            api.review_submit("R1", self.write("R1-initial.md", "first"), stage="initial", workspace=self.ws)
+            prompts.append(api.review_history("R1", workspace=self.ws))
+        for result in prompts:
+            named = result["prompt"].removeprefix("Read ").split(".md", 1)[0] + ".md"
+            self.assertFalse(Path(result["path"]).is_absolute(), "the machine-readable path stays as it was")
+            self.assertEqual((elsewhere / named).read_bytes(), (self.ws / result["path"]).read_bytes())
 
 
 class ReviewIdentityTests(ReviewCase):
@@ -569,7 +616,7 @@ class ReviewProvenanceTests(ReviewCase):
             api.review_submit(first, self.write("a.md", "first"), stage="initial", workspace=self.ws)
         with self.as_agent("st-5", **staff("st-5")):
             api.review_history(first, workspace=self.ws)
-            api.review_submit(second, self.write("b.md", "first"), stage="initial", workspace=self.ws)
+            api.review_submit(second, self.write("b.md", "another first"), stage="initial", workspace=self.ws)
         self.assertIn("reviewer-not-fresh", self.review(second)["problems"])
         # st-5's read of the first review is not part of it: st-4 is still its only, fresh writer
         self.assertEqual((self.review(first)["independent"], self.review(first)["problems"]), (True, []))
