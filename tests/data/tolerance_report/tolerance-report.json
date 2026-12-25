@@ -157,6 +157,7 @@
    ]
   }
  ],
+ "budget_note": "The budget is uncompensated: its RSS total and inverse tolerances leave out the study's compensators. Compare it with the as-built yield, not with the compensated one.",
  "yield": {
   "as_built": {
    "passes": 8,

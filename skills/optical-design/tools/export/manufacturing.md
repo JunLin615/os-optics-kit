@@ -42,6 +42,7 @@ coaxial Project, in sequence. Not requested: offer it (`workflows/delivery-depth
 - 0 `EXPORTED`.
 - 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a system off the +Z
   axis (`NON_COAXIAL_POSE`), a lens record (`COMPOUND_UNSUPPORTED`; `cad export` takes both) or an unbuildable lens.
+  `refused.details` on stdout gives the reason of each `refused.shown` entry.
 - 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
   quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
 - 4: input error: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),

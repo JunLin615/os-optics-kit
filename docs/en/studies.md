@@ -298,13 +298,15 @@ A sensitivity study run with `"value_use": "reported"` may difference non-exact 
 contribution (`SENSITIVITY_NOT_EXACT`).
 
 The yield is PASS samples / samples, as built and, with compensation, compensated. Each yield has a Wilson 95 %
-score interval, `(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)` with z = 1.959963984540054.
+score interval, `(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)` with z = 1.959963984540054. The budget leaves
+the compensators out, and the report says so beside its numbers: compare it with the as-built yield.
 
 Every parameter is either bound to an element, a surface and a manufacturing field, or listed `PARAM_UNBOUND`. A
 spec can state `"binds": {"element": "L2", "surface": null, "field": "axial"}` for a parameter or a compensator.
 Otherwise the binding is inferred from unambiguous ops: a `set_optical_model_value` path such as
 `/surfaces/1/radius_mm` gives field `R` of the second surface, and a `transform` of one element along or about one of
-its own axes gives `axial`, `decentre_x`, `decentre_y`, `tilt_x`, `tilt_y` or `roll`. `TOLERANCE_NOT_SIMULATED` lists
+its own axes gives `axial`, `decentre_x`, `decentre_y`, `tilt_x`, `tilt_y` or `roll`. A surface of a lens record is
+bound to the member that holds it, for example element `OBJ/L1`. `TOLERANCE_NOT_SIMULATED` lists
 two kinds of effect:
 
 - effects the Engine cannot simulate: surface form error and glass homogeneity;

@@ -13,7 +13,9 @@ one place. The rules (``project``: the study's base Project; ``None`` leaves the
   (``S<i+1>`` when the entry has none) and the field ``FIELD_NAMES`` gives the member (``radius_mm`` -> ``R``,
   ``conic``, ``aspheric_coefficients/<j>`` -> ``aspheric_coefficient[<j>]``, ``vertex_z_mm`` -> ``vertex_z``,
   ``clear_radius_mm`` -> ``clear_radius``; another member: its name without the unit suffix); any other path names
-  no surface and the member as the field.
+  no surface and the member as the field. A model that one member of a compound unit uses is bound to that member,
+  ``UNIT/MEMBER`` as in ``cad export``, when the reader asks for members (the tolerance report); a study's own checks
+  leave it unbound, so their records do not change.
 * ``transform`` of one element by id (``selector: {"ids": [ID]}``, a component or an observation plane): a
   translation along one axis of the element's own frame is ``axial`` (local Z) or ``decentre_x`` / ``decentre_y``; a
   rotation about one of its own axes through its origin is ``tilt_x`` / ``tilt_y`` or ``roll`` (local Z). The move is
@@ -77,11 +79,11 @@ def validate(raw, name, *, code="SPEC_INVALID"):
 def check_against(binds, name, project, *, code="BINDS_INVALID"):
     """Refuse a binding whose element is not a component or observation plane of ``project``, or whose surface is not
     a ``surface_id`` of the element's surface model."""
-    elements = _elements(project)
+    elements = {**_unit_members(project), **_elements(project)}
     element = elements.get(binds["element"])
     if element is None:
-        raise wc.WorkflowError(code, f"parameter {name!r}: binds.element {binds['element']!r} is not a component or "
-                               "observation plane of the Project", parameter=name, known=sorted(elements))
+        raise wc.WorkflowError(code, f"parameter {name!r}: binds.element {binds['element']!r} is not a component, "
+                               "observation plane or unit member of the Project", parameter=name, known=sorted(elements))
     surfaces = _surface_ids(project, element)
     if binds["surface"] is not None and surfaces and binds["surface"] not in surfaces:
         raise wc.WorkflowError(code, f"parameter {name!r}: binds.surface {binds['surface']!r} is not a surface of "
@@ -102,6 +104,14 @@ def _elements(project):
         if isinstance(observation, dict) and isinstance(observation.get("observation_id"), str):
             out.setdefault(observation["observation_id"], observation)
     return out
+
+
+def _unit_members(project):
+    """``{UNIT/MEMBER: {"optical_model_id"}}`` of the members of the compound units among the components."""
+    return {f"{element_id}/{member['member_id']}": {"optical_model_id": member.get("model_id")}
+            for element_id, element in _elements(project).items()
+            for member in (model_of(project, element) or {}).get("members") or []
+            if isinstance(member, dict) and isinstance(member.get("member_id"), str)}
 
 
 def model_of(project, element):
@@ -190,9 +200,9 @@ class _Unbound(Exception):
     """A rule that does not bind; the message is the reason."""
 
 
-def infer(ops, project=None):
+def infer(ops, project=None, *, members=False):
     """``{"binds": {...}, "rule": text}`` when the op templates bind the parameter (module docstring), else
-    ``{"binds": None, "reason": text}``."""
+    ``{"binds": None, "reason": text}``. ``members``: also bind a surface of a compound unit's member."""
     if not isinstance(ops, list) or not ops:
         return {"binds": None, "reason": "the parameter has no ops (a build function): state its binds"}
     found = []
@@ -205,7 +215,7 @@ def infer(ops, project=None):
             if rule is None:
                 raise _Unbound(f"op {index} ({name}) does not perturb an element, surface and manufacturing field "
                                "the kit can name: state binds")
-            found.append(rule(op, project))
+            found.append(rule(op, project, members) if rule is _model_value else rule(op, project))
     except _Unbound as exc:
         return {"binds": None, "reason": str(exc)}
     if not found:
@@ -217,7 +227,7 @@ def infer(ops, project=None):
     return {"binds": found[0][0], "rule": "; ".join(sorted({rule for _binds, rule in found}))}
 
 
-def _model_value(op, project):
+def _model_value(op, project, members=False):
     model_id, path = op.get("model_id"), op.get("path")
     if not isinstance(model_id, str) or not isinstance(path, str) or not path.startswith("/"):
         raise _Unbound("set_optical_model_value without a model_id and a JSON pointer path")
@@ -225,15 +235,15 @@ def _model_value(op, project):
         raise _Unbound("set_optical_model_value whose placeholder is not its value")
     if not isinstance(project, dict):
         raise _Unbound(f"the component of optical model {model_id!r} needs the Project")
-    users = sorted(c["instance_id"] for c in project.get("components") or []
-                   if isinstance(c, dict) and c.get("optical_model_id") == model_id and "instance_id" in c)
+    placed = {**_elements(project), **(_unit_members(project) if members else {})}
+    users = sorted(name for name, element in placed.items() if element.get("optical_model_id") == model_id)
     if len(users) != 1:
         raise _Unbound(f"optical model {model_id!r} is used by {len(users)} components"
                        + (f" ({', '.join(users)})" if users else "") + ": state binds")
     element = users[0]
     parts = [p.replace("~1", "/").replace("~0", "~") for p in path.split("/")[1:]]
     if len(parts) >= 3 and parts[0] == "surfaces" and parts[1].isdigit():
-        model = model_of(project, _elements(project)[element]) or {}
+        model = model_of(project, placed[element]) or {}
         surfaces = model.get("surfaces") if isinstance(model.get("surfaces"), list) else []
         surface = surface_label(surfaces, int(parts[1]))
         field = _field(parts[2], parts[3:])
@@ -387,9 +397,9 @@ _RULES = {"set_optical_model_value": _model_value, "transform": _transform, "set
           "set_source_model": _source_model}
 
 
-def binding(parameter, project=None, *, code="BINDS_INVALID"):
+def binding(parameter, project=None, *, code="BINDS_INVALID", members=False):
     """The binding of a study parameter (or compensator): its stated ``binds`` (validated, and checked against
-    ``project`` when given) or the inferred one. ``{"binds", "source": "spec" | "inferred" | None, "rule",
+    ``project`` when given) or the inferred one (``members``: ``infer``). ``{"binds", "source": "spec" | "inferred" | None, "rule",
     "reason"}``."""
     name = parameter.get("name")
     stated = validate(parameter.get("binds"), name, code=code)
@@ -397,7 +407,7 @@ def binding(parameter, project=None, *, code="BINDS_INVALID"):
         if isinstance(project, dict):
             check_against(stated, name, project, code=code)
         return {"binds": stated, "source": "spec", "rule": None, "reason": None}
-    inferred = infer(parameter.get("ops"), project)
+    inferred = infer(parameter.get("ops"), project, members=members)
     if inferred["binds"] is None:
         return {"binds": None, "source": None, "rule": None, "reason": inferred["reason"]}
     return {"binds": inferred["binds"], "source": "inferred", "rule": inferred["rule"], "reason": None}

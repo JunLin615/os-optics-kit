@@ -21,7 +21,8 @@ mechanical, policy and joint counts separate. Unknown decisions suppress the cor
 A parameter or compensator may state `"binds": {"element", "surface", "field"}` in its spec. Otherwise the kit infers
 it from the ops when they are unambiguous:
 
-- `set_optical_model_value` with `/surfaces/1/radius_mm`: surface 2 of the one component using the model, field `R`;
+- `set_optical_model_value` with `/surfaces/1/radius_mm`: surface 2 of the one component using the model, field `R`; for
+  the model of a compound unit's member (a lens record) the element is `UNIT/MEMBER`;
 - `transform` of one element: `axial`, `decentre_x`, `decentre_y` for a translation along one of its own axes, or
   `tilt_x`, `tilt_y`, `roll` for a rotation about one through its origin;
 - `set_source_model`: the source and the changed field.
@@ -38,6 +39,8 @@ Anything else is `PARAM_UNBOUND`, with the reason.
   rule on `samples/s0000/sample.json`) has one; `nominal_value_kind` names any other kind;
 - inverse tolerance `sqrt(share) x B / |S|` (or the `T` that solves the second-order form), the tolerance that uses
   `share` of `B²` (default 1/N).
+
+The budget is uncompensated: with compensation, compare it with the as-built yield (`budget_note` says so).
 
 Without a margin, RSS / margin and the inverse tolerances are null. A derivative of non-exact values (sensitivity
 `value_use: reported`) gives no contribution.
