@@ -26,7 +26,7 @@ os-optics-kit node solution status NAME active|abandoned|chosen [--reason TEXT]
 os-optics-kit node solution title NAME TITLE [--workspace DIR]
 os-optics-kit node mark REF milestone|delivery [-m MSG]
 os-optics-kit node unmark REF milestone|delivery [--workspace DIR]
-os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
+os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes] [--repair]
 os-optics-kit node reproduce REF [--keep DIR]
 os-optics-kit node log [REF] [--all] [--graph] [--limit N]
 os-optics-kit node show REF [--project]
@@ -390,7 +390,7 @@ os-optics-kit node unmark 3f9a2c milestone
 
 ## 核对与复现
 
-`node verify` 用记录自身来核对记录，不做任何改动：
+`node verify` 用记录自身来核对记录，不做任何改动（`--repair` 除外，见下文）：
 
 ```bash
 os-optics-kit node verify
@@ -417,6 +417,7 @@ os-optics-kit node verify --solution asphere
 | 代码 | 位置 | 含义 |
 | --- | --- | --- |
 | `TREE_OBJECT_MISSING` | `refs` | 分支或 `HEAD` 指向一个没有存储的节点 |
+| `TREE_OBJECT_CORRUPT` | `refs` | 分支文件或 `HEAD` 无法读取；`message` 写明 `--repair` 命令 |
 | `HEAD_DANGLING` | `refs` | `HEAD` 指向一个还没有节点的方案，下一次提交会把它理顺 |
 | `HEAD_MISSING` | `refs` | 树有分支却没有 `HEAD`，下一次提交会写入它 |
 | `SOLUTION_BRANCH_MISSING` | `refs` | 方案有存储的节点，分支文件却没了；`message` 写明把它恢复到最新节点的 `node ref NAME NODE`（恢复之前，向它的提交以同一个代码被拒绝） |
@@ -427,6 +428,27 @@ os-optics-kit node verify --solution asphere
 `refs` 和 `solutions` 还可能带 `notes`：值得知道但不算损坏的事实，不影响 `ok`。`HEAD_UNBORN`：`HEAD` 指向早先套件
 建树时写下、却从没有人提交过的 `main`。`SOLUTION_FROM_MISMATCH`：方案记录写的起始节点与它第一个节点的父节点不同
 （第一次提交给了另一个 `--parent`）；`node status` 和查看器以节点为准。
+
+### 断电后的修复
+
+`VERSION` 和 `refs/` 下的文件与节点一样，写入时会落盘。如果磁盘没有真正落盘，断电后其中某个文件仍可能变空，或全是
+NUL 字节。此时每条命令都以 `TREE_OBJECT_CORRUPT` 拒绝，消息会写明该用的命令：
+
+```bash
+os-optics-kit node verify --repair
+```
+
+只有记录表明内容唯一确定时，它才重写损坏的文件，并把损坏的文件以 `<name>~damaged` 保留在旁边，然后核对整棵树。结果中的
+`repair` 包含：
+
+- `restored`：重写的文件（`path`、`value`、`kept`）。`VERSION` 只有一种可能的内容；分支恢复到它最后一个事件所指的节点。
+- `undecided`：记录无法确定的部分。对于分支，`message` 说明原因，`candidates` 列出可能的节点，文件保持原样。用
+  `node show` 比较这些节点，再用消息给出的 `node ref NAME NODE` 选定。出现这种情况的原因是：某次改动被中断（分支可能
+  指向改动之前或之后的节点）、有一个没有事件提到的节点可能更新，或者事件日志本身已损坏。无法确定的 `HEAD` 会移到一旁：
+  树此时没有 `HEAD`，下一次指明方案的提交会写入它。
+
+写明其他模式版本的 `VERSION` 永远不会被替换。任何节点、附件和已记录的事件都不会改动。被中断的改动所涉及的分支损坏时，
+写入命令会被拒绝，以保留证据。
 
 `node reproduce REF [--keep DIR]` 回答的是另一个问题：这份设计现在算出来还是记录里的数吗？
 
@@ -595,7 +617,7 @@ Project 可以引用其旁边的文件：LCOS 或 DMD 图案 `{"kind": "FILE", "
 | `VARIANT_BASELINE_PROTECTED` | 在宿主内，提交或引用更新要移动的不是进程所绑定的那个方案（"you are bound to solution X of requirement Y; B is another solution: commit without --branch, or change solution with the host's `requirement` tool (action solution)"）；或者，绑定到需求而没有自己方案的进程（早先的宿主）要接着写宿主绑定给另一个对话的方案：消息写明每次提交都要给的 `node commit FILE --branch NAME`，或宿主的 `requirement` 工具 |
 | `SOLUTION_BRANCH_MISSING` | 向一个存储了节点、分支文件却已丢失的方案提交：用消息写明的 `node ref NAME NODE` 恢复它 |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` 给出的是另一个模式版本（`found`、`supported`） |
-| `TREE_OBJECT_CORRUPT` | 存储的对象、节点、附件、引用、事件或 `VERSION` 校验失败（`kind`、`path`、`expected`、`actual`） |
+| `TREE_OBJECT_CORRUPT` | 存储的对象、节点、附件、引用、事件或 `VERSION` 校验失败（`kind`、`path`、`expected`、`actual`）；对于引用或 `VERSION`，消息写明用于恢复的 `node verify --repair` |
 | `TREE_OBJECT_MISSING` | 节点引用的文件已不存在（`kind`、`path`） |
 | `TREE_LOCK_BUSY` | 另一个写入方持锁达 30 秒 |
 | `TREE_LOCK_UNAVAILABLE` | 文件系统不提供字节锁 |

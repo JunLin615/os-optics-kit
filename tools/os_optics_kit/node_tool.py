@@ -14,7 +14,7 @@ and mark solutions, compare, verify and check out nodes.
   os-optics-kit node solution title NAME TITLE
   os-optics-kit node mark REF milestone|delivery [-m MSG]
   os-optics-kit node unmark REF milestone|delivery
-  os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
+  os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes] [--repair]
   os-optics-kit node reproduce REF [--keep DIR]
   os-optics-kit node log [REF] [--all] [--graph] [--limit N]
   os-optics-kit node show REF [--project]
@@ -57,10 +57,12 @@ solution is abandoned (with the reason) or chosen. Marks are appended beside the
 
 'status' is the state of the whole requirement in one bounded document: its solutions with status, newest node,
 milestones and metrics. 'verify' checks a node, a solution or the whole tree (every Project and artifact against its
-hash, every parent, every solution record and mark) and exits 1 when something is wrong. 'reproduce' runs a node's
-design again in a private folder (removed afterwards; --keep DIR keeps it) and compares the new result with the
-metrics the node records: "status" is REPRODUCED, DIFFERENT (exit 1; "items" lists each metric: recorded, got,
-difference) or NOT_COMPARABLE (the node has no metrics, they come from another Engine build or catalog release, or
+hash, every parent, every solution record and mark) and exits 1 when something is wrong. 'verify --repair' first
+writes a VERSION, branch or HEAD file again that a power loss left empty or unreadable, when the records leave one
+possible content; the damaged file stays beside it (NAME~damaged), and where several nodes are possible it names the
+'node ref' commands to choose from. 'reproduce' runs a node's design again in a private folder (removed afterwards;
+--keep DIR keeps it) and compares the new result with the metrics the node records: "status" is REPRODUCED, DIFFERENT
+(exit 1; "items" lists each metric: recorded, got, difference) or NOT_COMPARABLE (the node has no metrics, they come from another Engine build or catalog release, or
 a file of the node is missing; "reason" says what to do). It writes nothing to the tree.
 
 Output: one compact JSON document on stdout (exit 0); 'show --project' prints the Project and 'schema' the JSON
@@ -187,6 +189,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "(hashes only)")
     verify.add_argument("--all-nodes", action="store_true", help="list every verified node, not only those with a "
                         "problem")
+    verify.add_argument("--repair", action="store_true", help="first restore a damaged VERSION, branch or HEAD file "
+                        "whose content the records leave no doubt about, keeping the damaged file beside it")
 
     reproduce = sub("reproduce", "run a node's design again and compare the result with the metrics it records; "
                     "exit 1 when they differ")
@@ -275,7 +279,7 @@ def _dispatch(args: argparse.Namespace) -> Any:
                         **where)
     if args.command == "verify":
         return tree.verify(args.ref, solution=args.solution, engine=not args.no_engine,
-                           failures_only=not args.all_nodes, **where)
+                           failures_only=not args.all_nodes, repair=args.repair, **where)
     if args.command == "reproduce":
         return api.reproduce(args.ref, keep=args.keep, **where)
     if args.command == "log":
@@ -343,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         found: dict = {}
 
         def verify() -> dict:
-            found.update(_dispatch(args))
+            found.update(wc.refuse_denied_writes(lambda: _dispatch(args)) if args.repair else _dispatch(args))
             return found
 
         code = wc.emit(verify)
