@@ -48,6 +48,10 @@ relative to the outline's axis), ``surfaces`` keyed by the model's surface IDs (
 ``diffractive_tolerance`` (a text: the tolerances of the surface's diffractive structure, e.g. ``depth ±5 %, zone radii
 ±2 µm``; a ``"*"`` one is not applied to a surface without such a structure).
 
+The ISO code texts are read by ``iso10110`` (``indications``): the export states what each means in fixed units, or why it
+is not read. A text that is not read is still drawn as given. ``0/``, ``1/`` and ``2/`` may name the raw material instead
+(``00/``, ``01/``, ``02/``).
+
 Texts are single lines of characters the drawings can print: Windows-1252 plus the Greek letters and signs of the PDF's
 Symbol font (so ``Ø ± ° × µ σ λ ≤ ≥ ≈`` are fine; ``drawing_pdf.can_print``). ISO code texts are kept as given and must start with their code (``"3/ 2(0.5)"``).
 Numbers are JSON numbers; their decimal text is kept as written (``0.050`` prints ``0.050``).
@@ -64,7 +68,7 @@ from pathlib import Path
 import re
 from typing import Any, Collection
 
-from .. import workflow_common as wc
+from .. import iso10110, workflow_common as wc
 from . import lens_model as lm
 
 SCHEMA = "os-optics-kit.lens-spec"
@@ -83,6 +87,8 @@ NUMBER_DIGITS_LIMIT = 16
 
 ISO_CODES = {"form": "3/", "imperfections": "5/", "laser_damage": "6/", "centering": "4/",
              "stress_birefringence": "0/", "bubbles": "1/", "inhomogeneity": "2/"}
+#: The codes that may name the raw material with a zero before them (``01/3 × 0,5``).
+RAW_MATERIAL_CODES = ("0/", "1/", "2/")
 PART_FIELDS = ("part_number", "revision", "title", "material", "centre_thickness_tolerance", "outline_tolerance",
                "centering", "surfaces", "notes")
 MATERIAL_FIELDS = ("designation", "stress_birefringence", "bubbles", "inhomogeneity")
@@ -145,7 +151,8 @@ def _text(value: Any, field: str, limit: int = TEXT_LIMIT, code: str | None = No
                        + ", ".join(f"U+{ord(ch):04X}" for ch in bad), characters=[f"U+{ord(ch):04X}" for ch in bad])
     if len(text) > limit:
         raise _invalid(field, f"is longer than {limit} characters", length=len(text), limit=limit)
-    if code is not None and (not text.startswith(code) or not text[len(code):].strip()):
+    codes = () if code is None else (code, f"0{code}") if code in RAW_MATERIAL_CODES else (code,)
+    if code is not None and not any(text.startswith(c) and text[len(c):].strip() for c in codes):
         raise _invalid(field, f"must be an ISO 10110 indication starting with {code} (e.g. {_EXAMPLES[code]})")
     return text
 
@@ -545,6 +552,28 @@ def _value(spec: lm.PartSpec, path: str) -> Any:
     return getattr(spec, parts[0])
 
 
+def read_indication(text: str) -> dict[str, Any]:
+    """``iso10110.reading`` of a code text of a part, which is one glass element: a cement wedge (``4/Δτ``) is not read."""
+
+    reading = iso10110.reading(text)
+    if "cement_wedge" in reading["terms"]:
+        return iso10110.unread("NOT_FOR_ONE_ELEMENT", "4/Δτ states the wedge of a cemented joint, and the part is one glass "
+                                                      "element")
+    return reading
+
+
+def indications(part: lm.LensPart, spec: lm.PartSpec) -> dict[str, dict[str, Any]]:
+    """Every ISO code text of ``spec`` by its field path: ``text`` as given and its ``read_indication``."""
+
+    texts = {f"material.{key}": getattr(spec, key) for key in MATERIAL_FIELDS if key in ISO_CODES}
+    texts["centering"] = spec.centering
+    for surface in part.surfaces:
+        for key in SURFACE_FIELDS:
+            if key in ISO_CODES:
+                texts[f"surfaces.{surface.surface_id}.{key}"] = getattr(spec.surface(surface.surface_id), key)
+    return {path: {"text": text, **read_indication(text)} for path, text in texts.items() if text is not None}
+
+
 def describe_missing(part: lm.LensPart, path: str) -> str:
     """A missing field path in words, for the drawing's "Missing production data" list."""
 
@@ -806,7 +835,9 @@ def _notes(part: lm.LensPart, spec: lm.PartSpec, cemented: tuple[str, ...]) -> l
              f"Surfaces are numbered along the model axis: {front} (left), then {back} (right).",
              "Values marked - are not specified; no general tolerance is implied."]
     if spec.centering is not None:
-        notes.append("4/: tilt tolerance of each surface relative to the axis of the outline.")
+        datum = read_indication(spec.centering)["terms"].get("datum")
+        notes.append("4/: tilt tolerance of each surface relative to the axis of the outline." if datum is None else
+                     f"4/: datum {datum['value']} is not marked on this drawing.")
     if part.outline.shape == lm.RECTANGLE:
         notes.append(f"Outline {_outline_text(part.outline)}; the outline tolerance applies to both widths.")
     for surface in part.surfaces:

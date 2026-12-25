@@ -249,7 +249,35 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 “Missing production data”框，`export.json` 中的 `specification.missing` 列出这些字段。不给 `--spec` 时每个零件都
 是草图，这正是索取初步报价的方式。
 
+### ISO 10110 文本
+
+`cad export` 和 `export manufacturing` 会读取每条代号文本，并以固定单位写出其含义。原文始终按原样保留。
+
+| 文本 | 读作 |
+| --- | --- |
+| `0/20` | 应力双折射，20 nm/cm |
+| `1/3×0.16` | 3 个尺寸为 0.16 mm（面积的平方根）的气泡或杂质，总面积 0.0768 mm² |
+| `2/3;2` | 均匀性等级 3（折射率变化峰谷值 4 × 1e-6）和条纹等级 2（面积的 5 %）；短横表示未规定 |
+| `3/2(0.5)` | [面形](dfx.md#iso-10110-面形标注)，以表面高度的 nm 表示，并注明所用波长 |
+| `4/2'`、`4/1'30"(0.05) A` | 表面倾斜（arcsec）、横向偏移（mm）、基准字母 |
+| `5/3×0.16; C3×0.16; L3×0.008; E0.1` | 表面疵病、膜层疵病、长划痕（宽度）、边缘崩口；`5/T3` 是可见度等级 |
+| `6/10 J/cm²; 1064 nm; 10 ns` | 激光损伤阈值（J/cm²、W/cm² 或 W/cm）、波长、脉冲宽度 |
+
+`00/`、`01/` 和 `02/` 规定的是原材料，而不是成品零件。小数点和小数逗号都能读取。
+
+含义不清的文本不会被猜测，例如没有单位的角度（`4/ 2`）、scratch-dig 数对（`5/ 60-40`）、缺少脉冲宽度的 `6/`。这类文本
+仍按原样绘制和导出：`cad export` 把它列在 `indications_not_read` 中并说明原因，`export manufacturing` 在损失日志中记为
+`INDICATION_NOT_READ`。
+
+以上读法依据公开的样页：`0/` 至 `2/` 用第 [18](https://cdn.standards.iteh.ai/samples/68155/30bd5f782685492f82089763b9b86b54/ISO-10110-18-2018.pdf) 部分（2018），条纹等级用第 [4](https://cdn.standards.iteh.ai/samples/21004/5234d96a447a486fb597b13358fd7880/ISO-10110-4-1997.pdf) 部分（1997），另有第 7 部分
+（[1996](https://cdn.standards.iteh.ai/samples/18093/c489cc899beb427996278c46c8e35277/ISO-10110-7-1996.pdf)、[2008](https://cdn.standards.iteh.ai/samples/42012/9e65d01af353448880b83b068902f2aa/ISO-10110-7-2008.pdf)）和第 [17](https://cdn.standards.iteh.ai/samples/30924/05627acfbe6e4ba3968fae9e6f6910ab/ISO-10110-17-2004.pdf) 部分（2004）。`4/` 的写法来自[亚利桑那大学的课程讲义](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf)。未读第 6、7
+部分的较新版本和较新的条纹等级。文本能够读取，并不表示零件或图纸符合该标准。
+
 ### 写出的内容
+
+每个零件都有一个**零件 ID**（Part ID），例如 `P-6A158449F2`。它由名义零件本身生成：玻璃、厚度、外形、曲面和膜层。它在
+`export.json`、图纸、STEP 产品的描述和 `export manufacturing` 的表中相同。重新编号元件时它不变；零件改变后 ID 随之改变，
+相同的零件共用一个 ID。
 
 - `<零件号>.step`：以毫米为单位的名义实体，位于零件坐标系（+Z 沿元件模型轴从 S1 指向末面，S1 顶点在原点；Project 可能将其反向安装），产品名为零件号，材料为
   该玻璃。平面、球面、圆柱面、纯二次曲面（以旋转或扫掠的精确圆锥曲线表示）和锥面是精确的；非球面是与精确矢高相差
@@ -259,7 +287,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 - `<零件号>.pdf` 和 `.dxf`：同一张按 ISO 比例绘制的 A3 图纸：截面（XZ，柱面或矩形零件另加 YZ），带光轴和剖面线；外形
   直径或宽度和中心厚度及其公差，各通光孔径 `Øe`，作为参考尺寸的自身边缘直径和边缘厚度，半径标注（`R 50 ±0.2% CX`），
   倒角标注；ISO 10110 表（左曲面、材料、右曲面），每个非球面一张 ISO 10110-12 表，每个衍射结构一张表，注释和标题栏（零件号、元件、材料、
-  比例、单位、状态、Project 及其 SHA-256、版本）。Project 给出的每个尺寸都打印其精确值，从不舍入：中心厚度、外形直径
+  零件 ID、比例、单位、状态、Project 及其 SHA-256、版本）。Project 给出的每个尺寸都打印其精确值，从不舍入：中心厚度、外形直径
   或宽度（恰为给定半宽的两倍）、半径、通光孔径和自身边缘。因此带公差尺寸的极限就是围绕 STEP 实体名义值的规定极限：
   5.000049 mm 厚、公差 `±0.00001` 打印为 `5.000049 ±0.00001`，绝不会是 `5 ±0.00001`。只有计算得到的参考尺寸边缘厚度
   四舍五入到 4 位小数。名义值不是模型精确值的带公差标注不会被绘出（`DIMENSION_NOT_EXACT`）。
@@ -270,8 +298,8 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
   PDF 上的同一位置，因此重新生成尺寸的 CAD 程序无法舍入其名义值。精度和公差记录为覆盖值，零件周围的图纸按绘图比例
   缩放。
 - `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`missing_files`、`geometry`、`drawing.callouts`（特征、文本、
-  数值、模型的精确 `nominal`（计算得到的边缘厚度为 null）、公差及其给出的 `limits_mm`）、`specification`（缺失字段及
-  每个值的来源）、`omitted` 和 `problems`。
+  数值、模型的精确 `nominal`（计算得到的边缘厚度为 null）、公差及其给出的 `limits_mm`）、`specification`（缺失字段、
+  每个值的来源和每条 ISO 10110 文本的含义）、`omitted` 和 `problems`。
 
 | 状态 | 退出码 |
 | --- | --- |
@@ -293,12 +321,13 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 ```
 
 它写出 `manufacturing.json`、`manufacturing.csv` 和 `manufacturing.md`：每个玻璃元件一行，包含 Engine 面表的数值（半径、
-中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高（倒角前），以及规格文件中的公差和 ISO 10110 代码。要求
+中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高（倒角前），以及规格文件中的公差和 [ISO 10110 文本](#iso-10110-文本)：
+原文以及换算成固定单位的数值（JSON 中的 `reading`，CSV 中的 `*_converted` 列）。以条纹间隔表示的面形会注明换算所用的波长。要求
 文件中的倒角会替换规格文件的倒角。每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
 谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返、偏心或光轴不沿 +Z 的系统
-只写出损失日志并以退出码 1 结束（`NON_COAXIAL_POSE`）；[镜头记录](lens-starts.md)是一个复合单元，同样如此
-（`COMPOUND_UNSUPPORTED`）：用 `cad export` 绘制其中各元件，它对两者都适用。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。加 `--xlsx` 会把这些表和
+只写出损失日志并以退出码 1 结束（`NON_COAXIAL_POSE`）；含反射镜的系统（`REFLECTION_UNSUPPORTED`，Engine 的面表只包含透射面）和
+[镜头记录](lens-starts.md)（一个复合单元，`COMPOUND_UNSUPPORTED`）同样如此：离轴系统和镜头记录中的元件可用 `cad export` 绘制。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它，零件 ID 则不变。加 `--xlsx` 会把这些表和
 损失日志另存为 `manufacturing.xlsx`。不写出 PDF。
 
 加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的

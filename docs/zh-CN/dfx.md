@@ -375,7 +375,8 @@ Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does no
 [2007](https://cdn.standards.iteh.ai/samples/42362/31fa7cfd527c4bd58d500c06e15ab7c1/ISO-10110-5-2007.pdf) 和
 [2015](https://cdn.standards.iteh.ai/samples/57566/28b8c4d8e74f405ebe2f2a23b9d7db6d/ISO-10110-5-2015.pdf) 版的公开样页，以及
 [亚利桑那大学的讲义](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf)。
-未读 2026 版。Python 代码可以单独使用读写功能：`os_optics_kit.iso10110`（`parse_form`、`in_nanometres`、`format_form`）。
+未读 2026 版。Python 代码可以单独使用读写功能：`os_optics_kit.iso10110`（`parse_form`、`in_nanometres`、`format_form`；
+[`0/` 至 `6/` 的各代号](cad.md#iso-10110-文本)用 `reading`）。
 
 ### 倒角与抛光越程
 

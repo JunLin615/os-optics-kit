@@ -23,6 +23,8 @@ the Engine's model holds (``*_text``), so a drawing prints what the design state
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -364,6 +366,25 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
 
         return (self.outline.shape == CIRCLE and self.front.rotational and self.back.rotational
                 and all(s.edge is None or s.edge.shape == CIRCLE for s in self.surfaces))
+
+    @property
+    def part_id(self) -> str:
+        """An id of the nominal part itself (``P-1A2B3C4D5E``): a hash of its glass, thickness, outline and, for the front
+        and the back surface, the shape, clear aperture, own edge and coating. It holds no element or surface id, so
+        renumbering the elements keeps it; a change of the part gives another one, and equal parts share one."""
+
+        def number(text: str | None) -> str | None:
+            return None if text is None else decimal_text(text)
+
+        def region(outline: Outline | None) -> list[Any] | None:
+            return None if outline is None else [outline.shape, *map(decimal_text, outline.half_widths_text)]
+
+        content = [self.material.material_id, number(self.centre_thickness_text), region(self.outline),
+                   *([number(s.radius_text), number(s.conic_text) or "0", [number(a) for a in s.coefficients_text],
+                      number(s.linear_text), s.cylinder_axis, region(s.clear_aperture), region(s.edge),
+                      None if s.coating is None else s.coating.coating_id] for s in self.surfaces)]
+        data = json.dumps(content, separators=(",", ":")).encode("ascii")
+        return f"P-{hashlib.sha256(data).hexdigest()[:10].upper()}"
 
     def thickness_at(self, x: float, y: float) -> float | None:
         zf, zb = self.front.z(x, y), self.back.z(x, y)

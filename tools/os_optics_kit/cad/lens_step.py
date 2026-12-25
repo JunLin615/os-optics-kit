@@ -817,7 +817,19 @@ def _write(shape: Any, part: lm.LensPart, product_name: str, file_name: str) -> 
         for key, value in saved.items():
             Interface_Static.SetCVal_s(key, value)
     # Open CASCADE writes the UTF-8 bytes of non-ASCII names as they are; ISO 10303-21 strings are ASCII.
-    return _encode_non_ascii(written.decode("utf-8")).encode("ascii")
+    # It folds the lines at 72 bytes, a long name in the middle, which is no part of the string.
+    data = _encode_non_ascii(_STRING.sub(lambda m: m[0].replace(b"\n", b""), written).decode("utf-8"))
+    # It leaves the product's description empty.
+    return _PRODUCT.sub(lambda m: f"{m[1]}'{_step_string(_description(part))}'", data, count=1).encode("ascii")
+
+
+_STRING = re.compile(rb"'(?:[^']|'')*'")
+#: A PRODUCT entity up to its (empty) description; a line may be folded between any two tokens.
+_PRODUCT = re.compile(r"(PRODUCT\(\s*(?:'(?:[^']|'')*'\s*,\s*){2})''")
+
+
+def _description(part: lm.LensPart) -> str:
+    return f"part {part.part_id}, element {part.element_id}"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -935,12 +947,14 @@ def _check(data: bytes, part: lm.LensPart, approximated: dict[str, lm.Approximat
 
     problems: list[str] = []
     check: dict[str, Any] = {"reader": "STEPControl_Reader", "unit": "mm"}
-    text = data.decode("ascii", errors="replace")
+    # without the white space between the tokens, where a line may be folded
+    text = re.sub(r"('(?:[^']|'')*')|\s+", lambda m: m[1] or "", data.decode("ascii", errors="replace"))
     check["header"] = {
         "ascii": data.isascii(),
         "file_name": f"FILE_NAME('{_step_string(file_name)}'" in text,
         "product": f"PRODUCT('{_step_string(product_name)}'" in text,
         "unit_mm": "SI_UNIT(.MILLI.,.METRE.)" in text,
+        "part": f"'{_step_string(_description(part))}',(" in text,
         "material": f"DESCRIPTIVE_REPRESENTATION_ITEM('{_step_string(part.material.material_id)}'" in text}
     for key, found in check["header"].items():
         if not found:
