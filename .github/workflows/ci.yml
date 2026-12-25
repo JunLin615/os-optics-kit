@@ -506,6 +506,30 @@ jobs:
           PYTEST_ADDOPTS="$(python scripts/ci_plan.py pytest-args --files "$WINDOWS_FILES" | tr -d '\r')"
           export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml=run-windows/tests.xml"
           python scripts/check_alignment.py --engine "$ENGINE" --out run-windows --only offline-tests "${options[@]}"
+      - name: "Probe: the test failures in the log"
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          for name in ("offline-tests.stdout.txt", "offline-tests.stderr.txt"):
+              path = Path("run-windows/logs") / name
+              if path.is_file():
+                  text = path.read_text(encoding="utf-8", errors="replace")
+                  print(f"===== {name}: {len(text)} chars, last 60000")
+                  print(text[-60000:])
+          xml = Path("run-windows/tests.xml")
+          if xml.is_file():
+              root = ET.parse(xml).getroot()
+              for case in root.iter("testcase"):
+                  for child in case:
+                      if child.tag in ("failure", "error"):
+                          print(f"##### {child.tag.upper()} {case.get('classname')}::{case.get('name')} ({case.get('time')}s)")
+                          print((child.get("message") or "")[:2000])
+                          print((child.text or "")[-6000:])
+              for suite in root.iter("testsuite"):
+                  print("SUITE", {k: suite.get(k) for k in ("tests", "failures", "errors", "skipped", "time")})
+          PY
       - name: Installed engine (version and wheel SHA-256)
         if: ${{ !cancelled() }}
         env:
