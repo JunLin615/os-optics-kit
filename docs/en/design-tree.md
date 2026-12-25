@@ -503,7 +503,9 @@ It writes the damaged file again when the records leave one possible content, ke
   aside: the tree then has none, and the next commit that names its solution writes it.
 
 A `VERSION` that states another schema version is never replaced. No node, artifact or recorded event is changed.
-While the branch of an interrupted change is damaged, writing commands are refused, so the evidence stays.
+While the branch of an interrupted change is damaged, writing commands are refused, so the evidence stays. The same
+holds for any damaged file under `refs/` while the journal's last line is cut off. Several branches may be undecided at
+once: choose every one of them before you run the repair again.
 
 `node reproduce REF [--keep DIR]` answers a different question: does the design still give the recorded numbers?
 

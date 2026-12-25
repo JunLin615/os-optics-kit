@@ -5,8 +5,8 @@ Only small mutable files are written again, each only when the records leave one
 * ``VERSION`` has one possible content. A file that readably states another schema or version is refused.
 * ``refs/heads/<name>``: the last journal event of the branch says where it was. That is not enough when a stopped
   writer left an unfinished change of this ref (it held the old or the new node), when a stored node that no event
-  names continues the branch (the end of the journal may be lost too), when the journal cannot be read, or when the
-  node is not stored. Then nothing is written: the possible nodes are named and ``node ref NAME NODE`` decides
+  names continues the branch (the end of the journal may be lost too), when the journal cannot be read or its end was
+  cut off, or when the node is not stored. Then nothing is written: the possible nodes are named and ``node ref NAME NODE`` decides
   (``choose``).
 * ``refs/HEAD``: the only solution of the tree, or the last ``head`` event. Otherwise the file is moved aside: a tree
   without HEAD is sound, and the next commit that names its solution writes it.
@@ -42,10 +42,14 @@ def version(store: st.TreeStore, lock_wait_s: float | None = None) -> dict | Non
 
 
 def _events(store: st.TreeStore) -> list[dict] | None:
-    """Every journal event in seq order, None when the journal is damaged (a line that is no event, or a gap)."""
+    """Every journal event in seq order, None when the journal is damaged: a line that is no event, a gap, or nothing
+    in ``events.jsonl`` although a rotation is always followed by an event."""
     events: dict[int, dict] = {}
     try:
-        for path in [*(path for _first, path in store._segment_files()), store.events_path]:
+        segments = [path for _first, path in store._segment_files()]
+        if segments and not store._read(store.events_path):
+            return None
+        for path in [*segments, store.events_path]:
             events.update((event["seq"], event) for event in store._read_lines(path))
     except (wc.WorkflowError, OSError):
         return None
@@ -139,7 +143,9 @@ def refs(store: st.TreeStore, lock_wait_s: float | None = None) -> dict:
         if not damaged:
             store.recover()
             return {"restored": restored, "undecided": undecided}
-        events, pending = _events(store), store.pending()
+        pending = store.pending()
+        # an unfinished last line that no intent explains is a lost event: it may have moved any of these refs
+        events = None if pending is None and store.partial_line() else _events(store)
         for ref in damaged:
             path, name = store.ref_path(ref), "HEAD" if ref == st.HEAD_REF else ref[len(_HEADS):]
             entry: dict[str, Any] = {"path": store.rel(path), "kind": "ref", "ref": name}
@@ -162,7 +168,7 @@ def refs(store: st.TreeStore, lock_wait_s: float | None = None) -> dict:
             else:
                 undecided.append({**entry, "message": "the records do not say what HEAD named. The tree has no HEAD "
                                   "now: the next commit that names its solution (--branch NAME) writes it"})
-        if pending is None or not any(store.ref_damaged(ref) for ref in damaged):
+        if not any(store.ref_damaged(ref) for ref in damaged):  # else what an interrupted change left is evidence
             store.recover()
     return {"restored": restored, "undecided": undecided}
 
@@ -176,8 +182,9 @@ def choose(store: st.TreeStore, branch: str, node_id: str) -> tuple[str, bool]:
     if pending and pending["ref"] != ref:
         store.recover()  # another ref's unfinished change comes first (refused when that ref is damaged too)
         pending = None
-    elif pending == {}:
-        store.intent_path.unlink(missing_ok=True)  # unreadable, and this explicit choice settles it
+    elif not pending:  # what is left of an unreadable intent or a lost event: this explicit choice settles it
+        store.intent_path.unlink(missing_ok=True)
+        store._truncate_partial()
     kept = store.set_aside(store.ref_path(ref))
     if pending:
         before = node_id if node_id in (pending.get("old"), pending.get("new")) else pending.get("old") or \

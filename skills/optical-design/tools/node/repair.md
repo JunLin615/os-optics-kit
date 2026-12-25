@@ -12,8 +12,9 @@ It writes such a file again only when the records leave one possible content, ke
 
 - `restored[]`: the files written again (`path`, `value`, `kept`). Go on working.
 - `undecided[]`: the records do not settle it. `message` says why and names one `node ref` command per possible node.
-  Compare the nodes (`node show NODE`), run the one that fits, and tell the user which you chose. A `HEAD` that cannot
-  be told is moved aside; give `--branch NAME` on the next commit.
+  Compare the nodes (`node show NODE`), run the one that fits, and tell the user which you chose. Do this for every
+  branch listed before you repair again. A `HEAD` that cannot be told is moved aside; give `--branch NAME` on the next
+  commit.
 
 It never replaces a `VERSION` that states another version (use the kit that wrote the tree), and never changes a node,
 an artifact or a recorded event. A damaged node or artifact has no repair: continue from an intact node.

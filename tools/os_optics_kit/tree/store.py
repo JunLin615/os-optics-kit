@@ -53,7 +53,8 @@ last line themselves until then); a remaining intent is then finished: its event
 do; the ref holds ``new`` -> the event is appended (rolled forward); the ref holds ``old`` -> rolled back (no event,
 the seq stays free); anything else (changed from outside) -> dropped. So the journal is gap-free and holds exactly
 the visible ref changes. An unfinished intent whose ref file is damaged is evidence of what the ref held: it is kept,
-and the writer is refused, until the ref is repaired.
+and the writer is refused, until the ref is repaired. So is an unfinished last line without an intent while any ref is
+damaged (only a power loss leaves that: the lost event may have moved the damaged ref).
 
 Damage: a power loss can leave ``VERSION`` or a ref file empty or full of NUL bytes on a disk that does not honour a
 flush (they are written durably, as nodes are). A reader refuses such a file, and ``node verify --repair``
@@ -1192,17 +1193,21 @@ class TreeStore:
         sharing_retry(lambda: self.intent_path.unlink(missing_ok=True))
         return seq
 
-    def _truncate_partial(self) -> None:
+    def partial_line(self) -> bool:
+        """Whether ``events.jsonl`` ends in an unfinished line."""
         try:
-            size = self.events_path.stat().st_size
+            with sharing_retry(lambda: open(self.events_path, "rb")) as handle:
+                if handle.seek(0, os.SEEK_END) == 0:
+                    return False
+                handle.seek(-1, os.SEEK_END)
+                return handle.read(1) != b"\n"
         except FileNotFoundError:
-            return
-        if size == 0:
+            return False
+
+    def _truncate_partial(self) -> None:
+        if not self.partial_line():
             return
         with sharing_retry(lambda: open(self.events_path, "r+b")) as handle:
-            handle.seek(size - 1)
-            if handle.read(1) == b"\n":
-                return
             tail = self._tail(self.events_path)
             handle.truncate(0 if tail is None else tail[1])
             handle.flush()
@@ -1228,16 +1233,19 @@ class TreeStore:
 
     def recover(self) -> dict:
         """Finish what a stopped writer left (module docstring); under the lock. Returns ``{"rolled_forward":
-        seq}``, ``{"rolled_back": seq}`` or ``{}``. Refused while the ref of the unfinished transaction is damaged."""
+        seq}``, ``{"rolled_back": seq}`` or ``{}``. Refused while a ref the unfinished transaction may have changed is
+        damaged."""
+        recorded = self._read(self.intent_path) is not None
+        intent, partial = self.pending(), self.partial_line()
+        if intent is not None or partial:
+            for ref in [intent["ref"]] if intent else self.ref_names():
+                # refused when damaged: the intent, or the event that was lost, tells that the ref may have moved, so
+                # this evidence is kept for the repair
+                self.read_head() if ref == HEAD_REF else self.read_ref(ref[len("refs/heads/"):])
         self._truncate_partial()
-        if self._read(self.intent_path) is None:
+        if not recorded:
             return {}
         done: dict = {}
-        intent = self.pending()
-        if intent is not None:
-            for ref in [intent["ref"]] if intent else self.ref_names():
-                # refused when damaged: the intent says what it may have held, so it is kept for the repair
-                self.read_head() if ref == HEAD_REF else self.read_ref(ref[len("refs/heads/"):])
         if intent:
             current = self.raw_ref(intent["ref"])
             if current == intent.get("new"):

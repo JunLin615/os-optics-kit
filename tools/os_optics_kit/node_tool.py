@@ -62,8 +62,9 @@ writes a VERSION, branch or HEAD file again that a power loss left empty or unre
 possible content; the damaged file stays beside it (NAME~damaged), and where several nodes are possible it names the
 'node ref' commands to choose from. 'reproduce' runs a node's design again in a private folder (removed afterwards;
 --keep DIR keeps it) and compares the new result with the metrics the node records: "status" is REPRODUCED, DIFFERENT
-(exit 1; "items" lists each metric: recorded, got, difference) or NOT_COMPARABLE (the node has no metrics, they come from another Engine build or catalog release, or
-a file of the node is missing; "reason" says what to do). It writes nothing to the tree.
+(exit 1; "items" lists each metric: recorded, got, difference) or NOT_COMPARABLE (the node has no metrics, they come
+from another Engine build or catalog release, or a file of the node is missing; "reason" says what to do). It writes
+nothing to the tree.
 
 Output: one compact JSON document on stdout (exit 0); 'show --project' prints the Project and 'schema' the JSON
 Schema (compact, sorted keys). A refusal prints {"error": {"code", "message", ...}} on stderr and exits 4.

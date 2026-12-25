@@ -201,6 +201,36 @@ class BranchTests(RepairCase):
         self.assertIn("journal is damaged", self.repair()["undecided"][0]["message"])
         self.assertEqual(self.main.read_bytes(), b"")
 
+    def test_a_lost_last_event_leaves_the_choice_open(self):
+        """The power loss took the last event with the branch file, and the record of the change was gone already."""
+        tree.set_ref("main", self.b, workspace=self.ws)
+        journal = self.syn.root / "events.jsonl"
+        lines = journal.read_bytes().splitlines(keepends=True)
+        for tail in (b"\0" * len(lines[-1]), lines[-1][:40]):
+            with self.subTest(tail=tail[:4]):
+                journal.write_bytes(b"".join(lines[:-1]) + tail)
+                self.main.write_bytes(NULS)
+                # another writer must not cut off what says that an event is missing
+                self.refused("TREE_OBJECT_CORRUPT", tree.set_ref, "other", self.a, workspace=self.ws)
+                for _ in range(2):  # nor may a first repair decide the second
+                    found = self.repair()
+                    self.assertEqual(found["restored"], [])
+                    self.assertIn("journal is damaged", found["undecided"][0]["message"])
+                    self.assertEqual(self.main.read_bytes(), NULS)
+                tree.set_ref("main", self.b, workspace=self.ws)
+                self.assertEqual((tf.read_ref(self.ws, "main"), self.repair()["ok"]), (self.b, True))
+                events = tree.read_events(workspace=self.ws)
+                self.assertEqual([e["seq"] for e in events], [1, 2, 3, 4])
+                self.assertEqual((events[-1]["old"], events[-1]["new"]), (self.c, self.b))
+
+    def test_a_journal_lost_since_its_rotation_decides_nothing(self):
+        with mock.patch.dict(os.environ, {tf.ROTATE_ENV: "1"}):
+            tree.set_ref("main", self.b, workspace=self.ws)
+        (self.syn.root / "events.jsonl").write_bytes(b"")
+        self.main.write_bytes(NULS)
+        found = self.repair()
+        self.assertEqual((found["restored"], len(found["undecided"])), ([], 1))
+
     def test_expect_never_overwrites_a_damaged_branch(self):
         self.main.write_bytes(NULS)
         self.refused("TREE_OBJECT_CORRUPT", tree.set_ref, "main", self.a, expect=self.c, workspace=self.ws)
