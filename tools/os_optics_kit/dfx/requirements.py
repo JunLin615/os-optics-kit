@@ -10,7 +10,7 @@ The requirements file (JSON, UTF-8)::
       "defaults": {"centre_thickness_tolerance_mm": "0.1",
                    "surfaces": {"*": {"form": {"pv": {"value": "0.5", "unit": "um"}}}}},
       "parts": {
-        "L1": {"centre_thickness_tolerance_mm": "0.05",
+        "L1": {"part_id": "P-1A2B3C4D5E", "centre_thickness_tolerance_mm": "0.05",
                "outline_tolerance_mm": {"plus": "0", "minus": "0.05"},
                "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "rms": null,
                                             "definition": "IRREGULARITY", "test_domain": {"diameter_mm": "36"}},
@@ -46,14 +46,16 @@ why. A ``"text"`` (fringes, waves) is carried as a declaration and never interpr
 needs a number reports ``UNINTERPRETED_DECLARATION``.
 
 ``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
-``check_part_keys``. ``defaults`` holds the part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
+``check_part_keys``. ``part_id`` (optional) states the part an entry was written for (``cad.part_ids``).
+``defaults`` holds the other part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
 ``"*"`` for both its surfaces. A surface field is taken from the part's own surface entry, then the part's ``"*"``,
 then the defaults' ``"*"``; a part field from the part, then the defaults. ``null`` states "no requirement" and hides
 the layers below it. A ``"*"`` radius tolerance is not applied to a surface without a radius (a plane).
 
 Merging with a lens spec (``for_parts``): the spec's numeric tolerances (centre thickness, outline, radius) are used as
 they are, and so is its chamfer (without its width tolerance). Its ``3/`` form is an indication; its other ISO 10110
-code texts (``4/`` centering, ``5/``, ``6/``, roughness, ``0/``-``2/``) are carried as uninterpreted declarations. A
+code texts (``4/`` centering, ``5/``, ``6/``, ``0/``-``2/``) and its roughness are declarations: each text with what it
+states in fixed units (``Declaration.reading``), of which ``screening`` measures the tilt and the imperfection size. A
 field the requirements file states (in any layer, ``null`` included) replaces the spec's value of the same field. Every
 value records its source (``requirements:parts.L1.surfaces.S1.form``, ``spec:parts.L1.surfaces.S1.form``).
 
@@ -72,14 +74,14 @@ import re
 from typing import Any, Collection, Mapping, Sequence
 
 from .. import iso10110, workflow_common as wc
-from ..cad import lens_model as lm
+from ..cad import lens_model as lm, part_ids
 from .model import FORM_DEFINITIONS, NUMBER_EXPONENT_LIMIT, UNITS, number_text, within_number_limit
 
 SCHEMA = "os-optics-kit.dfx-requirements"
 SCHEMA_VERSION = 1
 WILDCARD = "*"
 
-PART_FIELDS = ("centre_thickness_tolerance_mm", "outline_tolerance_mm", "surfaces")
+PART_FIELDS = (part_ids.FIELD, "centre_thickness_tolerance_mm", "outline_tolerance_mm", "surfaces")
 SURFACE_FIELDS = ("form", "slope_error", "radius_tolerance", "chamfer", "polishing_overrun_mm",
                   "mount_opening_diameter_mm")
 FORM_FIELDS = ("pv", "rms", "definition", "test_domain", "text", "indication")
@@ -307,15 +309,18 @@ class MountOpeningRequirement:
 
 @dataclass(frozen=True)
 class Declaration:
-    """A requirement text the checker carries without interpreting it (an ISO 10110 code text of the lens spec):
-    ``field`` its path in the part (``centering``, ``surfaces.S1.imperfections``)."""
+    """A text of the lens spec: ``field`` its path in the part (``centering``, ``surfaces.S1.imperfections``),
+    ``reading`` what an ISO 10110 code text states in fixed units, or why it is not read (``iso10110.reading``; ``None``
+    for the roughness, which has no code)."""
 
     field: str
     text: str
     source: str
+    reading: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"field": self.field, "text": self.text, "source": self.source}
+        out: dict[str, Any] = {"field": self.field, "text": self.text, "source": self.source}
+        return out if self.reading is None else {**out, "reading": self.reading}
 
 
 @dataclass(frozen=True)
@@ -604,6 +609,14 @@ def _entry(entry: Any, path: str, problems: _Problems, *, defaults: bool) -> dic
         where = f"{path}.{key}"
         if key not in PART_FIELDS:
             continue
+        if key == part_ids.FIELD:
+            if defaults:
+                problems.add(UNKNOWN_FIELD, where, "names one part: state it under parts")
+            elif value is not None and not part_ids.valid(value):
+                problems.add(BAD_TYPE, where, part_ids.RULE)
+            else:
+                out[key] = value
+            continue
         if key == "surfaces":
             if not isinstance(value, dict):
                 problems.add(BAD_TYPE, where, "must be an object keyed by surface ID (S1, S2, ...) or \"*\"")
@@ -745,6 +758,13 @@ def _spec_source(spec: lm.PartSpec, path: str) -> str:
     return f"{label}.{path}"
 
 
+def _declaration(spec: lm.PartSpec, path: str, text: str) -> Declaration:
+    from ..cad import lens_spec
+
+    coded = path.rsplit(".", 1)[-1] in lens_spec.ISO_CODES
+    return Declaration(path, text, _spec_source(spec, path), lens_spec.read_indication(text) if coded else None)
+
+
 def _form_requirement(value: dict, source: str) -> FormRequirement:
     domain_value = value.get("test_domain")
     if isinstance(domain_value, dict):
@@ -825,7 +845,7 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
             text = getattr(spec, name)
             if text is not None:
                 path = name if name == "centering" else f"material.{name}"
-                declarations.append(Declaration(path, text, _spec_source(spec, path)))
+                declarations.append(_declaration(spec, path, text))
 
     surfaces: dict[str, SurfaceRequirements] = {}
     for surface in part.surfaces:
@@ -888,7 +908,7 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
                 text = getattr(surface_spec, name)
                 if text is not None:
                     path = f"surfaces.{sid}.{name}"
-                    surface_declarations.append(Declaration(path, text, _spec_source(spec, path)))
+                    surface_declarations.append(_declaration(spec, path, text))
         surfaces[sid] = SurfaceRequirements(
             sid, form=form, slope_error=slope, radius_tolerance=radius, declarations=tuple(surface_declarations),
             chamfer=chamfer,

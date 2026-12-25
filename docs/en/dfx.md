@@ -59,7 +59,7 @@ rule with its metric definition, limit rows and sources.
 | `--lens ID` | only these glass elements (`L1`, `UNIT/L4`, `D1:G2`); default every lens of the Project |
 | `--plan PLAN_DIR` | an assembly plan of this Project for DFA (`--plan-revision N`, default the head) |
 | `--requirements REQ.json` | tolerances per part and surface ([Requirements](#requirements)) |
-| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances, chamfers and `3/` [form indications](#iso-10110-form-indications) are used, its other ISO 10110 code texts carried |
+| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances, chamfers and `3/` [form indications](#iso-10110-form-indications) are used, its other ISO 10110 code texts are [stated in fixed units](#other-texts-of-the-lens-spec) |
 | `--profile NAME\|FILE\|DIR` | the base profile: `public-screening` (default), a profile JSON or a table directory |
 | `--overlay FILE\|DIR` | an overlay layered on the base; repeatable, later ones win (`--rules PACK.json` is the same) |
 | `--process ID` | one declared process forced on every measurement (default: by surface shape) |
@@ -96,6 +96,7 @@ zones, steps or relief depth.
   `details`.
 - `coverage`: per rule its `state` (`EVALUATED`, `FAMILY_NOT_SELECTED`, `NOT_SELECTED`, `SKIPPED`,
   `DISABLED_BY_PROFILE`, `NO_MEASUREMENTS`) and `disabled_subjects`; `metrics_without_rules`.
+- `spec_texts`: the [other texts of the lens spec](#other-texts-of-the-lens-spec) and what they state.
 - `profile` (its layers with their hashes and the effective digest), `inputs` (sources with SHA-256), `sources`,
   `notices`.
 
@@ -385,7 +386,9 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
 - Numbers are JSON numbers or decimal texts, read exactly: 0 or a magnitude from 1e-12 to below 1e12 (`BAD_NUMBER`
   otherwise). Units are explicit: `nm`, `um`, `mm` for form PV and RMS, `um/mm` or `nm/mm` for slope error. A radius
   tolerance is `{"percent": x}` or `{"mm": x}`.
-- `parts` are keyed by exact glass-element ids. A surface field comes from the part's surface entry, then the part's
+- `parts` are keyed by exact glass-element ids. An entry may state the `part_id` of the lens it was
+  [written for](cad.md#the-lens-an-entry-was-written-for). If that id is another lens now, a notice in every output says so, names the
+  next step, and the entry is used all the same. A surface field comes from the part's surface entry, then the part's
   `"*"`, then the defaults' `"*"`; `null` states "no requirement" and hides the layers below.
 - `form.definition` states what the PV covers: `IRREGULARITY` (power removed, like ISO 10110-5 irregularity) or
   `TOTAL` (the whole deviation from the nominal surface, power included). The published form grades are irregularity
@@ -405,8 +408,7 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
 - `form.indication` states the form as an [ISO 10110 `3/` indication](#iso-10110-form-indications), in place of `pv`,
   `rms` and `definition`.
 - A `text` (fringes, waves) is carried as a declaration and never interpreted, also when it looks like a `3/`
-  indication: a metric that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the `0/`-`2/` and
-  `4/`-`6/` code texts of `--spec`.
+  indication: a metric that needs a number reports `UNINTERPRETED_DECLARATION`.
 - A field the requirements file states replaces the spec's value of the same field; every value records its source.
   An invalid file is refused `REQUIREMENTS_INVALID` with every problem listed.
 
@@ -446,6 +448,35 @@ The readings come from the sample pages of the
 from [lecture slides of the University of Arizona](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf).
 The 2026 edition was not read. Python code can use the reader and writer alone: `os_optics_kit.iso10110` (`parse_form`,
 `in_nanometres`, `format_form`; `reading` for every [code from `0/` to `6/`](cad.md#iso-10110-texts)).
+
+### Other texts of the lens spec
+
+`spec_texts` in `dfx.json`, and a table in `dfx.md`, list the `0/`, `1/`, `2/`, `4/`, `5/` and `6/` texts of `--spec` with what each
+[states in fixed units](cad.md#iso-10110-texts), or why it is not read. The roughness is listed as written. Two of the numbers can
+be compared with a limit:
+
+| Metric | From | Not to be compared with |
+| --- | --- | --- |
+| `centring_tilt_arcsec` | the surface tilt of `4/` | a beam deviation or an edge thickness difference |
+| `imperfection_size_mm` | the size of `5/`, the square root of the largest imperfection's area | a scratch-dig number |
+
+The bundled profile has no rule for either: its public sources state no limit for these two quantities, or do not say which quantity
+their number is. State what your shop can do in an overlay. This one flags a request tighter than 1 arcmin:
+
+```json
+{
+  "schema": "os-optics-kit.dfx-profile", "schema_version": 1, "kind": "OVERLAY",
+  "profile_id": "my-shop", "profile_version": "1", "status": "SUPPLIER_STATED",
+  "sources": [{"source_id": "SHOP", "title": "Centring statement", "publisher": "My shop", "evidence_type": "USER_DECLARATION"}],
+  "rules": [{"rule_id": "SHOP.TILT", "family": "DFM", "metric": "centring_tilt_arcsec", "comparator": ">=",
+             "title": "Surface tilt tighter than the shop holds"}],
+  "limits": [{"limit_id": "SHOP.TILT.1", "rule_id": "SHOP.TILT", "scope": {}, "value": "1", "unit": "arcmin",
+              "policy": "ADVISORY", "basis": "SUPPLIER_STATED", "source_refs": ["SHOP"]}]
+}
+```
+
+A text that is not read is then `NOT_EVALUATED` with the reason `UNINTERPRETED_DECLARATION`. So is a visibility class such as `5/T3`,
+which states no size (`NO_IMPERFECTION_SIZE`).
 
 ### Chamfers and polishing overrun
 

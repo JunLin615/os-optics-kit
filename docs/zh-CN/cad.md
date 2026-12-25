@@ -231,6 +231,7 @@ Project 给出名义几何、玻璃、通光孔径和膜层的光学性能，但
 
 | 字段 | 含义 |
 | --- | --- |
+| `part_id`（仅用于 `parts`） | 该条目[所针对的透镜](#条目所针对的透镜) |
 | `part_number`、`revision`、`title` | 标题栏；零件号也用作文件名（默认：元件 ID，其中 `/` 和 `:` 换成 `-`） |
 | `material` | 牌号文本，或 `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`、`centre_thickness_tolerance` | 一个数（± mm）或 `{"plus": , "minus": }`（mm）；矩形的公差适用于两个宽度 |
@@ -248,6 +249,35 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 状态为 `QUOTATION_DRAFT`，图纸带水印、标题栏状态 `QUOTATION DRAFT - NOT FOR PRODUCTION` 和列出缺失字段的
 “Missing production data”框，`export.json` 中的 `specification.missing` 列出这些字段。不给 `--spec` 时每个零件都
 是草图，这正是索取初步报价的方式。
+
+### 条目所针对的透镜
+
+`parts` 的键是元件 ID；设计修改之后，同一个 ID 可能指向另一片透镜。写明每个条目所针对的[零件 ID](#写出的内容)，工具包就能发现这种情况：
+
+```json
+"parts": {"L1": {"part_id": "P-1A2B3C4D5E", "centre_thickness_tolerance": 0.05}}
+```
+
+零件 ID 由 `cad spec` 写入。不带 `--from` 时，它新建一份规格文件，每片透镜一个条目。带 `--from` 时，它读取已有的规格文件或
+`dfx check` 的要求文件，把每个条目放到它所针对的透镜上：
+
+```bash
+os-optics-kit cad spec design.json --out spec.json
+os-optics-kit cad spec edited.json --from spec.json --out spec-new.json
+```
+
+它会列出对每个条目的处理：`KEPT`（保留）、`MOVED`（移动）、`RECORDED`（条目没有写零件 ID，视为针对现在使用该 ID 的透镜）、
+`ADDED`（为没有条目的透镜新增）。另有两种需要人工处理，此时状态为 `INCOMPLETE`（退出码 2）：`CHECK` 表示透镜本身已改变，
+`LEFT_OUT` 表示该条目的透镜已不在设计中。`--from` 给出的文件不会被修改。
+
+| 命令 | 条目所写的零件 ID 与透镜不符时 |
+| --- | --- |
+| `cad export` | 涉及所选透镜时拒绝（`SPEC_PART_MISMATCH`，退出码 4，不写出任何文件） |
+| `export manufacturing` | 同样拒绝，规格文件和要求文件都检查 |
+| `dfx check` | 照常写出报告并给出提示；该条目仍按其元件 ID 使用 |
+
+消息会说明条目针对哪片透镜、该透镜现在在哪里，以及下一步怎么做。透镜移动了，就运行 `cad spec --from`；透镜本身改变了，就先核对
+该条目的数值是否仍然适用，再把 `part_id` 改为新的 ID。`part_id` 是可选的，没有它的条目仅按元件 ID 使用。
 
 ### ISO 10110 文本
 
@@ -275,9 +305,11 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 
 ### 写出的内容
 
-每个零件都有一个**零件 ID**（Part ID），例如 `P-6A158449F2`。它由名义零件本身生成：玻璃、厚度、外形、曲面和膜层。它在
+每个零件都有一个**零件 ID**（Part ID），例如 `P-E681D9B5F9`。它由名义零件本身生成：玻璃、厚度、外形、曲面及其
+衍射结构，以及膜层 ID。玻璃按其 ID 和折射率数据计入，因此 Project 中名称相同但数据不同的两种玻璃会得到不同的零件 ID。数字的写法
+（`1.50` 或 `1.5`）没有影响；玻璃的名称、有效波段、吸收和热学数据不计入。零件 ID 在
 `export.json`、图纸、STEP 产品的描述和 `export manufacturing` 的表中相同。重新编号元件时它不变；零件改变后 ID 随之改变，
-相同的零件共用一个 ID。
+相同的零件共用一个 ID。在折射率数据和衍射结构计入之前，由工具包开发版本写出的文件对同一零件给出的是另一个 ID：比较之前请重新导出。
 
 - `<零件号>.step`：以毫米为单位的名义实体，位于零件坐标系（+Z 沿元件模型轴从 S1 指向末面，S1 顶点在原点；Project 可能将其反向安装），产品名为零件号，材料为
   该玻璃。平面、球面、圆柱面、纯二次曲面（以旋转或扫掠的精确圆锥曲线表示）和锥面是精确的；非球面是与精确矢高相差
@@ -307,7 +339,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 | `QUOTATION_DRAFT`：全部导出，部分为草图 | 2 |
 | `INCOMPLETE`：部分元件为 `UNSUPPORTED`，或缺少图纸（`INCOMPLETE`） | 2 |
 | `NOTHING_EXPORTED`：没有元件能够导出 | 2 |
-| 被拒绝（未知 ID、无效规格、两个零件同名文件的 `PART_FILE_CONFLICT`、`OUTPUT_EXISTS`） | 4 |
+| 被拒绝（未知 ID、无效规格、`SPEC_PART_MISMATCH`、两个零件同名文件的 `PART_FILE_CONFLICT`、`OUTPUT_EXISTS`） | 4 |
 
 相同的 Project 和规格得到逐字节相同的文件。`--overwrite` 替换 `--out` 中先前导出的 `.step`、`.pdf`、`.dxf` 和
 `export.json`，从不替换输入。
@@ -322,7 +354,7 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 
 它写出 `manufacturing.json`、`manufacturing.csv` 和 `manufacturing.md`：每个玻璃元件一行，包含 Engine 面表的数值（半径、
 中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高（倒角前），以及规格文件中的公差和 [ISO 10110 文本](#iso-10110-文本)：
-原文以及换算成固定单位的数值（JSON 中的 `reading`，CSV 中的 `*_converted` 列）。以条纹间隔表示的面形会注明换算所用的波长。要求
+原文以及换算成固定单位的数值（JSON 中的 `reading`，CSV 中的 `*_converted` 列）。以条纹间隔表示的面形会注明换算所用的波长；要求文件在面形文本旁写明的检测直径也一并列出。要求
 文件中的倒角会替换规格文件的倒角。每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
 谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返、偏心或光轴不沿 +Z 的系统

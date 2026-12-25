@@ -228,6 +228,15 @@ class EveryField(unittest.TestCase):
         elif plain is not None:
             self.assertNotEqual(replace(lens_part, omissions=()), replace(plain, omissions=()))
 
+    def test_every_field_the_part_is_made_from_changes_its_part_id(self):
+        for scope in ("surface", "diffractive", "relief", "sequence"):
+            for name, (document, without) in SAMPLES[scope].items():
+                if (lf.FIELDS[scope][name].handling != lf.CARRIED or name == "ideal_efficiency"  # of the simulation only
+                        or (not HAS_DIFFRACTIVE and (scope in ("diffractive", "relief") or name == "diffractive"))):
+                    continue
+                with self.subTest(f"{scope}.{name}"):
+                    self.assertNotEqual(selection(document).parts[0].part_id, selection(without).parts[0].part_id)
+
     def test_a_reflecting_surface_is_refused(self):
         found = selection(lens(traced="REFLECTED"))
         self.assertEqual([p.code for p in found.problems], [lf.FIELDS["surface"]["traced"].text])

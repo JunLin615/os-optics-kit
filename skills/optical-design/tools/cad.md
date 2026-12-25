@@ -13,8 +13,9 @@ kind: tool
 
 - A vendor CAD file (`.step`/`.stp`, `.iges`/`.igs`, `.stl`) of a lens, mirror, prism or mount to trace with the
   engine: a lens with its mount, or a mount that clips or blocks a beam on an existing bench.
-- `inspect` first: unit, bodies (`B1`...), faces (`F1`...) and the optic each body's faces make.
-- The user wants lens parts made: `cad export P.json --lens L1 --out DIR`; read `tools/cad/export.md`.
+- `inspect` first: unit, bodies (`B1`...), faces (`F1`...), the optic they make.
+- The user wants lens parts made: `cad export P.json --lens L1 --out DIR`, `cad spec` (its spec file); read
+  `tools/cad/export.md`.
 
 ## When not to use
 

@@ -300,13 +300,15 @@ class LensSurface:
 @dataclass(frozen=True)
 class Material:
     """The glass of an element: the Project's material id (``N-BK7``), its display name and maker when the Project or
-    catalog states them, and whether the medium is a gradient (GRIN) or birefringent one."""
+    catalog states them, and whether the medium is a gradient (GRIN) or birefringent one. ``index_law``: the refractive
+    index the record states, as a canonical text (``lens_source._index_law``)."""
 
     material_id: str
     display_name: str | None = None
     maker: str | None = None
     gradient: bool = False
     birefringent: bool = False
+    index_law: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -369,9 +371,10 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
 
     @property
     def part_id(self) -> str:
-        """An id of the nominal part itself (``P-1A2B3C4D5E``): a hash of its glass, thickness, outline and, for the front
-        and the back surface, the shape, clear aperture, own edge and coating. It holds no element or surface id, so
-        renumbering the elements keeps it; a change of the part gives another one, and equal parts share one."""
+        """An id of the nominal part itself (``P-1A2B3C4D5E``): a hash of its glass (id and refractive index), thickness,
+        outline and, for the front and the back surface, the shape, clear aperture, own edge, coating and diffractive
+        structure. It holds no element or surface id, so renumbering the elements keeps it; a change of the part gives
+        another one, and equal parts share one."""
 
         def number(text: str | None) -> str | None:
             return None if text is None else decimal_text(text)
@@ -379,10 +382,16 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
         def region(outline: Outline | None) -> list[Any] | None:
             return None if outline is None else [outline.shape, *map(decimal_text, outline.half_widths_text)]
 
-        content = [self.material.material_id, number(self.centre_thickness_text), region(self.outline),
+        def structure(phase: Diffractive | None) -> list[Any] | None:
+            return None if phase is None else [
+                number(phase.normalization_radius_text), [number(c) for c in phase.coefficients_text], phase.order,
+                number(phase.depth_um_text), number(phase.design_wavelength_nm_text), phase.blaze_order, phase.levels]
+
+        content = [self.material.material_id, self.material.index_law, number(self.centre_thickness_text), region(self.outline),
                    *([number(s.radius_text), number(s.conic_text) or "0", [number(a) for a in s.coefficients_text],
                       number(s.linear_text), s.cylinder_axis, region(s.clear_aperture), region(s.edge),
-                      None if s.coating is None else s.coating.coating_id] for s in self.surfaces)]
+                      None if s.coating is None else s.coating.coating_id, structure(s.diffractive)]
+                     for s in self.surfaces)]
         data = json.dumps(content, separators=(",", ":")).encode("ascii")
         return f"P-{hashlib.sha256(data).hexdigest()[:10].upper()}"
 

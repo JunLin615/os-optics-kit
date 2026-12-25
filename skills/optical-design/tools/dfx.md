@@ -27,8 +27,9 @@ kind: tool
   Only a run gives the angles of incidence (`FAB.AOI.*`).
 - `--family dfm,dfa,dft|all` (default all); `--rule ID`, `--skip ID`, `--lens ID`; `--plan DIR` (DFA).
 - `--requirements REQ.json` (`os-optics-kit.dfx-requirements`: CT, outline, form, slope error, radius tolerance,
-  chamfer, overrun, mount opening per part and surface); `--spec SPEC.json` (`cad export`). ISO `3/A(B/C)` in
-  `form.indication` or spec: B is the PV (default 546.07 nm). `form.text` is not read.
+  chamfer, overrun, mount opening per part and surface); `--spec SPEC.json` (`cad export`). ISO `3/A(B/C)`: B is
+  the PV (default 546.07 nm). Other ISO texts: `spec_texts`; own limits on `4/`, `5/`: an overlay.
+  Notice of another lens's `part_id`: fix it first (`cad spec --from`).
   Bundled limits: slope error over `window_mm` 1; form `definition` `IRREGULARITY` in the clear aperture, round parts.
 - `chamfer` (`{"width_mm","angle_deg"}`: face width, angle to surface; also in `--spec`) lowers edge and minimum
   thickness (round parts). `polishing_overrun_mm` adds domain `OVERRUN` (no bundled limits).
@@ -56,18 +57,17 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 ## Limits
 
-- `public-screening`: published capabilities, not supplier approved. Report id, status.
+- `public-screening`: published, not supplier approved. Report id, status.
 - DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; others OUT_OF_MODEL_SCOPE. No decision inside a
   BOUNDED interval.
 - A bare Project leaves `FAB.AOI.*`, `FAB.CA.MOUNT.MIN` NOT_EVALUATED (UNKNOWN): give data or `--skip`.
   Angles: recorded rays only.
-- HARD: body overlap, light-path contact, a plan's ERROR findings (`DFA.PLAN_ERRORS`).
+- HARD: body overlap, light-path contact, `DFA.PLAN_ERRORS`.
   `DFA.PLAN_INSERTION`: straight-down insertion in plan order. Tool access: not evaluated.
-- Diffractive surface: relief not checked (`notices`).
-- DFT counts: geometric feasibility; T/(2U) needs an overlay U bound by `applies_to`/`subjects`.
+- Diffractive relief: not checked.
+- DFT counts: geometric feasibility; T/(2U) needs an overlay U (`applies_to`).
 - Guide: `docs/en/dfx.md`.
 
 ## Version
 
 0.2.0 adds `pose` and finite rim evidence.
-0.1.0: first version.

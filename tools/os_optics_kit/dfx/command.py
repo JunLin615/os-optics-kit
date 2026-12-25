@@ -151,6 +151,19 @@ def geometry_notices(selection: Any) -> list[str]:
                     for o in part.omissions if o.drawn]
 
 
+def spec_texts(inputs: inp.Inputs) -> list[dict[str, Any]]:
+    """The ISO 10110 and roughness texts of the lens spec per element, each with what it states in fixed units (the form
+    ``3/`` is in its own row)."""
+
+    from . import requirements
+
+    if inputs.spec is None:
+        return []
+    found = requirements.for_parts(inputs.selection.parts, inputs.requirements, inputs.spec)
+    return [{"element_id": element_id, **declaration.as_dict()} for element_id, stated in found.items()
+            for declaration in (*stated.declarations, *(d for s in stated.surfaces.values() for d in s.declarations))]
+
+
 def run_check(args: Any) -> dict[str, Any]:
     families, families_default, selected_rules = parse_families(args.family, args.select)
     rules = [*_items(args.rule_ids), *selected_rules]
@@ -166,7 +179,8 @@ def run_check(args: Any) -> dict[str, Any]:
     loaded = inp.load(args, families=families)
     measurements = collect(loaded, profile, families)
     body = ev.evaluate(measurements, profile, selection)
-    body["notices"] = [*body["notices"], *geometry_notices(loaded.selection)]
+    body["notices"] = [*body["notices"], *loaded.notices, *geometry_notices(loaded.selection)]
+    body["spec_texts"] = spec_texts(loaded) if "DFM" in families else []
     document = rp.build_report(body, loaded.record(), tool_identity())
     out_dir = wc.prepare_output(out, args.overwrite, rp.PRODUCED, keep=files)
     paths = rp.write_report(document, out_dir)

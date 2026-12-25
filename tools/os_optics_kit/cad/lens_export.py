@@ -161,7 +161,7 @@ def _unread(entry: dict[str, Any]) -> list[dict[str, str]]:
 
 def export_lenses(args: Any) -> dict[str, Any]:
     from .. import _version
-    from . import lens_drawing, lens_source, lens_spec, lens_step
+    from . import lens_drawing, lens_source, lens_spec, lens_step, part_ids
 
     requested = _requested(args.lens)
     source = Path(args.project)
@@ -176,9 +176,9 @@ def export_lenses(args: Any) -> dict[str, Any]:
     selection = lens_source.read_selection(source, requested, configuration=args.configuration, catalog=args.catalog)
     not_selected: list[str] = []
     if spec is not None:
+        part_ids.refuse(spec, selection, selection.element_ids)
         lens_spec.check_part_keys(spec, selection.lens_ids)
-        exported = {part.element_id for part in selection.parts} | {p.element_id for p in selection.problems}
-        not_selected = sorted(key for key in spec.parts if key not in exported)
+        not_selected = sorted(key for key in spec.parts if key not in selection.element_ids)
 
     # Every part's spec first: a spec that does not fit a part (a surface it does not have) refuses the request.
     specs = {part.element_id: lens_spec.resolve(part, spec) for part in selection.parts}

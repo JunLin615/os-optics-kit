@@ -575,6 +575,29 @@ class ManufacturingTableTests(unittest.TestCase):
         entry, = (e for e in log["entries"] if e["code"] == "INDICATION_NOT_READ")
         self.assertIn("L1 states '3 / λ/4' for surfaces.S2.form", entry["detail"])
 
+    def test_a_test_diameter_stated_with_a_form_indication_reaches_the_table(self):
+        requirements = self.temp / "domain-requirements.json"
+        requirements.write_text(json.dumps({
+            "schema": "os-optics-kit.dfx-requirements", "schema_version": 1,
+            "parts": {"L1": {"surfaces": {
+                "S1": {"form": {"indication": "3/ 2(0.5)", "test_domain": {"diameter_mm": "3.5"}}},
+                "S2": {"form": {"indication": "3/ λ/4", "test_domain": {"diameter_mm": "3.25"}}}}}}}), encoding="utf-8")
+        out = self.temp / "domain"
+        code, _, err = _export(MANUFACTURING / "5000548a.json", out, "--requirements", requirements, "--xlsx")
+        self.assertEqual((code, err), (0, ""))
+        model, _, rows = _read(out)
+        front, back = (surface["form"] for surface in model["elements"][0]["surfaces"])
+        self.assertEqual((front["value"], back["value"]),
+                         tuple({"test_domain": {"kind": "DIAMETER", "diameter_mm": d}} for d in ("3.5", "3.25")))
+        self.assertTrue(rows[0]["front_form_converted"].endswith("; test diameter 3.5 mm"), rows[0]["front_form_converted"])
+        self.assertTrue(rows[0]["back_form_converted"].endswith("; test diameter 3.25 mm"))
+        self.assertIn("test diameter 3.5 mm", (out / "manufacturing.md").read_text(encoding="utf-8"))
+        header, *lines = _sheets((out / "manufacturing.xlsx").read_bytes())["Indications"]
+        names = [name for name, _ in header]
+        diameters = [(line[names.index("field")][0], line[names.index("value")], line[names.index("unit")][0])
+                     for line in lines if line[names.index("term")][0] == "test_diameter"]
+        self.assertEqual(diameters, [("surfaces.S1.form", ("3.5", True), "mm"), ("surfaces.S2.form", ("3.25", True), "mm")])
+
     def test_a_spec_part_that_names_no_lens_is_refused(self):
         spec = json.loads((MANUFACTURING / "spec.json").read_text(encoding="utf-8"))
         spec["parts"]["L9"] = {"part_number": "X"}
