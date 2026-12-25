@@ -29,6 +29,8 @@ that are not in a release yet come first, under "Unreleased".
 - `dfx check` screens the light on each lens surface and the mount around it. From a saved run (`dfx check RUN`) it reads the largest angle of incidence and how far it leaves the coating's stated range. It compares the clear aperture with the mount opening (`mount_opening_diameter_mm` in the requirements file, or the mount of an assembly plan). Where the run lacks some of the rays that reach a surface, the angle is a lower bound and never passes. (#119)
 - With an assembly plan, `dfx check` also reports whether each post holder, post and mount can be lowered straight to its place in the plan's order. Tool access is listed as a gap, because no input declares it. (#119)
 - Case `dfx-review`: a two-lens condenser that meets its optical target and is hard to make, with the `dfx check` rows it gets. (#118)
+- `os-optics-kit node mark REF delivery` and `node commit --mark delivery` answer `criteria_changes`: every criterion that was changed or dropped since the requirement first evaluated it, with the old and new value, the node and its reason, and the result under the original criterion. Changes of the system aperture, the sources and the measurement planes are listed beside it. (#229)
+- Skill page `workflows/delivery-depth/intake-notes.md`: example notes to the user for a production-yield request, a compact handheld design, a request that grows on the way, and the delivery. (#229)
 
 ### Changed
 
@@ -44,6 +46,7 @@ that are not in a release yet come first, under "Unreleased".
 - The external comparisons of the four interop cases were rerun with os-optics 0.19.0, and the case pages and guides name the versions used. The agreement figures are unchanged, except that the metasurface pages give 5.8 % as the largest spot-radius deviation of the test set: the earlier 4.3 % left out the 1.5 degree case. (#54)
 - `cad export` keeps the checked STEP file of a lens whose drawing cannot be laid out on one A3 sheet. The element is `INCOMPLETE` (it was `UNSUPPORTED` with no files), `missing_files` names the PDF and DXF, and the export is `INCOMPLETE` with exit 2.
 - The bundled `public-screening` profile is 2026.12.2. A Project checked without a saved run and mount openings now has `NOT_EVALUATED` DFM rows, so its DFM status is `UNKNOWN`, and `--fail-on warning` or `unknown` exits 1. Give the data, or skip `FAB.AOI.MAX`, `FAB.AOI.RANGE` and `FAB.CA.MOUNT.MIN`.
+- The tolerance, manufacturing table, CAD export and team pages link the delivery-depth rule: what nobody asked for is offered as a next step, not made. A missed criterion of the agent's own is reported as a limitation with a remedy. (#229)
 
 ### Fixed
 
