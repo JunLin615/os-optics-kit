@@ -455,6 +455,19 @@ def playwright_api():
     return sync_api
 
 
+#: browser log lines that do not say why it failed: the launch command, the desktop bus, stack frames and registers
+_LOG_NOISE = re.compile(r"^(<launch|\[pid=\d+\]\[(err|out)\] *(#\d+ 0x|\[end of stack|\*\*$|(\w+: [0-9a-f]{16} *)+$)|.*dbus)")
+
+
+def browser_failure(error):
+    """The first line of a Playwright error, with up to three lines of the browser's log that may say why.
+
+    Playwright appends the whole launch command, log and stack trace of a browser that stopped (15 kB)."""
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    told = [line for line in lines[1:] if line.startswith("[pid=") and not _LOG_NOISE.match(line)]
+    return " | ".join(re.sub(r"^\[pid=\d+\]\[\w+\] *", "", line)[:300] for line in [*lines[:1], *told[:3]])
+
+
 def capture(browser, page_path, png_path, width, height, timeout_s, transparent):
     api = playwright_api()
     stage = "browser launch"
@@ -479,7 +492,8 @@ def capture(browser, page_path, png_path, width, height, timeout_s, transparent)
         raise RenderError("CAPTURE_TIMEOUT", f"{stage} timed out after {timeout_s}s; inspect the HTML page "
                           "or increase --timeout-s") from None
     except api.Error as error:
-        raise RenderError("CAPTURE_FAILED", f"Chrome/Chromium could not capture the page: {error}") from None
+        raise RenderError("CAPTURE_FAILED", f"Chrome/Chromium could not capture the page: "
+                          f"{browser_failure(error)}") from None
 
 
 # ------------------------------------------------------------------------------------------- command
@@ -695,7 +709,7 @@ class BrowserSession:
             raise RenderError("CAPTURE_TIMEOUT", f"browser launch timed out after {self.timeout_s}s") from None
         except self.api.Error as error:
             self.__exit__(None, None, None)
-            raise RenderError("CAPTURE_FAILED", f"Chrome/Chromium could not start: {error}") from None
+            raise RenderError("CAPTURE_FAILED", f"Chrome/Chromium could not start: {browser_failure(error)}") from None
         return self
 
     def __exit__(self, *exc):
@@ -772,7 +786,8 @@ def render_shots(run_dir, shots, out_dir, *, size=DEFAULT_SIZE, background="stud
         raise RenderError("CAPTURE_TIMEOUT", f"{stage} timed out after {timeout_s}s; raise the timeout or "
                           "open the view with 'os-optics view RUN' to inspect it") from None
     except api.Error as error:
-        raise RenderError("CAPTURE_FAILED", f"Chrome/Chromium could not capture the page: {error}") from None
+        raise RenderError("CAPTURE_FAILED", f"Chrome/Chromium could not capture the page: "
+                          f"{browser_failure(error)}") from None
     finally:
         if not keep_html:
             page_path.unlink(missing_ok=True)
