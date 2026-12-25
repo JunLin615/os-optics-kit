@@ -23,7 +23,8 @@ kind: tool
 
 `SPEC.json`:
 
-- `base_project` (relative to the spec; `--base` overrides) and `max_evaluations` (optional cap on
+- `base_project` (relative to the spec; `--base` overrides), `configuration` (the one to study, when the Project
+  declares configurations) and `max_evaluations` (optional cap on
   runs, checked before any run; default none).
 - `parameters`: one or more items `{name, unit, values | range {start, stop, count}, ops}` (full grid); `ops` use the
   `edit` vocabulary with the placeholder `"$value"` (or `{"$value": {"scale", "offset"}}`).

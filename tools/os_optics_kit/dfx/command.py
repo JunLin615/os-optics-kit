@@ -140,6 +140,17 @@ def run_pose(args: Any) -> dict[str, Any]:
     return assembly.check_pose(document, assembly=specification, focus_mm=args.focus_mm, profile=profile)
 
 
+def geometry_notices(selection: Any) -> list[str]:
+    """What the checked geometry leaves out of the lenses: a diffractive structure (every row measures the base
+    surface) and the values of ``cad.lens_fields`` that may concern how a part is made."""
+
+    parts = [*selection.parts, *(p.part for p in selection.problems if p.part is not None)]
+    found = [f"{part.element_id} {surface.surface_id}: the rows measure the base surface; its diffractive structure (zones, "
+             "steps, relief depth) is not checked." for part in parts for surface in part.surfaces if surface.diffractive]
+    return found + [f"{part.element_id} {o.where}: {o.field} is not used by any row." for part in parts
+                    for o in part.omissions if o.drawn]
+
+
 def run_check(args: Any) -> dict[str, Any]:
     families, families_default, selected_rules = parse_families(args.family, args.select)
     rules = [*_items(args.rule_ids), *selected_rules]
@@ -155,6 +166,7 @@ def run_check(args: Any) -> dict[str, Any]:
     loaded = inp.load(args, families=families)
     measurements = collect(loaded, profile, families)
     body = ev.evaluate(measurements, profile, selection)
+    body["notices"] = [*body["notices"], *geometry_notices(loaded.selection)]
     document = rp.build_report(body, loaded.record(), tool_identity())
     out_dir = wc.prepare_output(out, args.overwrite, rp.PRODUCED, keep=files)
     paths = rp.write_report(document, out_dir)

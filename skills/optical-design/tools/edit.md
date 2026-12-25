@@ -12,6 +12,7 @@ kind: tool
 ## When to use
 
 - Find object IDs, current values, units, frames and supported operations: `--describe [--ids A,B]`.
+  `optical_model.values` is keyed by the `path` of `set_optical_model_value`; `--ids` takes a member's model id too.
 - Move, rotate or re-parameterize components, sources, observation planes or targets by ID.
 - Retry safely: a repeated identical edit reports `ALREADY_APPLIED` and writes nothing.
 
@@ -24,7 +25,8 @@ kind: tool
 
 - `BASE.json`: a Project (never modified).
 - `--edits EDITS.json`: a list of operations (or `{"ops": [...]}`): `set_component_pose`,
-  `set_source_model`, `set_observation_pose`, `set_target`, `set_component_product`, add/remove ops,
+  `set_source_model`, `set_observation_pose`, `set_target`, `set_component_product`, add/remove ops, `set_value` (any
+  other field: `address` such as `environment/pressure_pa`),
   `transform` (`selector`, `translation_mm`, `rotation`, `frame` `"design"` or `{"component": ID}`,
   `pivot`), and `set_optical_model_value` (`model_id`, `path`: a JSON pointer into the model such as
   `/surfaces/0/radius_mm` or `/surfaces/0/aspheric_coefficients/0`, `value`; a decimal string stays one). Numbers are in the field's unit (name suffix `_mm`, `_nm`, `_w`, `_deg`) or
@@ -58,16 +60,15 @@ os-optics-kit edit project.json --describe --ids L1
 os-optics-kit edit project.json --edits edits.json --out moved.json --run run-moved
 ```
 
-The moved lens misses the `focus_position` target: status FAIL, exit 1.
+The moved lens misses `focus_position`: FAIL, exit 1.
 
 ## Limits
 
 - Every operation applies to the unchanged base; an edit the engine refuses writes nothing.
 - Workspace frames (`{"group": ID}`) need a workspace; Project files have none (`FRAME_INVALID`).
+- A compound unit's `DERIVED` envelope grows with a moved member; a stated one refuses it (`MEMBER_OUTSIDE_ENVELOPE`).
 - `--describe` bands are advisory; the engine run decides validity.
 
 ## Version
 
 0.4.0: change-record fields open lists (`pointer`, list segments in `path`, `change`; `schema_version` 2).
-0.3.0 (os-optics-kit 0.6.0): `set_optical_model_value`.
-0.2.0 (os-optics-kit 0.2.0), verified with os-optics 0.13.0 and catalog release 2026-10-28.1.

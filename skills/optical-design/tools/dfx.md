@@ -56,15 +56,16 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 ## Limits
 
-- `public-screening`: published typical capabilities, not supplier approved. Report its id, status.
-- DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; others OUT_OF_MODEL_SCOPE. A limit inside a BOUNDED interval
-  is not decided.
+- `public-screening`: published capabilities, not supplier approved. Report id, status.
+- DFM surfaces: PLANE, SPHERE, CONIC, EVEN_ASPHERE; others OUT_OF_MODEL_SCOPE. No decision inside a
+  BOUNDED interval.
 - A bare Project leaves `FAB.AOI.*`, `FAB.CA.MOUNT.MIN` NOT_EVALUATED (UNKNOWN): give data or `--skip`.
-  Angles hold for the recorded rays only.
+  Angles: recorded rays only.
 - HARD: body overlap, light-path contact, a plan's ERROR findings (`DFA.PLAN_ERRORS`).
   `DFA.PLAN_INSERTION`: straight-down insertion in plan order. Tool access: not evaluated.
+- Diffractive surface: relief not checked (`notices`).
 - DFT counts: geometric feasibility; T/(2U) needs an overlay U bound by `applies_to`/`subjects`.
-- Guide: `docs/en/dfx.md` in the kit repository.
+- Guide: `docs/en/dfx.md`.
 
 ## Version
 

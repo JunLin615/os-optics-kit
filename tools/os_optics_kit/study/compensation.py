@@ -468,8 +468,18 @@ def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance
                                "message": "no trial gave exact objective values", "evaluations": count["n"]},
                       False, sweeps)
     if not converged:
-        return result(FAILED, {"code": "NOT_CONVERGED", "message": f"no convergence within {max_evaluations} "
-                               f"evaluations and {max_sweeps} sweeps", "evaluations": count["n"],
+        # One golden-section search down to the tolerance for each compensator in turn. Several need a second sweep, which
+        # shows that the first one settled.
+        sweep = sum(2 + math.ceil(math.log((c["bounds"][1] - c["bounds"][0]) / c["tolerance"]) / -math.log(_INVPHI))
+                    for c in compensators)
+        needed = f"the search takes about {sweep}" if len(compensators) == 1 else \
+            f"a sweep over the compensators takes about {sweep}, and at least two are needed"
+        limit = (f"{max_evaluations} evaluations: raise compensation.max_evaluations ({needed}), narrow the bounds or "
+                 "loosen the tolerances"
+                 if count["n"] >= max_evaluations else f"{max_sweeps} sweeps: raise compensation.max_sweeps or "
+                 "compensation.cost_tolerance")
+        return result(FAILED, {"code": "NOT_CONVERGED", "message": f"no convergence within {limit}",
+                               "evaluations": count["n"],
                                "sweeps": sweeps}, False, sweeps)
     out = result(SOLVED, None, True, sweeps)
     if out["at_bounds"]:

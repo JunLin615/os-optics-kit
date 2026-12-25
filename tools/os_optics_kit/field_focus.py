@@ -171,6 +171,10 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool, session: Any)
     if len(stops) != 1 or stops[0]["centre_mm"] is None:
         raise fp.FieldPointsError("FOCUS_STOP_REQUIRED", "one placed physical iris is required")
     stop = stops[0]
+    if pupil.on_design_z(base, source_id, stop, {"kind": fg.INFINITE})[0] is not base:
+        raise pupil.PupilError("PUPIL_GEOMETRY", "a focus table moves the objective along design +Z and needs the source "
+                               "on that axis: turn and shift the whole Project onto it first (os-optics-kit edit, op "
+                               "transform)")
     doc = pupil.prepare(base, source_id, request.plane, stop, {"kind": fg.INFINITE}, wave)
     reference = fp.reference_source(doc, source_id)
     reference["source_model"] = fp._with_lines(source["source_model"], lines)

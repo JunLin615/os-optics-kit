@@ -27,21 +27,21 @@ coaxial Project, in sequence. Not requested: offer it (`workflows/delivery-depth
   needs.
 - n_d needs the d line and V_d the d, F and C lines inside the glass's declared `valid_band_nm`; else the field is
   `null` and `SPEC_FIELD_MISSING` names the lines outside. A `CONSTANT_INDEX` glass has no V_d.
-- `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
-  one table per element with sources, missing fields).
+- `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (one
+  table per element).
 - With `--tolerance`: per element `tolerances` (the parameters that perturb it, their sampled offsets, contribution and
   RSS share per target) and `not_simulated`; `other_tolerances` belong to no element. Also
   `DIR/manufacturing-tolerances.csv`. Drawing tolerances come from `--spec`.
-- With `--xlsx`, `DIR/manufacturing.xlsx`: tables and loss log as sheets.
+- `--xlsx`: `DIR/manufacturing.xlsx`, tables and loss log.
 - `DIR/loss-log.json`: the `export zmx` loss log shape with `export: "manufacturing"`. It holds the Engine's table
   entries (`source: "engine"`) and the kit's (`source: "kit"`): `SPEC_FIELD_MISSING` (DEGRADED, one per element and
-  field) and `COATING_PERFORMANCE_ONLY`.
+  field), `COATING_PERFORMANCE_ONLY` and `DIFFRACTIVE_BASE_SURFACE` (sags without the relief).
 
 ## Exit codes
 
 - 0 `EXPORTED`.
-- 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a folded, decentred or
-  tilted system (`NON_COAXIAL_POSE`, ...) or a lens the kit cannot build (`GLASS_BODY_INVALID`, ...).
+- 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a system off the +Z
+  axis (`NON_COAXIAL_POSE`), a lens record (`COMPOUND_UNSUPPORTED`; `cad export` takes both) or an unbuildable lens.
 - 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
   quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
 - 4: input error: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),
@@ -50,5 +50,5 @@ coaxial Project, in sequence. Not requested: offer it (`workflows/delivery-depth
 
 ## Limits
 
-Rows are keyed by component id: renumbering components renames rows. ISO 10110 texts are carried, not
+Rows are keyed by component id: renumbering renames rows. ISO 10110 texts are carried, not
 interpreted. No PDF.

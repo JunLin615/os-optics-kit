@@ -1520,6 +1520,16 @@ def _aperture_summary(measurement: dict) -> dict:
                      for sample in (measurement["efno"] or {}).get("samples", [])]}
 
 
+def _missing_mtf(points: Sequence[dict]) -> list[dict]:
+    """Why MTF samples have no value: one row per reason, with the first message (it names what to change)."""
+    rows: dict[str, dict] = {}
+    for sample in (s for p in points for s in p["mtf"] if s["value"] is None):
+        reason = sample.get("reason") or sample["status"]
+        row = rows.setdefault(reason, {"reason": reason, "samples": 0, "message": sample.get("message")})
+        row["samples"] += 1
+    return list(rows.values())
+
+
 def summary(report: dict, out_dir: str | Path) -> dict:
     """The compact stdout document: status, files (paths that open from the working directory), counts, one row per
     point and the minima over all lines."""
@@ -1539,6 +1549,7 @@ def summary(report: dict, out_dir: str | Path) -> dict:
              "imaging": [path(entry["file"]) for entry in report["imaging"] if entry.get("identity")],
              "run": path(report["evaluated"]["run"])}
     points = report["points"]
+    missing = _missing_mtf(points)
     return {"status": report["status"], "out": Path(out_dir).as_posix(), "files": files,
             "counts": {"points": len(points), "evaluated": sum(p["status"] == EVALUATED for p in points),
                        "mtf_samples": sum(len(p["mtf"]) for p in points),
@@ -1552,6 +1563,7 @@ def summary(report: dict, out_dir: str | Path) -> dict:
             "minima": [{"frequency_cyc_per_mm": m["frequency_cyc_per_mm"], "value": m["all_lines"]["value"],
                         "status": m["all_lines"]["status"], "limiting_sample": m["all_lines"]["limiting_sample"]}
                        for m in report["minima"]],
+            **({"mtf_unavailable": missing} if missing else {}),
             **({"working_f": _aperture_summary(report["working_f"])} if "working_f" in report else {}),
             "execution": report["execution"]}
 

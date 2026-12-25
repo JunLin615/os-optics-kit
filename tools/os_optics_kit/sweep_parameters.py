@@ -8,6 +8,8 @@ Usage:
 SPEC.json (keys; units as in os-optics-kit edit):
   {
     "base_project": "base.json",                  # relative to SPEC.json; --base overrides
+    "configuration": "wide",                      # needed when the base Project declares configurations: the one
+                                                  # every sample changes and runs
     "parameters": [                               # 1 or more; several give the full grid (first one outermost)
       {"name": "l2_shift", "unit": "mm",          # unit of the values (nm/um/mm/m, deg/rad/mrad/urad, W/mW/uW,
                                                   # or omitted for a plain number)
@@ -376,6 +378,9 @@ def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_p
     normalized = normalize_spec(spec, build=build if build is not None else documents)
     if build is None and documents is None and base is None:
         raise wc.WorkflowError("SPEC_INVALID", "a base Project is required unless a build function is given")
+    configuration = {}
+    if build is None and documents is None:
+        base, configuration = wc.study_base(spec, base)
     parameters = normalized["parameters"]
     points = sample_points(parameters)
     if documents is not None and len(documents) != len(points):
@@ -417,7 +422,7 @@ def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_p
         base_project=None if base is None else {
             "file": None if base_path is None else Path(base_path).as_posix(),
             "project_hash": base_check.get("project_hash"), "engine_input_hash": base_check.get("engine_input_hash"),
-            "document_sha256": wc.canonical_digest(base)},
+            "document_sha256": wc.canonical_digest(base), **configuration},
         build_function=getattr(build, "__qualname__", repr(build)) if build is not None
         else ("documents supplied by the caller" if documents is not None else None),
         seed=None, sampling="deterministic grid",
