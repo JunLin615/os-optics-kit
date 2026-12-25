@@ -907,9 +907,11 @@ def _link_attempt(store: st.TreeStore, run: PathLike | None, evidence: Sequence[
                     end = registry.read_end(channel, case_id, n)
                     if not isinstance(end, dict) or end.get("run_manifest") != identity:
                         continue
-                    if not (isinstance(end.get("run_dir"), str) and Path(end["run_dir"]).resolve() == run_dir):
-                        continue
                     start = registry.read_attempt(channel, case_id, n) or {}
+                    recorded = registry.placed(  # where the run lies now, in a workspace that was moved or copied
+                        end.get("run_dir"), registry.former_workspace(channel, case_id, n, start, end), channel)
+                    if not (isinstance(recorded, str) and Path(recorded).resolve() == run_dir):
+                        continue
                     design = start.get("design") if registry.valid_design(start.get("design")) else None
                     # another requirement's attempt is not this tree's. An attempt that names none is, when this
                     # process has no host binding: the run was published before the workspace had a requirement, or
