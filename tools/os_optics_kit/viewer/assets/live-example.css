@@ -61,6 +61,20 @@
 .scope-card .sc-title { color: var(--ink-hi); font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .scope-card .sc-sub { color: var(--ink); overflow-wrap: anywhere; }
 @keyframes scope-wait { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+/* no run yet (live.js renderScope): the way to one, at the stage's foot, the opened Project's bench framed above it. It
+   comes in after a moment, when a host has had the time to name its conversation */
+.scope-card[data-why="start"] {
+  top: auto; bottom: calc(var(--side-bottom) + 10px); transform: translateX(-50%); display: block; width: max-content;
+  padding: 8px 12px; text-align: center; animation: start-in 0.4s 0.8s both;
+}
+.scope-card[data-why="start"] .sc-beat { display: none; }
+.scope-card[data-why="start"] .sc-title { font-size: 12px; }
+.scope-card[data-why="start"] .sc-sub {
+  margin-top: 3px; font: 500 11px/1.4 var(--mono); user-select: text; pointer-events: auto;
+}
+.scope-card .sc-sub span { display: inline-block; max-width: 100%; }   /* an option stays with its value */
+.gl-note:not([hidden]) ~ .scope-card[data-why="start"] { display: none; }
+@keyframes start-in { from { opacity: 0; } }
 .scope-bar {
   position: absolute; z-index: 25;
   top: calc(var(--top-h) + 12px);
@@ -88,8 +102,13 @@
 #live-app.example-on .scope-card, #live-app.example-on .scope-bar { display: none; }
 /* a frame too narrow to hold the banner between the columns: they start under it (--banner-b: its foot, live.js) */
 #live-app.banner-over :is(.seats, .results) { top: calc(var(--banner-b) + 10px); }
-#live-app.banner-over .results { overflow: hidden auto; scrollbar-width: none; pointer-events: auto; }
-#live-app.banner-over .results::-webkit-scrollbar { display: none; }
+/* a short window: the banner's words run on as one paragraph beside its button, and the bench is framed under it */
+@media (min-width: 401px) and (max-height: 580px) {
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar { flex-wrap: nowrap; padding: 5px 6px 5px 10px; gap: 10px; font-size: 11px; line-height: 1.35; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-text { display: block; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-title { font-size: 12px; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-title::after { content: " "; }
+}
 @media (max-width: 400px) {
   /* its badge, its title and its words run on as one paragraph, the button under it */
   :root:not([data-os-optics-layout="workspace"]) .scope-bar:not([hidden]) { display: block; font-size: 11px; }
@@ -114,6 +133,10 @@
   left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2); top: calc(var(--ws-stage-t) + var(--ws-stage-h) / 2);
   max-width: min(520px, calc(var(--ws-stage-w) - 32px)); border-radius: var(--ws-radius-sm); font-family: var(--ws-font);
 }
+:root[data-os-optics-layout="workspace"] .scope-card[data-why="start"] {
+  top: auto; bottom: calc(100vh - var(--ws-stage-t) - var(--ws-stage-h) + 10px); max-width: min(520px, calc(var(--ws-stage-w) - 16px));
+}
+:root[data-os-optics-layout="workspace"] .scope-card[data-why="start"] .sc-sub { font-family: var(--ws-code); }
 :root[data-os-optics-layout="workspace"] .scope-bar {
   top: calc(var(--ws-stage-t) + 10px); left: calc(var(--ws-stage-l) + var(--ws-stage-w) / 2);
   width: max-content; max-width: min(760px, calc(var(--ws-stage-w) - 24px));
