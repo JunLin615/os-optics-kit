@@ -54,6 +54,7 @@ that are not in a release yet come first, under "Unreleased".
 - `dfx check --spec` uses the `3/` form text of the lens spec, which it used to carry without reading. A spec whose form rows were `NOT_EVALUATED` can now get a decision, so a `--fail-on` result can change. (#121)
 - `figure` shows legend wavelengths to 0.01 nm.
 - The published cases' image records name their inputs in the Engine's Project schema 1.15.0. No image changed. `cases verify` with os-optics 0.19.0 reports a different `engine_input_hash` for them, because that release still writes schema 1.14.
+- `os-optics-kit fans` and `os-optics-kit field` read a saved run once instead of starting the Engine for every path, plane and wavelength: a run with ten fields takes well under a second after start-up instead of about 20-40 s, and one with 80 fields a few seconds instead of minutes. Results, refusals and file formats are unchanged. Both now use the Engine installed with the Kit, as the other commands do; an `os-optics` found on the PATH is used only when none is installed.
 
 ### Fixed
 
@@ -131,6 +132,8 @@ that are not in a release yet come first, under "Unreleased".
 - `figure` shows the image plane of a telescope with a central obstruction. It was left out because the chief ray stops at the secondary mirror.
 - `figure` handles very large lenses: a 1 m objective takes seconds where the browser ran out of memory.
 - The power plot keeps the scale of the source when a plane receives nothing, has only an upper bound or has no value, and shows the bound.
+- The metasurface example's step 4 counts the 1.5 degree test case in `test_max_abs`, and its field-angle rows state the relative focus error.
+- `modulator place`: light that leaves a DMD along the face normal reads 0 degrees off it. Depending on how the platform rounds, it could read about 1e-6 degrees, which also failed a test on some computers.
 
 ## 0.10.0
 
