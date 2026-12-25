@@ -58,6 +58,7 @@ def test_another_image_run_blocks_candidate_even_when_all_assessments_match(loca
     entry = result["cases"][0]
     assert entry["baseline_checks"] == {"outcome": "MATCH", "image_run": "MISMATCH"}
     assert entry["actual"] == entry["expected"]
+    assert "the design is reproduced" in entry["note"]
     assert result["status"] == entry["baseline_result"] == entry["result"] == "MISMATCH"
     assert [diff["field"] for diff in entry["differences"]] == ["images.run.engine_input_hash"]
     assert entry["candidate"] == {"decision": "NOT_RUN", "reason": "BASELINE_NOT_REPRODUCED"}

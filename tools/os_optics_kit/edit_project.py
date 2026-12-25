@@ -560,7 +560,11 @@ def main(argv=None):
         args = parser.parse_args(argv)
         if args.describe:
             ids = [i for i in args.ids.split(",") if i] if args.ids else None
-            return {"status": "DESCRIBED", **describe(wc.read_json(args.base), ids)}
+            document = wc.read_json(args.base)
+            if not isinstance(document, dict) or document.get("schema") != "opensci.project":
+                raise wc.WorkflowError("PROJECT_INVALID", f"{args.base} is not an OS Optics Project (its schema is not "
+                                       f"opensci.project); 'os-optics project check \"{args.base}\"' says more")
+            return {"status": "DESCRIBED", **describe(document, ids)}
         if args.edits is None or args.out is None:
             raise ValueError("--edits and --out are required (or use --describe)")
         wc.refuse_directory(args.out)

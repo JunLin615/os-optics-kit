@@ -414,9 +414,23 @@ def sync_directory(directory):
 def read_json(path):
     """The JSON document of a file. UTF-8, with or without a byte-order mark, and UTF-16 or UTF-32 read alike
     (``json.detect_encoding``): Windows PowerShell 5.1 writes UTF-16 with a mark for ``tool > file.json`` and UTF-8
-    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell."""
+    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell. A file that is not JSON
+    raises a ``JSONDecodeError`` that names it."""
     with open(path, "rb") as handle:
-        return json.loads(handle.read())
+        data = handle.read()
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise json.JSONDecodeError(f"{path} is not valid JSON: {exc.msg}", exc.doc, exc.pos) from None
+
+
+def not_a_run(path, what="a run directory"):
+    """Why ``path`` is not ``what`` and the command that writes a run: the message for a refused path."""
+    path = Path(path)
+    found = "it does not exist" if not path.exists() else "it is a file" if path.is_file() \
+        else "it holds no manifest.json"
+    project = f'"{path}"' if path.is_file() and path.suffix.lower() == ".json" else "PROJECT.json"
+    return f"{path} is not {what}: {found}; 'os-optics project run {project} --out-dir RUN' writes a run"
 
 
 def run_catalog_identity(rows):
