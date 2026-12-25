@@ -1479,7 +1479,8 @@ class LiveHub:
             if binding != "own":
                 self._unbound_locked(att, binding)
                 return
-            if summary is not None and summary.get("is_current_result"):
+            current = summary is not None and bool(summary.get("is_current_result"))
+            if summary is not None and current:
                 att.result_state = "verified"
                 att.spots = spots
                 summary = {**summary, "spots": spots}
@@ -1489,7 +1490,9 @@ class LiveHub:
                 return
             else:
                 self._no_result_locked(att, "not-current", reasons)
-            if att.session is None and summary is not None:
+            # What was verified is what the attempt shows, whatever session it has by now: a preview says nothing of
+            # its result, and a run session built meanwhile may not have been read yet.
+            if summary is not None and (current or att.session_kind != "run"):
                 att.summary = summary
                 self._emit_locked({"kind": "snapshot", "case_key": att.case_key, "attempt": att.n,
                                    "snapshot": summary})
