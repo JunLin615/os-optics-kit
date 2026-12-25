@@ -63,7 +63,7 @@ append-only journal:
 | Ledger | User changes and external constraints (with their source), the team's assumptions, criteria and strategies (revisable, each version kept), facts (with evidence), views (interpretations) and methods (with conditions, evidence strength and counterexamples). Metric entries say whether they are the final goal, a proxy or a diagnostic. |
 | Routes | Each technical route, its design intent and status (active, paused, stopped). A route works on its own solution of the design tree, by default the solution of the same name, so two routes never write the same line of nodes. Stopping a route records a decision to stop investing, not a proof that it cannot work. |
 | Tasks | Delegated work: the mandate, its revisions, handoff notes between instances and the result. A task outlives the helpers that work on it. |
-| Reviews | Two-stage independent reviews: `reviews/R1/brief-initial.md`, `initial.md`, `brief-history.md`, `final.md`. |
+| Reviews | Two-stage independent reviews: `reviews/R1/brief-initial.md`, `initial.md`, `brief-history.md`, `final.md`. The reviewer writes each judgement to a file named after the review and submits it. |
 | Skills | Task-scope private skills; project and user scopes live elsewhere (below). |
 
 ## Roles
@@ -89,6 +89,19 @@ which), and `team review history ID` is refused until the first judgement is sub
 and the final judgement is refused (`HISTORY_NOT_READ`) until its writer has read the history. Starting the same
 review again (same kind, focus, conversation, basis, mandate and inputs, no judgement yet) returns it with `reused: true`, so a retry
 opens no duplicate.
+
+`path` is relative to the workspace. `prompt` names the brief by its full path, so a helper that works in another
+folder can open it. The reviewer writes its judgements to files named after the review and submits them:
+
+```sh
+os-optics-kit team review submit R1 R1-initial.md --stage initial
+os-optics-kit team review history R1
+os-optics-kit team review submit R1 R1-final.md --stage final
+```
+
+With one common name such as `initial.md`, two reviewers in one folder overwrite each other's file. `team review
+submit` therefore refuses a text that another review already holds (`REVIEW_JUDGEMENT_DUPLICATE`, `review` names it).
+Submitting the same text to the same review again returns the recorded submission with `repeated: true`.
 
 ### Freeze the inputs to a review
 

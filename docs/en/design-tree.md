@@ -29,7 +29,7 @@ os-optics-kit node solution status NAME active|abandoned|chosen [--reason TEXT]
 os-optics-kit node solution title NAME TITLE [--workspace DIR]
 os-optics-kit node mark REF milestone|delivery [-m MSG]
 os-optics-kit node unmark REF milestone|delivery [--workspace DIR]
-os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes]
+os-optics-kit node verify [REF] [--solution NAME] [--no-engine] [--all-nodes] [--repair]
 os-optics-kit node reproduce REF [--keep DIR]
 os-optics-kit node log [REF] [--all] [--graph] [--limit N]
 os-optics-kit node show REF [--project]
@@ -439,7 +439,7 @@ reads it instead of walking the log.
 
 ## Verify and reproduce
 
-`node verify` checks the record against itself and changes nothing:
+`node verify` checks the record against itself and changes nothing (except with `--repair`, below):
 
 ```bash
 os-optics-kit node verify
@@ -468,6 +468,7 @@ one line. The problems of `refs`, `solutions` and `marks` carry a `code`:
 | Code | Where | It means |
 | --- | --- | --- |
 | `TREE_OBJECT_MISSING` | `refs` | a branch or `HEAD` names a node that is not stored |
+| `TREE_OBJECT_CORRUPT` | `refs` | a branch file or `HEAD` cannot be read; the `message` names the `--repair` command |
 | `HEAD_DANGLING` | `refs` | `HEAD` names a solution that has no node; the next commit settles it |
 | `HEAD_MISSING` | `refs` | the tree has branches and no `HEAD`; the next commit writes it |
 | `SOLUTION_BRANCH_MISSING` | `refs` | a solution has stored nodes and no branch file; the `message` names the `node ref NAME NODE` that restores it at its newest node (until then a commit to it is refused with the same code) |
@@ -479,6 +480,32 @@ one line. The problems of `refs`, `solutions` and `marks` carry a `code`:
 names the `main` an earlier kit wrote when it made the tree and nobody committed to. `SOLUTION_FROM_MISMATCH`: a
 solution's record starts from another node than its first node's parent (its first commit named another
 `--parent`); `node status` and the Viewer follow the node.
+
+### Repair after a power loss
+
+`VERSION` and the files under `refs/` are written durably, like nodes. A disk that does not keep that promise can still
+leave one empty or full of NUL bytes when the power fails. Every command is then refused with `TREE_OBJECT_CORRUPT`,
+and the message names the command that helps:
+
+```bash
+os-optics-kit node verify --repair
+```
+
+It writes the damaged file again when the records leave one possible content, keeps the damaged file beside it as
+`<name>~damaged`, and then verifies the whole tree. The result carries `repair`:
+
+- `restored`: the files written again (`path`, `value`, `kept`). `VERSION` has one possible content. A branch gets the
+  node its last event names.
+- `undecided`: what the records do not settle. For a branch, the `message` says why, `candidates` lists the possible
+  nodes and nothing is written. Compare them with `node show` and choose with the `node ref NAME NODE` the message
+  gives. This happens when a change was interrupted (the branch held the node before or after it), when a stored
+  node that no event names may be newer, or when the journal itself is damaged. A `HEAD` that cannot be told is moved
+  aside: the tree then has none, and the next commit that names its solution writes it.
+
+A `VERSION` that states another schema version is never replaced. No node, artifact or recorded event is changed.
+While the branch of an interrupted change is damaged, writing commands are refused, so the evidence stays. The same
+holds for any damaged file under `refs/` while the journal's last line is cut off. Several branches may be undecided at
+once: choose every one of them before you run the repair again.
 
 `node reproduce REF [--keep DIR]` answers a different question: does the design still give the recorded numbers?
 
@@ -672,7 +699,7 @@ milestone` releases it. Its result counts them under `pinned`.
 | `VARIANT_BASELINE_PROTECTED` | inside a host, a commit or ref update would move another solution than the one the process is bound to ("you are bound to solution X of requirement Y; B is another solution: commit without --branch, or change solution with the host's `requirement` tool (action solution)"); or a process bound to a requirement without a solution of its own (an earlier host) would continue the solution the host bound another conversation to: the message names the `node commit FILE --branch NAME` to give on every commit, or the host's `requirement` tool |
 | `SOLUTION_BRANCH_MISSING` | a commit to a solution whose stored nodes have lost their branch file: restore it with the `node ref NAME NODE` the message names |
 | `TREE_VERSION_UNSUPPORTED` | `VERSION` names another schema version (`found`, `supported`) |
-| `TREE_OBJECT_CORRUPT` | a stored object, node, artifact, ref, event or `VERSION` does not validate (`kind`, `path`, `expected`, `actual`) |
+| `TREE_OBJECT_CORRUPT` | a stored object, node, artifact, ref, event or `VERSION` does not validate (`kind`, `path`, `expected`, `actual`); for a ref or `VERSION` the message names the `node verify --repair` that restores it |
 | `TREE_OBJECT_MISSING` | a file a node references is gone (`kind`, `path`) |
 | `TREE_LOCK_BUSY` | another writer held the lock for 30 s |
 | `TREE_LOCK_UNAVAILABLE` | the file system offers no byte locks |

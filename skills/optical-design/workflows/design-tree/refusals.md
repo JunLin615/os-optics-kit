@@ -26,7 +26,7 @@ changes nothing. Do the next step once. Never repeat a command unchanged.
 | `TREE_LOCK_BUSY`, `TREE_PUBLISH_FAILED`, `REQUIREMENT_NOT_CREATED` | another process was in the way | once more, else report it |
 | `TREE_LOCK_UNAVAILABLE` | no file locks here (a network share) | a workspace on a local disk |
 | `WRITE_DENIED` | no writing there; reads work | the person chose Read Only: tell them; no requirement chosen yet: as `REQUIREMENT_CHOICE`; bound, outside the workspace: write in it or tell the person; else a folder you may write |
-| `TREE_OBJECT_CORRUPT`, `TREE_OBJECT_MISSING` | a stored file damaged or gone | `node verify`; go on from an intact node; tell the user |
+| `TREE_OBJECT_CORRUPT`, `TREE_OBJECT_MISSING` | a file damaged or gone | `node verify [--repair]`; go on from an intact node; tell the user |
 | `TREE_VERSION_UNSUPPORTED` | a newer kit wrote it | upgrade the kit |
 | `DESIGN_ID_INVALID`, `DESIGN_WORKSPACE_MISMATCH` | bad host settings, or another `--workspace` | leave `--workspace` out; else report it |
 
