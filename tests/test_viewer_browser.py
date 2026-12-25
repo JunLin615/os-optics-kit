@@ -1488,18 +1488,14 @@ def _live_project(path: Path, power_w: float, *, compute_budget: dict | None = N
 
 def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     """``live run`` of ``project`` (the Engine for real, a verified result); returns its ``{"live": ...}`` identity."""
+    import io
+
+    from os_optics_kit.live.capture import run_stream
     from tests.workflow_fixtures import catalog_available, pinned_catalog
 
     release = pinned_catalog(project)
     if release is not None and not catalog_available(release):
-        pytest.skip(f"catalog release {release}, which {project} pins, is not stored here")
-    import io
-
-    from os_optics_kit.live.capture import run_stream
-    from tests.workflow_fixtures import catalog_available
-
-    if re.search(r'"catalog_version":\s*"', project.read_text(encoding="utf-8")) and not catalog_available():
-        pytest.skip("no catalog release is installed")
+        pytest.skip(f"catalog release {release}, which {project.name} pins, is not stored here")
     err = io.StringIO()
     code = run_stream(project, out_dir, channel=channel, stdout=io.StringIO(), stderr=err, **options)
     assert code in (0, 1, 2, 3), (code, err.getvalue())
