@@ -130,8 +130,8 @@
     const offset = (low + high) / 2;
     check(Number.isFinite(offset) && (high - low) / 2 <= TRACE_MM &&
           centres.every(p => Math.abs(dot(n, p) - offset) <= TRACE_MM),
-      'Chief rays and lens centres do not share one plane.',
-      '主光线与镜组中心未共面，不能绘制为同一截面。');
+      'Chief rays and lens centres do not share one plane. The 3D view shows this system.',
+      '主光线与镜组中心未共面，不能绘制为同一截面。可用三维视图查看。');
 
     // Prefer an axial through-ray in a lens stack. In a folded path use the
     // entrance direction. Break ties by beam ID instead of viewer order.
@@ -380,8 +380,8 @@
       // A stop may be just a prescription entry with no physical plate.
       if (surface.role === 'APERTURE_STOP' && !part.meshes.some(m => m.surface === surface.surface_id)) continue;
       const name = clean(part.id) + ' / ' + clean(surface.surface_id);
-      check(crossed.has(surface.surface_id), 'No section of surface ' + name + '.',
-        '没有切到光学表面 ' + name + '。');
+      check(crossed.has(surface.surface_id), 'No section of surface ' + name + '. The 3D view shows this system.',
+        '没有切到光学表面 ' + name + '。可用三维视图查看。');
     }
     return groups;
   }

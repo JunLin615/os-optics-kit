@@ -12,6 +12,7 @@
     return context.measureText(value).width * size / 100;
   }
 
+  // In auto mode a short name is shown as it is and a longer one as a number. 'names' also shows the longer names.
   function captions(s, mode) {
     const prefix = {thin:'L', glass:'L', prism:'P', stop:'S', mirror:'M', plane:'D',
       filter:'F', grating:'G', rotator:'FR', splitter:'BS', waveplate:'WP', polarizer:'POL', emitter:'E'};
@@ -20,7 +21,7 @@
       const name = o.caption.trim();
       const p = prefix[o.type] || 'E';
       counts.set(p, (counts.get(p) || 0) + 1);
-      if (mode === 'ids' || (mode !== 'numbers' && name && name.length <= (s.optics.length > 8 ? 4 : 10))) return name;
+      if (mode === 'ids' || (mode !== 'numbers' && name && name.length <= (mode !== 'names' && s.optics.length > 8 ? 4 : 10))) return name;
       return p + counts.get(p);
     });
   }
@@ -90,7 +91,18 @@
     return hi >= lo;
   }
 
+  // More than eight elements often leave no room for their names. Use the names when
+  // every one of them finds a free place next to its element.
   function place(s, a, ch, map, layout, region, first, reserved, prefix) {
+    const put = mode => arrange(s, a, ch, map, {...layout, label_mode: mode}, region, first, reserved, prefix);
+    if (layout.label_mode === 'auto' && s.optics.length > 8) {
+      const named = put('names');
+      if (!named.risk.length && !named.distant) return named;
+    }
+    return put(layout.label_mode);
+  }
+
+  function arrange(s, a, ch, map, layout, region, first, reserved, prefix) {
     const {lw, fs, guide, ink} = a;
     const boxes = s.optics.map(o => [...map(o.box.slice(0,2)),...map(o.box.slice(2))]);
     const rays = [];
@@ -104,6 +116,7 @@
     const width = a.width;
     const overlaps = (r,b,gap) => !(r[2]+gap<b[0] || r[0]>b[2]+gap || r[1]>b[3]+gap || r[3]+gap<b[1]);
     const used = reserved.slice(), leaders = [], labels = [], positions = [], risk = [];
+    let distant = false;
     const names = captions(s, layout.label_mode);
     const order = boxes.map((box, i) => ({box, i:first+i, edit:layout.labels[first+i], name:names[i]}));
     order.sort((a,b) => Number(!!b.edit.at)-Number(!!a.edit.at) || a.box[0]-b.box[0]);
@@ -140,6 +153,7 @@
       if (score>=1e4 || fontSize < .8*nominal) risk.push(i);
       const u = clamp(x,box[0],box[2]), v = clamp(y,box[1],box[3]);
       const mag = Math.hypot(x-u,y-v);
+      distant ||= mag > fontSize*2.4;
       if (mag>fontSize*1.9 || Math.abs(x-cx)>Math.max((box[2]-box[0])/2,fontSize)) {
         const dx = (x-u)/mag, dy = (y-v)/mag;
         const trim = Math.min(hh/Math.max(Math.abs(dy),1e-8),hw/Math.max(Math.abs(dx),1e-8))+.28;
@@ -148,7 +162,7 @@
       labels.push(text(x,y,value,fontSize,ink,'middle',a.article || a.video ? 500 : 400,
         ' data-label="'+i+'"'));
     }
-    return {body:group(prefix+'leaders',leaders.join('')) + group(prefix+'labels',labels.join('')), positions, risk};
+    return {body:group(prefix+'leaders',leaders.join('')) + group(prefix+'labels',labels.join('')), positions, risk, distant};
   }
 
   scope.OSOFigureLabels = {font, captions, legend, scaleBar, place};

@@ -60,7 +60,7 @@
     const a = P.style(layout);
     const {width, fs, lw, ink, guide, narrow, video, article} = a;
     const edge = narrow ? 4.5 : article ? 6 : 8;
-    const sides = view.sides || [view];
+    const sides = scope.OSOFigureState.shorten(view,layout.input_mm);
     const count = sides.length;
     const panels = sides.map((s,i) => {
       const ch = P.channels(s, layout, a);
@@ -143,7 +143,8 @@
     const rows = Math.round(height/width*pixels);
     const dpi = video || article ? pixels*25.4/width : layout.png_dpi;
     const desc = panels.map(({s}) => s.pl.name + ' · ' + s.pl.horizontal + ' horizontal, ' +
-      s.pl.vertical + ' vertical' + (Number.isFinite(s.pl.offset) ? ', ' + s.pl.normal + ' = ' + n(s.pl.offset) + ' mm' : '')).join('. ');
+      s.pl.vertical + ' vertical' + (Number.isFinite(s.pl.offset) ? ', ' + s.pl.normal + ' = ' + n(s.pl.offset) + ' mm' : '')).join('. ') +
+      (layout.input_mm == null ? '' : ' · incoming light drawn over its last ' + n(layout.input_mm) + ' mm');
     const basis = view.pl.basis;
     const orientation = basis ? ' · ' + ['u','v','n'].map(k => k.toUpperCase()+' = ('+
       basis[k].map(n).join(', ')+')').join(', ') : '';

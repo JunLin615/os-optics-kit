@@ -6,12 +6,14 @@ import copy
 import json
 import math
 from pathlib import Path
+import shlex
 from xml.etree import ElementTree as ET
 
 import numpy as np
 import pytest
 
-from os_optics_kit import figure
+from os_optics_kit import cli, figure
+from tests import lens_export_fixtures as lenses
 from tests.test_figure_cli import put
 from tests.test_figure_output_browser import download, offline
 from tests.test_figure_output_browser import executable as executable  # fixture
@@ -245,3 +247,95 @@ def test_a_path_off_the_design_planes_keeps_every_facet():
     flat, drifting = scene(0), scene(.0005)
     assert _size(figure._cut_only(flat)) < _size(flat)
     assert figure._cut_only(drifting) == drifting
+
+
+def strokes(out, group):
+    """Colour, dash pattern, dash offset and points of each line in a group of the drawing."""
+    return [(el.get("stroke"), el.get("stroke-dasharray"), el.get("stroke-dashoffset"), el.get("d"))
+            for el in groups(out)[group].iter() if el.tag.endswith("}path") and el.get("fill") == "none"]
+
+
+def test_wavelengths_on_one_path_all_show(executable, tmp_path):
+    """The wavelengths of an achromat share their path. Drawn over one another only the last colour was visible."""
+    document = json.loads((CASE / "achromatic-imaging" / "project.json").read_text(encoding="utf-8"))
+    out = drawn(tmp_path, document, "--wavelength-nm", "all", "--browser", executable)
+    wave_colours = {line[0] for i in (1, 2, 3) for line in strokes(out, f"fig-1-fan-{i}")}
+    assert len(wave_colours) == 3
+    chief = [line for line in strokes(out, "fig-1-trace") if line[1] and line[0] in wave_colours]
+    by_path = {}
+    for colour, _dash, offset, d in chief:
+        by_path.setdefault(d, set()).add((colour, offset))
+    # On a leg common to all three, each colour has its own turn.
+    assert any({c for c, _ in turns} == wave_colours and len({o for _, o in turns}) == 3 for turns in by_path.values())
+    # One wavelength alone keeps its solid line.
+    single = drawn(tmp_path, document, "--wavelength-nm", "587.5618", "--browser", executable, name="single")
+    assert all(dash is None for _c, dash, _o, _d in strokes(single, "fig-1-trace"))
+
+
+def test_a_system_without_a_section_is_sent_to_the_3d_view(executable, tmp_path, capsys):
+    """A periscope turns the light out of the table. The refusal names a command that draws it."""
+    from os_optics.local import run_optical_project
+
+    def tilted(name, position, quaternion):
+        part = component(name, "mirror", position, unit(0), optical_model_id="FM")
+        part["nominal_pose"]["quaternion_wxyz"] = quaternion
+        return part
+
+    s, c = math.sin(math.pi / 8), math.cos(math.pi / 8)
+    document = project([source([0, 0, 0], unit(0)), tilted("M1", [60, 0, 0], [c, 0, -s, 0]),
+                        tilted("M2", [60, 0, 80], [s, -c, 0, 0])], ([60, 60, 80], unit(90)), [mirror("FM")])
+    run = tmp_path / "a run"
+    run_optical_project(document, output_dir=run)
+    capsys.readouterr()
+    assert figure.main([str(run), "--out", str(tmp_path / "none"), "--browser", executable]) == 4
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "FIGURE_FAILED" and "Page.evaluate" not in error["message"]
+    command = shlex.split(error["recovery"].partition(": ")[2])
+    assert command[:3] == ["os-optics-kit", "render", run.as_posix()]
+    command[command.index("DIR")] = str(tmp_path / "views")
+    assert cli.main([*command[1:], "--html-only"]) == 0
+
+
+def train(names, step, start):
+    """Lenses on one axis along Z."""
+    return lenses.project([lenses.source(start)] + [lenses.component(n, "L1", step * i) for i, n in enumerate(names)],
+                          [lenses.biconvex()], [lenses.observation("detector", step * len(names))])
+
+
+def test_names_of_many_elements_are_kept_where_they_fit(executable, tmp_path):
+    names = [f"LENS-{i:02d}" for i in range(1, 10)]
+    wide = drawn(tmp_path, train(names, 60, -60), "--format", "both", "--editor", "--browser", executable, name="wide")
+    assert set(names) <= set(texts(wide))
+    with offline(executable, wide / "figure.html") as page:
+        assert page.locator("#label").input_value() == names[0]
+    tight = drawn(tmp_path, train(names, 9, -30), "--width-mm", "90", "--browser", executable, name="tight")
+    assert "L1" in texts(tight) and not set(names) & set(texts(tight))
+
+
+def test_a_long_object_space_is_shortened_on_request(executable, tmp_path):
+    """The lenses get the width the incoming light took, and the choice stays with the layout and the editor."""
+    document = train(["L-A", "L-B", "L-C"], 12, -900)
+
+    def width(out, stem="paper"):
+        numbers = [float(v) for el in groups(out, stem)["fig-1-element-1"].iter() if el.get("d")
+                   for v in el.get("d").replace("M", " ").replace("L", " ").replace("Z", " ").split()]
+        return max(numbers[::2]) - min(numbers[::2])
+
+    whole = drawn(tmp_path, document, "--browser", executable, name="whole")
+    out = drawn(tmp_path, document, "--input-mm", "40", "--lock-frame", "--editor", "--browser", executable, name="short")
+    assert width(out) > 5 * width(whole)
+    layout = json.loads((out / "paper.layout.json").read_bytes())
+    assert layout["input_mm"] == 40
+    x0, _y0, x1, _y1 = layout["frame_mm"][0]
+    assert -40.1 <= x0 < -30 and x1 < 60
+    again = drawn(tmp_path, document, "--layout", str(out / "paper.layout.json"), "--browser", executable, name="again")
+    assert (again / "paper.svg").read_bytes() == (out / "paper.svg").read_bytes()
+    pair = drawn(tmp_path, document, "--input-mm", "40", "--plane", "paired", "--browser", executable, name="pair")
+    assert width(pair) > 5 * width(whole)
+    with offline(executable, out / "figure.html") as page:
+        page.set_viewport_size({"width": 1250, "height": 880})
+        assert page.locator("#input-mm").input_value() == "40"
+        page.locator("#input-mm").fill("")
+        page.locator("#input-mm").press("Enter")
+        assert json.loads(download(page, "#save-layout"))["input_mm"] is None
+        assert download(page, "#save-svg").decode().endswith((whole / "paper.svg").read_text(encoding="utf-8"))

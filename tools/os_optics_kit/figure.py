@@ -51,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
                    type=lambda name: name.upper() if name.lower() in ("xy", "xz", "yz", "uv") else name.lower())
     p.add_argument("--wavelength-nm", metavar="NM|all", help="a traced wavelength in nm, or all")
     p.add_argument("--detail", metavar="MEMBER|waist", help="enlarge an element or a crossing of marginal rays")
+    p.add_argument("--input-mm", type=float, metavar="N",
+                   help="draw only the last N mm of the incoming light before the first part, for a long object space")
     p.add_argument("--magnification", type=int, choices=(2, 4, 8, 16, 32, 64, 128))
     p.add_argument("--width-mm", type=int, choices=(90, 180), help="paper column width")
     p.add_argument("--dpi", type=int, choices=(300, 600), dest="png_dpi",
@@ -84,10 +86,12 @@ def _options(args) -> dict:
         raise wc.WorkflowError("USAGE", "--stroke-percent must be between 60 and 180")
     if args.font_percent is not None and not 80 <= args.font_percent <= 135:
         raise wc.WorkflowError("USAGE", "--font-percent must be between 80 and 135")
+    if args.input_mm is not None and not (math.isfinite(args.input_mm) and args.input_mm > 0):
+        raise wc.WorkflowError("USAGE", "--input-mm takes a positive length")
     if args.detail == "waist" and args.pupils is False:
         raise wc.WorkflowError("USAGE", "a ray crossing needs visible pupil samples")
     keys = ("plane", "detail", "magnification", "width_mm", "png_dpi", "label_mode", "fields", "stroke_percent",
-            "annotate", "mono", "transparent", "scale", "pupils", "lock_frame", "arrows", "font_percent")
+            "annotate", "mono", "transparent", "scale", "pupils", "lock_frame", "arrows", "font_percent", "input_mm")
     values = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
     if args.wavelength_nm == "all":
         values["wavelength_nm"] = "all"
@@ -277,6 +281,16 @@ def _draw(page, args, file, options, folder: Path) -> dict:
     return record
 
 
+def _recovery(kind: str, path: Path, configuration: str | None) -> str:
+    """The 3D view of a system without a section. ``render`` reads a saved run, not a Project or a scene."""
+    if kind == "run":
+        run = (path / "configurations" / configuration if configuration else path).as_posix()
+        run = f'"{run}"' if " " in run else run
+        return f"draw this system in 3D: os-optics-kit render {run} --out DIR --camera 55,22 --beams"
+    first = "run this Project with os-optics project run, then draw the run" if kind == "evaluation" else "draw its run"
+    return f"{first} in 3D: os-optics-kit render RUN --out DIR --camera 55,22 --beams"
+
+
 def _source(page, args, path: Path, file, options, folder: Path) -> dict:
     doc, kind = _read_source(path, args)
     encoded = _json(doc)
@@ -285,6 +299,7 @@ def _source(page, args, path: Path, file, options, folder: Path) -> dict:
     if doc.get("schema") == SCENE:
         doc = _cut_only(doc)
         encoded = _json(doc)
+    cut = False
     presets = PRESETS if args.preset == "all" else (args.preset,)
     if page:
         try:
@@ -292,13 +307,17 @@ def _source(page, args, path: Path, file, options, folder: Path) -> dict:
                 window.sheet = null;
                 window.cuts = OSOFigureState.views(JSON.parse(data), language);
             }""", [encoded, args.language])
+            cut = True
             for preset in presets:
                 settings = {**options, "preset": preset}
                 result["outputs"].append(_draw(page, args, file, settings, folder))
         except Exception as error:
             if isinstance(error, (wc.WorkflowError, OSError)):
                 raise
-            raise wc.WorkflowError("FIGURE_FAILED", f"{path.name}: {str(error).splitlines()[0]}") from error
+            reason = str(error).splitlines()[0].removeprefix("Page.evaluate: ").removeprefix("Error: ")
+            # The section, not its layout, is missing. A section document has no 3D view behind it.
+            details = {} if cut or kind == "section" else {"recovery": _recovery(kind, path, args.configuration)}
+            raise wc.WorkflowError("FIGURE_FAILED", f"{path.name}: {reason}", **details) from error
     if args.editor or not page:
         result["editor"] = "figure.html"
         data = {"scene": doc, "name": path.name, "layout": file,
