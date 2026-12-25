@@ -5568,9 +5568,10 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
     with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
         session.load_initial()
         session.start()
+        # (a busy machine's lower resolution pales the beam: this check reads its colour at the full one)
         with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
                                embed=config) as server, \
-                _workbench_pages(server.url + "?camera=wide", lambda port: f"http://localhost:{port}/sibling.html",
+                _workbench_pages(server.url + "?camera=wide&quality=fixed", lambda port: f"http://localhost:{port}/sibling.html",
                                  frame=(1280, 800)) as port, \
                 sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
