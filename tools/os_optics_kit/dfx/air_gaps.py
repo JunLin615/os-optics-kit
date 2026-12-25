@@ -1,19 +1,23 @@
-"""The smallest air gap between neighbouring glass bodies (``dfa``'s ``min_air_gap_mm``), pure Python.
+"""The smallest air gap between neighbouring optics (``dfa``'s ``min_air_gap_mm``).
 
-A body's neighbour on either side is the nearest other body ahead along its axis that its outline faces
-(``lens_source.Selection.bodies``: singlets and cemented groups at their places in the Project). Lenses of one sequence, of
-one compound unit and of different components are treated alike. Mirrors, windows modelled as plates and mounts are not
-glass bodies here; the Engine's pair check covers them.
+The optics are the glass bodies (``lens_source.Selection.bodies``: singlets and cemented groups at their places in the
+Project) and the mirrors, with the substrate the Project states behind the reflecting surface. Lenses of one sequence, of
+one compound unit and of different components are treated alike. Prisms, stops and mounts are not measured here
+(``Selection.other_solids``); the Engine's pair check covers their overlaps.
+
+**Neighbours.** On either side of a body: the nearest other body ahead along its axis that its outline faces. Besides, for
+each body, the body nearest to it wherever it stands (beside it, in the other arm of a folded path), when that one is
+closer than the vertices of the neighbours it faces. The closest two optics of a Project are therefore always among the
+pairs: two lenses on one axis whose rims meet around a smaller third are one, too.
 
 **Coaxial faces** (axes parallel and aligned to the Engine's tolerances): the air between them is described as a part of
-its own, front face the first body's and back face the second's, and measured by ``thickness.minimum`` over the outline
-both share: the same certified search as the glass, on the exact separation of the vertices. A negative value means the
-surfaces cross.
+its own, front face the first body's and back face the second's, and measured along the axis by ``thickness.minimum`` over
+the outline both share: the same certified search as the glass, on the exact separation of the vertices. A negative value
+means the surfaces cross.
 
-**Other placements** (tilted, decentred, cylinders turned against each other, unlike outlines, an array facing
-anything but the same array): the distance between the faces is bounded only. From below by two planes across the first
-body's axis, one at each face's certified extreme height, tilted over the second's outline; from above by the distance
-between the vertices. A lower bound that is not positive decides nothing (``UNRESOLVED``).
+**Other placements** (tilted, decentred, beside each other, cylinders turned against each other, unlike outlines, an array
+facing anything but the same array): the shortest distance between the whole bodies in space (``distance``), with the point
+on each and its uncertainty; 0 with ``overlap`` when they share volume.
 """
 
 from __future__ import annotations
@@ -23,13 +27,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
+from typing import TYPE_CHECKING, Any
 
 from ..cad.lens_model import (
     BACK, CIRCLE, FRONT, RECTANGLE, BodyFace, GlassBody, LensPart, LensSurface, Material, Outline, PartSource,
     decimal_text,
 )
+from . import surface_metrics as sm
 from . import thickness as th
 from .model import to_decimal
+
+if TYPE_CHECKING:
+    from .distance import Distance
 
 #: Lateral offset (mm) and sine of the angle up to which two axes are one: the Engine's own tolerances.
 COAXIAL_TOLERANCE_MM = 1e-9
@@ -42,33 +51,29 @@ Vector = tuple[float, float, float]
 
 @dataclass(frozen=True)
 class AirGap:
-    """The gap between two facing bodies. ``space``: the air as a part along the first body's axis when the faces are
-    coaxial; else ``reason`` says why there is none. ``ends``: (element id, surface id) of the first and second face."""
+    """The gap between two optics, each one body or every cell of an array. ``ends``: (element id, surface id) of the
+    faces that face each other (no surface: two elements stand near each other without facing). ``space``: the air as a
+    part along ``axis``, the first body's, when the faces are coaxial; else ``reason`` says why there is none.
+    ``measured``: a distance found already."""
 
-    ends: tuple[tuple[str, str], tuple[str, str]]
-    bodies: tuple[GlassBody, GlassBody]
-    faces: tuple[BodyFace, BodyFace]
-    separation_mm: Fraction
-    offset_mm: float
-    sine: float
+    ends: tuple[tuple[str, str | None], tuple[str, str | None]]
+    optics: tuple[tuple[GlassBody, ...], tuple[GlassBody, ...]]
     space: LensPart | None = None
     reason: str | None = None
+    axis: Vector = (0.0, 0.0, 1.0)
+    vertex_distance_mm: float = math.inf
+    measured: Distance | None = None
+
+    @property
+    def subjects(self) -> tuple[str, str]:
+        """``L1/S2`` for a face, ``L1`` for a body."""
+
+        first, second = (element if surface is None else f"{element}/{surface}" for element, surface in self.ends)
+        return first, second
 
     @property
     def name(self) -> str:
-        return " to ".join(f"{element}/{surface}" for element, surface in self.ends)
-
-    @property
-    def vertex_distance_mm(self) -> float:
-        return math.hypot(float(self.separation_mm), self.offset_mm)
-
-
-@dataclass(frozen=True)
-class Bounds:
-    """An air gap known only to lie in ``[lower, upper]`` (mm)."""
-
-    lower: float
-    upper: float
+        return " to ".join(self.subjects)
 
 
 # --------------------------------------------------------------------------------------------- vectors
@@ -107,10 +112,15 @@ def _along(first: GlassBody, second: GlassBody, axis: Vector) -> Fraction:
 
 # --------------------------------------------------------------------------------------------- neighbours
 
-def between(bodies: Sequence[GlassBody]) -> list[AirGap]:
-    """Every gap between facing neighbours, once each, in the order of ``bodies``. An array looks for its neighbours
-    from its first cell and is found by others at every cell."""
+def between(bodies: Sequence[GlassBody], mirrors: Sequence[GlassBody] = ()) -> list[AirGap]:
+    """Every gap between neighbours, once each: the faces that face each other in the order of ``bodies``, then the
+    bodies that stand near each other. An array looks for the neighbours it faces from its first cell and is found by
+    others at every cell."""
 
+    bodies = [*bodies, *mirrors]
+    optics: dict[tuple[str, str], list[GlassBody]] = {}
+    for body in bodies:
+        optics.setdefault(_source(body), []).append(body)
     axes = [_axes(b)[1] for b in bodies]
     centres = []
     for body, axis in zip(bodies, axes):
@@ -118,12 +128,9 @@ def between(bodies: Sequence[GlassBody]) -> list[AirGap]:
         centres.append(tuple(p + middle * a for p, a in zip(body.position_mm, axis)))
     radii = [max(b.front.outline.radius, b.back.outline.radius) for b in bodies]
     found: dict[frozenset, AirGap] = {}
-    seen: set[tuple[str, str]] = set()
     for i, body in enumerate(bodies):
-        source = (body.element_id, body.front.surface_id)
-        if source in seen:
+        if body is not optics[_source(body)][0]:
             continue  # another cell of an array
-        seen.add(source)
         nearest: dict[int, tuple[tuple[float, float], int]] = {}
         for j, axis in enumerate(axes):
             if j == i or abs(_dot(axes[i], axis)) < FACING_COSINE:
@@ -137,8 +144,51 @@ def between(bodies: Sequence[GlassBody]) -> list[AirGap]:
             if side not in nearest or rank < nearest[side][0]:
                 nearest[side] = (rank, j)
         for side, (_, j) in sorted(nearest.items(), reverse=True):
-            gap = _gap(body, bodies[j], side)
+            gap = replace(_gap(body, bodies[j], side),
+                          optics=(tuple(optics[_source(body)]), tuple(optics[_source(bodies[j])])))
             found.setdefault(frozenset(gap.ends), gap)
+    return [*found.values(), *_beside([tuple(cells) for cells in optics.values()], list(found.values()))]
+
+
+def _source(body: GlassBody) -> tuple[str, str]:
+    return body.element_id, body.front.surface_id
+
+
+def _beside(optics: list[tuple[GlassBody, ...]], facing: list[AirGap]) -> list[AirGap]:
+    """For each optic, the nearest one it does not face when that is closer than the vertices of those it faces."""
+
+    paired = {frozenset(_source(cells[0]) for cells in gap.optics) for gap in facing}
+    reach: dict[tuple[str, str], float] = {}
+    for gap in facing:
+        for cells in gap.optics:
+            source = _source(cells[0])
+            reach[source] = min(reach.get(source, math.inf), gap.vertex_distance_mm)
+    found: dict[frozenset, AirGap] = {}
+    for first in optics:
+        limit, nearest = reach.get(_source(first[0]), math.inf), None
+        for second in optics:
+            pair = frozenset((_source(first[0]), _source(second[0])))
+            if first is second or pair in paired or limit <= 0:
+                continue
+            from . import distance as ds
+
+            if any(ds.undescribed(b) for b in (first[0], second[0])) or ds.apart(first, second) >= limit:
+                continue
+            ends: Any = (first[0].element_id, None), (second[0].element_id, None)
+            if first[0].element_id == second[0].element_id:  # two glasses of one sequence: named by their surfaces
+                a, b = first[0], second[0]
+                faces = (a.back, b.front) if a.front.vertex_z_mm < b.front.vertex_z_mm else (a.front, b.back)
+                ends = tuple((a.element_id, face.surface_id) for face in faces)
+            try:
+                measured = ds.distance(first, second, limit=limit)
+            except sm.Unsupported as exc:  # ``measure`` says so
+                found.setdefault(pair, AirGap(ends, (first, second), reason=exc.code))
+                continue
+            if measured.value < limit:
+                limit = measured.value
+                nearest = AirGap(ends, (first, second), reason="NOT_FACING", measured=measured)
+        if nearest is not None:
+            found.setdefault(frozenset(_source(cells[0]) for cells in nearest.optics), nearest)
     return list(found.values())
 
 
@@ -202,10 +252,10 @@ def _gap(first: GlassBody, second: GlassBody, side: int) -> AirGap:
     delta: Vector = tuple(q - p for p, q in zip(*vertices))  # type: ignore[assignment]
     offset = math.dist(delta, tuple(_dot(delta, axis) * c for c in axis))
     ends = ((first.element_id, a.surface_id), (second.element_id, b.surface_id))
-    gap = AirGap(ends, (first, second), (a, b), separation, offset, _sine(axis, z2))
+    gap = AirGap(ends, ((first,), (second,)), axis=axis, vertex_distance_mm=math.dist(*vertices))
     if a.problem or b.problem:
         return replace(gap, reason=a.problem or b.problem)
-    if gap.sine > PARALLEL_TOLERANCE or offset > COAXIAL_TOLERANCE_MM:
+    if _sine(axis, z2) > PARALLEL_TOLERANCE or offset > COAXIAL_TOLERANCE_MM:
         return replace(gap, reason="NOT_COAXIAL")
     if first.array != second.array:
         return replace(gap, reason="ARRAY_CELLS_DIFFER")
@@ -226,26 +276,38 @@ def _gap(first: GlassBody, second: GlassBody, side: int) -> AirGap:
 
 # --------------------------------------------------------------------------------------------- the minimum
 
-def measure(gap: AirGap) -> th.Minimum | Bounds | None:
-    """The smallest gap, or its bounds when the faces are not coaxial (``None``: they decide nothing).
-    ``surface_metrics.Unsupported`` when a profile is not defined where the faces meet."""
+def measure(gap: AirGap) -> th.Minimum | Distance:
+    """The smallest gap: along the axis between coaxial faces, else the shortest distance of the two optics.
+    ``surface_metrics.Unsupported`` when a surface has a shape neither search describes, or a profile that is not
+    defined where it is needed."""
 
     if gap.space is not None:
         return th.minimum(gap.space)
-    if any(face.problem for face in gap.faces):
-        return None
-    (first, second), (a, b) = gap.bodies, gap.faces
-    rear = -_lowest(_turned(a, BACK, flip=a is first.back), a.outline)
-    front = _lowest(_turned(b, BACK, flip=b is second.back), b.outline)
-    cosine = math.sqrt(max(0.0, 1 - gap.sine ** 2))
-    lower = float(gap.separation_mm) + min(front, front * cosine) - b.outline.radius * gap.sine - rear
-    lower -= 1e-12 * (abs(float(gap.separation_mm)) + abs(front) + abs(rear) + b.outline.radius)  # rounding
-    return Bounds(lower, gap.vertex_distance_mm) if lower > 0 else None
+    if gap.measured is not None:
+        return gap.measured
+    from . import distance as ds
+
+    for cells in gap.optics:
+        problem = ds.undescribed(cells[0])
+        if problem is not None:
+            raise sm.Unsupported(problem, f"the distance to {cells[0].element_id} is not measured: a surface of it has a "
+                                          "shape this search does not describe")
+    return ds.distance(*gap.optics)
 
 
-def _lowest(surface: LensSurface, outline: Outline) -> float:
-    """A certified lower bound on the surface's height from its vertex over ``outline``."""
+def points(gap: AirGap, found: th.Minimum | Distance) -> tuple[Vector, Vector]:
+    """Where the smallest gap ends on the first and on the second optic, in the design frame."""
 
-    plane = LensSurface("PLANE", FRONT, 0.0)
-    return th.minimum(LensPart(surface.surface_id, PartSource("", None, "DECLARED"), Material("AIR"), outline, plane,
-                               _within(surface, outline), "0")).bound
+    if not isinstance(found, th.Minimum):
+        return found.points
+    body = gap.optics[0][0]
+    face = next(f for f in (body.front, body.back) if f.surface_id == gap.ends[0][1])
+    x_axis, z_axis = _axes(body)
+    y_axis = (z_axis[1] * x_axis[2] - z_axis[2] * x_axis[1], z_axis[2] * x_axis[0] - z_axis[0] * x_axis[2],
+              z_axis[0] * x_axis[1] - z_axis[1] * x_axis[0])
+    assert face.surface is not None
+    height = float(face.vertex_z_mm) + (face.surface.sag(found.x_mm, found.y_mm) or 0.0)
+    first: Any = tuple(p + found.x_mm * x + found.y_mm * y + height * z
+                       for p, x, y, z in zip(body.position_mm, x_axis, y_axis, z_axis))
+    second: Any = tuple(p + found.value * a for p, a in zip(first, gap.axis))
+    return first, second

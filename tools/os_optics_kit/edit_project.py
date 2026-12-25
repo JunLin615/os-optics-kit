@@ -28,6 +28,12 @@ vocabulary, applied in order to a copy of BASE; ``changes`` objects are merged a
                           with repr); value in the unit of the member's name suffix or {"value", "unit"}. Applied as
                           the Engine's update_optical_model with the whole model document. The DERIVED envelope of a
                           compound unit grows with a member that the edit moves past it; a stated one stays
+  transform_member       {model_id, member_id, translation_mm?, rotation?: {axis, angle_deg} | {quaternion_wxyz}}
+                          rigid move of one member of a compound unit (model_id: the unit's optical model), in the
+                          member's own axes: the rotation turns it about its own origin, translation_mm is along its
+                          axes as they were before the rotation. Every component using the unit gets the move, every
+                          copy of an arrayed member turns about its own origin; the DERIVED envelope grows as above,
+                          except in a unit with an arrayed member, where it stays
   transform              {selector: {ids|groups|instances|kinds}, translation_mm?, rotation?: {axis, angle_deg} |
                           {quaternion_wxyz}, frame?: "design" | {"component": ID}, pivot?: "frame_origin" |
                           "selection_centroid" | {"point_mm": [x, y, z]} | {"component": ID}}
@@ -66,7 +72,8 @@ and the model / catalog wavelength bands from public data (advisory: the Engine 
 Output: one JSON document on stdout. Exit 0 edited / already applied / described. With --run, status and exit
 follow the selected requirements: 0 PASS/NOT_APPLICABLE, 1 FAIL, 2 UNKNOWN, 3 OUT_OF_MODEL_SCOPE when a selected
 target is outside its applicable model; run.status keeps the Engine's aggregate status,
-and a run the Engine refuses gives RUN_REFUSED (exit 4). Exit 4 also for a refused edit or invalid input (JSON
+and a run the Engine refuses gives RUN_REFUSED (exit 4). A Project with configurations runs each of them:
+run.configurations holds their results, and the least favourable one decides status and exit. Exit 4 also for a refused edit or invalid input (JSON
 error on stderr).
 """
 
@@ -77,6 +84,7 @@ import copy
 import math
 from pathlib import Path
 
+from . import geometry3d as g3
 from . import pattern_files, project_diff, unit_envelope
 from . import workflow_common as wc
 from .design_scope import guard_delivery
@@ -88,7 +96,9 @@ RECORD_KIND = "opensci-example.project-edit"
 #: without ``schema_version`` hold a changed list whole under its dict path.
 RECORD_SCHEMA_VERSION = 2
 #: Operations of the kit applied as Engine operations (``engine_op``): their record keeps them as given.
-KIT_OPS = ("set_optical_model_value",)
+KIT_OPS = ("set_optical_model_value", "transform_member")
+#: Operations that move an object from where it is: the value that leaves the Project unchanged is 0.
+RELATIVE_OPS = ("transform", "transform_member")
 
 
 class EditError(wc.WorkflowError):
@@ -134,7 +144,7 @@ def normalize_op(op, index, document):
         if name in ("add_optical_model", "update_optical_model", "add_model_material", "update_model_material",
                     "add_model_coating"):
             return copy.deepcopy(op)  # model documents use decimal strings; passed through as given
-        if name == "transform":
+        if name in RELATIVE_OPS:
             out = wc.normalize_quantities({k: v for k, v in op.items() if k != "rotation"})
             if "rotation" in op:
                 rotation = op["rotation"]
@@ -142,6 +152,8 @@ def normalize_op(op, index, document):
                     rotation = {**rotation, "angle_deg": wc.to_unit(rotation["angle_deg"], "deg",
                                                                      path="rotation.angle_deg")}
                 out["rotation"] = wc.normalize_quantities(rotation, path="rotation")
+            if name == "transform_member":
+                _check_member_move(out, index)
             return out
         return wc.normalize_quantities(op)
     except wc.WorkflowError as exc:
@@ -195,6 +207,68 @@ def _normalize_model_value(op, index):
     return {"op": "set_optical_model_value", "model_id": op["model_id"], "path": op["path"], "value": float(value)}
 
 
+def _is_vector(value, size):
+    return (isinstance(value, list) and len(value) == size
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) for c in value))
+
+
+def _check_member_move(op, index):
+    unknown = sorted(set(op) - {"op", "model_id", "member_id", "translation_mm", "rotation"})
+    if unknown:
+        raise _op_error("BAD_ARGUMENT", "transform_member takes model_id, member_id, translation_mm and rotation, "
+                        f"not {', '.join(unknown)}", index)
+    for key in ("model_id", "member_id"):
+        if not isinstance(op.get(key), str) or not op[key]:
+            raise _op_error("BAD_ARGUMENT", f"transform_member needs {key}", index)
+    if "translation_mm" not in op and "rotation" not in op:
+        raise _op_error("BAD_ARGUMENT", "transform_member needs translation_mm, rotation or both", index)
+    if "translation_mm" in op and not _is_vector(op["translation_mm"], 3):
+        raise _op_error("BAD_ARGUMENT", "translation_mm must be three finite lengths", index)
+    if "rotation" not in op:
+        return
+    rotation = op["rotation"] if isinstance(op["rotation"], dict) else {}
+    if set(rotation) == {"axis", "angle_deg"}:
+        valid = (_is_vector(rotation["axis"], 3) and any(rotation["axis"])
+                 and _is_vector([rotation["angle_deg"]], 1))
+    else:
+        valid = (set(rotation) == {"quaternion_wxyz"} and _is_vector(rotation["quaternion_wxyz"], 4)
+                 and any(rotation["quaternion_wxyz"]))
+    if not valid:
+        raise _op_error("BAD_ARGUMENT", "rotation must be {axis: [x, y, z], angle_deg} or {quaternion_wxyz}, with "
+                        "finite numbers that are not all zero", index)
+
+
+def _moved_unit(op, document, index):
+    """The model document of a compound unit with the member of a normalized ``transform_member`` moved. A part of
+    the pose that the move leaves alone keeps its numbers."""
+    entry = next((m for m in document.get("optical_models") or []
+                  if isinstance(m, dict) and m.get("model_id") == op["model_id"]), None)
+    if entry is None or not isinstance(entry.get("model"), dict):
+        raise _op_error("NOT_FOUND", f"optical model {op['model_id']!r} does not exist", index)
+    model = copy.deepcopy(entry["model"])
+    member = next((m for m in model.get("members") or [] if m.get("member_id") == op["member_id"]), None)
+    if member is None:
+        known = [m.get("member_id") for m in model.get("members") or []]
+        raise _op_error("NOT_FOUND", f"optical model {op['model_id']!r} has no member {op['member_id']!r}"
+                        + (f"; members: {', '.join(known)}" if known else " (it is not a compound unit)"), index)
+    pose = member["pose"]
+    q = pose.get("quaternion_wxyz") or [1.0, 0.0, 0.0, 0.0]
+    step = op.get("translation_mm") or [0.0, 0.0, 0.0]
+    if any(step):
+        pose["position_mm"] = [a + b for a, b in zip(pose["position_mm"], g3.rotate(q, step))]
+    rotation = op.get("rotation") or {"axis": [0.0, 0.0, 1.0], "angle_deg": 0.0}
+    if "axis" in rotation:
+        length = g3.norm(rotation["axis"])
+        turn = g3.axis_angle([c / length for c in rotation["axis"]], math.radians(rotation["angle_deg"]))
+    else:
+        turn = rotation["quaternion_wxyz"]
+    if any(turn[1:]):
+        turned = g3.qmul(q, turn)
+        length = math.sqrt(math.fsum(c * c for c in turned))
+        pose["quaternion_wxyz"] = [c / length for c in turned]
+    return model
+
+
 def _model_member(document, model_id, path, index):
     """``(model document copy, parent container, key)`` of the member ``path`` of declared model ``model_id``."""
     entry = next((m for m in document.get("optical_models") or []
@@ -243,8 +317,11 @@ def model_value(document, model_id, path):
 
 def engine_op(op, document, index):
     """The Engine operation of a normalized op on the current ``document``: a ``set_optical_model_value`` becomes
-    ``update_optical_model`` with the model's document and that one member replaced; every other op is returned as
-    is."""
+    ``update_optical_model`` with the model's document and that one member replaced, a ``transform_member`` the same
+    with the unit's member moved; every other op is returned as is."""
+    if op.get("op") == "transform_member":
+        return {"op": "update_optical_model", "model_id": op["model_id"],
+                "changes": {"model": _moved_unit(op, document, index)}}
     if op.get("op") != "set_optical_model_value":
         return op
     model, parent, key = _model_member(document, op["model_id"], op["path"], index)
@@ -562,7 +639,7 @@ def describe(document, ids=None):
                 model = (models.get(c["optical_model_id"]) or {}).get("model") or {}
                 entry["optical_model"] = _describe_model(c["optical_model_id"], model)
                 entry["ops"] += ["set_component_model", "set_component_product", "update_optical_model",
-                                 "set_optical_model_value"]
+                                 "set_optical_model_value", *(["transform_member"] if model.get("members") else [])]
                 entry["applicability"]["model_valid_band_nm"] = model.get("valid_band_nm")
             details.append(entry)
         elif o is not None:
@@ -586,7 +663,8 @@ def describe(document, ids=None):
                             "used_by": [x["instance_id"] for x in comps if x.get("optical_model_id") == ident]
                             + [m["model_id"] for m in models.values() if any(
                                 part.get("model_id") == ident for part in (m.get("model") or {}).get("members") or [])],
-                            "ops": ["set_optical_model_value", "update_optical_model", "remove_optical_model"]})
+                            "ops": ["set_optical_model_value", *(["transform_member"] if model.get("members") else []),
+                                    "update_optical_model", "remove_optical_model"]})
         else:
             missing.append(ident)
     return {"objects": details, "missing": missing, "conventions": CONVENTIONS}
@@ -617,7 +695,7 @@ def main(argv=None):
                                        f"opensci.project); 'os-optics project check \"{args.base}\"' says more")
             return {"status": "DESCRIBED", **describe(document, ids)}
         if args.edits is None or args.out is None:
-            raise ValueError("--edits and --out are required (or use --describe)")
+            parser.error("--edits and --out are required (or use --describe)")
         wc.refuse_directory(args.out)
         wc.refuse_directory(args.changes)
         result = edit_file(args.base, wc.read_json(args.edits), args.out, changes_path=args.changes,
@@ -655,22 +733,49 @@ def _fed_run(project_path, run_dir):
 
 
 def run_edited(project_path, run_dir):
-    """Run a saved Project into ``run_dir`` (or reuse a CURRENT run there); compact summary with the outcome."""
+    """Run a saved Project into ``run_dir`` (or reuse a CURRENT run there); compact summary with the outcome. A Project
+    with configurations runs each of them (``_configurations_summary``)."""
     guard_delivery("run_edited")
     from os_optics.local import LocalRunError, load_project, run_optical_project
+    from os_optics.local.configurations import run_configured_project
 
     run_dir = Path(run_dir)
+    configured = bool(wc.read_json(project_path).get("configurations"))
     reused = False
-    if (run_dir / "local_validation.json").exists() and \
+    if (run_dir / ("comparison.json" if configured else "local_validation.json")).exists() and \
             wc.freshness(project_path, run_dir)["freshness"] == "CURRENT":
         reused = True
     elif _fed_run(project_path, run_dir) not in (0, 1, 2, 3):  # no live feed, or no run through it
         try:
-            run_optical_project(load_project(wc.read_json(project_path)), output_dir=run_dir,
-                                pattern_dir=Path(project_path).parent)
+            run = run_configured_project if configured else run_optical_project
+            run(load_project(wc.read_json(project_path)), output_dir=run_dir, pattern_dir=Path(project_path).parent)
         except LocalRunError as exc:
             return {"status": "RUN_REFUSED", "run_dir": run_dir.as_posix(),
                     "problems": [p.as_dict() for p in exc.problems]}
+    return _configurations_summary(run_dir, reused) if configured else _run_summary(run_dir, reused)
+
+
+#: Which configuration's outcome stands for the run, most decisive first.
+CONFIGURATION_OUTCOMES = ("ERROR", "FAIL", "OUT_OF_MODEL", "UNKNOWN", "PASS", "NOT_APPLICABLE")
+
+
+def _configurations_summary(run_dir, reused):
+    """The summary of every configuration of the run; ``outcome`` is the least favourable one of them, ``execution`` the
+    first that did not complete, as the Engine's exit code of such a run takes them."""
+    from .run_configurations import configuration_runs
+
+    rows = [{"configuration_id": entry["configuration_id"],
+             **({"status": "RUN_REFUSED", "outcome": "ERROR", "execution": entry.get("execution"),
+                 "problems": entry.get("problems")} if directory is None else _run_summary(directory, reused))}
+            for entry, directory in configuration_runs(run_dir)]
+    decisive = min(rows, key=lambda row: CONFIGURATION_OUTCOMES.index(row["outcome"]))
+    execution = next((row["execution"] for row in rows if (row["execution"] or {}).get("outcome") != "COMPLETED"),
+                     decisive["execution"])
+    return {"status": decisive["status"], "outcome": decisive["outcome"], "reused": reused,
+            "run_dir": run_dir.as_posix(), "execution": execution, "configurations": rows}
+
+
+def _run_summary(run_dir, reused):
     summary, fields = wc.read_saved_run(run_dir)
     return {"status": summary["status"], "outcome": fields["outcome"], "reused": reused,
             "run_dir": run_dir.as_posix(), "targets": fields["targets"],

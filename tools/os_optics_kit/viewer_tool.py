@@ -60,7 +60,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import math
 from pathlib import Path
 import signal
@@ -68,6 +67,7 @@ import sys
 import threading
 from typing import Any
 
+from . import _output
 from ._engine import require_engine
 from .interop import json_safe
 from .result_summary import ArgumentParser, ERROR_EXIT, error_document, exit_status, json_cli_stdout
@@ -129,20 +129,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_json_stdout(payload: Any) -> None:
-    print(json.dumps(json_safe(payload), ensure_ascii=True, allow_nan=False, separators=(",", ":")), flush=True)
-
-
 def _print_json_error(exc: Exception) -> None:
     error = exc.as_dict() if hasattr(exc, "as_dict") and callable(exc.as_dict) else error_document(exc)
-    print(json.dumps({"error": json_safe(error)}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
+    _output.print_json({"error": json_safe(error)}, sys.stderr)
 
 
 def _warn_wildcard_parents(launch: Any) -> None:
     """One JSON warning line on stderr when a ``:*`` parent origin admits every loopback page of a host."""
     warning = launch.wildcard_warning()
     if warning is not None:
-        print(json.dumps({"warning": warning}, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
+        _output.print_json({"warning": warning}, sys.stderr)
 
 
 #: The signals that stop a Viewer cleanly. SIGBREAK (Windows: Ctrl-Break) is the one a process in a group of its own
@@ -283,8 +279,7 @@ def main(argv: list[str] | None = None) -> int:
                     if live_channel is not None:
                         _open_channel(live_channel, spec, default=args.channel is None)
                     _warn_wildcard_parents(launch)
-                    print(json.dumps(json_safe(reused), ensure_ascii=True, separators=(",", ":")), file=stdout,
-                          flush=True)
+                    _output.print_json(json_safe(reused), stdout)
                     return 0
             if live_channel is not None and args.evaluate:  # its own evaluation is fed to a channel that exists
                 from .live.channel import make_channel
@@ -329,13 +324,13 @@ def main(argv: list[str] | None = None) -> int:
         return ERROR_EXIT
 
     if args.once:
-        _print_json_stdout(payload)
+        _output.print_json(json_safe(payload), allow_nan=False)
         return 0
 
     try:
         if launch is not None:
             _warn_wildcard_parents(launch)
-        _print_json_stdout(payload)
+        _output.print_json(json_safe(payload), allow_nan=False)
         if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
             server.open_browser()
         _wait_until_stopped(threading.Event())

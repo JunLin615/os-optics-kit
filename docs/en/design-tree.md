@@ -73,8 +73,8 @@ requirement or solution is done with the host's own tool, not with these command
 [Conversations](requirements-and-solutions.md#conversations)).
 
 Every command prints one compact JSON document on stdout (`"status": "COMPLETED"`) and exits 0; a refusal prints
-`{"error": {"code", "message", ...}}` on stderr and exits 4. `node show --project` prints the Project itself and
-`node schema X` the JSON Schema.
+`{"error": {"code", "message", ...}}` on stderr and exits 4 (`BAD_ARGUMENT` for options the command does not
+take). `node show --project` prints the Project itself and `node schema X` the JSON Schema.
 
 ## Layout
 
@@ -703,6 +703,7 @@ milestone` releases it. Its result counts them under `pinned`.
 | `TREE_OBJECT_MISSING` | a file a node references is gone (`kind`, `path`) |
 | `TREE_LOCK_BUSY` | another writer held the lock for 30 s |
 | `TREE_LOCK_UNAVAILABLE` | the file system offers no byte locks |
+| `READ_DENIED` | this process may not read an input or the workspace; the message names the closed file or folder |
 | `WRITE_DENIED` | this process may not write the workspace or the file a command writes (a read-only sandbox, folder or file); the message keeps the system's words ("Permission denied", "Read-only file system"); reads still work |
 | `REF_CHANGED` | a compare-and-swap found another head (`branch`, `expected`, `actual`) |
 | `REF_NOT_FOUND`, `REF_AMBIGUOUS` | a reference names nothing ("'X' is no solution, node id or unique node-id prefix (6 or more hex characters); a label such as s1·3 is not a reference: give the node_id that 'node log SOLUTION' lists beside it (SOLUTION~N counts back from the solution's newest node)"), or several nodes (`candidates`) |

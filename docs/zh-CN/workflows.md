@@ -65,7 +65,9 @@ os-optics-kit edit project.json --describe --ids L2
 还会显示 L2 当前的位姿、其局部坐标轴在设计坐标系中的方向、所用目录产品及其有效波段，以及可用于修改
 它的操作。元件带有声明的
 光学模型时，还会按 `set_optical_model_value` 所用的 `path` 列出模型中的数值；组合单元则列出其成员，成员的
-`optical_model_id` 同样可用于 `--ids`。
+`optical_model_id` 同样可用于 `--ids`。`transform_member` 沿成员自身的坐标轴移动或绕其自身原点倾斜组合单元中的一个成员，
+例如 `{"op": "transform_member", "model_id": "OBJ", "member_id": "L2", "rotation": {"axis": [1, 0, 0],
+"angle_deg": 0.05}}`。
 
 查找直径相同、焦距接近 100 mm 的另一片透镜作为第二片透镜：
 
@@ -95,6 +97,9 @@ os-optics-kit edit project.json --edits studies/beam_expander_swap_l2.json --out
 修改写成一组操作，每个操作按标识指定要修改的对象。数值使用字段本身的单位（`_mm`、`_nm`、`_w`、
 `_deg`），也可以自带单位，例如 `{"value": 540, "unit": "um"}`。`transform` 操作在设计坐标系或某个元件
 自身的坐标系中平移或旋转所选对象。重复执行完全相同的命令会报告 `already_applied`，不做任何改动。
+
+加上 `--run` 时，声明了配置的 Project 会逐一运行每个配置：`run.configurations` 列出各自的结果，其中最差的一个决定
+退出码，`--run DIR` 中每个配置各有一个运行目录（`DIR/configurations/ID`）。
 
 ## 2. 扫描透镜间距
 

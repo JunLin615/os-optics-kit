@@ -1,11 +1,12 @@
-"""Thin glass and near-contact air of one Project, as findings (``optimize`` runs it on the candidates it promotes).
+"""Thin glass and near-contact air of one Project, as findings (``dfx geometry``; ``optimize`` runs it on the candidates
+it promotes).
 
 ``check(document)`` measures every glass element's smallest wall (``thickness``) and every air gap between neighbouring
-glass bodies (``air_gaps``), adds what the Engine's optical-solid check reports, and names each subject that is not
+lenses and mirrors (``air_gaps``), adds what the Engine's optical-solid check reports, and names each subject that is not
 plainly sound. The statuses keep apart what must not be mixed, worst first:
 
-* ``GEOMETRY_ERROR``: surfaces cross or a profile is undefined: the body cannot exist (a wall or gap that is not
-  positive, or an Engine ERROR);
+* ``GEOMETRY_ERROR``: surfaces cross, two bodies share volume or a profile is undefined: the body cannot exist (a wall
+  or gap that is not positive, or an Engine ERROR);
 * ``UNRESOLVED``: not decided: a surface the thickness search does not describe, a certified bound that does not exclude
   contact, a limit that is not decided;
 * ``LIMIT_NOT_MET``: the geometry is valid and misses a limit of the given DFX profile (the row's policy is kept);
@@ -13,7 +14,9 @@ plainly sound. The statuses keep apart what must not be mixed, worst first:
 * ``OK``: none of these. Without a profile it says nothing about manufacture.
 
 Numbers are millimetres. ``minimum_mm`` is attained at ``location``; ``bound_mm`` is the certified lower bound no point
-falls below. Pure function of the Project (and the profile): it writes nothing.
+falls below. An air gap also states its ``uncertainty_mm`` (their difference), whether it was ``measured`` along the
+common axis or as the shortest distance in space, and ``points_mm``, its two ends in the design frame. Pure function of
+the Project (and the profile): it writes nothing.
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ CONTACT_MM = 1e-9
 
 WALL = "GLASS_WALL"
 GAP = "AIR_GAP"
+#: How an air gap was ``measured``.
+ALONG_AXIS = "ALONG_AXIS"
+SHORTEST = "SHORTEST_DISTANCE"
 ENGINE = "OPTICAL_SOLIDS"
 
 
@@ -60,7 +66,7 @@ class _Entry:
     """One subject's record while its status can still get worse. ``ends``: its faces as (body id, surface id)."""
 
     def __init__(self, check: str, subject: str, elements: list[str], surfaces: list[str],
-                 ends: Iterable[tuple[str, str]] = ()) -> None:
+                 ends: Iterable[tuple[str, str | None]] = ()) -> None:
         self.check, self.ends = check, frozenset(ends)
         self.record: dict[str, Any] = {"check": check, "subject": subject, "element_ids": elements,
                                        "surface_ids": surfaces, "status": OK, "reasons": []}
@@ -69,12 +75,20 @@ class _Entry:
         self.record["reasons"].append({"status": status, "code": code, "message": message, **facts})
         self.record["status"] = min(self.record["status"], status, key=STATUSES.index)
 
-    def minimum(self, found: th.Minimum) -> None:
-        place = {"r_mm": found.r_mm} if found.r_mm is not None else {"x_mm": found.x_mm, "y_mm": found.y_mm}
+    def minimum(self, found: Any) -> None:
+        """Of a ``thickness.Minimum``, or a ``distance.Distance``."""
+
+        if not isinstance(found, th.Minimum):
+            location: dict[str, Any] = {"on": list(found.on)}
+        elif found.r_mm is not None:
+            location = {"r_mm": found.r_mm, "region": found.region}
+        else:
+            location = {"x_mm": found.x_mm, "y_mm": found.y_mm, "region": found.region}
         self.record.update(unit="mm", minimum_mm=found.value,
                            bound_mm=found.bound if math.isfinite(found.bound) else None, tight=found.tight,
-                           location={**place, "region": found.region})
-        if not found.tight and found.bound <= 0 < found.value:
+                           location=location)
+        contact = 0.0 if isinstance(found, th.Minimum) else CONTACT_MM
+        if found.bound <= 0 and found.value > contact and (contact or not found.tight):
             self.note(UNRESOLVED, sm.NOT_TIGHT, "the certified bound does not exclude contact")
 
 
@@ -95,23 +109,24 @@ def _wall(part: LensPart) -> tuple[_Entry, list[Measurement]]:
 
 
 def _air(gap: air_gaps.AirGap) -> tuple[_Entry, list[Measurement]]:
-    (first, a), (second, b) = gap.ends
-    entry = _Entry(GAP, dfa.pair_id(f"{first}/{a}", f"{second}/{b}"), [first, second], [a, b], gap.ends)
+    entry = _Entry(GAP, dfa.pair_id(*gap.subjects), [element for element, _ in gap.ends],
+                   [surface for _, surface in gap.ends if surface is not None], gap.ends)
     try:
         found = air_gaps.measure(gap)
     except sm.Unsupported as exc:
         entry.note(UNRESOLVED, exc.code, exc.message)
         return entry, []
-    if isinstance(found, th.Minimum):
-        entry.minimum(found)
-        if abs(found.value) <= CONTACT_MM:
-            entry.note(WARNING, "CONTACT", "the surfaces touch")
-        elif found.value < 0:
-            entry.note(GEOMETRY_ERROR, "SURFACES_CROSS", "the surfaces cross inside their common outline")
-    elif found is not None:
-        entry.record.update(unit="mm", minimum_mm=None, bound_mm=found.lower, tight=False, basis=gap.reason)
-    else:
-        entry.note(UNRESOLVED, str(gap.reason), "no positive bound on the gap between these faces")
+    entry.minimum(found)
+    coaxial = isinstance(found, th.Minimum)
+    entry.record.update(uncertainty_mm=found.value - found.bound if math.isfinite(found.bound) else None,
+                        measured=ALONG_AXIS if coaxial else SHORTEST,
+                        points_mm=[list(point) for point in air_gaps.points(gap, found)])
+    if not isinstance(found, th.Minimum) and found.overlap:
+        entry.note(GEOMETRY_ERROR, "BODIES_OVERLAP", "the two bodies share volume")
+    elif abs(found.value) <= CONTACT_MM:
+        entry.note(WARNING, "CONTACT", "the surfaces touch")
+    elif found.value < 0:
+        entry.note(GEOMETRY_ERROR, "SURFACES_CROSS", "the surfaces cross inside their common outline")
     return entry, [dfa.gap_measurement(gap, found)]
 
 
@@ -140,7 +155,7 @@ def _named(entries: list[_Entry], bodies: list[str], surfaces: list[str]) -> _En
 def _add_engine(selection: lens_source.Selection, entries: list[_Entry]) -> None:
     """The Engine's errors and warnings, on the wall or gap they name or as findings of their own."""
 
-    owner = {dfa.body_id(b.instance_id, b.cell_id): b.element_id for b in selection.bodies}
+    owner = {dfa.body_id(b.instance_id, b.cell_id): b.element_id for b in (*selection.bodies, *selection.mirrors)}
     for issue in (selection.solids or {}).get("issues") or ():
         status = _engine_status(issue)
         if status is None:
@@ -179,28 +194,31 @@ def _add_limits(entries: dict[str, _Entry], measurements: list[Measurement], pro
 
 
 def _smallest(entries: list[_Entry], check: str) -> dict[str, Any] | None:
-    """The limiting subject of one check: the smallest certified bound."""
+    """The limiting subject of one check: the smallest certified bound; at contact or below, the worst status first."""
 
     found = [e.record for e in entries if e.check == check and e.record.get("bound_mm") is not None]
     if not found:
         return None
-    least = min(found, key=lambda r: r["bound_mm"])
+    least = min(found, key=lambda r: (max(r["bound_mm"], 0.0), STATUSES.index(r["status"]), r["bound_mm"]))
     return {k: least[k] for k in ("subject", "element_ids", "surface_ids", "minimum_mm", "bound_mm", "tight",
-                                  "location", "unit", "status") if k in least}
+                                  "uncertainty_mm", "measured", "location", "points_mm", "unit", "status") if k in least}
 
 
-def check(document: dict[str, Any], *, profile: pf.EffectiveProfile | None = None,
-          process: str | None = None) -> dict[str, Any]:
+def check(document: dict[str, Any], *, profile: pf.EffectiveProfile | None = None, process: str | None = None,
+          catalog: Path | None = None) -> dict[str, Any]:
     """The report of a Project without configurations (or already configured): ``status`` (the worst), ``checked``
     (counts), ``minimum_wall`` and ``minimum_air_gap`` (the limiting subjects), ``findings`` (every subject that is not
-    ``OK``, with its reasons), ``cemented`` (contacts by design), ``without_body`` (thin lenses) and ``profile``."""
+    ``OK``, with its reasons), ``cemented`` (contacts by design), ``without_body`` (thin lenses), ``not_measured``
+    (optics with a body that take part in no gap here: prisms, stops, surfaces no search describes) and ``profile``."""
 
-    selection = lens_source.read_selection(Path("project.json"), [], all_lenses=True, document=document)
+    selection = lens_source.read_selection(Path("project.json"), [], all_lenses=True, catalog=catalog,
+                                           document=document)
     entries: list[_Entry] = []
     measurements: list[Measurement] = []
     without_body = []
     parts = [*selection.parts, *(p.part for p in selection.problems if p.part is not None)]
-    measured = [_wall(part) for part in parts] + [_air(gap) for gap in air_gaps.between(selection.bodies)]
+    gaps = air_gaps.between(selection.bodies, selection.mirrors)
+    measured = [_wall(part) for part in parts] + [_air(gap) for gap in gaps]
     for entry, rows in measured:
         entries.append(entry)
         measurements += rows
@@ -219,6 +237,11 @@ def check(document: dict[str, Any], *, profile: pf.EffectiveProfile | None = Non
     _add_engine(selection, entries)
     records = [e.record for e in entries]
     cemented = sorted({"+".join(sorted((part.element_id, *part.group))) for part in parts if part.group})
+    paired = {element for gap in gaps for element, _ in gap.ends}
+    alone = {b.element_id for b in (*selection.bodies, *selection.mirrors)} - paired
+    unmeasured = [i for i in selection.other_solids if i not in without_body]
+    if len(alone) + len(paired) > 1:
+        unmeasured += sorted(alone)
     report = None
     if profile is not None:
         report = {**{k: v for k, v in profile.as_report().items() if k in ("profile_id", "profile_version", "status",
@@ -229,5 +252,5 @@ def check(document: dict[str, Any], *, profile: pf.EffectiveProfile | None = Non
         "minimum_wall": _smallest(entries, WALL), "minimum_air_gap": _smallest(entries, GAP),
         "findings": sorted((r for r in records if r["status"] != OK),
                            key=lambda r: (STATUSES.index(r["status"]), r["check"], r["subject"])),
-        "cemented": cemented, "without_body": without_body, "profile": report,
+        "cemented": cemented, "without_body": without_body, "not_measured": unmeasured, "profile": report,
     }

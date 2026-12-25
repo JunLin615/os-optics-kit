@@ -33,8 +33,8 @@ kind: workflow
 
 - `DEST/NAME/`: project.json, CASE.md, both READMEs, expected.json, images.json, images and any case scripts
   or data. Your own run's system view needs no browser: `os-optics view run --no-browser --snapshot DIR`.
-- `cases verify`: compact JSON per case with `result` MATCH, MISMATCH or ERROR and the differing fields;
-  exit 0 when all match, 1 on a mismatch, 4 on refusal.
+- `cases verify`: compact JSON per case with `result` MATCH, MISMATCH or ERROR (not compared: its `error`
+  says why) and the differing fields; exit 0 when all match, 1 otherwise, 4 on refusal.
 
 ## Minimal example
 

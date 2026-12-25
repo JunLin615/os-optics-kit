@@ -372,6 +372,17 @@ class SmallStudyTests(unittest.TestCase):
         self.assertAlmostEqual(yields["as_built"]["wilson_95"]["low"], 0.4901624, places=6)  # 8/10, tabulated
         self.assertAlmostEqual(yields["as_built"]["wilson_95"]["high"], 0.9433178, places=6)
 
+    def test_a_budget_of_a_compensated_study_says_that_it_is_uncompensated(self):
+        self.export()
+        note = report(self.out)["budget_note"]
+        self.assertIn("uncompensated", note)
+        budget = (self.out / "tolerance-report.md").read_text(encoding="utf-8").split("## Budget")[1].split("\n## ")[0]
+        self.assertIn(note, budget)
+        edit_json(self.tol / "summary.json", lambda s: s.pop("compensation"))
+        self.export("--overwrite")
+        self.assertIsNone(report(self.out)["budget_note"])
+        self.assertNotIn("uncompensated", (self.out / "tolerance-report.md").read_text(encoding="utf-8"))
+
     def test_every_parameter_is_bound_or_unbound_and_named(self):
         self.export()
         bindings = [e for e in entries(self.out) if e["code"] in ("PARAM_BOUND", "PARAM_UNBOUND")]
@@ -462,6 +473,7 @@ class SmallStudyTests(unittest.TestCase):
         self.assertEqual((code, err, reply["status"]), (1, "", "REFUSED"))
         self.assertEqual(reply["refused"]["shown"], [{"code": "SENSITIVITY_STUDY_MISMATCH", "where": "sensitivity",
                                                       "field": "base_project"}])
+        self.assertIn("is not the tolerance study's", reply["refused"]["details"][0])
         self.assertEqual(sorted(p.name for p in self.out.iterdir()),
                          ["loss-log.json", "tolerance-report.json", "tolerance-report.md"])
         document = report(self.out)
@@ -538,6 +550,11 @@ class SmallStudyTests(unittest.TestCase):
                 self.assertEqual((code, reply), (4, None))
                 self.assertEqual(json.loads(err)["error"]["code"], expected)
                 self.assertFalse(self.out.exists())
+
+    def test_no_pass_and_no_failure_end_the_wilson_interval_at_0_and_1(self):
+        for n in range(1, 200):
+            self.assertEqual(export_tolerance.wilson(0, n)["low"], 0.0)
+            self.assertEqual(export_tolerance.wilson(n, n)["high"], 1.0)
 
     def test_wilson_refuses_what_is_not_a_count(self):
         self.assertIsNone(export_tolerance.wilson(0, 0))

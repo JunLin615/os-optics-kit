@@ -88,6 +88,9 @@ faces have the same curvature, interpolated between the original curvatures, and
 clear radius. Surface IDs are local to each model. The original rear face moves to the
 new model. Check clearances and manufacturing feasibility separately.
 
+A member of a compound unit that an operation moves past the unit's `DERIVED` envelope enlarges the envelope, as in
+`edit`. An envelope with another status is a boundary: the operation is refused (`MEMBER_OUTSIDE_ENVELOPE`).
+
 The optional `materials.json` holds only the proposed material changes, before flattening,
 geometry and recovery. Pass its bytes to Lens `audit_material_substitution`. On refusal
 use the recorded failure reason. If the Engine rejects a material while selecting a

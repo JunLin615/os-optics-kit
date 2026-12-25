@@ -7,7 +7,7 @@ import math
 import sys
 
 from .. import sweep_parameters as sweep, tolerance_binds, workflow_common as wc
-from ..edit_project import EditError, apply_edits
+from ..edit_project import RELATIVE_OPS, EditError, apply_edits
 
 KNOWN_UNITS = ("nm", "um", "µm", "mm", "m", "deg", "rad", "mrad", "urad", "W", "mW", "uW")
 
@@ -80,10 +80,10 @@ def base_nominal(document, parameter):
     set_component_pose / set_observation_pose, a compute_budget field, a member of an optical model that
     set_optical_model_value writes, read from the edit's change record), converted from the field's schema unit (the
     target's unit for target bounds) to the parameter's unit, with a ``{"$value": {scale, offset}}`` rule inverted.
-    ``None`` for transform ops (they move by the perturbation) and when no written field has a number in the base.
+    ``None`` for transform and transform_member ops (they move by the perturbation) and when no written field has a number in the base.
     Placeholders whose fields give different values refuse the parameter (``NOMINAL_AMBIGUOUS``)."""
     ops, unit, name = parameter["ops"], parameter["unit"], parameter["name"]
-    if any(isinstance(op, dict) and op.get("op") == "transform" for op in ops):
+    if any(isinstance(op, dict) and op.get("op") in RELATIVE_OPS for op in ops):
         return None
     probes = []
     for value in _PROBES:

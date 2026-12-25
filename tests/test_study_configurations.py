@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from os_optics_kit import compare_runs as cr
+from os_optics_kit import compare_runs as cr, edit_project
 from os_optics_kit import export_tool
 from os_optics_kit import sensitivity_analysis as sa
 from os_optics_kit import sweep_parameters as sp
@@ -97,6 +97,34 @@ def test_the_tolerance_report_takes_the_project_that_was_studied(folder):
     tf.write_json(folder / "base.json", project)
     code, _, err = export("changed")
     assert code == 4 and "PROJECT_MISMATCH" in err
+
+
+def test_comparing_a_run_with_configurations_names_the_runs_to_compare(folder):
+    tf.run_project(folder / "base.json", folder / "run")
+    code, document, err = invoke(cr.main, [str(folder / "run")])
+    near, far = ((folder / "run" / "configurations" / c).as_posix() for c in ("near", "far"))
+    assert code == 4 and document is None and "CONFIGURATIONS_RUN" in err
+    assert f"compare {near} {far}" in err
+    assert invoke(cr.main, [near, far])[0] == 0
+
+
+def test_an_edited_project_with_configurations_runs_each_of_them(folder):
+    """`edit --run` gives every configuration's result; the least favourable one decides the status and the exit code."""
+    tf.write_json(folder / "edits.json", [{"op": "set_source_model", "instance_id": "SRC",
+                                           "changes": {"power_w": 0.002}}])
+    command = [str(folder / "base.json"), "--edits", str(folder / "edits.json"), "--out", str(folder / "edited.json"),
+               "--run", str(folder / "edited")]
+    code, document, err = invoke(edit_project.main, command)
+    assert document is not None, err
+    rows = {row["configuration_id"]: row for row in document["run"]["configurations"]}
+    assert list(rows) == ["near", "far"]
+    for name, row in rows.items():
+        saved = wc.read_saved_run(folder / "edited" / "configurations" / name)[1]
+        assert (row["outcome"], row["targets"]) == (saved["outcome"], saved["targets"])
+    assert {row["outcome"] for row in rows.values()} == {"PASS", "FAIL"}
+    assert (code, document["status"], document["run"]["outcome"]) == (1, "FAIL", "FAIL")
+    again = invoke(edit_project.main, command)[1]
+    assert again["status"] == "FAIL" and again["run"]["reused"]
 
 
 def test_the_run_of_one_configuration_is_current_for_its_project(folder):

@@ -72,7 +72,8 @@ def decision_criteria(project, targets, plan, value_use):
     _require(definitions.keys() == used, "selected and compensation target definitions")
     # Wavelength, field, source position and spectrum can be implicit in an otherwise identical target.
     return {"targets": definitions, "selected_targets": sorted(targets), "sources_sha256": source_conditions(project),
-            "compensation": compensation.plan_identity(plan) if plan else None,
+            # How the offsets are searched is no part of what decides: both line searches solve to the same tolerance.
+            "compensation": compensation.plan_identity({k: v for k, v in plan.items() if k != "line_search"}) if plan else None,
             "decision": decision, "value_use": value_use, "compute_budget": fields["compute_budget"]}
 
 

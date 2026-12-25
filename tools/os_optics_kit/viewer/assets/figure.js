@@ -23,6 +23,7 @@
     path:['Optical path','光路'], plane:['Section','截面'], wave:['Wavelength','波长'], all:['All wavelengths','全部波长'],
     detail:['Enlarge','局部放大'], waist:['Ray intersection','边缘光线交点'], magnify:['Magnification','放大倍率'],
     fields:['Ray groups','光线组'], allFields:['All','全部'], evenly:['Spread','均匀选取'],
+    input:['Input length (mm)','入射光长度 (mm)'], fullInput:['Full','完整'],
     arrows:['Direction','方向箭头'], font:['Text size','字号'],
     samples:['Pupil rays','光束采样'], lock:['Lock frame','锁定机位'], notes:['Annotations','标注'],
     annotate:['Labels & key','标注和图例'], scale:['Scale bar','比例尺'], naming:['Naming','元件名称'],
@@ -120,7 +121,8 @@
     const part = view.optics[item];
     const side = view.sides?.find(s => s.pl.name === part.section) || view;
     const localIndex = side.optics.findIndex(o => o.key[0] === part.key[0] && o.key[1] === part.key[1]);
-    const currentName = scope.OSOFigureLabels.captions(side, layout.label_mode)[localIndex] || part.caption;
+    const shown = sheet?.positions.find(p => p[0] === item)?.[3];
+    const currentName = shown || scope.OSOFigureLabels.captions(side, layout.label_mode)[localIndex] || part.caption;
     $('label').value = edit.name ?? currentName;
     $('label').title = part.key.join(' · ');
     $('reset-label').disabled = edit.name == null && !edit.at;
@@ -143,6 +145,8 @@
     }
     $('layer').value = layer;
     $('lock-frame').checked = !!u.frame_mm;
+    $('input-mm').value = u.input_mm ?? '';
+    $('input-mm').placeholder = t('fullInput');
     $('label-mode').value = u.label_mode;
     $('label-mode').disabled = !u.annotate;
     for (const k of ['mono','transparent','scale','pupils','annotate','arrows']) $(k).checked = u[k];
@@ -284,9 +288,9 @@
   select('plane',v => {
     const other = state.choose(cuts,v,locale);
     // Only what belongs to the cut comes back with it. The use and its settings stay as they are.
-    const {plane,basis,offset_mm,vertical,labels,frame_mm,detail,magnification,wavelength_nm} = lastPlane.get(v) ||
-      {...state.defaults(other),magnification:layout.magnification};
-    change({plane,basis,offset_mm,vertical,labels,frame_mm,detail,magnification,wavelength_nm});
+    const {plane,basis,offset_mm,vertical,labels,frame_mm,input_mm,detail,magnification,wavelength_nm} = lastPlane.get(v) ||
+      {...state.defaults(other),magnification:layout.magnification,input_mm:layout.input_mm};
+    change({plane,basis,offset_mm,vertical,labels,frame_mm,input_mm,detail,magnification,wavelength_nm});
   });
   select('layer',v => {
     if (v==='labels' && !layout.annotate && !layout.scale) notify(t('unlabelled'));
@@ -299,7 +303,9 @@
   for (const k of ['mono','transparent','scale','pupils','annotate','arrows']) {
     wire(k,'change',e => change({[k]:e.target.checked}));
   }
-  wire('lock-frame','change',e => change({frame_mm:e.target.checked ? state.frame(view) : null}));
+  wire('lock-frame','change',e => change({frame_mm:e.target.checked ? state.frame(view,layout.input_mm) : null}));
+  // A locked frame was taken for the former length.
+  select('input-mm',v => change({input_mm:Number(v) > 0 ? Number(v) : null,frame_mm:null}));
   wire('stroke','input',e => {
     startWeight ||= here();
     layout = {...layout,stroke_percent:Number(e.target.value)};

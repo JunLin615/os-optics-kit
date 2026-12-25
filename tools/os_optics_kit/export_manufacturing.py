@@ -928,8 +928,7 @@ def _summary(status: str, out_dir: Path, files: dict, loss_log: dict, model: dic
         "counts": loss_log["counts"],
         "missing_fields": {"total": len(missing),
                            "required": 0 if model is None else sum(len(e["missing_required"]) for e in model["elements"])},
-        "refused": wc.bounded([{"code": e["code"], "where": e.get("where"), "field": e.get("field")}
-                               for e in entries if e["status"] == "REFUSED"], 10),
+        "refused": zmx.refused_entries(entries),
         "degraded": sorted({e["code"] for e in entries if e["status"] == "DEGRADED"}),
     }
 

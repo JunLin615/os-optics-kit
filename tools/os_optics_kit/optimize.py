@@ -106,7 +106,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from . import pattern_files, workflow_common as wc
+from . import _output, pattern_files, workflow_common as wc
 from .study import solvers
 from .study.solvers import Settings, SettingsError, solve
 
@@ -1046,7 +1046,7 @@ def commit_best(result: dict[str, Any], out_dir: str | Path, *, branch: str | No
 # --------------------------------------------------------------------------------------------- CLI
 
 def main(argv: list[str] | None = None) -> int:
-    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("spec", type=Path, help="optimize spec (os-optics-kit.optimize-spec v1)")
     parser.add_argument("--out", type=Path, required=True, help="output directory (new or empty)")
     parser.add_argument("--method", choices=solvers.METHODS, help="solver (overrides the spec's solver.method)")
@@ -1087,13 +1087,14 @@ def main(argv: list[str] | None = None) -> int:
                 document["route_note"] = record_route(result, workspace=args.workspace)
             except wc.WorkflowError as exc:
                 document["route_note"] = {"error": exc.as_dict()}
-                print(json.dumps({"warning": {"code": "ROUTE_NOTE_FAILED", "message": str(exc)}}), file=sys.stderr)
+                _output.print_json({"warning": {"code": "ROUTE_NOTE_FAILED", "message": str(exc)}}, sys.stderr,
+                                   separators=None)
         if args.commit_best:
             document["commit"] = commit_best(result, args.out, branch=args.branch, message=args.message,
                                              workspace=args.workspace)
             if "error" in document["commit"]:  # the optimization's exit stands; say on stderr that no node was made
-                print(json.dumps({"warning": {"code": "COMMIT_BEST_FAILED", **document["commit"]["error"]}},
-                                 separators=(",", ":"), default=str), file=sys.stderr)
+                _output.print_json({"warning": {"code": "COMMIT_BEST_FAILED", **document["commit"]["error"]}},
+                                   sys.stderr, default=str)
         if not args.commit_best or "node_id" not in document["commit"]:
             from .study import node as study_node
 

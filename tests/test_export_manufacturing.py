@@ -100,6 +100,7 @@ class ExportManufacturingCommandTests(unittest.TestCase):
         self.assertEqual((code, err, reply["status"]), (1, "", "REFUSED"))
         self.assertEqual(calls, [(PROJECT, {"configuration_id": "wide"})])
         self.assertEqual(reply["refused"]["shown"], [{"code": "NON_COAXIAL_POSE", "where": "L1", "field": "nominal_pose"}])
+        self.assertEqual(reply["refused"]["details"], [refusal.as_dict()["detail"]])  # why, and what to do
         self.assertEqual([p.name for p in self.out.iterdir()], ["loss-log.json"])
         log = json.loads((self.out / "loss-log.json").read_text(encoding="utf-8"))
         self.assertEqual((log["schema"], log["schema_version"], log["export"]), ("os-optics-kit.loss-log", 1, "manufacturing"))

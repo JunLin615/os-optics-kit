@@ -137,7 +137,7 @@ class Check(Workspace):
     def test_refusals(self) -> None:
         cases = ((("--profile", "draft"), "PROFILE_UNKNOWN"), (("--rule", "R-NONE"), "RULE_UNKNOWN"),
                  (("--family", "dfz"), "FAMILY_UNKNOWN"), (("--select", "colour:red"), "BAD_ARGUMENT"),
-                 (("--process", "P-NONE"), "PROCESS_UNKNOWN"), (("--fail-on", "sometimes"), "ValueError"))
+                 (("--process", "P-NONE"), "PROCESS_UNKNOWN"), (("--fail-on", "sometimes"), "BAD_ARGUMENT"))
         for argv, expected in cases:
             argv = ("check", str(self.project), "--profile", str(self.profile), "--out", str(self.tmp / "r"), *argv)
             code, out, err = self.dfx(*argv)

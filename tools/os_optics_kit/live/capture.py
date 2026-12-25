@@ -1,10 +1,10 @@
 """Run ``os-optics project run --progress json`` as a child and copy its progress records into a live channel.
 
-The agent-visible output is the Engine's: the child's stdout (the run summary JSON) is passed through unchanged, its
-non-JSON stderr lines too, and the exit code is the child's. Only the JSON progress records on stderr are diverted,
-to the channel. Before the Engine starts, the run is registered as an attempt of a version of a design case
-(``registry.py``) and one ``{"live": {...}}`` line on stderr names that identity. The channel is a sidecar outside
-the run directory.
+The agent-visible output is the Engine's: the child's stdout (the run summary JSON) with its names readable where the
+stream can show them (``_output.readable``), its non-JSON stderr lines unchanged, and the exit code is the child's.
+Only the JSON progress records on stderr are diverted, to the channel. Before the Engine starts, the run is
+registered as an attempt of a version of a design case (``registry.py``) and one ``{"live": {...}}`` line on stderr
+names that identity. The channel is a sidecar outside the run directory.
 
 The Engine runs the bytes that were registered: a private copy of them in the Project's own folder (so its pattern
 files resolve as they do for the Project), whose name is mapped back to the Project's in what the Engine prints. The
@@ -54,7 +54,7 @@ from .._engine import require_engine
 from .._filelock import open_lock
 from ..study.store import _try_lock, _unlock, process_state
 from . import registry
-from .. import design_scope
+from .. import _output, design_scope
 from ..workflow_common import WorkflowError
 from .channel import (channels_root, default_channel, default_label, default_stream_id, design_stream_id,
                       file_identity, keep_folder_channel, make_channel, run_dirs_lock_roots)
@@ -158,6 +158,17 @@ def _mapped(data: bytes, pairs: list[tuple[bytes, bytes]]) -> bytes:
     for old, new in pairs:
         data = data.replace(old, new)
     return data
+
+
+def _readable(data: bytes, stream: IO[str]) -> bytes:
+    """The Engine's JSON summary with its names readable where ``stream`` can show them (``_output.readable``); output
+    that is no single JSON document stays as it is."""
+    try:
+        text = data.decode("utf-8")
+        json.loads(text)
+        return _output.readable(text, stream).encode(getattr(stream, "encoding", None) or "utf-8")
+    except (ValueError, LookupError):
+        return data
 
 
 def _engine_form_matches(run_bytes: bytes, data: bytes) -> bool:
@@ -405,7 +416,7 @@ def _execution_outcome(stdout: bytes) -> str | None:
 
 def _warn(stderr: IO[str], code: str, message: str, **details: Any) -> None:
     try:
-        print(json.dumps({"warning": {"code": code, "message": message, **details}}), file=stderr, flush=True)
+        _output.print_json({"warning": {"code": code, "message": message, **details}}, stderr, separators=None)
     except (OSError, ValueError):
         pass
 
@@ -693,12 +704,12 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
             if writer.error is not None:
                 _warn(notices, "LIVE_CHANNEL_UNWRITABLE", writer.error, channel=channel_dir.as_posix())
             try:
-                print(json.dumps({"live": {
+                _output.print_json({"live": {
                     "case": case_id, "version": registration.version_id, "number": registration.number,
                     "parent": registration.parent, "parent_basis": registration.parent_basis,
                     "attempt": writer.attempt, "created": registration.created,
                     "registered_bases": registration.registered_bases, "session": session,
-                    "channel": channel_dir.as_posix(), **(design or {})}}), file=notices, flush=True)
+                    "channel": channel_dir.as_posix(), **(design or {})}}, notices, separators=None)
             except (OSError, ValueError):
                 pass
             if writer.attempt is not None:  # claimed: it beats even when its events file could not be opened
@@ -743,7 +754,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
               "this attempt registered (the file changed before the Engine read it, or another run wrote there); "
               "that result is not the version's", case_id=case_id, version=registration.version_id if registration else None,
               attempt=writer.attempt, project_sha256=project_sha256, run_project_sha256=run_project_sha256)
-    printed = _mapped(output, pairs)
+    printed = _readable(_mapped(output, pairs), stdout)
     _write_bytes(stdout, printed)
     code = _exit_code(returncode)
     if (scope is not None and scope.design and binding == "exact" and code in RESULT_EXIT_CODES

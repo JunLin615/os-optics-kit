@@ -20,7 +20,8 @@ kind: tool
 
 ## Inputs
 
-- `PATH ...`: run directories (each holds `manifest.json`) or study directories written by `sweep`.
+- `PATH ...`: run directories (each holds `manifest.json`) or study directories written by `sweep`. A run of a
+  Project with configurations: `RUN/configurations/A RUN/configurations/B`.
 - `--labels a,b`, `--reference LABEL` (default: first run), `--targets a,b` (ids deciding outcomes),
   `--value-use reported` (deltas of every finite value; each cell names its `value_kind`).
 - `--project CURRENT.json`: report freshness CURRENT / HISTORICAL / UNDETERMINED with engine reasons;

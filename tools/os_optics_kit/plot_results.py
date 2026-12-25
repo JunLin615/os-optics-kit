@@ -124,6 +124,8 @@ class Style:
             ax.set_title(self.title_override or text, **kwargs)
 
     def legend(self, ax, **kwargs):
+        if not ax.get_legend_handles_labels()[0]:
+            return  # nothing to name
         if self.legacy:
             ax.legend(**kwargs)
             return
@@ -731,7 +733,7 @@ def main(argv=None):
         theme = theme_from_arguments(args.theme, args.set)
         if args.kind == "sweep":
             if not args.y:
-                raise ValueError("sweep needs --y COLUMN")
+                parser.error("sweep needs --y COLUMN")
             result = plot_sweep(args.path, args.y, out_dir=args.out, name=args.name, theme=theme,
                                 fix=parse_fix(args.fix))
         elif args.kind == "power":

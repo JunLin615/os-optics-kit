@@ -154,8 +154,12 @@ os-optics-kit present build compare/presentation.json
 
 With several runs, `init` adds:
 
-- one view per run, all framed with the same box (`framing_sources`), so the systems appear at one scale;
-- `targets-compare` (plot type `targets`): each target's value per run, with its bounds and assessment;
+- one view per run, all framed with the same box (`framing_sources`), so the systems appear at one scale. A run that
+  would fill only a small part of that box gets two views: `view-<source>` in its own framing, and
+  `view-<source>-shared` at the common scale for the comparison;
+- `targets-compare` (plot type `targets`): each target's value per run, with its bounds and assessment. Many targets
+  are drawn as a table, one row per target and one column per run, when separate panels would be too small to read.
+  Set `layout` to `panels` or `table` to choose;
 - `views-compare` (kind `compose`): the views side by side in a `row`; set `layout` to `before-after` when the
   second run is the changed first.
 
@@ -171,6 +175,9 @@ Layouts: `row`, `column`, `grid`, `before-after` and `system-plot` (a system vie
 `system-and-result` above). Reorder, relabel or change the layout in `presentation.json` and build again;
 for example `--set assets.views-compare.layout=column`. The panels come from the built assets, not from
 new runs.
+
+A closed barrel hides the lenses in a view. Add `"cut": ["BARREL"]` to the view to open it along the optical axis on
+the side facing the camera, or `"hide": ["BARREL"]` to leave it out. Both take the part IDs of the run.
 
 ## Compare saved prescriptions
 

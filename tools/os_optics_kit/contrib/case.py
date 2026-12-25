@@ -63,7 +63,7 @@ CAPTIONS = {
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise C.ContribError("USAGE", message, hint="os-optics-kit contrib case --help")
+        raise C.ContribError("BAD_ARGUMENT", message, hint="os-optics-kit contrib case --help")
 
 
 def build_parser() -> argparse.ArgumentParser:

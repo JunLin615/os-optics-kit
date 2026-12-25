@@ -78,8 +78,8 @@
       "pages": [
         "tools/compare/paired.md"
       ],
-      "tokens": 774,
-      "sha256": "009423ee80d7e5f6c5b0375faca9a08fe36b61b9d8d221136e75f338d2f0fe38"
+      "tokens": 795,
+      "sha256": "227d25a6e07b2ae1340e6217847e6eddcbf15ae76926ad7fc8e1c774508333ce"
     },
     {
       "name": "context-budget",
@@ -178,7 +178,7 @@
       "name": "dfx",
       "kind": "tool",
       "description": "Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit dfx",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/dfx.md",
@@ -186,20 +186,20 @@
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
-      "tokens": 900,
-      "sha256": "38f4abfd0218c82c2f0fba733c90538e5a268f3501836d5670216d360f34581d"
+      "tokens": 896,
+      "sha256": "0e8192f0cc3769df69191453af4077eebe5040466bad1ba919011884a8eed1cd"
     },
     {
       "name": "edit",
       "kind": "tool",
-      "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design reproducibly.",
+      "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design.",
       "version": "0.4.0",
       "command": "os-optics-kit edit",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/edit.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "16e2985334d76f50f56ade401b28bfe083ad15ee2691d2056e9c2c9f621601e3"
+      "tokens": 898,
+      "sha256": "40f29e778d4feb2c4207f793724042a59d02237349384b73de193580ebca3038"
     },
     {
       "name": "export",
@@ -215,8 +215,8 @@
         "tools/export/pieces.md",
         "tools/export/tolerance-report.md"
       ],
-      "tokens": 894,
-      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb"
+      "tokens": 898,
+      "sha256": "6f5c8055e41df9225fb3376ca6c3ec787565100214382dcee98c997d83b00080"
     },
     {
       "name": "fans",
@@ -269,8 +269,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render] for SVG and PNG",
       "path": "tools/figure.md",
       "pages": [],
-      "tokens": 879,
-      "sha256": "492d32415cffb53eb70e8c2d6edc6f24b0991c6861008eb9a35106e6a955c9af"
+      "tokens": 900,
+      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24"
     },
     {
       "name": "image",
@@ -507,8 +507,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "1b95a7c87f9239b0e90e488ae29d243b15b171eb5cd890e0bbcad0afff33425d"
+      "tokens": 899,
+      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e"
     },
     {
       "name": "report",
@@ -548,8 +548,8 @@
       "pages": [
         "workflows/run-case/local.md"
       ],
-      "tokens": 885,
-      "sha256": "a1b13bcbfcd11b59afd7e38b471c42f733251f4eec21386ffdd0d59884fcef66"
+      "tokens": 893,
+      "sha256": "cb070f21baf5dfb6da3b68128208ef066cfc5b713fd7b86df9515fec24df1672"
     },
     {
       "name": "sensitivity",
@@ -562,8 +562,8 @@
       "pages": [
         "tools/sensitivity/interventions.md"
       ],
-      "tokens": 893,
-      "sha256": "2c037cd854bc0c9c84cabce9dba380eff515b447c66fa1d9acb31884b21ed201"
+      "tokens": 899,
+      "sha256": "0c10a9c27c0e688acd05f5acc9e554d5081adf47f7a3176d0683023444ca734b"
     },
     {
       "name": "sfr",
@@ -691,8 +691,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "b3d8d6b97310e134d34945665ffa52699c07eceeb658ae4a624174292bf15341",
-      "tokens": 897
+      "sha256": "3e75ae3c1994233919a901b1efee19e21e0f57e749d849e018be58624510597e",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -761,8 +761,8 @@
     },
     {
       "path": "tools/compare.md",
-      "sha256": "009423ee80d7e5f6c5b0375faca9a08fe36b61b9d8d221136e75f338d2f0fe38",
-      "tokens": 774
+      "sha256": "227d25a6e07b2ae1340e6217847e6eddcbf15ae76926ad7fc8e1c774508333ce",
+      "tokens": 795
     },
     {
       "path": "tools/compare/paired.md",
@@ -771,8 +771,8 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "38f4abfd0218c82c2f0fba733c90538e5a268f3501836d5670216d360f34581d",
-      "tokens": 900
+      "sha256": "0e8192f0cc3769df69191453af4077eebe5040466bad1ba919011884a8eed1cd",
+      "tokens": 896
     },
     {
       "path": "tools/dfx/pose.md",
@@ -786,23 +786,23 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "16e2985334d76f50f56ade401b28bfe083ad15ee2691d2056e9c2c9f621601e3",
-      "tokens": 900
+      "sha256": "40f29e778d4feb2c4207f793724042a59d02237349384b73de193580ebca3038",
+      "tokens": 898
     },
     {
       "path": "tools/export.md",
-      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb",
-      "tokens": 894
+      "sha256": "6f5c8055e41df9225fb3376ca6c3ec787565100214382dcee98c997d83b00080",
+      "tokens": 898
     },
     {
       "path": "tools/export/compare.md",
-      "sha256": "60a3e469ba38c6a915389931c5aff510dd6a9b8b121a9fa95e1d326948b290b0",
-      "tokens": 745
+      "sha256": "e10307d4dfb7cd4e1c637ea22d2394bc34b4343f93a59e977553a43cfc1f6e71",
+      "tokens": 746
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "52b0f5b4f00a448fbb0c1f44e4214410f9d79908462d4000652c8dcb41ecf7ce",
-      "tokens": 900
+      "sha256": "b6f2bb9733436cbb9b0ee7121c7d92d68d9e9da13cc4abef793e8149050ddda3",
+      "tokens": 899
     },
     {
       "path": "tools/export/pieces.md",
@@ -811,7 +811,7 @@
     },
     {
       "path": "tools/export/tolerance-report.md",
-      "sha256": "9ba3c8b2887c0a78b9c6a9d9b104b193beb21397b97494acf1dbca6efa385b78",
+      "sha256": "cf6500fea795c331059ce5cd46562b6db3756e215bbba02e4f722d630e064b65",
       "tokens": 899
     },
     {
@@ -851,8 +851,8 @@
     },
     {
       "path": "tools/figure.md",
-      "sha256": "492d32415cffb53eb70e8c2d6edc6f24b0991c6861008eb9a35106e6a955c9af",
-      "tokens": 879
+      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24",
+      "tokens": 900
     },
     {
       "path": "tools/image.md",
@@ -936,13 +936,13 @@
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "ab3f339d8858ddc5214b497a1913d9123c00de45caa4702549c1a07cb3da431e",
-      "tokens": 900
+      "sha256": "c8e1abfb6d71edce02fb5ac376458a9af665d5ed18991f3141f3fa9954365e0c",
+      "tokens": 899
     },
     {
       "path": "tools/optimize/spec.md",
-      "sha256": "4e4b0c77d1f8db50ee35d7cd28f590a2f8a527b9921c526c4d81a31bda2fca56",
-      "tokens": 899
+      "sha256": "aaacfe2fffd1d728a790b92ae523dac5c9f04f2e5b1921dacf7c94d00fe1855e",
+      "tokens": 890
     },
     {
       "path": "tools/plot.md",
@@ -961,8 +961,8 @@
     },
     {
       "path": "tools/present/compare.md",
-      "sha256": "7c24256f10796fe0354c7287a11dadfac381983f1a0dc517979c861be47dc8f2",
-      "tokens": 708
+      "sha256": "281bfadb6f593315ca4975210491d87e7b1b7820c87eeede7ea12187cc6df06a",
+      "tokens": 792
     },
     {
       "path": "tools/present/handoff.md",
@@ -971,8 +971,8 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "1b95a7c87f9239b0e90e488ae29d243b15b171eb5cd890e0bbcad0afff33425d",
-      "tokens": 900
+      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e",
+      "tokens": 899
     },
     {
       "path": "tools/report.md",
@@ -996,8 +996,8 @@
     },
     {
       "path": "tools/sensitivity.md",
-      "sha256": "2c037cd854bc0c9c84cabce9dba380eff515b447c66fa1d9acb31884b21ed201",
-      "tokens": 893
+      "sha256": "0c10a9c27c0e688acd05f5acc9e554d5081adf47f7a3176d0683023444ca734b",
+      "tokens": 899
     },
     {
       "path": "tools/sensitivity/interventions.md",
@@ -1056,8 +1056,8 @@
     },
     {
       "path": "tools/tolerance/compensation.md",
-      "sha256": "7826824babdfd37d796d00c9bbf8cf886eca12092b1459570430f4ba86bfc344",
-      "tokens": 900
+      "sha256": "30ef58b9438ba741a8ec8bd1225d47f47a04f05c861de5a69dcd0657d0eaaf92",
+      "tokens": 899
     },
     {
       "path": "tools/tolerance/physical-groups.md",
@@ -1111,7 +1111,7 @@
     },
     {
       "path": "workflows/design-tree/refusals.md",
-      "sha256": "8b6fdbfaeaf09ef6d6a5728fc9fa5a3f4e48e811aae6c508caf6dee78024bba2",
+      "sha256": "909d8c021fc13264687585c0280373f872f7628442f4f47634e0d34d7200a5ff",
       "tokens": 900
     },
     {
@@ -1156,8 +1156,8 @@
     },
     {
       "path": "workflows/run-case.md",
-      "sha256": "a1b13bcbfcd11b59afd7e38b471c42f733251f4eec21386ffdd0d59884fcef66",
-      "tokens": 885
+      "sha256": "cb070f21baf5dfb6da3b68128208ef066cfc5b713fd7b86df9515fec24df1672",
+      "tokens": 893
     },
     {
       "path": "workflows/run-case/local.md",
