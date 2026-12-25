@@ -990,9 +990,12 @@ def brief(role: str, *, task: str | None = None, focus: str | None = None, out: 
 
 
 def _brief_result(store: TeamStore, path: Path, text: str, withheld: dict, role: str) -> dict:
+    """``path`` is relative to the workspace; ``prompt`` names the brief by its full path, because the helper it is given
+    to may start in another folder (a host gives each solution a working folder of its own)."""
     shown = store.rel(path) if path.resolve().is_relative_to(store.workspace.resolve()) else path.as_posix()
     return {"status": "COMPLETED", "role": role, "path": shown, "tokens": fm.token_estimate(text),
-            "withheld": sorted(withheld), "prompt": f"Read {shown} and follow it. Work in {store.workspace.as_posix()}."}
+            "withheld": sorted(withheld),
+            "prompt": f"Read {path.as_posix()} and follow it. Work in {store.workspace.as_posix()}."}
 
 
 # ------------------------------------------------------------------------------------------------- reviews
@@ -1056,10 +1059,12 @@ def review_start(kind: str, *, focus: str | None = None, inputs: str | Path | No
         if kind == "mission" and focus and not early:
             text += ("\n## The lead's focus\n\nThe lead gave this review a focus. It is held until your second stage, so "
                      "your first judgement starts from the mission inputs alone.\n")
-        text += ("\n## Submitting\n\nWrite your first independent judgement to a file and run `os-optics-kit team "
-                 f"review submit {rid} --stage initial FILE`. Then run `os-optics-kit team review history {rid}` for "
-                 "the team's records (the final judgement is refused until you have read them), compare, and submit "
-                 "`--stage final FILE`. Do all three yourself: the record shows who submitted each stage.\n")
+        text += (f"\n## Submitting\n\nWrite your first independent judgement to `{rid}-initial.md` and run `os-optics-kit "
+                 f"team review submit {rid} --stage initial {rid}-initial.md`. Then run `os-optics-kit team review "
+                 f"history {rid}` for the team's records (the final judgement is refused until you have read them), "
+                 f"compare, and submit `--stage final {rid}-final.md`. Keep the review's id in the file names: another "
+                 "reviewer may write in the same folder. Do all three yourself: the record shows who submitted each "
+                 "stage.\n")
         packet = review_evidence.freeze(store, folder, "initial", text, source, scoped=source is not None)
         if store.trial.active:
             packet["farema_sha256"] = store.trial.receipt()["sha256"]
@@ -1082,14 +1087,48 @@ def _review(state: dict, rid: str) -> dict:
     return review
 
 
+def _judgement_digest(store: TeamStore, submission: dict) -> str | None:
+    """SHA-256 of a submitted judgement (reviews of older kits journal none: read from the file)."""
+    if submission["sha256"]:
+        return submission["sha256"]
+    try:
+        return wc.sha256_bytes((store.workspace / submission["file"]).read_bytes())
+    except OSError:
+        return None
+
+
+def _refuse_copied(store: TeamStore, state: dict, rid: str, stage: str, digest: str) -> None:
+    """Two reviews with the very same judgement are one judgement counted twice, usually because two reviewers wrote to
+    one file name."""
+    for other in state["reviews"].values():
+        for held in ("initial", "final"):
+            if other["id"] != rid and other[held] and _judgement_digest(store, other[held]) == digest:
+                raise wc.WorkflowError(
+                    "REVIEW_JUDGEMENT_DUPLICATE", f"this text is already the {held} judgement of {other['id']}. If two "
+                    f"reviewers wrote to one file, write {rid}'s own judgement to a file named after it "
+                    f"({rid}-{stage}.md) and submit that", id=rid, stage=stage, review=other["id"], review_stage=held)
+
+
 def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> dict:
+    """Record a judgement of review ``rid``. The same writer submitting the same text again gets the recorded
+    submission back (``repeated: true``). A text that another review already holds is refused."""
     _choice(stage, ("initial", "final"), "stage")
     store = _store(workspace, review=rid)
     with store.locked():
         state = fold(store.events())
         _refuse_foreign(store, state)  # a review id is no way into another conversation's record
         review = _review(state, rid)
-        if review[stage] is not None:
+        if design_scope.REVIEW_DIR_ENV in os.environ:
+            allowed = store.root / "reviews" / rid / "inbox" / f"{stage}.md"
+            if not review["packets"].get("initial", {}).get("view") or Path(file).resolve() != allowed:
+                raise wc.WorkflowError("REVIEW_ACCESS_DENIED", "submit only the judgement in the host's inbox")
+        done = review[stage]
+        if done is not None:
+            if done["actor"] == _actor({"actor": host_actor()}) and Path(file).is_file():
+                body = _read_text(None, file, f"{stage} judgement", limit=60_000) + "\n"
+                if _judgement_digest(store, done) == wc.sha256_bytes(body.encode("utf-8")):
+                    return {"status": "COMPLETED", "id": rid, "stage": stage, "file": done["file"], "seq": done["seq"],
+                            **{key: done[key] for key in ("sha256", "scope_sha256") if done[key]}, "repeated": True}
             raise wc.WorkflowError("REVIEW_STAGE_SUBMITTED", f"{rid} already has its {stage} judgement", id=rid)
         if stage == "final" and review["initial"] is None:
             raise wc.WorkflowError("INITIAL_JUDGEMENT_MISSING", f"submit {rid}'s initial judgement first", id=rid)
@@ -1099,13 +1138,11 @@ def review_submit(rid: str, file: str | Path, *, stage: str, workspace=None) -> 
                                    f"history {rid}', compare them with your initial judgement, then submit the final "
                                    "one", id=rid)
         review_evidence.require_intact(store, review)
-        if design_scope.REVIEW_DIR_ENV in os.environ:
-            allowed = store.root / "reviews" / rid / "inbox" / f"{stage}.md"
-            if not review["packets"].get("initial", {}).get("view") or Path(file).resolve() != allowed:
-                raise wc.WorkflowError("REVIEW_ACCESS_DENIED", "submit only the judgement in the host's inbox")
         body = _read_text(None, file, f"{stage} judgement", limit=60_000) + "\n"
+        digest = wc.sha256_bytes(body.encode("utf-8"))
+        _refuse_copied(store, state, rid, stage, digest)
         target = store.workspace / review["dir"] / f"{stage}.md"
-        binding = ({"sha256": wc.sha256_bytes(body.encode("utf-8")),
+        binding = ({"sha256": digest,
                     "scope_sha256": review_evidence.signature(review, stage)} if review["packets"] else {})
         wc.write_text_atomic(target, body, durable=True)
         record = store.append({"type": "review", "action": "submit", "id": rid, "stage": stage,
@@ -1161,7 +1198,9 @@ def review_history(rid: str, *, inputs: str | Path | None = None, workspace=None
             store.append({"type": "review-history", "id": rid,
                           **({"packet": packet} if packet and not review["history"] else {})})
     return {"status": "COMPLETED", "id": rid, "path": store.rel(path), "tokens": fm.token_estimate(text),
-            **({"visible": review_evidence.visible(packet)} if scoped else {})}
+            # a scoped view is the host's to mount: its place in the workspace is not the reviewer's business
+            **({"visible": review_evidence.visible(packet)} if scoped
+               else {"prompt": f"Read {path.as_posix()} and compare it with your initial judgement."})}
 
 
 def review_audit(rid: str, *, compare: str | Path | None = None, workspace=None) -> dict:

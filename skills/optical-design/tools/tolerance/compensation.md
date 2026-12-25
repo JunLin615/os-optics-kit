@@ -18,7 +18,8 @@ minimise the objective are solved and the compensated Project is run.
 - Objective: `sum(((value - goal) / scale)^2)` over exact target values only; goal and scale in the target unit.
 - `bounds`: offsets from the as-built state, low < 0 < high. `"$value"` = nominal + offset, as for parameters.
 - Solver: coordinate descent with golden-section line searches within the bounds, starting at offset 0. A trial
-  whose objective value is not exact is never selected.
+  whose objective value is not exact is never selected. A search takes about `2 + 2.1 ln(range / tolerance)`
+  trials; several compensators: 2+ sweeps.
 - `"enabled": false` or `--no-compensation`: the same samples, as-built only.
 
 ## Checks before any run

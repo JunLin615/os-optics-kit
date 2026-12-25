@@ -673,6 +673,21 @@ def configured(document, configuration_id, **naming):
     return configured_project(document, configuration_id).payload()
 
 
+def study_base(spec, document):
+    """``(base Project, {"configuration": id} or {})`` of a study: ``document`` in the ``configuration`` of its spec.
+    A Project with configurations needs one (``check_configuration``), else every sample would be refused."""
+    configuration = spec.get("configuration") if isinstance(spec, dict) else None
+    base = configured(document, configuration, option='"configuration" in the spec', path="configuration")
+    return base, {} if configuration is None else {"configuration": configuration}
+
+
+def in_configuration(document, configuration_id):
+    """``document`` as a saved result of its configuration ``configuration_id`` saw it (``configured``); ``document``
+    itself when no id is given or it no longer declares that configuration."""
+    declared = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
+    return configured(document, configuration_id) if configuration_id in declared else document
+
+
 def _problems(exc):
     return [problem.as_dict() for problem in getattr(exc, "problems", ())] or [
         {"code": type(exc).__name__, "message": str(exc)}]
@@ -1143,12 +1158,20 @@ def freshness(project, run_dir, *, verify=True, catalog=None):
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
     it as the current result of ``project``. That includes a run whose edited record the Engine can no longer read.
 
+    A run directory in a run of a Project with configurations (``RUN/configurations/<id>``) is compared with that
+    configuration of ``project``.
+
     ``run_dir`` may also be the run's files already read (``{file name: bytes}``; ``run_dir`` is then null in the
     result): the answer is about exactly those bytes."""
     from os_optics.local.freshness import RunNotReadable, run_freshness
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
-    where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
+    where = None
+    if isinstance(run_dir, (str, os.PathLike)):
+        from .run_configurations import configuration_of
+
+        where = Path(run_dir).as_posix()
+        document = in_configuration(document, configuration_of(run_dir))
     try:
         result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify), catalog=catalog)}
     except RunNotReadable:

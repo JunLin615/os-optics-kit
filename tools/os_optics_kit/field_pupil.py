@@ -1,6 +1,7 @@
 """On-axis measurements with the Engine's live stop projection and geometric pupil trace.
 
-Only centred +Z systems are supported. A transmitted sample must follow the axial surface sequence
+The Engine projects the stop along design +Z. A straight system lying along another direction is measured on a
+private copy turned onto +Z (``on_design_z``). A transmitted sample must follow the axial surface sequence
 through the physical iris. A ray which entirely bypasses a lens or stop is not a marginal ray.
 """
 
@@ -17,6 +18,10 @@ from . import field_aberrations as fa
 from . import field_geometry as fg
 from . import geometry3d as g
 from . import workflow_common as wc
+
+
+#: Engine warnings about a ray's power. Its path stays valid, and nothing here reads power.
+POWER_ONLY_ISSUES = frozenset({"BULK_LOSS_NOT_ESTABLISHED"})
 
 
 class PupilError(wc.WorkflowError):
@@ -66,6 +71,34 @@ def _centred(pose: dict) -> bool:
             and g.norm(g.sub(g.rotate(pose["quaternion_wxyz"], (0, 0, 1)), (0, 0, 1))) < 1e-8)
 
 
+def on_design_z(project: dict, source_id: str, stop: dict, conjugate: dict) -> tuple[dict, dict, dict]:
+    """The Project, stop and conjugate with the source's axis moved rigidly onto design +Z (the same objects when it
+    lies there). A point's Z is its former coordinate along that axis."""
+    source = next(c for c in project["components"] if c["instance_id"] == source_id)
+    pose = source["nominal_pose"]
+    if _centred(pose):
+        return project, stop, conjugate
+    axis = g.unit(g.rotate(pose["quaternion_wxyz"], (0.0, 0.0, 1.0)))
+    # The smallest turn is undefined for an axis along -Z: half a turn about X does it.
+    turn = [0.0, 1.0, 0.0, 0.0] if axis[2] < -1 + 1e-12 else g.turn_between(axis, (0.0, 0.0, 1.0))
+    offset = g.rotate(turn, pose["position_mm"])
+
+    def moved(point: Sequence[float]) -> list[float]:
+        x, y, z = g.rotate(turn, point)
+        return [x - offset[0], y - offset[1], z]
+
+    doc = copy.deepcopy(project)
+    poses = [c["nominal_pose"] for c in doc["components"]]
+    poses += [o["pose"] for o in doc["observations"] if not o.get("device_instance_id")]  # else in its device's frame
+    for item in poses:
+        item["position_mm"] = moved(item["position_mm"])
+        item["quaternion_wxyz"] = g.qmul(turn, item["quaternion_wxyz"])
+    stop = {**stop, "centre_mm": moved(stop["centre_mm"])}
+    if conjugate.get("object_point_mm") is not None:
+        conjugate = {**conjugate, "object_point_mm": moved(conjugate["object_point_mm"])}
+    return doc, stop, conjugate
+
+
 def prepare(project: dict, source_id: str, plane: str, stop: dict, conjugate: dict, wavelength_nm: float) -> dict:
     """A private axial probe. In a geometric finite pupil trace the source origin is the object point."""
     doc = copy.deepcopy(project)
@@ -76,7 +109,8 @@ def prepare(project: dict, source_id: str, plane: str, stop: dict, conjugate: di
     if ((source.get("source_model") or {}).get("model_kind") != "GAUSSIAN_BEAM"
             or not _centred(source["nominal_pose"]) or not _centred(detector["pose"]) or not stop.get("stop_id")
             or not stop.get("clear_radius_mm") or math.hypot(*stop["centre_mm"][:2]) > 1e-8):
-        raise PupilError("PUPIL_GEOMETRY", "the axial probe needs a centred +Z source, physical iris and image plane")
+        raise PupilError("PUPIL_GEOMETRY", "the axial probe needs one straight axis: a Gaussian source, a physical "
+                         "iris and an image plane centred on it, facing along it")
     if conjugate["kind"] == fg.FINITE:
         source["nominal_pose"]["position_mm"] = list(conjugate["object_point_mm"])
     source["source_model"]["waist_position_mm"] = 0.0
@@ -154,14 +188,15 @@ class AxialPupil:
                                       wavelength_nm=self.wave, **options)
         except (LocalRunError, ValueError) as exc:
             raise PupilError("PUPIL_TRACE_INCOMPLETE", str(exc), wavelength_nm=self.wave) from None
+        issues = [issue for issue in data["issues"] if issue["code"] not in POWER_ONLY_ISSUES]
         self.radius_mm, self.z_mm = data["entrance_pupil_radius_mm"], data["entrance_pupil_z_mm"]
         # A wide probe can miss the rear of an element entirely and reach the sensor in the
         # wrong medium. Account for every such warning on a rejected ray before using any hits.
-        mismatches = [issue for issue in data["issues"] if issue["code"] == "MEDIUM_MISMATCH"
+        mismatches = [issue for issue in issues if issue["code"] == "MEDIUM_MISMATCH"
                       and issue["location"] == f"observation:{self.plane}" and issue["status"] == "WARNING"]
-        if len(mismatches) != len(data["issues"]) or len(data["rays"]) != len(coordinates):
+        if len(mismatches) != len(issues) or len(data["rays"]) != len(coordinates):
             raise PupilError("PUPIL_TRACE_INCOMPLETE", "pupil trace returned issues or missing samples",
-                             issues=data["issues"][:5])
+                             issues=issues[:5])
         rejected = 0
         medium = next((o.get("medium", "air") for o in self.doc.get("observations", [])
                        if o["observation_id"] == self.plane), "air")
@@ -303,6 +338,7 @@ class AxialPupil:
 
 def working_f(project: dict, source: str, plane: str, stop: dict, conjugate: dict, wave: float,
               efno: OperandFile | None = None, focus_mm: float = 0.0, session: Any = None) -> dict:
+    project, stop, conjugate = on_design_z(project, source, stop, conjugate)
     doc = prepare(project, source, plane, stop, conjugate, wave)
     paraxial = first_order(doc, source, plane, wave)
     efl = paraxial["system"]["efl_mm"]

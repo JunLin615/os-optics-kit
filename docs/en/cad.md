@@ -190,6 +190,7 @@ is reported against its id as `UNSUPPORTED` with its problems, and gets no files
 | `SURFACE_NOT_TRANSMITTING` | a reflecting surface (a Mangin mirror) |
 | `MATERIAL_UNSUPPORTED` | a gradient-index or birefringent medium |
 | `OWN_EDGE_UNSUPPORTED`, `EDGE_SHAPE_UNSUPPORTED` | a rectangular own edge on a rotational surface, a round one on a cylindrical surface |
+| `FIELD_UNSUPPORTED` | a surface or element field that this kit does not know (a newer Engine): it may change the part |
 | `GLASS_BODY_INVALID`, `SURFACES_INTERSECT`, `PROFILE_UNDEFINED_INSIDE_OUTLINE` | a body that is no valid solid |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | an asphere the STEP B-spline cannot hold within `--max-deviation` |
 | `STEP_CHECK_FAILED` | a STEP file whose read-back disagrees with the Project (should not happen; report it) |
@@ -202,6 +203,27 @@ production release of the part, whatever the spec holds:
 | --- | --- |
 | `DRAWING_DOES_NOT_FIT` | its texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
 | `DIMENSION_NOT_EXACT` | a toleranced callout whose nominal is not the model's exact value (should not happen; report it) |
+
+### Diffractive surfaces, and what the files leave out
+
+A lens with a diffractive structure is exported as its base surface plus the structure as data. The drawing has a table
+per diffractive surface with the Project's exact numbers: normalization radius, phase coefficients in radians, order,
+relief depth or design wavelength, blazed order and levels. `export.json` has the same under
+`geometry.surfaces[].diffractive`. The STEP solid, the section views and the dimensions show the base surface only. The
+STEP header and the drawing's notes say so, and the summary lists `not_in_solid: ["S2.diffractive"]`. The Project does
+not say which side of the surface the relief is cut into; agree that with the shop. A production drawing also needs the
+spec's `diffractive_tolerance`, and a relief stated in the Project: a phase alone, or `ideal_efficiency`, gives a
+quotation draft. The files pass on what the design states. They do not show that a shop can make the structure.
+
+Anything else the Project states of the lens that these files do not hold is listed in the element's `omitted` list in
+`export.json`. Three values that may concern how the part is made are also a note on the drawing and in the summary's
+`omitted`: a surface's `scatter`, a model's own outer body (`design_geometry`, unless it only restates the outline) and
+its `power_ratings`.
+
+The other commands read the same base surface. `dfx check` measures it and says so in its `notices`: zones, steps and
+relief depth are not checked. `export manufacturing` lists the structure per surface (in the CSV as additional columns at
+the end) with a `DIFFRACTIVE_BASE_SURFACE` entry in the loss log. `export compare` compares the phase term by term, the
+order and the relief.
 
 ### The manufacturing spec
 
@@ -240,7 +262,7 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 | `material` | a designation text, or `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`, `centre_thickness_tolerance` | a number (± mm) or `{"plus": , "minus": }` (mm); a rectangle's applies to both widths |
 | `centering` | ISO 10110-6 `4/` text |
-| `surfaces.S1` ... | per surface (the Project's surface ids): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness` |
+| `surfaces.S1` ... | per surface (the Project's surface ids): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness`, `diffractive_tolerance` (a text such as `depth ±5 %, zone radii ±2 µm`, for a diffractive surface only) |
 | `notes` | texts printed under the notes |
 
 ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
@@ -250,14 +272,45 @@ a surface the part does not have refuses the request (`SPEC_INVALID`, naming the
 element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
 
 A production drawing needs: the outline and centre thickness tolerances, `4/` centering, and per surface `3/` form,
-`5/` imperfections, a radius tolerance for a curved surface and a coating where the Project coats it. Everything else
+`5/` imperfections, a radius tolerance for a curved surface, a coating where the Project coats it and the relief and
+tolerances of a diffractive structure. Everything else
 is printed where specified and as `-` otherwise; no general tolerance is implied. A part that lacks a required value
 is a **quotation draft**: its status is `QUOTATION_DRAFT`, its drawing carries a watermark, the title-block status
 `QUOTATION DRAFT - NOT FOR PRODUCTION` and a "Missing production data" box naming the fields, and
 `specification.missing` in `export.json` lists them. Without `--spec` every part is a draft, which is how to ask for
 a first quotation.
 
+### ISO 10110 texts
+
+`cad export` and `export manufacturing` read each code text and state what it means in fixed units. The text itself is
+always kept as written.
+
+| Text | Read as |
+| --- | --- |
+| `0/20` | stress birefringence, 20 nm/cm |
+| `1/3×0.16` | 3 bubbles or inclusions of size 0.16 mm (square root of the area), 0.0768 mm² in total |
+| `2/3;2` | homogeneity class 3 (index variation 4 × 1e-6, peak to valley) and striae class 2 (5 % of the area); a dash: not specified |
+| `3/2(0.5)` | [surface form](dfx.md#iso-10110-form-indications) in nm of surface height, with the wavelength used |
+| `4/2'`, `4/1'30"(0.05) A` | surface tilt in arcsec, lateral displacement in mm, datum letter |
+| `5/3×0.16; C3×0.16; L3×0.008; E0.1` | surface imperfections, coating blemishes, long scratches (width), edge chips; `5/T3` is a visibility class |
+| `6/10 J/cm²; 1064 nm; 10 ns` | laser damage threshold (J/cm², W/cm² or W/cm), wavelength, pulse duration |
+
+`00/`, `01/` and `02/` state the raw material instead of the finished part. A decimal comma or point is read.
+
+An unclear text is not guessed: an angle without a unit (`4/ 2`), a scratch-dig pair (`5/ 60-40`), a `6/` without its pulse
+duration. It is still drawn and exported as written. `cad export` lists it under `indications_not_read` with the reason, and
+`export manufacturing` as `INDICATION_NOT_READ` in the loss log.
+
+The readings rest on public sample pages: part [18](https://cdn.standards.iteh.ai/samples/68155/30bd5f782685492f82089763b9b86b54/ISO-10110-18-2018.pdf) (2018) for `0/` to `2/`, part [4](https://cdn.standards.iteh.ai/samples/21004/5234d96a447a486fb597b13358fd7880/ISO-10110-4-1997.pdf) (1997) for the striae
+classes, part 7 ([1996](https://cdn.standards.iteh.ai/samples/18093/c489cc899beb427996278c46c8e35277/ISO-10110-7-1996.pdf), [2008](https://cdn.standards.iteh.ai/samples/42012/9e65d01af353448880b83b068902f2aa/ISO-10110-7-2008.pdf)) and part [17](https://cdn.standards.iteh.ai/samples/30924/05627acfbe6e4ba3968fae9e6f6910ab/ISO-10110-17-2004.pdf) (2004). The notation of `4/` comes from [lecture slides of
+the University of Arizona](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf). Newer editions of parts 6 and 7 and the newer striae classes were not read. A text that is
+read does not make a part or a drawing conform to the standard.
+
 ### What is written
+
+Each part has a **part ID**, such as `P-6A158449F2`. It is made from the nominal part itself: glass, thickness, outline, surfaces
+and coatings. It is the same in `export.json`, on the drawing, in the STEP product's description and in the table of
+`export manufacturing`. It stays when an edit renumbers the elements. A changed part gets a new one, and equal parts share one.
 
 - `<part number>.step`: the nominal solid in millimetres, in the part frame (+Z along the element's model axis from
   S1, S1's vertex at the origin; the Project may mount it reversed), with the part number as its product and the glass as its material. Planes, spheres, circular cylinders,
@@ -270,7 +323,8 @@ a first quotation.
   rectangular part) with the optical axis and hatching; the outline diameter or widths and the centre thickness with
   their tolerances, each clear aperture `Øe`, own-edge diameters and the edge thickness as reference dimensions,
   radius callouts (`R 50 ±0.2% CX`), chamfer callouts; the ISO 10110 table (left surface, material, right surface),
-  an ISO 10110-12 table for each asphere, the notes and the title block (part number, element, material, scale,
+  an ISO 10110-12 table for each asphere, a table for each diffractive structure, the notes and the title block (part
+  number, element, material, part ID, scale,
   units, status, Project and its SHA-256, versions). Every dimension the Project states prints its exact value, never
   rounded: centre thickness, outline diameter or widths (exactly twice the stated half widths), radii, clear
   apertures and own edges. A toleranced dimension's limits are therefore the specified limits around the STEP solid's
@@ -286,7 +340,7 @@ a first quotation.
   overrides, and the sheet around the part is scaled by the drawing scale.
 - `export.json`: per element `status`, `files` (names, SHA-256, sizes), `missing_files`, `geometry`, `drawing.callouts` (feature, text,
   value, the model's exact `nominal` (null for the computed edge thickness), tolerance and the `limits_mm` it gives),
-  `specification` (missing fields and where each value came from) and `problems`.
+  `specification` (missing fields, where each value came from and what each ISO 10110 text states), `omitted` and `problems`.
 
 | Status | Exit |
 | --- | --- |
@@ -310,14 +364,19 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 
 It writes `manufacturing.json`, `manufacturing.csv` and `manufacturing.md`: one row per glass element with the Engine's
 surface table values (radii, centre thickness, clear and mechanical diameters, glass, n_d, V_d), the edge thickness and
-sags of the part (before chamfering), and the spec's tolerances and ISO 10110 codes. A chamfer in the requirements file
+sags of the part (before chamfering), and the spec's tolerances and [ISO 10110 texts](#iso-10110-texts), as written and in
+fixed units (`reading` in the JSON, the `*_converted` columns of the CSV). A form in fringe spacings names the wavelength it was
+converted with. A chamfer in the requirements file
 replaces the spec's. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band
 is left out, and its loss-log entry names the band and the missing lines. A glass with a constant index
-(`CONSTANT_INDEX`, such as an imported glass that no catalog names) has no V_d. A folded or decentred system writes only
-the loss log and exits 1. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
-components changes. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`. PDF is not written.
+(`CONSTANT_INDEX`, such as an imported glass that no catalog names) has no V_d. A folded or decentred system, or one
+whose axis is not +Z, writes only the loss log and exits 1 (`NON_COAXIAL_POSE`), as does a system with a mirror
+(`REFLECTION_UNSUPPORTED`: the Engine's surface table holds transmitting surfaces only) and a
+[lens record](lens-starts.md), which is one compound unit (`COMPOUND_UNSUPPORTED`): draw the elements of an off-axis
+system or a lens record with `cad export`. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
+components changes; the part ID stays. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`. PDF is not written.
 
 With `--tolerance STUDY_DIR`, and optionally `--sensitivity STUDY_DIR`, each element also lists the parameters of a
 finished [tolerance study](studies.md#tolerance-report) that perturb it: the offsets it sampled, their contribution to
@@ -351,13 +410,14 @@ os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
 ```
 
 `handoff-check/comparison.md` lists the differences: per surface the shape, the clear diameter, the diameter the curve
-ends at and the mechanical diameter; between surfaces the centre thickness or air gap, the smallest and edge thickness of
-the glass and the smallest air gap; then glasses, coatings, order and system data. A quantity only one side states is
-listed as not compared. Faces that cross are listed even when both sides agree, and so is what the surface table does not
-hold, such as targets, detector data and mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2
-`INCOMPLETE`: nothing differs, but something could not be compared. For a STEP file of one lens, import it with
-`cad import` and compare that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not
-show how another program reads the file.
+ends at and the mechanical diameter, and the phase, order and relief of a diffractive structure; between surfaces the
+centre thickness or air gap, the smallest and edge thickness of the glass and the smallest air gap; then glasses,
+coatings, order and system data. A quantity only one side states is listed as not compared. Faces that cross are
+listed even when both sides agree, and so is what the surface table does not hold, such as targets, detector data and
+mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2 `INCOMPLETE`: nothing
+differs, but something could not be compared. For a STEP file of one lens, import it with `cad import` and compare
+that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not show how another program
+reads the file.
 
 ## Limits
 

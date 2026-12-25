@@ -1,6 +1,6 @@
 # node: verify and reproduce
 
-Two checks of the record. Neither changes the tree.
+Two checks of the record. Neither changes the tree (`verify --repair` does).
 
 ## Verify: is the record intact?
 
@@ -21,7 +21,8 @@ os-optics-kit node verify --solution asphere
 
 | Code | It means | Do next |
 | --- | --- | --- |
-| `TREE_OBJECT_MISSING`, `TREE_OBJECT_CORRUPT` | a stored file is gone or changed | do not build on that node; continue from an intact one; tell the user |
+| `TREE_OBJECT_CORRUPT` with `kind` `ref` | a branch or HEAD file is damaged | once, `node verify --repair` (`tools/node/repair.md`) |
+| `TREE_OBJECT_MISSING`, other `TREE_OBJECT_CORRUPT` | a stored file is gone or changed | do not build on that node; continue from an intact one; tell the user |
 | `HEAD_DANGLING`, `HEAD_MISSING` | the tree points at a solution with no node, or has no HEAD | nothing: the next commit repairs it |
 | `SOLUTION_BRANCH_MISSING` | a solution's nodes are stored, its branch file is lost | once, the `node ref` its `message` names |
 | `SOLUTION_FROM_MISSING` | the node a solution started from is gone | its own nodes still read; say so |
