@@ -1,7 +1,7 @@
 ---
 name: mission-review
 description: An independent mission review: does the design work still serve the user's root goal? Staff judge first from the user's own words and the raw results only, then compare with the team's criteria history, resource allocation and opportunity cost, and recommend; the lead decides.
-version: 0.2.0
+version: 0.2.1
 command: os-optics-kit team review
 requires: none
 kind: workflow
@@ -34,7 +34,8 @@ going the way it is: that is what the review must not inherit.
 the user confirmed and explicit external constraints, and pointers to the raw material. You may read Projects,
 raw results and evaluation conditions (`node show REF --project`, `summary RUN`). Do not read the team's records
 or commit messages yet; solution names are the team's labels too. Judge independently: what is the user's real
-problem, what would count as solving it, which design directions and results serve it, what is missing. Submit `team review submit ID FILE --stage initial`.
+problem, what would count as solving it, which design directions and results serve it, what is missing. Submit
+`team review submit ID FILE --stage initial`, FILE named after the review: reviewers may share a folder.
 
 **Reviewer, stage two.** `team review history ID`: criteria versions and their sources, assumptions, strategies,
 views, route notes and effort spent. Compare: where the team's criteria drifted from the user's words, which
@@ -55,9 +56,9 @@ open for another reading; in `user-directed`, ask the user.
 ```sh
 os-optics-kit team review start mission
 # reviewer:
-os-optics-kit team review submit R4 initial.md --stage initial
+os-optics-kit team review submit R4 R4-initial.md --stage initial
 os-optics-kit team review history R4
-os-optics-kit team review submit R4 final.md --stage final
+os-optics-kit team review submit R4 R4-final.md --stage final
 ```
 
 ## Limits
@@ -68,4 +69,4 @@ os-optics-kit team review submit R4 final.md --stage final
 
 ## Version
 
-0.2.0 covers mission disclosure timing. 0.1.0: first version.
+0.2.1: file names carry the review ID.
