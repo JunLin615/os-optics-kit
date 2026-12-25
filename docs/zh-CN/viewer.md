@@ -120,6 +120,7 @@ os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-titl
 
 - **通道位置：** 位于工作区中的 Project（从 Project 所在文件夹向上，最近一个含有工作区记录 `.os-optics/current.json`、`.os-optics/VERSION` 或 `.os-optics/designs/` 的文件夹；[设计树](design-tree.md)与 OS Optics Agent 的工作区都有）使用工作区的通道 `.os-optics/live`，由该工作区的所有 Project 及其查看器共用。只允许在工作区内写入的运行（例如 Agent 在其沙箱 shell 中执行的命令）也能发布到这里，正在运行的查看器无需重启即可显示。该文件夹创建时仅你本人可访问（macOS 与 Linux 上权限为 0700；Windows 上沿用工作区的访问权限）。请勿将其纳入版本控制（在 `.gitignore` 中加入 `.os-optics/live/`）。不在工作区中的 Project 仍按 Project 所在文件夹，在你自己的缓存目录下各建一个通道：Windows 为 `%LOCALAPPDATA%\os-optics-kit\live`，其他系统为 `~/.cache/os-optics-kit/live`。某个文件夹之后被纳入新建的工作区时（例如先 `view P.json --live`、`live run`，再执行第一次 `node commit`），它保留原来的缓存通道，因此正在运行的查看器仍能显示之后的运行，各案例的版本也继续记录在同一处；`live case list --project P.json` 会给出某个 Project 所用的通道。环境变量 `OS_OPTICS_KIT_LIVE_CHANNEL` 为 `live run`、`live case` 与 `view --live` 替换这一默认位置；`--channel DIR` 优先于二者。
 - **早期版本的通道：** 此前的版本对所有 Project 都使用缓存目录。它们发布的内容仍留在原处：若该通道存在，`live case list --project P.json` 会在 `earlier_channel` 中给出它，用 `view P.json --live --channel DIR` 或 `live case list --channel DIR` 即可读取。
+- **移动或导入过的工作区：** 它的实况历史保留各次结果。查看器在工作区现在的位置、按相同的相对路径查找记录的运行，并仍用原来的检查判断它是否属于那次尝试：之后被另一次运行占用的目录显示为已被替换。旧文件夹只会被读取。复制时须保留文件的修改时间，OS Optics 的导入就是这样做的。
 - **行为：** 它的输出、运行目录与退出码与 `os-optics project run` 完全相同，收到信号时也与该命令一样停止。通道无法写入时绝不会让运行失败：stderr 上给出一条警告，运行照常继续，只是不再直播。
 - **输入：** `live run` 只读取一次 Project，并把这些字节登记为版本。引擎得到的是同一字节在 Project 所在文件夹中的一份私有副本（对 `NAME.json` 为 `.NAME.live-*.json`），运行结束时删除（被强行终止的 `live run` 留下的副本，由之后在同一文件夹运行的 `live run` 删除）。因此即使文件在此期间被编辑，运行计算的也正是所登记的版本，图案文件也仍从 Project 所在文件夹解析。引擎输出中出现该副本路径的地方，`live run` 改为输出你给出的路径。副本无法写出时（例如文件夹只读），引擎直接读取原文件，stderr 上给出 `LIVE_INPUT_UNPINNED` 警告：此时引擎启动前的编辑要到运行之后才能发现。引擎所计算的 Project（`RUN/project.json`）不是所登记的版本时，`live run` 给出 `LIVE_INPUT_CHANGED` 警告（注明版本与两个摘要），退出码仍是引擎的，该次尝试对其版本没有结果（`other-input`）。
 - **运行目录：** 每个运行目录同一时间只有一个实况运行。若另一个实况运行仍在写某个运行目录，向它发起的 `live run` 会在写出任何内容之前以退出码 4 拒绝（`RUN_DIR_BUSY`）；请另给一个 `--out-dir`。在 Linux 和 macOS 上，`live run` 被强制结束而引擎仍在运行时同样拒绝。之后再向同一目录运行没有问题：较晚的运行取代较早的运行，后者的结果变为 `replaced`。
@@ -208,6 +209,7 @@ wait
 os-optics-kit live case list --project doublet-1.json
 os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
+os-optics-kit live case style doublet bench --project doublet-1.json
 ```
 
 每条命令输出一个 JSON 文档。通道依次取 `--channel DIR`、`live run` 为 `--project P.json` 所给 Project 使用的通道、`OS_OPTICS_KIT_LIVE_CHANNEL`。
@@ -215,8 +217,31 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 - `list`：通道中的每个设计，及其标题、当前版本、版本数、尝试数与正在运行的尝试数、参与的 Agent、最近一次尝试以及 `archived`（设计已有 12 小时没有任何活动时为 true）。
 - `show CASE`：该设计的各个版本，及其父版本、子版本、编辑记录与尝试，另有一组文本行 `tree`。每次尝试给出状态（`running`、`finished`、`failed`、`cancelled` 或 `lost`）、`superseded`、运行目录与 `result`：`recorded`（运行目录中仍是该次尝试的运行）、`replaced`（现在是另一次运行）、`other-input`（其中的运行所用的 Project 内容不是该次尝试的版本）或 `none`。
 - `current CASE VERSION`：把该版本设为当前版本，并输出之前的当前版本。
+- `style CASE [auto|optical|bench]`：读取或设置页面绘制该设计的方式（见下文）。
 
 未知的设计与版本以退出码 4 拒绝（`CASE_NOT_FOUND`、`VERSION_NOT_FOUND`）。
+
+### 只画光学件，或放在实验台上：`live case style`
+
+页面用两种样式之一绘制设计。
+
+- `optical`：显示镜片、光阑、光线、像面与观测面，以及 Project 中建模的设备。镜头对准这些内容和射向第一个元件的光线。
+- `bench`：加上实验室环境，即台面、导轨或支杆、镜座和光源外壳。它们只用于帮助理解场景，不在任何 Project 中，也不属于设计。
+
+设计的初始设置是 `auto`，由设计自身的信息决定样式：标题与需求、声明的 `design_intent`、分束器、折叠光路的反射镜、建模的探测器与光束收集器，以及带像面的镜头结构。干涉仪默认放在实验台上。镜头无论有多少个视场光源，都只画光学件；信息不明确的设计也是如此。
+
+需要另一种样式时，告诉助手即可，也可以自己设置：
+
+```bash
+os-optics-kit live case style expander bench --project expander.json
+os-optics-kit live case style expander.json bench
+os-optics-kit live case style expander --project expander.json
+os-optics-kit live case style expander auto --project expander.json
+```
+
+设计可以用设计 id、Project 文件（首次运行之前也可以）或运行目录指定。命令输出设置 `setting`、实际样式 `style` 和理由 `why`；不给样式时只读取。已打开的页面在一秒内更新，锁定的视角、正在显示的运行和版本都不变。
+
+每个设计各自保留设置，重启查看器后仍然有效。设置保存在通道中，与设计的记录分开：Project 及其哈希、运行和设计树都不变，也不重新计算。未知的设计以 `CASE_NOT_FOUND` 拒绝，未知的样式以 `SCENE_STYLE_INVALID` 拒绝（退出码 4）。
 
 ### 旧通道与未声明设计的运行
 
@@ -235,8 +260,9 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
   - 引擎计算时的镜片；
   - 编辑所改动的元件；
   - 结果到达时射向像面的光。
+- **场景样式：** 设计只画光学件，或放在实验台上（见上文 `live case style`）。
 - **光路展开**　计算期间，直轴镜组可以显示淡色示意光，折叠光路则等追迹结果返回后再点亮。光线沿本次运行已校验的轨迹，按几何路径长度依次经过各个反射点和分支点。各接收面在光线到达时点亮。镜片和光线在台面远近两端保持相同的对比度。
-- **观测面**　主光路视图会略去只有次级光线到达的虚拟观测面。折叠光路中有多个用途未定的虚拟观测面时，查看器等追迹结果返回再显示对应的接收面。指定了测量目标的面和有产品型号的器件仍然可见。同一路径穿过非吸收测量面后继续到达另一接收面时，中途测量面显示为透明网格。支架和底座用于辅助观察，工程、分析数据与追迹记录保持不变。
+- **观测面**　主光路视图会略去只有次级光线到达的虚拟观测面。折叠光路中有多个用途未定的虚拟观测面时，查看器等追迹结果返回再显示对应的接收面。指定了测量目标的面和有产品型号的器件仍然可见。同一路径穿过非吸收测量面后继续到达另一接收面时，中途测量面显示为透明网格。实验台样式中的支架和底座用于辅助观察，工程、分析数据与追迹记录保持不变。
 - **聚焦与反射**　查看器根据采样的瞳光线绘制光束轮廓，能呈现两个光学面之间的束腰。瞳光线停止采样后，主光线继续沿追迹轨迹显示。反射镜和棱镜处的光带按投影足迹衔接。定量读数请看结果栏。
 - **任务进度**　演示布局的彩色连线沿舞台上方和两侧连接席位、方案标签与结果，任务结束后消退。工作区开启**诊断**后可以查看任务动效。
 - **品牌角（演示布局）：** 左上角显示 OS Optics，并链接到 opensci-optics.com 与 GitHub；链接在新标签页打开，直播不受影响（嵌入时品牌角只保留名称，工作区布局中没有品牌角）。特写时它淡为标签栏左端的一行 OS Optics · opensci-optics.com（仍是链接），标签页位置不变；回到全景时面板与 GitHub 链接复原。
@@ -251,11 +277,11 @@ os-optics-kit live case current doublet v1 --project doublet-1.json
 
 ### 任何智能体的工作：脚本、运行与查询
 
-只要这项工作有了实况通道，任何智能体用引擎做的事都会显示在页面上，无需设置，也无需 OS Optics 宿主：Kit 向引擎注册了一个监视器提供者（入口点 `os_optics.monitor_providers`，`os_optics_kit.live.provider`），引擎在每次没有自带监视器的求值和命令时向它询问。在工作区打开过 `view --live` 后通道就存在（它会创建 `.os-optics/live`），或者由产品设置 `OS_OPTICS_KIT_LIVE_AUTO`；没有通道时什么也不写。在普通文件夹里（周围没有工作区），`view --live PROJECT` 会在你的用户缓存中打开这个文件夹自己的通道；此后这个文件夹及其下各级文件夹中的脚本、运行和查询都会送入这个通道。
+只要这项工作有了实况通道，任何智能体用引擎做的事都会显示在页面上，无需设置，也无需 OS Optics 宿主：Kit 向引擎注册了一个监视器提供者（入口点 `os_optics.monitor_providers`，`os_optics_kit.live.provider`），引擎在每次没有自带监视器的求值和命令时向它询问。在工作区打开过 `view --live` 后通道就存在（它会创建 `.os-optics/live`），或者由产品设置 `OS_OPTICS_KIT_LIVE_AUTO`；没有通道时什么也不写。在普通文件夹里（周围没有工作区），`view --live PROJECT` 会在你的用户缓存中打开这个文件夹自己的通道；此后这个文件夹及其直接子文件夹中的脚本、运行和查询都会送入这个通道。
 
-- **脚本的求值**（`python opt_asphere.py` 中的 `os_optics.local.EvaluationSession`）：每个进程一次尝试，以脚本命名（`python opt_asphere.py`），每个脚本有自己的设计案例。它的活动轨迹实时显示求值（每秒最多 8 条记录），它的运行行给出次数和到目前为止的最佳结果（`120 次评估 · 最佳 3/4`）。如果 Project 声明了指标、但这次求值没有评估它们（脚本没有请求需求结果），就不算“0/4”：它计入次数，但不会成为最佳，也不在历史窄带上画台阶；在还没有任何求值评估过指标时，运行行只显示次数，提示中注明“目标未评估”。进程退出时尝试结束。它不注册版本，也不会成为节点：脚本是探索。AUTO 不会把它放上舞台（它不指向工程）。
+- **脚本的求值**（`python opt_asphere.py` 中的 `os_optics.local.EvaluationSession`）：每个进程一次尝试，以脚本命名（`python opt_asphere.py`），每个脚本有自己的设计案例。它的活动轨迹实时显示求值（每秒最多 8 条记录），它的运行行给出次数和到目前为止的最佳结果（`120 次评估 · 最佳 3/4`）。如果 Project 声明了指标、但这次求值没有评估它们（脚本没有请求需求结果），就不算“0/4”：它计入次数，但不会成为最佳，也不在历史窄带上画台阶；在还没有任何求值评估过指标时，运行行只显示次数，提示中注明“目标未评估”。进程退出时尝试结束，并记下进程的退出码；如果最后一次求值失败而进程仍以 0 退出，尝试显示为失败（记为 4）。在 Python 3.11 中，只能看到首次求值之后直接传给 `sys.exit` 的退出码：把返回值交给 `sys.exit` 或直接抛出 `SystemExit` 的命令在那里按 0 记录。在笔记本、REPL 或以 `--evaluate` 启动的查看器中，一分钟没有求值后尝试即结束，下一次求值会开启新的尝试。脚本的 `multiprocessing` 工作进程共用它的这一次尝试；如果 `Pool` 终止了工作进程，而脚本自身没有求值，该尝试显示为已丢失。它不注册版本，也不会成为节点：脚本是探索。AUTO 不会把它放上舞台（它不指向工程）。
 - **工作台之外的 `os-optics project run`** 得到与 `live run` 相同的实况：以其字节注册的运行、席位上的进度、经过验证的结果，需求下的运行成为其方案的节点。
-- **查询**（`os-optics catalog …`、`schema`、`--help`、`results …`、`project check`，以及不在引擎上运行任何内容的 Kit 自身命令）各在通道的 `commands.jsonl` 中记为一行：命令面板列出它们（`命令`，附耗时），速率和 `Σ cmd` 总数计入它们，历史窄带画出它们。
+- **查询**（`os-optics catalog …`、`schema`、`--help`、`results …`、`project check`，以及不在引擎上运行任何内容的 Kit 自身命令）各在通道的 `commands.jsonl` 中记为一行：命令面板列出它们（`命令`，附耗时），速率和 `Σ cmd` 总数计入它们，历史窄带画出它们。该文件达到 1 MiB 后改名为 `commands.1.jsonl`，取代更早的那一份，因此两个文件合起来保留最近的几千条。
 - 在存在这种通道的地方，Kit 的分析（`sweep`、`sensitivity`、`tolerance`、`optimize`、`field-points`）也会被送入实况，而不只是在 `OS_OPTICS_KIT_LIVE_AUTO` 下。
 
 没有提供者钩子的引擎保持现有行为：经由 `live run` 和工作台的运行、分析，仅此而已。实况从不改变任何数值、哈希或运行文件，其中的失败也从不中断工作。

@@ -1,5 +1,5 @@
 {
-  "description": "Compare declared curvature, crown-thickness and image-plane perturbations without re-solving the objective.",
+  "description": "Compare declared curvature, crown-thickness and image-plane perturbations without re-solving the objective. Run by workflow.py (compute, then study), whose perturbed() builds each sample; the parameters state no ops, so os-optics-kit sensitivity cannot run this file on its own.",
   "max_evaluations": 17,
   "parameters": [
     {

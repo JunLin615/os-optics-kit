@@ -23,6 +23,7 @@ kind: tool
 ## Inputs
 
 - `RUN_DIR`: a saved run directory (holds `manifest.json`). Never modified; nothing is simulated.
+- `--configuration ID`: the configuration to read of a run of a Project with configurations.
 - `--details`: also print the complete power ledger.
 
 ## Outputs

@@ -6,9 +6,13 @@ surface over its clear and machined domains (``surface_metrics``).
 * per element (``L1``, ``SN/L4``, ``D1:G2``): centre, edge and minimum glass thickness (certified, ``thickness``),
   outline diameter over centre thickness;
 * per surface (``L1/S2``): aperture margin and clear / physical diameter ratio;
-* per surface and domain (``L1/S2@CLEAR``, ``L1/S2@MACHINED``): largest slope angle, smallest concave local radius,
-  vertex radius over domain diameter, largest departure from the vertex-and-rim reference sphere and its slope, and
-  the number of inflections.
+* per surface and domain (``L1/S2@CLEAR``, ``L1/S2@MACHINED``; ``L1/S2@OVERRUN`` where the requirements state a
+  ``polishing_overrun_mm``): largest slope angle, smallest concave local radius, vertex radius over domain diameter,
+  largest departure from the vertex-and-rim reference sphere and its slope, and the number of inflections.
+
+A protective chamfer that the requirements or the lens spec state is deducted from the edge and minimum thickness
+(``thickness``), and from nothing else: the oversize blank is not chamfered yet, and the aperture margin and the
+domains are those of the polished surface.
 
 Every part gets one measurement of every metric, also when it cannot be measured (a cylindrical or axicon surface:
 OUT_OF_MODEL_SCOPE surface-domain metrics; a sphere's departure: NOT_APPLICABLE). An element that ``read_selection``
@@ -22,13 +26,14 @@ states (centre thickness, radii, apertures, outlines) are used exactly.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from fractions import Fraction
 from typing import Any
 
 from ..cad.lens_model import CIRCLE, ElementProblem, LensPart, LensSurface, Outline
-from . import surface_metrics as sm
+from . import requirements as rq, surface_metrics as sm
 from . import thickness as th
 from .model import (
     BOUNDED, EXACT, LENS_ELEMENT, MISSING_INPUT, NOT_APPLICABLE, OUT_OF_MODEL_SCOPE, SURFACE, UNRESOLVED, Extremum,
@@ -43,7 +48,7 @@ LOCATION_DIGITS = 6
 
 CLEAR = "CLEAR"
 MACHINED = "MACHINED"
-DOMAINS = (CLEAR, MACHINED)
+OVERRUN = "OVERRUN"
 
 _ELEMENT_CONTEXT = ("process", "surface_shape", "material", "element_shape", "outline_diameter_mm",
                     "clear_diameter_mm")
@@ -63,12 +68,17 @@ _SURFACE_NOTE = ("Context: the element's material, element_shape and outline_dia
 _DOMAIN_NOTE = ("Domains: CLEAR = r from 0 to the clear-aperture radius (a rectangular clear aperture: its half "
                 "diagonal, the smallest centred disc holding it); MACHINED = r from 0 to the surface's own edge radius, "
                 "or the outline radius when it states none (the polished profile up to its physical edge; beyond an own "
-                "edge the part is a flat annulus, not part of the domain). Planes, spheres, conics and even aspheres "
+                "edge the part is a flat annulus, not part of the domain); OVERRUN, only where the requirements state "
+                "polishing_overrun_mm = r from 0 to the clear-aperture radius plus that width (past the outline the "
+                "profile is continued, as on an oversize blank). Planes, spheres, conics and even aspheres "
                 "only. Extrema: certified by branch and bound with interval enclosures of the analytic profile and its "
                 "derivative, seeded by 257 equally spaced samples refined by golden-section search; EXACT when the "
                 "certified bound meets the attained value to rounding level, else BOUNDED between the attained value "
                 "and the certified bound (a limit is decided only when the whole interval is on one side of it).")
 
+_CHAMFER_NOTE = ("A protective chamfer stated in the requirements or the lens spec is deducted at its nominal size on "
+                 "a round, rotationally symmetric part; on any other part the row is BOUNDED from above by the "
+                 "thickness without it (CHAMFER_NOT_MODELLED).")
 _THICKNESS_NOTE = ("Certified: a sampled search seeds a branch and bound with interval enclosures of the analytic "
                    "profiles and their derivatives (``thickness``); EXACT when the certified lower bound meets the "
                    "attained value to rounding level, else BOUNDED between the certified lower bound and the attained "
@@ -84,7 +94,7 @@ METRICS: tuple[MetricDef, ...] = (
         "Smallest glass thickness (axial distance between the surfaces, flat annuli beyond own edges included) on the "
         "part outline. The pose check includes any explicitly modelled rim. One evaluation at the outline radius "
         "suffices for a rotationally symmetric round part. Other parts require a minimum along the outline. "
-        + _THICKNESS_NOTE + " "
+        + _CHAMFER_NOTE + " " + _THICKNESS_NOTE + " "
         + _ELEMENT_NOTE, _ELEMENT_CONTEXT, (("location", "r_mm or x_mm/y_mm of the minimum"),)),
     MetricDef(
         "edge_thickness_oversize_mm", FAMILY, LENS_ELEMENT, "mm", "Edge thickness of the oversize blank",
@@ -98,7 +108,8 @@ METRICS: tuple[MetricDef, ...] = (
         "beyond own edges included: a rotationally symmetric part searched along the radius from 0 to the outline "
         "radius (a rectangle: its half diagonal), any other part over the outline in two variables; the location "
         "says VERTEX, INTERIOR or RIM; along the radius, a minimum held over a flat stretch (beyond the own edges) is "
-        "reported where the stretch starts. " + _THICKNESS_NOTE + " " + _ELEMENT_NOTE, _ELEMENT_CONTEXT),
+        "reported where the stretch starts. " + _CHAMFER_NOTE + " " + _THICKNESS_NOTE + " " + _ELEMENT_NOTE,
+        _ELEMENT_CONTEXT),
     MetricDef(
         "outline_to_centre_thickness_ratio", FAMILY, LENS_ELEMENT, "1", "Outline diameter / centre thickness",
         "Outline diameter (a rectangular outline: its diagonal) divided by the centre thickness, both the Project's "
@@ -310,20 +321,56 @@ def wall_measurements(part: LensPart, minimum: th.Minimum, edge: th.Minimum, *,
     return result
 
 
-def _element_measurements(part: LensPart) -> list[Measurement]:
+def _chamfer_cuts(part: LensPart, req: rq.PartRequirements) -> tuple[dict[str, th.ChamferCut], dict[str, Any]]:
+    """The chamfers stated for the part: the modelled cuts by surface id, and every one as the rows' details (a
+    chamfer without ``axial_mm`` is not modelled)."""
+
+    cuts: dict[str, th.ChamferCut] = {}
+    details: dict[str, Any] = {}
+    for surface in part.surfaces:
+        stated = req.surface(surface.surface_id).chamfer
+        if stated is None or stated.chamfer.none:
+            continue
+        entry = details[surface.surface_id] = stated.as_dict()
+        cut = th.chamfer_cut(part, surface, stated.chamfer)
+        if cut is not None:
+            cuts[surface.surface_id] = cut
+            entry.update(axial_mm=_text(_computed(cut.axial_mm)), radial_mm=_text(_computed(cut.rim_mm - cut.start_mm)))
+    return cuts, details
+
+
+def _chamfered(found: Measurement, details: dict[str, Any], modelled: bool) -> Measurement:
+    """``found`` with its chamfers stated; without a model of every one, only an upper bound of the thickness."""
+
+    named = ", ".join(f"{sid} {entry['text']}" for sid, entry in details.items())
+    merged = {**found.details, "chamfers": details}
+    if modelled:
+        return replace(found, details=merged, message=f"{found.message} Chamfers deducted: {named}.")
+    upper = found.value if found.state == EXACT else found.upper
+    return replace(found, state=BOUNDED, lower=None, upper=upper, reason="CHAMFER_NOT_MODELLED", details=merged,
+                   message=f"{found.message} An upper bound: the chamfers ({named}) are not modelled on this part.")
+
+
+def _element_measurements(part: LensPart, req: rq.PartRequirements) -> list[Measurement]:
     subject = _element_subject(part.element_id)
     context = _element_context(part)
     ct = Decimal(part.centre_thickness_text)
     out = [_m("centre_thickness_mm", subject, EXACT, context, value=ct, location={"r_mm": "0", "region": sm.VERTEX},
               message=f"Centre thickness of {part.element_id}: {_text(ct)} mm.")]
+    try:
+        cuts, chamfers = _chamfer_cuts(part, req)
+    except sm.Unsupported:  # a profile not defined at the outline: both thicknesses refuse it below
+        cuts, chamfers = {}, {}
+    modelled = len(cuts) == len(chamfers)
     for metric_id, what, compute in (("edge_thickness_mm", "Edge thickness", th.edge),
                                      ("min_thickness_mm", "Smallest glass thickness", th.minimum)):
         try:
-            found = compute(part)
+            found = compute(part, cuts=cuts if modelled else None)
         except sm.Unsupported as exc:
             out.append(_m(metric_id, subject, OUT_OF_MODEL_SCOPE, context, reason=exc.code, message=exc.message))
             continue
-        out.append(thickness_measurement(metric_id, what, part, subject, context, found))
+        row = thickness_measurement(metric_id, what, part, subject, context, found)
+        out.append(_chamfered(row, chamfers, modelled) if chamfers else row)
     out.append(_oversize_edge(part, subject, context))
     diameter = _outline_diameter(part.outline)
     ratio = _exact(Fraction(diameter) / Fraction(ct))
@@ -410,22 +457,33 @@ _FACT_OF = {"max_slope_deg": "max_slope_deg", "min_concave_radius_mm": "min_conc
             "inflection_count": "inflections_r_mm"}
 
 
-def _domain_radius(part: LensPart, surface: LensSurface, domain: str) -> Decimal | None:
-    return sm.clear_radius_mm(surface) if domain == CLEAR else sm.machined_radius_mm(part, surface)
+def _domain_radii(part: LensPart, surface: LensSurface, overrun: rq.OverrunRequirement | None
+                  ) -> dict[str, Decimal | None]:
+    """The surface's domains and their radii (``None``: no clear aperture to measure from)."""
+
+    clear = sm.clear_radius_mm(surface)
+    radii = {CLEAR: clear, MACHINED: sm.machined_radius_mm(part, surface)}
+    if overrun is not None:
+        radii[OVERRUN] = None if clear is None else clear + overrun.width_mm
+    return radii
 
 
-def _analyse(part: LensPart, surface: LensSurface, domain: str) -> sm.SurfaceAnalysis | sm.Unsupported | None:
-    radius = _domain_radius(part, surface, domain)
+def _analyse(part: LensPart, surface: LensSurface, domain: str, radii: Mapping[str, Decimal | None],
+             shared: sm.SharedAnalyses) -> sm.SurfaceAnalysis | sm.Unsupported | None:
+    radius, clear, machined = radii[domain], radii[CLEAR], radii[MACHINED]
     if radius is None:
         return None
-    if domain == CLEAR:
-        machined = sm.machined_radius_mm(part, surface)
-        if radius > machined:
-            return sm.Unsupported("CLEAR_APERTURE_BEYOND_SURFACE", f"the clear aperture of {part.element_id}/"
-                                  f"{surface.surface_id} (radius {_text(radius)} mm) reaches beyond its physical edge "
-                                  f"(radius {_text(machined)} mm)")
+    assert machined is not None
+    if domain != MACHINED and clear is not None and clear > machined:
+        return sm.Unsupported("CLEAR_APERTURE_BEYOND_SURFACE", f"the clear aperture of {part.element_id}/"
+                              f"{surface.surface_id} (radius {_text(clear)} mm) reaches beyond its physical edge "
+                              f"(radius {_text(machined)} mm)")
+    if domain == OVERRUN and surface.edge is not None and radius > machined:
+        return sm.Unsupported("OVERRUN_BEYOND_SURFACE", f"the polishing overrun of {part.element_id}/"
+                              f"{surface.surface_id} (to r = {_text(radius)} mm) runs onto the flat annulus beyond the "
+                              f"surface's own edge (radius {_text(machined)} mm)")
     try:
-        return sm.analyse_surface(surface, part.element_id, domain, radius)
+        return shared.analyse(surface, part.element_id, domain, radius)
     except sm.Unsupported as exc:
         return exc
 
@@ -434,7 +492,8 @@ def _location(extremum: Any) -> dict[str, Any]:
     return {"r_mm": _place(extremum.r_mm), "region": extremum.region}
 
 
-def _domain_measurements(part: LensPart, surface: LensSurface, domain: str,
+def _domain_measurements(part: LensPart, surface: LensSurface, domain: str, radius: Decimal | None,
+                         overrun: rq.OverrunRequirement | None,
                          analysis: sm.SurfaceAnalysis | sm.Unsupported | None) -> list[Measurement]:
     name = f"{part.element_id}/{surface.surface_id}"
     subject = _surface_subject(part.element_id, surface.surface_id, domain)
@@ -449,7 +508,6 @@ def _domain_measurements(part: LensPart, surface: LensSurface, domain: str,
                 for metric_id in DOMAIN_METRICS]
     facts = analysis.facts
     context = _surface_context(part, surface, facts.form, domain)
-    radius = _domain_radius(part, surface, domain)
     assert radius is not None
     span = f"the {domain} domain of {name} (r <= {_text(radius)} mm)"
     base: dict[str, Any] = {"domain_radius_mm": _text(radius)}
@@ -457,7 +515,13 @@ def _domain_measurements(part: LensPart, surface: LensSurface, domain: str,
         base["flat_annulus"] = {"from_r_mm": _text(radius), "to_r_mm": _text(sm.outline_radius(part.outline)),
                                 "note": "beyond its own edge the surface is held flat out to the outline; the "
                                         "annulus is not part of this domain"}
-    if domain == CLEAR and surface.clear_aperture is not None and surface.clear_aperture.shape != CIRCLE:
+    if domain == OVERRUN and overrun is not None:
+        base["polishing_overrun"] = overrun.as_dict()
+        beyond = radius - sm.outline_radius(part.outline)
+        if beyond > 0:
+            base["beyond_outline_mm"] = _text(beyond)
+            base["overrun_note"] = "the profile is continued past the outline, as on an oversize blank"
+    if domain != MACHINED and surface.clear_aperture is not None and surface.clear_aperture.shape != CIRCLE:
         base["domain_note"] = "rectangular clear aperture: the radial domain reaches its half diagonal"
     out: list[Measurement] = []
 
@@ -569,15 +633,17 @@ def _domain_measurements(part: LensPart, surface: LensSurface, domain: str,
     return out
 
 
-def _part_measurements(part: LensPart) -> list[Measurement]:
-    out = _element_measurements(part)
+def _part_measurements(part: LensPart, req: rq.PartRequirements, shared: sm.SharedAnalyses) -> list[Measurement]:
+    out = _element_measurements(part, req)
     for surface in part.surfaces:
-        analyses = {domain: _analyse(part, surface, domain) for domain in DOMAINS}
+        overrun = req.surface(surface.surface_id).polishing_overrun
+        radii = _domain_radii(part, surface, overrun)
+        analyses = {domain: _analyse(part, surface, domain, radii, shared) for domain in radii}
         machined = analyses[MACHINED]
         form = machined.facts.form if isinstance(machined, sm.SurfaceAnalysis) else None
         out += _surface_measurements(part, surface, form)
-        for domain in DOMAINS:
-            out += _domain_measurements(part, surface, domain, analyses[domain])
+        for domain, radius in radii.items():
+            out += _domain_measurements(part, surface, domain, radius, overrun, analyses[domain])
     return out
 
 
@@ -594,13 +660,17 @@ def _problem_measurements(problem: ElementProblem) -> list[Measurement]:
             for metric_id in ELEMENT_METRICS]
 
 
-def measure(parts: Sequence[LensPart], problems: Sequence[ElementProblem]) -> list[Measurement]:
+def measure(parts: Sequence[LensPart], problems: Sequence[ElementProblem],
+            part_requirements: Mapping[str, rq.PartRequirements] | None = None, *,
+            shared: sm.SharedAnalyses | None = None) -> list[Measurement]:
     """One measurement of every DFM metric for every part (element, surface and surface-domain subjects), and of
-    every element metric for every problem element, in part order then problem order."""
+    every element metric for every problem element, in part order then problem order. ``part_requirements``
+    (``requirements.for_parts``) state the chamfers and polishing overruns; ``shared`` the check's surface analyses."""
 
+    shared = sm.SharedAnalyses() if shared is None else shared
     out: list[Measurement] = []
     for part in parts:
-        out += _part_measurements(part)
+        out += _part_measurements(part, rq.lookup(part_requirements, part.element_id), shared)
     for problem in problems:
         out += _problem_measurements(problem)
     return out

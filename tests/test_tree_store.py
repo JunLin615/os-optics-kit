@@ -411,6 +411,7 @@ class SetRefTests(StoreCase):
             self.assertEqual({k: event[k] for k in ("schema", "v", "type", "branch", "old", "new", "node_id")},
                              {"schema": tf.EVENT_SCHEMA, "v": 1, "type": "ref", "branch": "main", "old": old,
                               "new": new, "node_id": new})
+            self.assertEqual(event["project_hash"], tree.show(new, workspace=self.ws)["identity"]["project"]["hash"])
             self.assertRegex(event["t"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(tf.raw_events(self.ws), events)
         self.assertFalse((self.syn.root / "tmp" / "intent.json").exists())

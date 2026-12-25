@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shutil
@@ -49,6 +50,10 @@ CHROME_CANDIDATES = (
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
 )
+#: Windows, below the folders ``_windows_program`` looks in: Chrome also installs for one user only; Edge is a Chromium
+#: browser that comes with Windows.
+WINDOWS_CHROME = ("Google", "Chrome", "Application", "chrome.exe")
+WINDOWS_EDGE = ("Microsoft", "Edge", "Application", "msedge.exe")
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -398,25 +403,37 @@ def inject(page_html, config, background):
     return page_html[:marker] + style + script + page_html[marker:]
 
 
+def _windows_program(parts):
+    """The program ``parts`` below one of the folders Windows installs programs in: for all users, then for this one."""
+    for folder in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        root = os.environ.get(folder)
+        if root and Path(root, *parts).is_file():
+            return str(Path(root, *parts))
+    return None
+
+
 def find_browser(explicit):
     if explicit:
         return explicit if Path(explicit).is_file() else shutil.which(explicit)
+    windows = sys.platform == "win32"
     for candidate in CHROME_CANDIDATES:
         if Path(candidate).is_file():
             return candidate
+    if windows and (chrome := _windows_program(WINDOWS_CHROME)):
+        return chrome
     for name in ("google-chrome", "chromium", "chrome"):
         found = shutil.which(name)
         if found:
             return found
-    return None
+    return _windows_program(WINDOWS_EDGE) if windows else None
 
 
 def playwright_api():
     try:
         from playwright import sync_api
     except ImportError:
-        raise RenderError("CAPTURE_NOT_INSTALLED", 'install PNG capture with: python -m pip install "os-optics-kit[render]"; '
-                          "or use --html-only") from None
+        raise RenderError("CAPTURE_NOT_INSTALLED",
+                          'install PNG capture with: python -m pip install "os-optics-kit[render]"') from None
     return sync_api
 
 
@@ -527,7 +544,10 @@ def run(args):
         raise RenderError("BROWSER_NOT_FOUND",
                           "no Chrome/Chromium found; pass --browser PATH, or --html-only to write the pages")
     if not args.html_only:
-        playwright_api()
+        try:
+            playwright_api()
+        except RenderError as error:
+            raise RenderError(error.code, f"{error}; or use --html-only") from None
 
     background = args.background
     transparent = background == "transparent"

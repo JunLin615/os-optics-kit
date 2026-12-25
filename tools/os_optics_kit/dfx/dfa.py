@@ -266,8 +266,10 @@ METRICS: tuple[MetricDef, ...] = SOLID_METRICS + (AIR_GAP_DEF,) + PLAN_METRIC_DE
 @dataclass(frozen=True)
 class PlanFacts:
     """One revision of an assembly plan directory, read by ``load_plan``: its identity, bindings, recorded check and
-    items, the Project it binds (``project_document``, the Engine's payload) and how that Project compares with the
-    Project the DFX checks (``source_project_hash``, ``project_matches``: ``None`` until compared)."""
+    items, the ``hardware`` its items name (``sku`` -> the identity's payload in the mechanical documents the plan
+    binds; ``hardware_problem`` when a document is not on this device), the Project it binds (``project_document``, the
+    Engine's payload) and how that Project compares with the Project the DFX checks (``source_project_hash``,
+    ``project_matches``: ``None`` until compared)."""
 
     name: str
     plan_id: str
@@ -284,6 +286,8 @@ class PlanFacts:
     counts: dict[str, int]
     findings: tuple[dict[str, Any], ...]
     items: dict[str, dict[str, Any]] = field(default_factory=dict)
+    hardware: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+    hardware_problem: str | None = None
     project_document: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
     source_project_hash: str | None = None
     project_matches: bool | None = None
@@ -372,8 +376,10 @@ def load_plan(plan_dir: str | Path, revision: int | None = None, *,
                                problems=list(getattr(exc, "problems", []) or [])[:20]) from None
     bindings = target.bindings
     items = {item.item_id: {"role": _value(item.role), "design_instance_id": item.design_instance_id,
-                            "identity": _value(item.identity.kind), "sku": item.identity.opensci_sku}
+                            "identity": _value(item.identity.kind), "sku": item.identity.opensci_sku,
+                            **_placement(item.placement)}
              for item in target.items}
+    hardware, hardware_problem = _hardware(directory, target)
     run = bindings.optics_run
     facts = PlanFacts(
         name=name, plan_id=target.plan_id, revision=target.revision, head=head, content_digest=target.content_digest,
@@ -386,12 +392,39 @@ def load_plan(plan_dir: str | Path, revision: int | None = None, *,
         checked_with=target.checked_with.model_dump(mode="json"), state=_value(target.status.state),
         counts=target.status.counts.model_dump(mode="json"),
         findings=tuple(f.model_dump(mode="json", by_alias=True, exclude_none=True) for f in target.findings),
-        items=items, project_document=document.payload())
+        items=items, hardware=hardware, hardware_problem=hardware_problem, project_document=document.payload())
     return facts.compared_with(project) if project is not None else facts
 
 
 def _value(item: Any) -> str:
     return str(getattr(item, "value", item))
+
+
+def _placement(placement: Any) -> dict[str, Any]:
+    """Where and when the drawing places an item: its lab pose, its number in the assembly order and its carrier."""
+
+    if placement is None:
+        return {}
+    pose, support = placement.pose_in_lab, placement.support
+    return {"order": placement.assembly_order, "position_mm": pose.position_mm, "quaternion_wxyz": pose.quaternion_wxyz,
+            "support": None if support is None else support.parent_item_id}
+
+
+def _hardware(directory: Any, revision: Any) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """The identities of the mechanical documents the revision binds, by SKU, and why some are missing. The documents
+    are the ones on this device and the plan's own copies; one with another hash than the plan binds is not read."""
+
+    from os_optics.assembly_plan.mechanical.model import MechanicalCatalogError
+    from os_optics.catalog.mechanical import resolve_sources
+
+    bound = {b.sha256 for b in revision.bindings.mechanical}
+    try:
+        documents = resolve_sources(plan_binding=directory.mechanical_binding(revision)).documents
+    except MechanicalCatalogError as exc:
+        return {}, exc.message
+    found = [d for d in documents if d.sha256 in bound]
+    problem = None if len(found) == len(bound) else "a mechanical document the plan binds is not on this device"
+    return {i.opensci_sku: i.payload() for d in found for i in d.document.identities}, problem
 
 
 # --------------------------------------------------------------------------------------------- shared helpers
@@ -673,6 +706,28 @@ def _plan_subject(facts: PlanFacts, item_ids: Sequence[str]) -> Subject:
                    label=" and ".join(labels))
 
 
+def no_plan(metric_id: str) -> Measurement:
+    return Measurement(metric_id, Subject(PLAN, "plan", label="no assembly plan"), MISSING_INPUT,
+                       reason="NO_ASSEMBLY_PLAN", message="No assembly plan was given (--plan PLAN_DIR, or an assembly "
+                                                          "plan directory as the source).")
+
+
+def other_design(facts: PlanFacts, configuration: str | None) -> tuple[str, str] | None:
+    """``(reason, message)`` when the plan does not describe the geometry checked here."""
+
+    name = f"The plan {facts.name} revision {facts.revision}"
+    if facts.project_matches is None:
+        return "PLAN_PROJECT_NOT_COMPARED", f"{name} was not compared with the checked Project."
+    if facts.project_matches is False:
+        return "PLAN_PROJECT_MISMATCH", (f"{name} binds another Project than the one checked: its findings do not "
+                                         "describe this design.")
+    if configuration is not None:
+        return "PLAN_GEOMETRY_NOT_CONFIGURATION", (
+            f"{name} mounts the Project's base geometry, not the configuration {configuration} checked here: its "
+            "findings do not describe this geometry.")
+    return None
+
+
 def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = None) -> list[Measurement]:
     """The plan metric measurements of one plan revision (``load_plan``), or one ``NO_ASSEMBLY_PLAN`` placeholder per
     plan metric when there is none. ``configuration``: the Project configuration the DFX checks (a plan mounts the
@@ -680,11 +735,7 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
 
     metric_ids = [m.metric_id for m in PLAN_METRICS] + [PLAN_ERROR_METRIC]
     if facts is None:
-        return [Measurement(metric_id, Subject(PLAN, "plan", label="no assembly plan"), MISSING_INPUT,
-                            reason="NO_ASSEMBLY_PLAN",
-                            message="No assembly plan was given (--plan PLAN_DIR, or an assembly plan directory as the "
-                                    "source).")
-                for metric_id in metric_ids]
+        return [no_plan(metric_id) for metric_id in metric_ids]
     base: dict[str, Any] = {"plan_id": facts.plan_id, "revision": facts.revision, "findings_basis": facts.findings_basis,
                             "checked_with": dict(facts.checked_with)}
     if configuration is not None:
@@ -705,26 +756,16 @@ def plan_measurements(facts: PlanFacts | None, *, configuration: str | None = No
         tally.unmapped |= metric_id == OTHER_METRIC and str(finding.get("code")) not in PLAN_CODES and role == OPEN
         tally.add(role, _finding_entry(finding))
     whole = _plan_subject(facts, ())
+    refusal = other_design(facts, configuration)
     out: list[Measurement] = []
     topics = {m.metric_id: m.topic for m in PLAN_METRICS}
     topics[PLAN_ERROR_METRIC] = "severity ERROR"
     for metric_id in metric_ids:
         group = tallies[metric_id]
         what = topics[metric_id]
-        if facts.project_matches is not True or configuration is not None:
+        if refusal is not None:
             findings = [f for tally in group.values() for f in tally.findings()]
-            if facts.project_matches is True:
-                reason, message = "PLAN_GEOMETRY_NOT_CONFIGURATION", (
-                    f"The plan {facts.name} revision {facts.revision} mounts the Project's base geometry, not the "
-                    f"configuration {configuration} checked here: its findings do not describe this geometry.")
-            elif facts.project_matches is None:
-                reason, message = "PLAN_PROJECT_NOT_COMPARED", (f"The plan {facts.name} revision {facts.revision} was "
-                                                                "not compared with the checked Project.")
-            else:
-                reason, message = "PLAN_PROJECT_MISMATCH", (f"The plan {facts.name} revision {facts.revision} binds "
-                                                            "another Project than the one checked: its findings do not "
-                                                            "describe this design.")
-            out.append(Measurement(metric_id, whole, MISSING_INPUT, reason=reason, message=message,
+            out.append(Measurement(metric_id, whole, MISSING_INPUT, reason=refusal[0], message=refusal[1],
                                    details={**base, "project_hash": facts.project_hash,
                                             "source_project_hash": facts.source_project_hash, "findings": findings}))
             continue

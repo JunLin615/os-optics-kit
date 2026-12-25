@@ -160,6 +160,10 @@ outside the run directory:
 - **Channels of earlier kits:** kits before this one used the cache folder for every Project. What they published
   there stays there: `live case list --project P.json` names it in `earlier_channel` when it exists, and
   `view P.json --live --channel DIR` or `live case list --channel DIR` reads it.
+- **A workspace that was moved or imported:** its Live history keeps its results. A recorded run is looked for at the
+  same place in the workspace as it lies now, and the same check as ever decides whether it is that attempt's: a run
+  directory that another run has used since shows as replaced. The older folder is only read. A copy must keep the
+  files' modification times, as the import of OS Optics does.
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.
@@ -317,6 +321,7 @@ run.
 os-optics-kit live case list --project doublet-1.json
 os-optics-kit live case show doublet --project doublet-1.json
 os-optics-kit live case current doublet v1 --project doublet-1.json
+os-optics-kit live case style doublet bench --project doublet-1.json
 ```
 
 Each prints one JSON document. The channel is `--channel DIR`, else the one `live run` uses for the Project given
@@ -329,8 +334,40 @@ with `--project P.json`, else `OS_OPTICS_KIT_LIVE_CHANNEL`.
   directory and `result`: `recorded` (the run directory still holds that attempt's run), `replaced` (it now holds
   another run), `other-input` (it holds a run of other Project content than the attempt's version) or `none`.
 - `current CASE VERSION`: makes that version current and prints the previous one.
+- `style CASE [auto|optical|bench]`: reads or sets how the page draws the design (below).
 
 Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VERSION_NOT_FOUND`).
+
+### Optics alone or on a bench: `live case style`
+
+The page draws a design in one of two styles.
+
+- `optical` shows the lenses, stops, light, image and observation planes, and the equipment the Project models. The
+  camera frames these and the light that reaches the first element.
+- `bench` adds a laboratory setting: a table, a rail or posts, holders and source housings. These are drawn for context.
+  No Project declares them, and they are not part of the design.
+
+A design starts with the setting `auto`, which picks the style from what the design says of itself: its title and
+requirement, a declared `design_intent`, a beam splitter, mirrors that fold the path, modelled detectors and dumps, or a
+lens prescription with an image plane. An interferometer opens on a bench. A lens opens as optics alone, however many
+field sources it has, and so does a design that gives no clear sign.
+
+Ask your assistant for the other style, or set it yourself:
+
+```bash
+os-optics-kit live case style expander bench --project expander.json
+os-optics-kit live case style expander.json bench
+os-optics-kit live case style expander --project expander.json
+os-optics-kit live case style expander auto --project expander.json
+```
+
+The design is named by its case, its Project file (also before its first run) or a run directory. The command prints
+the `setting`, the `style` drawn and `why`; without a style it only reads. An open page follows within a second, keeps a
+view you hold, and stays on the same run and version.
+
+Each design keeps its own setting, also after the viewer restarts. It is stored in the channel, apart from the design's
+records: the Project, its hash, its runs and the design tree do not change, and nothing is computed again. An unknown
+design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVALID` (exit status 4).
 
 ### Older channels and runs that declare no case
 
@@ -377,6 +414,7 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
   - the glass while the Engine computes;
   - the element an edit changed;
   - the light reaching the image plane when a result lands.
+- **Scene style.** A design is drawn as optics alone or on a laboratory bench (`live case style`, above).
 - **Light on the bench.** A straight lens train may show a faint guide while the run is in progress.
   A folded bench waits for the trace. Light then follows the verified ray segments, turning at each reflection
   and continuing along each branch from its split point. The animation follows geometric path length.
@@ -384,8 +422,8 @@ Unknown cases and versions are refused with exit status 4 (`CASE_NOT_FOUND`, `VE
 - **Observation planes.** A virtual observation used solely by secondary rays stays out of the main-path view.
   Where a folded preview cannot distinguish several unassigned virtual observations, Live waits for the trace
   before placing them. Named measurement targets and catalogued devices remain visible. A non-absorbing
-  measurement followed by another screen on the same path appears as a transparent grid. Mounts and holders
-  provide visual context. The project, analysis and ray records are unchanged.
+  measurement followed by another screen on the same path appears as a transparent grid. In the bench style, mounts
+  and holders provide visual context. The project, analysis and ray records are unchanged.
 - **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
   two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
   the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results
@@ -454,7 +492,7 @@ no OS Optics host: the Kit registers a monitor provider with the Engine (entry p
 own. The channel exists once `view --live` has been opened in the workspace (it creates `.os-optics/live`), or a
 product sets `OS_OPTICS_KIT_LIVE_AUTO`; without one nothing is written. In a plain folder (no workspace around it),
 `view --live PROJECT` opens the folder's own channel in your user cache; from then on the scripts, runs and lookups
-in that folder and the folders below it are fed to it.
+in that folder and the folders directly in it are fed to it.
 
 - **A script's evaluations** (`os_optics.local.EvaluationSession` in `python opt_asphere.py`): one attempt per
   process, labelled with the script (`python opt_asphere.py`), in a case of its own per script. Its lane shows the
@@ -462,13 +500,19 @@ in that folder and the folders below it are fed to it.
   (`120 evaluations · best 3/4`). An evaluation whose Project declares targets that nobody assessed (the script
   asked for no requirements) is no "0/4": it counts, but it is never the best and draws no step on the history
   strip; while no evaluation has assessed them, the row shows the count alone and its tooltip says the targets were
-  not assessed. The attempt ends when the process exits. It registers no version and never
-  becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
+  not assessed. The attempt ends when the process exits, with its exit code; when the last evaluation failed and the
+  process still exits with 0, the attempt shows failed (4). On Python 3.11 only a code given to `sys.exit` after the
+  first evaluation is seen: a command that returns its code to `sys.exit`, or raises `SystemExit`, counts as 0
+  there. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
+  the next evaluation opens a new attempt. The `multiprocessing` workers of a script share its one attempt; when `Pool`
+  kills its workers and the script evaluates nothing itself, the attempt shows as lost. It registers no version and
+  never becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
 - **`os-optics project run`** outside the workbench gets the feed `live run` gives: the run registered with its
   bytes, its progress on its seat, its result verified, and a run of a requirement a node of its solution.
 - **Lookups** (`os-optics catalog …`, `schema`, `--help`, `results …`, `project check`, the Kit's own commands that
   run nothing on the Engine) become one line each of the channel's `commands.jsonl`: the commands panel lists them
-  (`CMD`, with how long they took), the rate and the `Σ cmd` total count them, the history strip draws them.
+  (`CMD`, with how long they took), the rate and the `Σ cmd` total count them, the history strip draws them. A
+  file of 1 MiB becomes `commands.1.jsonl` and replaces the one before it, so the two hold the newest few thousand.
 - The Kit's analyses (`sweep`, `sensitivity`, `tolerance`, `optimize`, `field-points`) are fed where such a channel
   exists too, not only under `OS_OPTICS_KIT_LIVE_AUTO`.
 

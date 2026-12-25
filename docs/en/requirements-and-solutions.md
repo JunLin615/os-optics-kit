@@ -136,6 +136,8 @@ os-optics-kit requirement set --statement "780 nm, 3 mm input, 2x, under 60 mm l
 - `list` shows every requirement of the workspace and marks the current one.
 - `new` starts a requirement and makes it current. `use` switches to another one. `set` changes the name or the
   statement of the current one.
+- The record says who changed the statement: the assistant, unless you add `--by user` for your own words. It keeps
+  the newest 20 earlier statements and always the first one. Changes recorded before this have no author.
 - You do not have to start a requirement first. In a workspace with no record yet, the first
   `os-optics-kit node commit` starts one, names it after the Project, starts its first solution `s1` and says so in
   its output.
@@ -180,7 +182,7 @@ os-optics-kit node solution status asphere chosen
 ## Where it is stored
 
 Each requirement has a folder in the workspace, `.os-optics/designs/<id>/`. It holds the requirement's
-registration (`design.json`: name, statement, earlier statements), its tree, one small record per solution
+registration (`design.json`: name, statement, first and earlier statements), its tree, one small record per solution
 (`solutions/`) and the marks (`marks.jsonl`). The current requirement of a workspace used outside the app is in
 `.os-optics/current.json`. Folder and file names keep the word "design" so that existing workspaces need no
 conversion.

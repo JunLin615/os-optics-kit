@@ -8,8 +8,7 @@ electromagnetic solvers run in your own Python environment and read what OpenSci
 exports. Each of the four cases below compares the external result with an independent
 reference; its `CASE.md` records the versions, the commands and the verified outcome.
 
-The external comparisons below ran with os-optics 0.13.0; os-optics 0.14.0 reproduces the
-engine runs they start from exactly (the cases state vacuum, the medium of those runs).
+The external comparisons below ran with os-optics 0.19.0; the cases state vacuum.
 They use the linear optical network with per-path group delays, native
 components and the `TABULATED_THIN_LENS` model kind. The scripts that run the Engine check
 the installed version and stop with a clear message on an older engine; the external-side
@@ -35,8 +34,8 @@ Prompts for your own agent: [English](interop-prompts.md) · [简体中文](../z
 
 The external-tool environments need Python 3.12 or newer, because the pinned numpy
 2.5.4 and scipy 1.18.1 require it: 3.12 to 3.14 for the quantum topic, 3.12 for the
-separate Diffractio environment. The cases were verified with Python 3.14.7 (Diffractio:
-3.12.14); the kit itself runs on Python 3.11 or newer. Use one fresh virtual environment
+separate Diffractio environment. The cases were verified with Python 3.14.10 (Diffractio:
+3.12.16); the kit itself runs on Python 3.11 or newer. Use one fresh virtual environment
 per topic, copy the case and run its commands inside the case directory:
 
 ```bash
@@ -180,6 +179,10 @@ the window's group-delay length or by its phase-delay length only; a two-input
 Mach-Zehnder at 532 nm with 0, 1 and 1.0003 mm windows; an ideal thin lens on the path,
 which the export refuses (`PHASE_UNDEFINED_IDEAL_LENS`).
 
+The window glass is assumed lossless in bulk (`absorption_coefficient_per_mm` 0). Without a
+stated bulk loss the output power is only bounded, so the export refuses the layout
+(`OUT_OF_MODEL_SCOPE`) rather than write one transfer matrix.
+
 The Project's lasers only define the network's modes, wavelength and polarization.
 Every quantum quantity comes from `quantum_inputs.json`: one photon per source in the
 V mode; Gaussian wavepackets (rms intensity duration 0.25 ps for the HOM cases, 1000 ps
@@ -283,7 +286,7 @@ radius, 0.015 in efficiency):
 | Quantity | Calibration set (sets the bound) | Test set (checks it) | Stated model error |
 | --- | --- | --- | --- |
 | Focus position | ≤ 0.30 µm | ≤ 0.32 µm | `waist_distance_*_mm` ± 0.0014 mm |
-| Spot radius (Engine Gaussian vs external second moment) | −0.6 … −7.3 % | −1.6 … −4.3 % | `waist_radius_*_mm` ± 8.1 % |
+| Spot radius (Engine Gaussian vs external second moment) | −0.6 … −7.3 % | −1.6 … −5.8 % | `waist_radius_*_mm` ± 8.1 % |
 | Delivered power | −5.4 … +15.9 % | −3.6 … +15.7 % | `power_W` ± 19 % |
 
 All test cases stay inside the stated errors. The focal position follows the external

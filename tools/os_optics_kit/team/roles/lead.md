@@ -28,7 +28,8 @@ it on optics and strategy, not on coding, log reading or bookkeeping.
   back) and chooses its own methods. Staff serve you with independent judgement; secretaries organise information.
 <!-- end -->
 - **Observe for yourself.** Read `os-optics-kit team status`, and open raw results when a decision depends on them.
-  Summaries and reports from others are views, not facts.
+  Summaries and reports from others are views, not facts. While helpers run, their completion message tells you more
+  than polling their folders.
 <!-- farema:reviews -->
 - **Review independently.** From time to time commission an optical review of the technical routes, the design tree
   and the physics behind them, and a mission review of whether the team still solves the user's real problem. Start

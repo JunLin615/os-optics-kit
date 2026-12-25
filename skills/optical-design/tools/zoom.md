@@ -37,12 +37,12 @@ kind: tool
 `DIR/project.json` (one configuration per sample: anchors keep their id, others `efl_042p50`), `trajectory.json`,
 `trajectory.csv` and a Markdown report; with `--study`, `DIR/study` (a sweep study, parameter
 `efl_mm`, for `compare`, `plot sweep`, `report`, `present`). Per sample: requested and achieved EFL, positions, focus error
-(rear focal point minus image plane along the axis), clearances, `status` (`PASS`, `FAIL`, `INFEASIBLE`,
+(rear focal point minus image plane), clearances, `status` (`PASS`, `FAIL`, `INFEASIBLE`,
 `UNSOLVED`, `UNVERIFIED`) and `reasons` (`TRAVEL_EXCEEDED`, `CLEARANCE_VIOLATED`, `EFL_OUT_OF_TOLERANCE`,
 `FOCUS_OUT_OF_TOLERANCE`, `BRANCH_MISMATCH`, `CONTINUITY_UNVERIFIED`, solver codes). Stdout: JSON with `node` (`tools/node/runs.md`), counts, coverage
 (`covered_fraction`, `pass_intervals_mm`), worst values, anchors, the samples that are not PASS and `continuity`
-breaks; an anchor outside the requested range is reported under `anchors_outside_range`. Exit 0 all PASS, 1 otherwise, 4 refused (`SPEC_INVALID`, `UNKNOWN_ID`, `OUTPUT_EXISTS`,
-`AXIS_FOLDED`, `IMAGE_PLANE_OFF_AXIS`, `IMAGE_PLANE_MISMATCH`, `UNGROUPED_PATH_ELEMENT`). Summary `image_plane`: the plane the focus is held on; if the targets measure on another, its `note` says so: tell the user.
+breaks; anchors outside the requested range are under `anchors_outside_range`. Exit 0 all PASS, 1 otherwise, 4 refused (`SPEC_INVALID`, `UNKNOWN_ID`, `OUTPUT_EXISTS`,
+`AXIS_FOLDED`, `IMAGE_PLANE_OFF_AXIS`, `IMAGE_PLANE_MISMATCH`, `UNGROUPED_PATH_ELEMENT`). Summary `image_plane`: the plane of the focus; its `note` names another plane of the targets: tell the user.
 
 ## Minimal example
 
@@ -56,11 +56,13 @@ os-optics-kit zoom studies/zoom_constrained.json --out constrained
 
 ## Limits
 
-- Paraxial: object at infinity, image of the rear focal point; no aberrations in the solve (`--study` traces them).
-- Travel and clearance are checked, never imposed: violations are reported with the solved position.
-- One branch, followed from the anchors: past a fold UNSOLVED; between disagreeing anchors UNVERIFIED.
+- Paraxial: object at infinity; no aberrations in the solve (`--study` traces them).
+- Travel and clearance are checked, never imposed.
+- One branch, followed from the anchors: past a fold UNSOLVED; between disagreeing anchors UNVERIFIED, unless
+  the march past an isolated one meets the next (`confirmed_past`).
+- `--study` also grades the base Project's targets: a PASS can FAIL there.
 - Clearance is axial: vertices plus envelopes.
 
 ## Version
 
-0.2.0: `node`. 0.1.0: first version.
+0.2.0: `node`.

@@ -1,0 +1,12 @@
+{
+  "schema": "os-optics-kit.dfx-requirements",
+  "schema_version": 1,
+  "description": "The barrel holds both lenses with retaining rings of 19 mm bore.",
+  "defaults": {
+    "surfaces": {
+      "*": {
+        "mount_opening_diameter_mm": "19"
+      }
+    }
+  }
+}

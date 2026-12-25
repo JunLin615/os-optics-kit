@@ -44,9 +44,9 @@ from typing import Any
 from .. import workflow_common as wc
 from . import metrics
 from .model import (
-    CHARACTERISTICS, COMPARATORS, DISABLED, DOMAINS, ELEMENT_SHAPES, FAMILIES, FORM_DEFINITIONS, NUMBER_EXPONENT_LIMIT,
-    POLICIES, SCOPE_ATTRIBUTES, SURFACE_FORMS, SURFACE_SHAPES, MetricDef, to_decimal, unit_dimension,
-    within_number_limit,
+    CHARACTERISTICS, COATING_KINDS, COMPARATORS, DISABLED, DOMAINS, ELEMENT_SHAPES, FAMILIES, FORM_DEFINITIONS,
+    NUMBER_EXPONENT_LIMIT, POLICIES, SCOPE_ATTRIBUTES, SURFACE_FORMS, SURFACE_SHAPES, MetricDef, to_decimal,
+    unit_dimension, within_number_limit,
 )
 
 SCHEMA = "os-optics-kit.dfx-profile"
@@ -89,7 +89,8 @@ DEPARTURE_KEYS = ("max_departure_um", "max_departure_slope_um_per_mm")
 #: Known tokens of the enum scope attributes the checker produces (``process`` and ``material`` are open).
 ENUM_TOKENS: dict[str, tuple[str, ...]] = {"surface_shape": SURFACE_SHAPES, "surface_form": SURFACE_FORMS,
                                           "domain": DOMAINS, "element_shape": ELEMENT_SHAPES,
-                                          "characteristic": CHARACTERISTICS, "form_definition": FORM_DEFINITIONS}
+                                          "characteristic": CHARACTERISTICS, "form_definition": FORM_DEFINITIONS,
+                                          "coating_kind": COATING_KINDS}
 #: The profile's lists and the id field of their entries, in document order.
 LISTS: dict[str, str] = {"sources": "source_id", "processes": "process_id", "methods": "method_id",
                          "rules": "rule_id", "limits": "limit_id"}
@@ -420,12 +421,37 @@ UNCERTAINTY_FIELDS = ("value", "unit", "k", "basis", "conditions", "applies_to",
 UNCERTAINTY_METRIC = "form_test_uncertainty_ratio"
 
 
+#: The domains a form test can cover (the clear aperture or a stated diameter): never the polishing overrun.
+_FORM_TEST_DOMAINS = ("CLEAR", "MACHINED")
+
+
 def uncertainty_scope() -> tuple[str, ...]:
     """The scope attributes an expanded uncertainty's ``applies_to`` may constrain: those a form-test measurement
     states (``dft.CONTEXT``)."""
 
     metric = metrics.catalog().get(UNCERTAINTY_METRIC)
     return tuple(metric.context) if metric is not None else ()
+
+
+def excludes_nothing(uncertainty: Mapping[str, Any]) -> bool:
+    """Whether a (valid) expanded uncertainty states an ``applies_to`` that no form-test surface can fail and names no
+    ``subjects``: every enum predicate lists all the known tokens and every interval starts at or below 0 with no
+    upper end (each number attribute is a size)."""
+
+    predicates = parse_scope(uncertainty.get("applies_to"))
+    if not predicates or uncertainty.get("subjects"):
+        return False
+    for attribute, predicate in predicates.items():
+        if isinstance(predicate, Interval):
+            if predicate.upper is not None or (predicate.lower is not None and predicate.lower > 0):
+                return False
+        else:
+            known = _FORM_TEST_DOMAINS if attribute == "domain" else ENUM_TOKENS.get(attribute)
+            if known is None or not predicate.tokens >= set(known):
+                return False
+    return True
+
+
 RULE_FIELDS = ("rule_id", "family", "metric", "comparator", "enabled", "title", "note")
 LIMIT_FIELDS = ("limit_id", "rule_id", "scope", "value", "unit", "policy", "basis", "source_refs", "assumption",
                 "note")
@@ -1105,7 +1131,7 @@ class EffectiveProfile:
 
     def notices(self) -> list[str]:
         """The effective statement, then the public-screening notice of every PUBLIC_SCREENING layer whose limits or
-        methods survive the layering."""
+        methods survive the layering, then ``uncertainty_warnings``."""
 
         out = [self.statement] if self.statement else []
         for index, layer in enumerate(self.layers):
@@ -1114,7 +1140,17 @@ class EffectiveProfile:
             if any(i == index and name in ("limits", "methods") for (name, _), i in self.origins.items()):
                 out.append(PUBLIC_NOTICE.format(profile_id=layer["profile_id"],
                                                 profile_version=layer["profile_version"]))
-        return out
+        return out + self.uncertainty_warnings()
+
+    def uncertainty_warnings(self) -> list[str]:
+        """One warning per method whose expanded uncertainty is bound by an ``applies_to`` that excludes no surface: it
+        is used as stated, for every surface the method can measure."""
+
+        return [f"Method {method['method_id']}: the applies_to of its expanded uncertainty "
+                f"({scope_text(method['expanded_uncertainty']['applies_to'])}) excludes no surface, so the uncertainty "
+                "counts for every surface the method can measure. State what it was qualified for, for example "
+                "surface_shape, a bounded test_diameter_mm or subjects."
+                for method in self.entries("methods") if excludes_nothing(method.get("expanded_uncertainty") or {})]
 
     def default_process(self, shape: str) -> str | None:
         for process in self.entries("processes"):

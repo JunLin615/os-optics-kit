@@ -1499,6 +1499,14 @@ def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     return found[0]
 
 
+def _on_bench(channel: Path, *cases: str) -> None:
+    """Draws these designs on a laboratory bench whatever ``auto`` makes of them (``live case style CASE bench``)."""
+    from os_optics_kit.live import scene_style
+
+    for case in cases:
+        scene_style.write_setting(channel, case, "bench")
+
+
 class _LiveAttempt:
     """An attempt written the way ``live run`` writes one (registration, the attempt claim, heartbeats every second
     from a thread, progress records on demand), with no Engine behind it. ``wrapper_pid``: the process it names as its
@@ -3528,6 +3536,32 @@ def test_embedded_viewer_is_framed_only_by_approved_parents():
             browser.close()
 
 
+def test_the_workbench_stays_responsive_while_the_embedded_viewer_is_busy():
+    """The Viewer has a process of its own beside a workbench page of the same host (``Origin-Agent-Cluster``): while
+    the Viewer's page works for 1.5 s without a break, the workbench's timers go on."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    with _embedded_viewer(_LOOPBACK_PARENTS) as (server, _descriptor), \
+            _workbench_pages(server.url, lambda port: f"http://127.0.0.1:{port}/sibling.html") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = _open_workbench(browser, "http://127.0.0.1", port)
+            frame = _viewer_frame(page, server.url.rstrip("/"))
+            assert frame is not None and frame.evaluate("() => window.originAgentCluster") is True
+            page.evaluate("""() => { window.__gap = 0; window.__ticks = 0; let last = performance.now();
+              setInterval(() => { const now = performance.now(); window.__ticks++;
+                window.__gap = Math.max(window.__gap, now - last); last = now; }, 20); }""")
+            frame.evaluate("""() => new Promise(done => setTimeout(() => { const t = performance.now();
+              while (performance.now() - t < 1500) { /* busy */ } done(); }, 100))""")
+            page.wait_for_function("() => window.__ticks > 5", timeout=10000)
+            assert page.evaluate("() => window.__gap") < 1000
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
 def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
     """#143: the Viewer answers os-optics.auth.challenge from its parent window with a proof the reference verifier
     accepts, sent to the parent's exact origin; it ignores challenges from another window or for another instance,
@@ -4050,7 +4084,7 @@ _LIVE_STAGE_RECT_JS = """() => {
 #: where the bench's light and hardware are on screen (CSS px), from the scene the stage drew: per traced beam, points
 #: on its traced path itself (along its PRIMARY rays' segments, where the scene document puts them: a drawing that
 #: moved a ray aside would miss them), its wavelength, its scene colour and its stroke's nesting; points on the
-#: schematic light's rays; points on the hardware
+#: schematic light's rays; points on the hardware (none when the design is drawn as optics alone)
 _LIVE_STAGE_POINTS_JS = """() => {
   const L = window.__live, st = L.stage, m = st.model, T = window.OPENSCI_THREE;
   if (!m) return null;
@@ -4078,7 +4112,7 @@ _LIVE_STAGE_POINTS_JS = """() => {
   (m.schematicLines || []).forEach(ln => {
     for (let i = 1; i + 1 < ln.points.length; i++) { const q = P(ln.points[i]); if (q) out.schematic.push(q); }
   });
-  (m.benchMarks || []).forEach(v => { const q = P(v); if (q) out.hardware.push(q); });
+  (m.style === 'bench' ? m.benchMarks : []).forEach(v => { const q = P(v); if (q) out.hardware.push(q); });
   return out;
 }"""
 
@@ -4203,11 +4237,12 @@ class _StagePixels:
         out = None
         for attempt in range(3):
             # a headless capture now and then holds a frame without the 3D stage's drawing (the backdrop, floor and
-            # bench all missing, the canvases over it drawn): a stage with no drawn pixel at any hardware point is
-            # captured again, two frames later
+            # bench all missing, the canvases over it drawn): a stage with no drawn pixel at any hardware point (or
+            # beam, for optics alone) is captured again, two frames later
             target.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             out = self._measure(page, target, clip_to, win, beams)
-            if any(h["c"] >= 1.1 for h in out["hardware"]) or not out["hardware"]:
+            drawn = out["hardware"] or [q for b in out["beams"] for q in b["path"]]
+            if any(q["c"] >= 1.1 for q in drawn) or not drawn:
                 break
         out["captures"] = attempt + 1
         if shot is not None:
@@ -4505,6 +4540,7 @@ def test_live_page_theme_follows_the_system_keeps_a_choice_and_carries_it_to_the
               case="beta", case_title="Beta relay", agent="agent-b")
     gamma = _LiveAttempt(channel, "gamma", _live_project(tmp_path / "w3" / "gamma.json", 0.003), title="Gamma",
                          agent="agent-c")
+    _on_bench(channel, "alpha", "beta", "gamma")
     theme = "() => document.documentElement.getAttribute('data-os-optics-theme')"
     try:
         with _live_server(channel) as server:
@@ -4659,6 +4695,7 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
     channel = tmp_path / "channel"
     _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
               case="alpha", case_title="Alpha lens", agent="agent-a")
+    _on_bench(channel, "alpha")
     project = ROOT / "cases" / "three-group-zoom" / "project.json"
     instance_id, secret = endpoint.new_identity()
     config = embed.EmbedConfig(instance_id=instance_id, workspace="/ws", secret=secret, parent_origins=_LOOPBACK_PARENTS)
@@ -4799,6 +4836,7 @@ def test_live_stage_draws_real_benches_legibly_in_both_themes(tmp_path):
     shutil.copyfile(ROOT / "cases" / "achromatic-imaging" / "project.json", sketch_project)
     sketch = _LiveAttempt(channel, "sketch", sketch_project, title="Sketch", agent="agent-b",
                           wavelengths=(486.1327, 587.5618, 656.2725))
+    _on_bench(channel, *_REAL_BENCHES, "sketch")
     try:
         with _live_server(channel) as server, sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
@@ -4927,6 +4965,7 @@ def test_live_stage_theme_holds_at_device_scale_and_css_zoom(tmp_path):
     channel = tmp_path / "channel"
     _live_run(channel, _live_project(tmp_path / "w1" / "alpha.json", 0.001), tmp_path / "run-a1",
               case="alpha", case_title="Alpha lens", agent="agent-a")
+    _on_bench(channel, "alpha")
     with _live_server(channel) as server, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
@@ -5495,6 +5534,7 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
     channel = ws / "channel"
     project = _live_project(ws / "alpha.json", 0.001)
     _live_run(channel, project, ws / "run-a1", case="alpha", case_title="Alpha lens", agent="agent-a")
+    _on_bench(channel, "alpha")
     instance_id, secret = endpoint.new_identity()
     config = embed.EmbedConfig(instance_id=instance_id, workspace=str(ws), secret=secret,
                                parent_origins=_LOOPBACK_PARENTS)
@@ -5572,7 +5612,7 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
                 m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-en-light.png")
                 _assert_stage_theme(m, "light", "example light")
                 _assert_traced_light(m, "light", "example light", min_points=3)
-                _assert_hardware(m, "light", "example light")
+                assert m["hardware"] == [], m["hardware"]  # a lens example: optics alone, unlike the project's bench
                 _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), "example bar light", min_count=3)
                 _assert_example_chips(frame, "example bar light")
 
@@ -5584,7 +5624,7 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
                 m = px.measure(page, frame=frame, clip_to=clip, shot=shots / "live-example-en-dark.png")
                 _assert_stage_theme(m, "dark", "example dark")
                 _assert_traced_light(m, "dark", "example dark", min_points=3)
-                _assert_hardware(m, "dark", "example dark")
+                assert m["hardware"] == [], m["hardware"]
                 _assert_texts_read(_frame_texts(px, frame, clip, _EXAMPLE_TEXTS), "example bar dark", min_count=3)
                 _assert_example_chips(frame, "example bar dark")
 

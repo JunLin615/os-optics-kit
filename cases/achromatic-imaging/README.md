@@ -104,6 +104,10 @@ crown thickness by ±10/±20 µm, and image-plane position by ±25/±50 µm. Kit
 of the native d-line target. The imaging ranking uses the largest absolute full-pupil RMS change across the
 three wavelengths and these declared steps; it depends on their scales. The image-plane perturbation is a
 focus-setting diagnostic, while all manufacturing and alignment samples retain the fixed image plane.
+`studies/sensitivity_imaging.json` runs only through `workflow.py` (`compute`, then `study`): a crown-thickness step
+moves two surfaces and the lens envelope, so `perturbed()` builds each sample and the parameters state no edit `ops`.
+`os-optics-kit sensitivity` needs them and refuses the file. `studies/tolerance_imaging.json` states its ops and also
+runs alone: `os-optics-kit tolerance studies/tolerance_imaging.json --base project.json --out tolerance-only`.
 
 The tolerance example draws 16 independent mount errors with seed 20261111: decentre along local x/y uniform
 ±50 µm, and tilt about local x/y normal σ=0.02°, truncated at 3σ. These are explicit illustrative assembly

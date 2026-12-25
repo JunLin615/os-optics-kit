@@ -165,6 +165,7 @@ def _when(kind: str, required: list[str], properties: dict) -> dict:
             "then": {"required": required, "properties": properties}}
 
 
+_MOVED_PROJECT = {**_HEX64, "description": "Project hash of node_id; absent in events of earlier kits."}
 _EVENT = {
     "$schema": DRAFT, "$id": f"{ID_BASE}/event-v1.json", "title": "os-optics-kit design-tree event",
     "description": "One line of .os-optics/events.jsonl or a rotated segment events/<first seq:020d>.jsonl "
@@ -183,10 +184,11 @@ _EVENT = {
                "summary": {**_STRING_OR_NULL, "description": "First line of the message, at most 200 characters."},
                "changes": {"type": "integer", "minimum": 0}}),
         _when("ref", ["branch", "old", "new", "node_id"],
-              {"branch": {"type": "string"}, "old": _HEX64_OR_NULL, "new": _HEX64, "node_id": _HEX64}),
+              {"branch": {"type": "string"}, "old": _HEX64_OR_NULL, "new": _HEX64, "node_id": _HEX64,
+               "project_hash": _MOVED_PROJECT}),
         _when("head", ["old", "new", "node_id"],
               {"old": {**_STRING_OR_NULL, "description": "Raw HEAD value: 'ref: refs/heads/<branch>' or a node id."},
-               "new": {"type": "string"}, "node_id": _HEX64}),
+               "new": {"type": "string"}, "node_id": _HEX64, "project_hash": _MOVED_PROJECT}),
         _when("gc", ["removed", "grace_s"],
               {"removed": {"type": "object", "required": ["nodes", "objects", "artifacts", "tmp"],
                            "properties": {key: {"type": "integer", "minimum": 0}

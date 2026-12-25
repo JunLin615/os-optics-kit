@@ -571,19 +571,20 @@ def _inscribed_radius(outline: lm.Outline) -> Decimal:
     return hx if outline.shape == lm.CIRCLE else min(hx, hy)
 
 
-def _facts(facts_of: FactsFunction | None, surface: lm.LensSurface, element_id: str, domain: str,
-           radius: Decimal) -> tuple[SurfaceFacts, Collection[str] | None]:
-    """The surface's facts and its unresolved fields (``surface_metrics.analyse_surface``), or a given function's
+def _facts(facts_of: FactsFunction | None, shared: surface_metrics.SharedAnalyses, surface: lm.LensSurface,
+           element_id: str, domain: str, radius: Decimal) -> tuple[SurfaceFacts, Collection[str] | None]:
+    """The surface's facts and its unresolved fields (``surface_metrics.SharedAnalyses``), or a given function's
     facts (unresolved fields then follow ``facts.state``)."""
 
     if facts_of is None:
-        analysis = surface_metrics.analyse_surface(surface, element_id, domain, radius)
+        analysis = shared.analyse(surface, element_id, domain, radius)
         return analysis.facts, tuple(analysis.unresolved)
     return facts_of(surface, element_id, domain, radius), None
 
 
 def _surface_measurements(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequirements,
-                          methods: list[Mapping[str, Any]], facts_of: FactsFunction | None) -> list[Measurement]:
+                          methods: list[Mapping[str, Any]], facts_of: FactsFunction | None,
+                          shared: surface_metrics.SharedAnalyses) -> list[Measurement]:
     form = req.form
     domain = form.domain if form is not None else rq.FormDomain(rq.CLEAR_APERTURE)
     context = surface_context(part, surface)
@@ -625,7 +626,7 @@ def _surface_measurements(part: lm.LensPart, surface: lm.LensSurface, req: rq.Su
                          f"The form test domain of {subject.subject_id} (Ø{number_text(diameter)} mm) is larger than "
                          f"the surface's polished region (Ø{number_text(2 * machined)} mm).")
     try:
-        facts, unresolved = _facts(facts_of, surface, part.element_id, token, radius)
+        facts, unresolved = _facts(facts_of, shared, surface, part.element_id, token, radius)
     except surface_metrics.Unsupported as exc:
         return all_three(OUT_OF_MODEL_SCOPE, exc.code, f"The shape of {subject.subject_id} is outside the surface "
                          f"model of the test-method check: {exc.message}")
@@ -665,17 +666,19 @@ def _surface_measurements(part: lm.LensPart, surface: lm.LensSurface, req: rq.Su
 
 def measure(parts: Sequence[lm.LensPart], problems: Sequence[lm.ElementProblem],
             part_requirements: Mapping[str, rq.PartRequirements] | None, methods: Sequence[Mapping[str, Any]], *,
-            facts: FactsFunction | None = None) -> list[Measurement]:
+            facts: FactsFunction | None = None,
+            shared: surface_metrics.SharedAnalyses | None = None) -> list[Measurement]:
     """Every DFT measurement: per surface of each part, the standard and any method counts and the uncertainty ratio
     over its form test domain; ``problems`` (elements the export cannot model) give out-of-scope rows. ``methods``:
     the effective profile's method records (validated dicts); ``facts``: the shape-fact function (default
-    ``surface_metrics.surface_facts``)."""
+    ``surface_metrics.surface_facts``); ``shared``: the surface analyses the check has already made."""
 
+    shared = surface_metrics.SharedAnalyses() if shared is None else shared
     candidates = form_methods(methods)
     out: list[Measurement] = []
     for part in parts:
         req = rq.lookup(part_requirements, part.element_id)
         for surface in part.surfaces:
-            out += _surface_measurements(part, surface, req.surface(surface.surface_id), candidates, facts)
+            out += _surface_measurements(part, surface, req.surface(surface.surface_id), candidates, facts, shared)
     out += problem_measurements(problems, METRICS, "the form test-method check")
     return out

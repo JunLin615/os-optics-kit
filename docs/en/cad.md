@@ -193,7 +193,14 @@ is reported against its id as `UNSUPPORTED` with its problems, and gets no files
 | `GLASS_BODY_INVALID`, `SURFACES_INTERSECT`, `PROFILE_UNDEFINED_INSIDE_OUTLINE` | a body that is no valid solid |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | an asphere the STEP B-spline cannot hold within `--max-deviation` |
 | `STEP_CHECK_FAILED` | a STEP file whose read-back disagrees with the Project (should not happen; report it) |
-| `DRAWING_DOES_NOT_FIT` | a drawing whose texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
+
+An element whose STEP file is right but whose drawing cannot be made is `INCOMPLETE`. It gets its checked STEP file
+alone; `missing_files` names the PDF and DXF that are not there. The STEP file states no tolerance, so it is not a
+production release of the part, whatever the spec holds:
+
+| Problem | Drawing |
+| --- | --- |
+| `DRAWING_DOES_NOT_FIT` | its texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
 | `DIMENSION_NOT_EXACT` | a toleranced callout whose nominal is not the model's exact value (should not happen; report it) |
 
 ### The manufacturing spec
@@ -269,14 +276,15 @@ a first quotation.
   apertures and own edges. A toleranced dimension's limits are therefore the specified limits around the STEP solid's
   nominal: a 5.000049 mm thickness with `±0.00001` prints `5.000049 ±0.00001`, never `5 ±0.00001`. Only the
   computed reference edge thickness is rounded half up to 4 decimals. A toleranced callout whose nominal is not the
-  model's exact value is never drawn (the element is `UNSUPPORTED` with `DIMENSION_NOT_EXACT`). Table cells break a
-  tolerance after its `/` and never inside a number. A sheet whose texts cannot be laid out legibly is
+  model's exact value is never drawn (`DIMENSION_NOT_EXACT`). Table cells break a tolerance after its `/`
+  and never inside a number; a column that holds a longer number is wider. The scale is the largest at which the whole
+  sheet is legible. A sheet whose texts cannot be laid out legibly is
   `DRAWING_DOES_NOT_FIT`, and its `details.layout` names what does not fit: overlapping texts, a number wider than its
   table cell, or the views' size against the free areas of the sheet. In the DXF the part is at true size in model
   space with real DIMENSION entities that measure it. Each one carries the PDF's text, written out at the PDF's place,
   so a CAD program that regenerates a dimension cannot round its nominal. The precision and tolerance are recorded as
   overrides, and the sheet around the part is scaled by the drawing scale.
-- `export.json`: per element `status`, `files` (names, SHA-256, sizes), `geometry`, `drawing.callouts` (feature, text,
+- `export.json`: per element `status`, `files` (names, SHA-256, sizes), `missing_files`, `geometry`, `drawing.callouts` (feature, text,
   value, the model's exact `nominal` (null for the computed edge thickness), tolerance and the `limits_mm` it gives),
   `specification` (missing fields and where each value came from) and `problems`.
 
@@ -284,7 +292,7 @@ a first quotation.
 | --- | --- |
 | `EXPORTED`: every selected element exported for production | 0 |
 | `QUOTATION_DRAFT`: all exported, some as drafts | 2 |
-| `INCOMPLETE`: some elements `UNSUPPORTED` | 2 |
+| `INCOMPLETE`: some elements `UNSUPPORTED`, or without their drawing (`INCOMPLETE`) | 2 |
 | `NOTHING_EXPORTED`: no element could be exported | 2 |
 | refused (unknown id, invalid spec, `PART_FILE_CONFLICT` for two parts with one file name, `OUTPUT_EXISTS`) | 4 |
 
@@ -302,13 +310,20 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 
 It writes `manufacturing.json`, `manufacturing.csv` and `manufacturing.md`: one row per glass element with the Engine's
 surface table values (radii, centre thickness, clear and mechanical diameters, glass, n_d, V_d), the edge thickness and
-sags of the part, and the spec's tolerances and ISO 10110 codes. Each field states its source; a field no input states
+sags of the part (before chamfering), and the spec's tolerances and ISO 10110 codes. A chamfer in the requirements file
+replaces the spec's. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band
 is left out, and its loss-log entry names the band and the missing lines. A glass with a constant index
 (`CONSTANT_INDEX`, such as an imported glass that no catalog names) has no V_d. A folded or decentred system writes only
 the loss log and exits 1. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
-components changes. XLSX and PDF are not written; the CSV opens in a spreadsheet program.
+components changes. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`. PDF is not written.
+
+With `--tolerance STUDY_DIR`, and optionally `--sensitivity STUDY_DIR`, each element also lists the parameters of a
+finished [tolerance study](studies.md#tolerance-report) that perturb it: the offsets it sampled, their contribution to
+each target and their share of the budget. The same rows are in `manufacturing-tolerances.csv`. Fields the study left at
+nominal are listed as not simulated, and a parameter that belongs to no element is kept apart with the reason. These are
+the offsets that were simulated. A drawing tolerance still has to be stated in the spec, and is missing until then.
 
 ## Check against the prescription
 
@@ -318,10 +333,31 @@ before a design decision:
 ```bash
 os-optics-kit import-prescription lens.zmx --out lens-zmx.json
 os-optics-kit cad import lens.step --material N-BK7 --out lens-cad.json
+os-optics-kit export compare lens-zmx.json lens-cad.json --lens L1 --tolerance-mm 0.01 --out check
 ```
 
-`elements[].surfaces[].radius_mm` in the CAD report and the prescription's radii should agree within the vendor's
-tolerance; the paraxial focus of each Project shows what a difference does to the design.
+`export compare` lists every radius, thickness and diameter that differs by more than the tolerance, and the glass when
+its index does. The paraxial focus of each Project shows what a difference does to the design.
+
+## Check an exported file
+
+A format can keep every radius and thickness and still lose an edge definition. The curve then runs on where the lens
+has a flat rim, the glass has another smallest thickness, and the optical result does not change. Read an exported file
+again before you hand it over, or after another program has saved it:
+
+```bash
+os-optics-kit export zmx design.json --out handoff
+os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
+```
+
+`handoff-check/comparison.md` lists the differences: per surface the shape, the clear diameter, the diameter the curve
+ends at and the mechanical diameter; between surfaces the centre thickness or air gap, the smallest and edge thickness of
+the glass and the smallest air gap; then glasses, coatings, order and system data. A quantity only one side states is
+listed as not compared. Faces that cross are listed even when both sides agree, and so is what the surface table does not
+hold, such as targets, detector data and mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2
+`INCOMPLETE`: nothing differs, but something could not be compared. For a STEP file of one lens, import it with
+`cad import` and compare that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not
+show how another program reads the file.
 
 ## Limits
 

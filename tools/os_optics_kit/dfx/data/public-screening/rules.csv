@@ -1,11 +1,13 @@
 ﻿rule_id,family,metric,comparator,enabled,title,note
 DFA.LIGHT_PATH_CONTACT,DFA,light_path_contact_count,<=,true,No contact on the light path,
 DFA.OVERLAP,DFA,optical_body_overlap_count,<=,true,No optical bodies sharing volume,
+DFA.PLAN_ACCESS,DFA,plan_access_region_blocked_count,<=,true,Tool and adjustment access,
 DFA.PLAN_ADJUSTMENT,DFA,plan_adjustment_count,<=,true,Plan adjustments delivered,
 DFA.PLAN_BEAM_CLEARANCE,DFA,plan_beam_clearance_count,<=,true,Plan hardware clear of the beam,
 DFA.PLAN_BOARD,DFA,plan_board_placement_count,<=,true,Plan parts placed on the board,
 DFA.PLAN_COLLISION,DFA,plan_collision_count,<=,true,Plan parts do not collide,
 DFA.PLAN_ERRORS,DFA,plan_error_finding_count,<=,true,No plan findings of severity ERROR,
+DFA.PLAN_INSERTION,DFA,plan_insertion_blocked_count,<=,true,Straight insertion in the plan's order,
 DFA.PLAN_INTERFACE,DFA,plan_interface_mismatch_count,<=,true,Plan interfaces fit,
 DFA.PLAN_MISSING_DATA,DFA,plan_missing_data_count,<=,true,Plan mechanical data complete,
 DFA.PLAN_OBLIQUE_UNVERIFIED,DFA,plan_oblique_clearance_unverified_count,<=,true,Plan oblique clearances verified,
@@ -17,9 +19,12 @@ DFA.UNIT_MEMBER_OUTSIDE,DFA,unit_member_outside_envelope_count,<=,true,Unit memb
 DFT.FORM_METHOD.ANY,DFT,form_test_methods_any_count,>=,true,"Some areal method, dedicated tooling included, can test the form",
 DFT.FORM_METHOD.STANDARD,DFT,form_test_methods_standard_count,>=,true,A standard areal method can test the form,"Geometric feasibility only (envelope predicates over the test domain), not accuracy or full-aperture verification: those need a qualified uncertainty (DFT.FORM_TUR.MIN)."
 DFT.FORM_TUR.MIN,DFT,form_test_uncertainty_ratio,>=,true,Form test uncertainty ratio,"Evaluates only with a qualified expanded uncertainty from a user or supplier overlay: this public profile carries none, so alone it reports NO_QUALIFIED_UNCERTAINTY."
+FAB.AOI.MAX,DFM,coating_incidence_deg,<=,true,Angle of incidence for an AR coating,Read from the rays of a saved run. A surface without a coating is measured too: the angle is what its AR coating would be ordered for.
+FAB.AOI.RANGE,DFM,coating_range_excess_deg,<=,true,Incidence inside the coating's stated range,
 FAB.ASPECT.MAX,DFM,outline_to_centre_thickness_ratio,<=,true,Diameter to centre thickness ratio,"A cost knee or form-stability limit of the polishing route, not a feasibility limit."
 FAB.ASPECT.PGM.MAX,DFM,outline_to_centre_thickness_ratio,<,true,Diameter to centre thickness ratio (molded biconvex lens),"The source's 'kept under 5' is a strict comparison and concerns biconvex lenses, which no scope attribute selects: a violation goes to manual review."
 FAB.CA.MARGIN.MIN,DFM,aperture_margin_mm,>=,true,Radial margin from clear aperture to edge,
+FAB.CA.MOUNT.MIN,DFM,mount_aperture_margin_mm,>=,true,Mount leaves the clear aperture open,
 FAB.CA.RATIO.MAX,DFM,clear_to_physical_diameter_ratio,<=,true,Clear aperture to diameter ratio,
 FAB.CONCAVE_R.MIN,DFM,min_concave_radius_mm,>=,true,Smallest concave local radius (tool radius),
 FAB.CT.MIN,DFM,centre_thickness_mm,>=,true,Centre thickness minimum,

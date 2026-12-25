@@ -46,8 +46,10 @@ than ``branch_jump_mm`` from the predictor (another branch), is retried through 
 the samples strictly between them are UNVERIFIED (reason CONTINUITY_UNVERIFIED, naming both anchors and their focal
 lengths), and so are the samples marched outward (below the first anchor, above the last) from an end anchor whose
 only agreement check failed; ``continuity`` in trajectory.json lists every break. Intervals between anchors that
-agree keep their status. Travel and clearance are checked on the solved positions, never imposed on them: a
-violation is reported with the unclipped position.
+agree keep their status. An anchor that agrees with neither neighbour is passed over: the march goes on from the
+anchor before it to the next one, and where it agrees with that one the samples between the two are its solutions
+and are verified; the anchor passed over keeps its own solution and its BRANCH_MISMATCH. Travel and clearance are
+checked on the solved positions, never imposed on them: a violation is reported with the unclipped position.
 
 The solved model is the exported Project: ``groups`` must hold every optical element on the axis before the image
 plane (an element in no group is refused, UNGROUPED_PATH_ELEMENT, with the groups' and the full path's focal
@@ -736,8 +738,8 @@ def _advance(model, history, efl, image_s, solver, depth=0, slope=None):
     return rest, used + more + 1
 
 
-def _march(model, start, targets, image_s, solver, results, seed, slope=None):
-    history = [start]
+def _march(model, history, targets, image_s, solver, results, seed, slope=None):
+    """Solve ``targets`` in order continuing ``history`` into ``results``; returns the history to continue from."""
     for efl in targets:
         local = list(history)
         result, substeps = _advance(model, local, efl, image_s, solver, slope=slope)
@@ -745,6 +747,62 @@ def _march(model, start, targets, image_s, solver, results, seed, slope=None):
         if result["ok"]:
             history = local + [(efl, result["positions"])]
         results[efl] = result
+    return history
+
+
+def _agreement(results, start, anchor, solver):
+    """Whether the march from the converged anchor ``start`` arrives at ``anchor``'s own solution."""
+    (_a, ra), (b, rb) = start, anchor
+    arrival = results.get(b["efl_mm"])
+    check = {"from": ra["seed"], "arrival_ok": bool(arrival and arrival["ok"]), "deviation_mm": None, "ok": False}
+    if arrival and arrival["ok"]:
+        check["deviation_mm"] = max(abs(p - q) for p, q in zip(arrival["positions"], rb["positions"]))
+        check["ok"] = check["deviation_mm"] <= solver["anchor_tolerance_mm"]
+    return check
+
+
+def _march_between(model, efls, solved, image_s, solver, results):
+    """March from each converged anchor to the next and check the arrival (``branch_check`` of the anchor reached).
+
+    An anchor that agrees with neither neighbour is then passed over: the march from the anchor before it goes on to
+    the next one. Where that one agrees, the march's solutions replace those of the shorter marches, the agreement is
+    that anchor's check (naming the anchors ``passed_over``), and each anchor passed over keeps its failed check with
+    the interval that was ``confirmed_past`` it."""
+    def inside(start, stop):
+        return [e for e in efls if start["efl_mm"] < e <= stop["efl_mm"]]
+
+    marches = []
+    for start, anchor in zip(solved, solved[1:]):
+        (a, ra), (b, rb) = start, anchor
+        reached = {}
+        history = _march(model, [(a["efl_mm"], ra["positions"])], inside(a, b), image_s, solver, reached,
+                         f"continuation from {ra['seed']}", tangent(ra.get("jacobian")))
+        rb["branch_check"] = _agreement(reached, start, anchor, solver)
+        marches.append((history, reached))
+        results.update(reached)
+    agrees = [r["branch_check"]["ok"] for _a, r in solved[1:]]  # agrees[i]: the march from anchor i to anchor i + 1
+    index = 0
+    while index < len(agrees):
+        a, ra = solved[index]
+        history, reached = marches[index]
+        stop = index + 1
+        while stop < len(agrees) and not agrees[stop - 1] and not agrees[stop]:  # anchor `stop` agrees with neither
+            history = _march(model, history, inside(solved[stop][0], solved[stop + 1][0]), image_s, solver, reached,
+                             f"continuation from {ra['seed']}", tangent(ra.get("jacobian")))
+            stop += 1
+            check = _agreement(reached, solved[index], solved[stop], solver)
+            if check["ok"]:
+                results.update(reached)
+                b, rb = solved[stop]
+                passed = solved[index + 1:stop]
+                rb["branch_check"] = {**check, "passed_over": [_anchor_name(c) for c, _r in passed]}
+                for _c, rc in passed:
+                    rc["branch_check"]["confirmed_past"] = {
+                        "anchors": [_anchor_name(a), _anchor_name(b)], "efl_mm": [a["efl_mm"], b["efl_mm"]],
+                        "deviation_mm": check["deviation_mm"]}
+                index = stop - 1
+                break
+        index += 1
 
 
 def continuation(model, efls, anchors, image_s, solver):
@@ -776,21 +834,11 @@ def continuation(model, efls, anchors, image_s, solver):
         return results, anchor_results
     first, last = solved[0], solved[-1]
     below = [e for e in efls if e < first[0]["efl_mm"]]
-    _march(model, (first[0]["efl_mm"], first[1]["positions"]), sorted(below, reverse=True), image_s, solver, results,
-           f"continuation from {first[1]['seed']}", tangent(first[1].get("jacobian")))
-    for (a, ra), (b, rb) in zip(solved, solved[1:]):
-        inside = [e for e in efls if a["efl_mm"] < e <= b["efl_mm"]]
-        _march(model, (a["efl_mm"], ra["positions"]), inside, image_s, solver, results,
-               f"continuation from {ra['seed']}", tangent(ra.get("jacobian")))
-        arrival = results.get(b["efl_mm"])
-        check = {"from": ra["seed"], "arrival_ok": bool(arrival and arrival["ok"]), "deviation_mm": None,
-                 "ok": False}
-        if arrival and arrival["ok"]:
-            check["deviation_mm"] = max(abs(p - q) for p, q in zip(arrival["positions"], rb["positions"]))
-            check["ok"] = check["deviation_mm"] <= solver["anchor_tolerance_mm"]
-        rb["branch_check"] = check
+    _march(model, [(first[0]["efl_mm"], first[1]["positions"])], sorted(below, reverse=True), image_s, solver,
+           results, f"continuation from {first[1]['seed']}", tangent(first[1].get("jacobian")))
+    _march_between(model, efls, solved, image_s, solver, results)
     above = [e for e in efls if e > last[0]["efl_mm"]]
-    _march(model, (last[0]["efl_mm"], last[1]["positions"]), above, image_s, solver, results,
+    _march(model, [(last[0]["efl_mm"], last[1]["positions"])], above, image_s, solver, results,
            f"continuation from {last[1]['seed']}", tangent(last[1].get("jacobian")))
     for anchor, result in zip(anchors, anchor_results):  # a converged anchor's own solve stands for its sample
         if result["ok"] or not results.get(anchor["efl_mm"], {}).get("ok"):
@@ -807,10 +855,10 @@ def _mark_lost_continuity(results, efls, solved):
     """Where a march fails the agreement check at the next anchor, the samples it reached are UNVERIFIED: the
     samples strictly between the two anchors, and those marched outward from an end anchor whose only check failed.
     Each solved sample there gets ``result["continuity"]``, the CONTINUITY_UNVERIFIED reason; intervals between
-    anchors that agree are left as they are."""
+    anchors that agree are left as they are, also where the march passed over an anchor between them."""
     for index, ((a, _ra), (b, rb)) in enumerate(zip(solved, solved[1:])):
         check = rb["branch_check"]
-        if check["ok"]:
+        if check["ok"] or check.get("confirmed_past"):
             continue
         lost = {"code": CONTINUITY_UNVERIFIED, "between_anchors": [_anchor_name(a), _anchor_name(b)],
                 "between_efl_mm": [a["efl_mm"], b["efl_mm"]], "arrival_ok": check["arrival_ok"],
@@ -1167,6 +1215,8 @@ def report_markdown(trajectory):
         check = anchor.get("branch_check")
         verdict = "-" if check is None else (
             f"{'OK' if check['ok'] else 'MISMATCH'} ({_sci(check['deviation_mm'])} mm)")
+        if check and check.get("passed_over"):
+            verdict += f", marched past {', '.join(check['passed_over'])}"
         lines.append(f"| {anchor['label'] or '-'} | {anchor['efl_mm']:g} | {anchor.get('sample_id') or '-'} | "
                      f"{', '.join(_fmt(v) for v in anchor['declared_mm'] or [])} | "
                      f"{', '.join(_fmt(v) for v in anchor['solved_mm'] or []) or '-'} | {_sci(anchor['shift_mm'])} | "
@@ -1175,11 +1225,16 @@ def report_markdown(trajectory):
     if breaks:
         lines += ["", "## Continuity lost", "",
                   "A march that does not arrive at the next anchor's solution leaves its samples on a branch no anchor "
-                  "confirms: they are UNVERIFIED, whatever their tolerances.", ""]
+                  "confirms: they are UNVERIFIED, whatever their tolerances. Where the march goes on past that anchor and "
+                  "agrees with the next one, that agreement confirms them.", ""]
         for b in breaks:
             arrival = (f"arrives {_sci(b['deviation_mm'])} mm from its solution" if b["arrival_ok"]
                        else "does not reach it")
-            span = ("no solved sample" if not b["unverified_efl_mm"] else
+            past = b["confirmed_past"]
+            span = (f"the march goes on and agrees with anchor {past['anchors'][1]} ({past['efl_mm'][1]:g} mm, "
+                    f"{_sci(past['deviation_mm'])} mm), which confirms the samples between anchors "
+                    f"{past['anchors'][0]} and {past['anchors'][1]}" if past else
+                    "no solved sample" if not b["unverified_efl_mm"] else
                     f"{len(b['unverified_samples'])} samples UNVERIFIED, {b['unverified_efl_mm'][0]:g}-"
                     f"{b['unverified_efl_mm'][1]:g} mm ({', '.join(b['unverified_samples'])})")
             lines.append(f"- Between anchor {b['from_anchor']} ({b['from_efl_mm']:g} mm) and anchor {b['to_anchor']} "
@@ -1331,7 +1386,8 @@ def run_zoom(spec, out, *, base, base_path=None, overwrite=False, study=False, w
 
 def continuity_record(anchor_records, samples):
     """Where continuity was lost: one break per failed agreement check between consecutive converged anchors, with
-    the samples it leaves UNVERIFIED (sample ids, the requested range's and the outside anchors' alike)."""
+    the samples it leaves UNVERIFIED (sample ids, the requested range's and the outside anchors' alike), or the
+    agreeing anchors on either side whose march confirms them (``confirmed_past``)."""
     converged = [a for a in anchor_records if a["converged"]]
     breaks = []
     for a, b in zip(converged, converged[1:]):
@@ -1344,13 +1400,15 @@ def continuity_record(anchor_records, samples):
         breaks.append({"from_anchor": a["label"] or f"{a['efl_mm']:g} mm", "from_efl_mm": a["efl_mm"],
                        "to_anchor": b["label"] or f"{b['efl_mm']:g} mm", "to_efl_mm": b["efl_mm"],
                        "arrival_ok": check["arrival_ok"], "deviation_mm": check["deviation_mm"],
+                       "confirmed_past": check.get("confirmed_past"),
                        "unverified_samples": [s["sample_id"] for s in lost],
                        "unverified_efl_mm": ([min(s["efl_requested_mm"] for s in lost),
                                               max(s["efl_requested_mm"] for s in lost)] if lost else None)})
     return {"verified": not breaks, "breaks": breaks,
             "basis": "each march between two converged anchors must arrive within anchor_tolerance_mm of the next "
                      "anchor's own solution; where it does not, the samples between them, and those marched outward "
-                     "from an end anchor whose only check failed, are UNVERIFIED"}
+                     "from an end anchor whose only check failed, are UNVERIFIED, unless the march goes on past that "
+                     "anchor and agrees with the next one (confirmed_past)"}
 
 
 def _normalized_text(document):

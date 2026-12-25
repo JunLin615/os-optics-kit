@@ -71,7 +71,9 @@ every single-line curve of its direction unless it narrows them with `source_id`
 `members`. A selection that matches no curve is the reason `MTF_SOURCE_NOT_FOUND`, which lists the curves the
 analysis states. When the Engine declines a selected field before producing its curves, the constraint
 returns `QUANTITY_UNAVAILABLE`. Its `members` include the Engine's `.field` record and reason, such as
-`PUPIL_UNDERSAMPLED`. Passing curves from other fields cannot establish that constraint.
+`PUPIL_UNDERSAMPLED`. Passing curves from other fields cannot establish that constraint. An `EXACT` curve that
+violates it does decide it: the constraint is then `satisfied: false` with the margin of the used curves, and a curve
+that is not used is listed under `members` with a null `margin`.
 
 `Problem.imaging` is the imaging request (`launch_grid`, `psf_half_width_um`, `psf_samples`, ...). Without it
 the adapter uses `launch_grid` 24, which undersamples many pupils: the curves then read `OUT_OF_MODEL_SCOPE`.
@@ -87,9 +89,9 @@ lines are traced. Each MTF result records the request it was read from (`imaging
 not part of the RMS, so vignetting can make a spot smaller. A reading of such a target carries
 `pupil_rays_launched` and `pupil_rays_arrived` of the arrivals it selects (plane, `source_id`, `wavelength_nm`,
 `path_id`, `crossing_index`), and the source `{"rays": {"target": ID}}` reads their ratio `arrived / launched` (unit 1)
-for such a target, so a constraint can bound the vignetting. `Problem.ray_loss` decides what a loss means: `"infeasible"` (default) makes the
-candidate `feasible: false` with `RAYS_LOST` in `infeasible`; `"report"` only records it. The residuals are the same
-either way, and `ray_loss` lists each objective or constraint that read a loss.
+for such a target, so a constraint can bound the vignetting. `Problem.ray_loss` decides what a loss means:
+`"infeasible"` (default) makes the candidate `feasible: false` with `RAYS_LOST` in `infeasible`; `"report"` only
+records it. The residuals are the same either way, and `ray_loss` lists each objective or constraint that read a loss.
 
 ## What a value is
 
@@ -101,7 +103,7 @@ also carry the Engine's `status` and `assessment`; MTF readings carry the curve'
 `value_basis` or `basis_note`.
 
 With `value_use="exact"` (the default) only `EXACT` values are used; any other reading makes the candidate invalid
-with `QUANTITY_UNAVAILABLE`. With `value_use="reported"` every finite value is used for the residuals and its kind
+with `QUANTITY_UNAVAILABLE`, except beside an exact curve that already violates its MTF constraint (above). With `value_use="reported"` every finite value is used for the residuals and its kind
 is recorded; a constraint read from a value that is not exact has `satisfied: null` unless an exact value violates
 it, and `feasible` is `null` when a constraint is not established.
 

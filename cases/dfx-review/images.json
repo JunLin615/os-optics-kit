@@ -1,0 +1,39 @@
+{
+  "images": [
+    {
+      "file": "images/iso.png",
+      "kind": "system-view",
+      "options": [
+        "--views",
+        "iso",
+        "--size",
+        "960x540"
+      ],
+      "sha256": "260975e820851c84dc4aedc34ec63273e6d60343b6b0184cd40e1e3f137739a9",
+      "view": "iso"
+    },
+    {
+      "file": "images/section.png",
+      "kind": "system-view",
+      "options": [
+        "--section",
+        "ALL",
+        "--frame=scene",
+        "--size",
+        "1200x420"
+      ],
+      "sha256": "8ed77d65202a9eb851aa0bd6e093f0d243e11fd7ef14c1a2eac7ecb0e1f319d8",
+      "view": "section"
+    }
+  ],
+  "project_sha256": "fda26c99cb8ecf99a21f6c3d5211506096e121e46b0d38ce793ee0111babbc43",
+  "run": {
+    "catalog": null,
+    "engine": "0.19.0",
+    "engine_input_hash": "fe9010061b1d3cb51bc27e6b163f409fd7663a658b7910aa0f6bfddd6f2d29f3",
+    "project_hash": "5a39b00571de96945554ac0cced6b2b3573ed4ff330b59e76dac8637d19bd143",
+    "scene_content_hash": "06015f0cd790eee7ec662327e6e9e75efdfbd92c25db702d6ff1080919932d30"
+  },
+  "schema": "os-optics-kit.case-images",
+  "schema_version": 1
+}

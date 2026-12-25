@@ -300,11 +300,16 @@ def test_sample_run_without_the_compensation_evaluator_is_not_evaluated_not_fail
     assert "FAILED | 1" in lines and command in lines
 
 
-def test_explicit_run_project_evaluator_is_refused_for_a_compensated_study(tmp_path):
+def _as_built_only(request, sample_dir, limits=None):
+    raise AssertionError("never called")
+
+
+def test_an_evaluator_without_compensation_is_refused_before_a_compensated_study_is_planned(tmp_path):
     from os_optics_kit import tolerance_study as ts
 
     spec = json.loads(REFOCUS.read_text(encoding="utf-8"))
-    for evaluator in ("os_optics_kit.study.evaluators:run_project", cm.evaluators.run_project):
+    for evaluator in ("os_optics_kit.study.evaluators:run_project", cm.evaluators.run_project, "my_module:evaluate",
+                      _as_built_only, lambda *_: None):
         with pytest.raises(wc.WorkflowError) as caught:
             ts.run_tolerance(spec, tmp_path / "s", spec_dir=REFOCUS.parent, evaluator=evaluator)
         assert caught.value.code == "EVALUATOR_MISMATCH"
