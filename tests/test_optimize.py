@@ -1926,3 +1926,28 @@ def test_overwrite_removes_a_stale_best_run(fake, tmp_path):
     (out / "best-run" / "manifest.json").write_text("{}", encoding="utf-8")
     fake(_spec(), out, overwrite=True)
     assert not (out / "best-run").exists()
+
+
+def test_an_unexpected_error_says_where_it_was_raised(tmp_path, monkeypatch, capsys):
+    """kit#197 item 8: a bug (an exception with no code of its own, like the ZeroDivisionError of a December report)
+    names where it was raised, so that a transcript that shows only the JSON error can be located: the innermost
+    frame, then the innermost of this Kit when that is another package's (here the test's stand-in), each relative to
+    its import root (no folder of the user's). A refusal (WorkflowError) and an Engine refusal stay as they were."""
+    def summary(_result, _out):
+        return {"ratio": 1.0 / 0.0}
+
+    monkeypatch.setattr(optimize, "run", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(optimize, "summary", summary)
+    assert optimize.main([str(tmp_path / "spec.json"), "--out", str(tmp_path / "out")]) == 4
+    streams = capsys.readouterr()
+    error = json.loads(streams.err)["error"]
+    assert (streams.out, error["code"], error["message"]) == ("", "ZeroDivisionError", "float division by zero")
+    innermost, kit = error["where"]
+    assert innermost.endswith(f"test_optimize.py:{summary.__code__.co_firstlineno + 1} in summary")
+    assert innermost.count(":") == 1 and not innermost.startswith("/")  # no drive, no absolute path
+    assert kit.startswith("os_optics_kit/optimize.py:") and kit.endswith(" in workflow")
+    from os_optics_kit.result_summary import error_document
+
+    assert error_document(wc.WorkflowError("SPEC_INVALID", "no")).get("where") is None
+    assert "where" not in error_document(ValueError("never raised"))  # no traceback, nothing to name
+    assert wc._problems(SimpleNamespace(problems=[SimpleNamespace(as_dict=lambda: {"code": "X"})])) == [{"code": "X"}]

@@ -1623,5 +1623,38 @@ class ExampleRouteTests(unittest.TestCase):
         self.assertNotIn("Traceback", logs)
 
 
+@requires_engine
+@unittest.skipUnless(os.environ.get("OS_OPTICS_KIT_TEST_NO_ACL_DIR") and not POSIX,
+                     "no Windows drive without access control on this machine")
+class DriveWithoutAccessControlTests(unittest.TestCase):
+    """kit#197 item 4, end to end: an embedded Viewer for a workspace on a drive that keeps no ACL (exFAT) is refused
+    with the way round in its message, and starts with --endpoint-file in a new folder on NTFS."""
+
+    def test_endpoint_file_on_ntfs_is_the_way_round(self):
+        drive = Path(os.environ["OS_OPTICS_KIT_TEST_NO_ACL_DIR"])
+        ws = drive / f"ws-{secrets.token_hex(4)}"
+        ws.mkdir()
+        shutil.copyfile(PROJECT, ws / "p.json")
+        done = _view(ws, str(ws / "p.json"), "--no-open", "--embed")
+        self.assertEqual(done.returncode, 4, done.stderr)
+        error = json.loads(done.stderr)["error"]
+        self.assertEqual(error["code"], "EMBED_ENDPOINT_UNPROTECTED")
+        self.assertIn("--endpoint-file", error["message"])
+        with TempDir() as tmp:
+            descriptor = tmp / "endpoint" / "viewer.json"  # a new folder: created and protected by the Viewer
+            viewer = _Viewer(ws, "--endpoint-file", str(descriptor), path=ws / "p.json")
+            try:
+                record = viewer.ready()
+                self.assertEqual(record["embed"]["endpoint_file"], descriptor.as_posix())
+                doc = endpoint.read_descriptor(descriptor)
+                self.assertIsNotNone(doc)
+                assert doc is not None
+                self.assertEqual((doc["workspace"], doc["instance_id"]), (str(ws), record["embed"]["instance_id"]))
+                status, _, _ = _get(doc["port"], "/api/health")
+                self.assertEqual(status, 200)
+            finally:
+                viewer.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
