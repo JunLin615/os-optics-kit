@@ -38,6 +38,9 @@ Z95 = 1.959963984540054
 NOMINAL_SAMPLE = "s0000"
 #: Sensitivity flags that make a first-order contribution approximate (sensitivity_analysis).
 FLAGGED = ("NEAR_EXTREMUM", "STEP_DEPENDENT", "ONE_SIDED")
+#: A parameter whose contribution is below this fraction of the margin has no inverse tolerance: it would extrapolate
+#: round-off over many orders of magnitude.
+NEGLIGIBLE = 1e-9
 #: Element fields listed as not simulated when no parameter perturbs them.
 ELEMENT_FIELDS = ("decentre_x", "decentre_y", "tilt_x", "tilt_y", "axial")
 NOT_IN_STUDY, ENGINE_CANNOT_SIMULATE = "NOT_IN_STUDY", "ENGINE_CANNOT_SIMULATE"
@@ -49,8 +52,11 @@ DEFINITIONS = {
     "sensitivity": "the sensitivity study's primary derivative of the target with respect to the parameter at "
                    "nominal, in the target unit per the sensitivity parameter's unit; never estimated here, and not "
                    "used when it differences non-exact target values (a study run with value_use reported)",
+    "second_difference": "the sensitivity study's second difference of the target, for a parameter flagged "
+                         "NEAR_EXTREMUM (a decentre or tilt of a centred lens, for example); null for any other",
     "contribution": "|sensitivity x tolerance| (tolerance converted to the sensitivity parameter's unit): the "
-                    "first-order change of the target with the parameter at its tolerance, in the target unit",
+                    "first-order change of the target with the parameter at its tolerance, in the target unit; with a "
+                    "second_difference, |second_difference| x tolerance^2 / 2 is added",
     "rss_total": "sqrt(sum of contribution^2) over the parameters that have a contribution",
     "rss_share": "contribution^2 / sum of contribution^2: the parameter's fraction of the squared RSS total",
     "margin": "the distance from the target's nominal value to its nearest bound (bounds of the nominal sample), "
@@ -59,9 +65,11 @@ DEFINITIONS = {
               "none, and nominal_value_kind says which (UNVERIFIED: the record is missing and summary.json's copy, which "
               "lacks the applicability codes, cannot show the value is exact)",
     "margin_used": "rss_total / margin; null without a margin",
-    "inverse_tolerance": "sqrt(share) x margin / |sensitivity|, in the parameter's unit: the tolerance at which the "
-                         "parameter alone uses the fraction share of the squared margin; share is 1/N for the N "
-                         "parameters with a contribution, or --share; null without a margin",
+    "inverse_tolerance": "the tolerance, in the parameter's unit, at which the parameter alone uses the fraction share "
+                         "of the squared margin: its contribution is then sqrt(share) x margin, so without a "
+                         "second_difference it is sqrt(share) x margin / |sensitivity|; share is 1/N for the N "
+                         "parameters with a contribution, or --share; null without a margin and for a contribution below "
+                         "1e-9 of the margin",
     "yield": "PASS samples / samples, from the tolerance study's counts (a sample passes when every selected target "
              "passes); compensated: the compensated outcome of a solved sample, the as-built outcome of any other",
     "wilson_95": "Wilson score interval of passes/n: (p + z^2/(2n) +- z sqrt(p(1 - p)/n + z^2/(4n^2))) / "
@@ -233,7 +241,8 @@ def _counts(tolerance):
 
 
 def _project(argument, tolerance):
-    """``(document, input record)``: PROJECT, else the study's nominal sample Project, else ``(None, None)``."""
+    """``(document, input record)``: PROJECT (in the configuration the study names), else the study's nominal sample
+    Project, else ``(None, None)``."""
     from . import export_tool
 
     if argument is not None:
@@ -243,7 +252,9 @@ def _project(argument, tolerance):
         if not path.is_file():
             return None, None
     document, data = export_tool._project(path)
-    expected = (tolerance["study"].get("base_project") or {}).get("document_sha256")
+    base = tolerance["study"].get("base_project") or {}
+    document = wc.in_configuration(document, base.get("configuration"))
+    expected = base.get("document_sha256")
     digest = wc.canonical_digest(document)
     if expected is not None and digest != expected:
         raise wc.WorkflowError("PROJECT_MISMATCH", f"{path.as_posix()} is not the tolerance study's base Project "
@@ -409,6 +420,17 @@ def _derivative_not_exact(pair, value_use):
             f"({', '.join(other)})")
 
 
+def _contribution(sensitivity, second, offset):
+    """The change of the target at ``offset`` (``DEFINITIONS``)."""
+    return abs(sensitivity * offset) + 0.5 * abs(second or 0.0) * offset * offset
+
+
+def _offset_for(change, sensitivity, second):
+    """The offset whose ``_contribution`` is ``change``; at least one of the two derivatives is not zero."""
+    slope = abs(sensitivity)
+    return 2.0 * change / (slope + math.sqrt(slope * slope + 2.0 * abs(second or 0.0) * change))
+
+
 def _budgets(parameters, tolerance, sensitivity, project, share, log):
     """One budget per selected target of the tolerance study (``DEFINITIONS``)."""
     summary = tolerance["summary"]
@@ -447,8 +469,9 @@ def _budgets(parameters, tolerance, sensitivity, project, share, log):
         for row in parameters:
             name = row["name"]
             entry = {"parameter": name, "tolerance": row["tolerance"], "tolerance_unit": row["unit"],
-                     "sensitivity": None, "sensitivity_unit": None, "flags": [], "contribution": None,
-                     "rss_share": None, "inverse_tolerance": None, "inverse_tolerance_reason": None,
+                     "sensitivity": None, "sensitivity_unit": None, "second_difference": None,
+                     "second_difference_unit": None, "flags": [], "contribution": None, "rss_share": None,
+                     "inverse_tolerance": None, "inverse_tolerance_reason": None,
                      "reason": target_reason or refusals.get(name)}
             pair = pairs.get((name, target)) if entry["reason"] is None else None
             if entry["reason"] is None and (pair is None or not _number(pair.get("derivative"))):
@@ -463,15 +486,21 @@ def _budgets(parameters, tolerance, sensitivity, project, share, log):
                             f"{entry['reason']}: no contribution")
             if entry["reason"] is None:
                 factor = factors[name]
+                flags = list(pair.get("flags") or [])
+                second = pair.get("second_difference") if "NEAR_EXTREMUM" in flags else None
+                if _number(second):
+                    entry.update(second_difference=float(second),
+                                 second_difference_unit=pair.get("second_difference_unit"))
                 entry.update(sensitivity=float(pair["derivative"]), sensitivity_unit=pair.get("derivative_unit"),
-                             flags=list(pair.get("flags") or []),
-                             contribution=abs(pair["derivative"] * row["tolerance"] * factor))
+                             flags=flags, contribution=_contribution(pair["derivative"], entry["second_difference"],
+                                                                     row["tolerance"] * factor))
                 entry["_factor"] = factor
-                flagged = [f for f in entry["flags"] if f in FLAGGED]
+                flagged = [f for f in flags if f in FLAGGED]
                 if flagged:
                     log.add("SENSITIVITY_FLAGGED", "DEGRADED", f"parameter:{name}", f"target:{target}",
-                            f"the derivative is flagged {', '.join(flagged)}: its first-order contribution is "
-                            "approximate")
+                            f"the derivative is flagged {', '.join(flagged)}: its "
+                            + ("first-order" if entry["second_difference"] is None else "second-order")
+                            + " contribution is approximate")
             rows.append(entry)
         sample_row = None if sample_rows is None else sample_rows.get(target)
         nominal = _nominal_value(sample_row, summary_rows.get(target), sample_rows is None)
@@ -526,12 +555,15 @@ def _finish_budget(target, unit, rows, reason, nominal, bounds, share, log):
             continue
         if margin is None:
             r["inverse_tolerance_reason"] = margin_reason
-        elif r["sensitivity"] == 0 or "NO_CHANGE" in r["flags"]:
+        elif not (r["sensitivity"] or r["second_difference"]) or "NO_CHANGE" in r["flags"]:
             r["inverse_tolerance_reason"] = ("zero sensitivity" if r["sensitivity"] == 0 else "NO_CHANGE: the "
                                              "target change is within round-off") + \
                 ": no tolerance uses the margin to first order"
+        elif r["tolerance"] and r["contribution"] < NEGLIGIBLE * margin:
+            r["inverse_tolerance_reason"] = "at its tolerance the parameter uses less than 1e-9 of the margin"
         else:
-            r["inverse_tolerance"] = math.sqrt(used_share) * margin / (abs(r["sensitivity"]) * factor)
+            r["inverse_tolerance"] = _offset_for(math.sqrt(used_share) * margin, r["sensitivity"],
+                                                 r["second_difference"]) / factor
     return {"target": target, "unit": unit, "available": bool(with_contribution),
             "reason": reason if reason is not None else (None if with_contribution else
                                                          "no parameter has a contribution"),
@@ -714,6 +746,12 @@ def _binds_cells(binds):
     return ["-", "-", "-"] if binds is None else [binds["element"], binds["surface"] or "-", binds["field"]]
 
 
+def _second_order_note(row):
+    if row["second_difference"] is None:
+        return "-"
+    return f"second difference {_fmt(row['second_difference'])} {row['second_difference_unit'] or ''}".strip()
+
+
 def markdown(report):
     inputs = report["inputs"]
     tol = inputs["tolerance"]
@@ -757,7 +795,8 @@ def markdown(report):
                         [[r["parameter"], f"{_fmt(r['tolerance'])} {r['tolerance_unit'] or ''}".strip(),
                           r["sensitivity"], r["sensitivity_unit"] or "-", r["contribution"], r["rss_share"],
                           r["inverse_tolerance"], ", ".join(r["flags"]) or "-",
-                          r["reason"] or r.get("inverse_tolerance_reason") or "-"] for r in budget["rows"]])
+                          r["reason"] or r.get("inverse_tolerance_reason") or _second_order_note(r)]
+                         for r in budget["rows"]])
     lines += ["", "## Monte Carlo yield", ""]
     yields = report["yield"]
     if yields["reason"]:

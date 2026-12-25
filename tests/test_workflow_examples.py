@@ -373,6 +373,9 @@ class SpecFileTests(unittest.TestCase):
                 self.assertEqual(set(spec), {"ops"})
                 self.assertEqual(spec["ops"][0]["op"], "set_compute_budget")
                 continue
+            if name.endswith("-request.json"):  # what the engine's imaging query takes, not a study spec
+                self.assertIn("launch_grid", spec, name)
+                continue
             self.assertIsInstance(spec.get("description"), str, name)
             self.assertGreater(len(spec["description"]), 40, name)
         base = D.polarization_control(azimuth_target_deg=45.0)

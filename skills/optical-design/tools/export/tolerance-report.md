@@ -32,10 +32,12 @@ Anything else is `PARAM_UNBOUND`, with the reason.
 
 - tolerance `T` = max(|low|, |high|) of the distribution's offset bounds;
 - sensitivity `S`: the sensitivity study's derivative, never estimated;
-- contribution `|S x T|`, RSS total, and share contribution² / sum of contribution²;
+- contribution `|S x T|`, plus `|C| T² / 2` with the second difference `C` when the pair is flagged `NEAR_EXTREMUM` (a
+  decentre or tilt of a centred lens), RSS total, and share contribution² / sum of contribution²;
 - margin `B`: the distance from nominal to the nearest target bound. Only an EXACT nominal value (the exact value
   rule on `samples/s0000/sample.json`) has one; `nominal_value_kind` names any other kind;
-- inverse tolerance `sqrt(share) x B / |S|`, the tolerance that uses `share` of `B²` (default 1/N).
+- inverse tolerance `sqrt(share) x B / |S|` (or the `T` that solves the second-order form), the tolerance that uses
+  `share` of `B²` (default 1/N).
 
 Without a margin, RSS / margin and the inverse tolerances are null. A derivative of non-exact values (sensitivity
 `value_use: reported`) gives no contribution.

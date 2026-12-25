@@ -278,8 +278,9 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 中心厚度、通光与机械直径、玻璃、n_d、V_d）、零件的边缘厚度和矢高（倒角前），以及规格文件中的公差和 ISO 10110 代码。要求
 文件中的倒角会替换规格文件的倒角。每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
-谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返或偏心的系统只写出损失日志并
-以退出码 1 结束。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。加 `--xlsx` 会把这些表和
+谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返、偏心或光轴不沿 +Z 的系统
+只写出损失日志并以退出码 1 结束（`NON_COAXIAL_POSE`）；[镜头记录](lens-starts.md)是一个复合单元，同样如此
+（`COMPOUND_UNSUPPORTED`）：用 `cad export` 绘制其中各元件，它对两者都适用。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它。加 `--xlsx` 会把这些表和
 损失日志另存为 `manufacturing.xlsx`。不写出 PDF。
 
 加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的

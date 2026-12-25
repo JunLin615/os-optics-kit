@@ -98,8 +98,9 @@ a `configuration` the Project does not declare is `CONFIGURATION_UNKNOWN`. A com
 
 Lost rays. A spot RMS (`spot_rms_mm`) counts only the pupil rays that reach the plane, so a search can shrink a spot
 by vignetting it. Under the default `ray_loss: infeasible` a candidate that loses pupil rays is not feasible. When
-the start already loses rays, set `ray_loss: report` and bound the loss with `rays` constraints, as the aspheric
-example below does. A `rays` value changes in steps of one ray: its finite-difference derivative is zero, or a spike
+the start already loses rays, the command's output says so under `start`, with the readings and what to do: narrow the
+beam to the aperture, or set `ray_loss: report` and bound the loss with `rays` constraints, as the aspheric example
+below does. A `rays` value changes in steps of one ray: its finite-difference derivative is zero, or a spike
 where a probe crosses a step, so neither solver can see the limit coming. Keep the variable bounds local around a
 start that holds it. The best candidate is always taken from the feasible evaluations.
 
