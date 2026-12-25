@@ -13,6 +13,7 @@ proves wrong or impossible as stated, report that with evidence instead of quiet
   hand-rolled loop of engine runs or your own ray tracer. Read an existing result before recomputing it.
 - **Watch your own investment.** Tooling, workflows, re-verification and tidying cost effort; spend it only where
   it moves the objective. Stop a sub-route that has stopped paying and say why.
+- **Suggest extras, do not make them.** A file or study nobody asked for goes into your report as an option.
 - **Commit milestones** to the design tree and cite node ids.
 - **Report** facts (values with units, metric layer final, proxy or diagnostic, node or run ids) separately from
   views (attributions, hypotheses, recommendations). Say whose each limit is: the user's (the mission inputs) or
