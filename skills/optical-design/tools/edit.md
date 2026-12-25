@@ -41,6 +41,7 @@ before/after values, base and output hashes). Each changed value is one field, i
 `/model/surfaces/1/radius_mm` (the index, as `set_optical_model_value` takes it), `before`, `after`; a
 list element added, removed or moved is one field with `change`. Stdout: one JSON document; status `EDITED`,
 `ALREADY_APPLIED` or `DESCRIBED`, with `--run` the run's outcome.
+A Project with configurations runs each: `run.configurations`, the least favourable outcome deciding.
 Exit 0 edited / described; with `--run` 1 FAIL, 2 UNKNOWN, 3 out of model scope; 4 refused edit or
 invalid input (JSON error on stderr with the operation index and code).
 For `live run`, keep `--case` on `NEW.json`: its record names the parent version.

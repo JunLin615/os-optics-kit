@@ -66,7 +66,8 @@ and the model / catalog wavelength bands from public data (advisory: the Engine 
 Output: one JSON document on stdout. Exit 0 edited / already applied / described. With --run, status and exit
 follow the selected requirements: 0 PASS/NOT_APPLICABLE, 1 FAIL, 2 UNKNOWN, 3 OUT_OF_MODEL_SCOPE when a selected
 target is outside its applicable model; run.status keeps the Engine's aggregate status,
-and a run the Engine refuses gives RUN_REFUSED (exit 4). Exit 4 also for a refused edit or invalid input (JSON
+and a run the Engine refuses gives RUN_REFUSED (exit 4). A Project with configurations runs each of them:
+run.configurations holds their results, and the least favourable one decides status and exit. Exit 4 also for a refused edit or invalid input (JSON
 error on stderr).
 """
 
@@ -651,22 +652,49 @@ def _fed_run(project_path, run_dir):
 
 
 def run_edited(project_path, run_dir):
-    """Run a saved Project into ``run_dir`` (or reuse a CURRENT run there); compact summary with the outcome."""
+    """Run a saved Project into ``run_dir`` (or reuse a CURRENT run there); compact summary with the outcome. A Project
+    with configurations runs each of them (``_configurations_summary``)."""
     guard_delivery("run_edited")
     from os_optics.local import LocalRunError, load_project, run_optical_project
+    from os_optics.local.configurations import run_configured_project
 
     run_dir = Path(run_dir)
+    configured = bool(wc.read_json(project_path).get("configurations"))
     reused = False
-    if (run_dir / "local_validation.json").exists() and \
+    if (run_dir / ("comparison.json" if configured else "local_validation.json")).exists() and \
             wc.freshness(project_path, run_dir)["freshness"] == "CURRENT":
         reused = True
     elif _fed_run(project_path, run_dir) not in (0, 1, 2, 3):  # no live feed, or no run through it
         try:
-            run_optical_project(load_project(wc.read_json(project_path)), output_dir=run_dir,
-                                pattern_dir=Path(project_path).parent)
+            run = run_configured_project if configured else run_optical_project
+            run(load_project(wc.read_json(project_path)), output_dir=run_dir, pattern_dir=Path(project_path).parent)
         except LocalRunError as exc:
             return {"status": "RUN_REFUSED", "run_dir": run_dir.as_posix(),
                     "problems": [p.as_dict() for p in exc.problems]}
+    return _configurations_summary(run_dir, reused) if configured else _run_summary(run_dir, reused)
+
+
+#: Which configuration's outcome stands for the run, most decisive first.
+CONFIGURATION_OUTCOMES = ("ERROR", "FAIL", "OUT_OF_MODEL", "UNKNOWN", "PASS", "NOT_APPLICABLE")
+
+
+def _configurations_summary(run_dir, reused):
+    """The summary of every configuration of the run; ``outcome`` is the least favourable one of them, ``execution`` the
+    first that did not complete, as the Engine's exit code of such a run takes them."""
+    from .run_configurations import configuration_runs
+
+    rows = [{"configuration_id": entry["configuration_id"],
+             **({"status": "RUN_REFUSED", "outcome": "ERROR", "execution": entry.get("execution"),
+                 "problems": entry.get("problems")} if directory is None else _run_summary(directory, reused))}
+            for entry, directory in configuration_runs(run_dir)]
+    decisive = min(rows, key=lambda row: CONFIGURATION_OUTCOMES.index(row["outcome"]))
+    execution = next((row["execution"] for row in rows if (row["execution"] or {}).get("outcome") != "COMPLETED"),
+                     decisive["execution"])
+    return {"status": decisive["status"], "outcome": decisive["outcome"], "reused": reused,
+            "run_dir": run_dir.as_posix(), "execution": execution, "configurations": rows}
+
+
+def _run_summary(run_dir, reused):
     summary, fields = wc.read_saved_run(run_dir)
     return {"status": summary["status"], "outcome": fields["outcome"], "reused": reused,
             "run_dir": run_dir.as_posix(), "targets": fields["targets"],

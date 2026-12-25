@@ -104,6 +104,10 @@ carry their own, for example `{"value": 540, "unit": "um"}`. A `transform` opera
 objects in the design frame or in a component's own frame. Repeating an identical command reports
 `already_applied` and changes nothing.
 
+With `--run`, a Project that declares configurations runs each of them: `run.configurations` lists their results, the
+least favourable one decides the exit code, and `--run DIR` holds one run directory per configuration
+(`DIR/configurations/ID`).
+
 ## 2. Sweep the lens spacing
 
 [`studies/beam_expander_l2_sweep.json`](../../cases/beam-expander/studies/beam_expander_l2_sweep.json) moves L2

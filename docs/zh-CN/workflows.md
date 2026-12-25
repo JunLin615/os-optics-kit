@@ -96,6 +96,9 @@ os-optics-kit edit project.json --edits studies/beam_expander_swap_l2.json --out
 `_deg`），也可以自带单位，例如 `{"value": 540, "unit": "um"}`。`transform` 操作在设计坐标系或某个元件
 自身的坐标系中平移或旋转所选对象。重复执行完全相同的命令会报告 `already_applied`，不做任何改动。
 
+加上 `--run` 时，声明了配置的 Project 会逐一运行每个配置：`run.configurations` 列出各自的结果，其中最差的一个决定
+退出码，`--run DIR` 中每个配置各有一个运行目录（`DIR/configurations/ID`）。
+
 ## 2. 扫描透镜间距
 
 [`studies/beam_expander_l2_sweep.json`](../../cases/beam-expander/studies/beam_expander_l2_sweep.json) 沿光束
