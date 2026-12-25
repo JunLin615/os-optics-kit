@@ -23,14 +23,14 @@
  * show the system's theme for a moment after every load (the host speaks only after the authenticated handshake).
  *
  * The layout (the Live page's, read by live.css / live-workspace.css / live.js) is decided here too, before the first
- * paint: <html data-os-optics-layout="workspace|presentation">. Embedded, the page opens as the engineering workspace
- * (the optical model and the design controls first, diagnostics on demand); standalone it is the presentation (the
- * broadcast look). The host may switch it over the authenticated bridge (os-optics.layout, which embed-bridge.js turns
- * into the DOM event "os-optics:layout" {layout}); like the theme it is the host's and never stored. Embedded, <html>
- * also carries data-os-optics-embedded="1" (the page renders no links that leave the workbench). A page that takes the
- * host's layout (<html data-os-optics-layouts>, the Live page) keeps data-host-pending until the host's layout too has
- * arrived (the workbench sends it right after the theme), a short grace at most after the theme: a host that chose the
- * presentation shows no workspace first.
+ * paint: <html data-os-optics-layout="workspace|presentation">. Standalone, the page is the presentation (the
+ * broadcast look). Embedded, the host chooses; until it does, the page is the engineering workspace (the optical
+ * model and the design controls first, diagnostics on demand). The host names the layout over the authenticated
+ * bridge (os-optics.layout, which embed-bridge.js turns into the DOM event "os-optics:layout" {layout}); like the
+ * theme it is the host's and never stored. Embedded, <html> also carries data-os-optics-embedded="1" (the page
+ * renders no links that leave the workbench). A page that takes the host's layout (<html data-os-optics-layouts>, the
+ * Live page) keeps data-host-pending until the host's layout too has arrived (the workbench sends it right after the
+ * theme), a short grace at most after the theme: a host that chose the presentation shows no workspace first.
  */
 (function () {
   'use strict';

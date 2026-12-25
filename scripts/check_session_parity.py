@@ -64,6 +64,7 @@ CASE_SPECS = {
 }
 #: The other JSON files in cases/*/studies/ and why they are not compared here.
 EXCLUDED = {
+    "aspheric-lens/studies/full-stop-request.json": "an imaging request, not a study spec",
     "aspheric-lens/studies/optimize-aspheric.json": "an optimize spec (the optimize tool has no --evaluator)",
     "interop-optimization/studies/optimize-expander.json": "an optimize spec",
     "interop-optimization/studies/optimize-expander-infeasible.json": "an optimize spec",

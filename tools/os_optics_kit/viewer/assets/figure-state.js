@@ -62,10 +62,16 @@
     return Object.fromEntries(Object.keys(preset(layout.preset)).map(k => [k, layout[k]]));
   }
 
+  // The page-up axis of each cut whose layout differs from versions that drew XY from below.
+  function turned(view) {
+    const sides = view.sides || [view];
+    return sides.some(s => s.pl.up < 0) ? {vertical: sides.map(s => s.pl.vertical)} : {};
+  }
+
   function defaults(view, name = 'paper') {
     return {
       schema, version: 2, plane: view.pl.name, wavelength_nm: defaultWave(view), ...preset(name),
-      ...(view.pl.basis ? {basis: view.pl.basis, offset_mm: view.pl.offset} : {}),
+      ...(view.pl.basis ? {basis: view.pl.basis, offset_mm: view.pl.offset} : {}), ...turned(view),
       labels: labels(view), label_mode: 'auto', fields: 'all', arrows: false, font_percent: 100, detail: null, magnification: 4, frame_mm: null,
     };
   }
@@ -102,6 +108,9 @@
     check(Number.isInteger(file.stroke_percent) && file.stroke_percent >= 60 && file.stroke_percent <= 180);
     check(toggles.every(k => typeof file[k] === 'boolean') && Array.isArray(file.labels));
     const res = defaults(view);
+    // An earlier layout of a cut now seen from the other side keeps its names and its frame. Its label
+    // positions belong to the mirrored drawing, so those labels are placed again.
+    const mirrored = (view.sides || [view]).map(s => s.pl.up < 0 && !file.vertical);
     if (file.version === 2) {
       check(['paper', 'article', 'video'].includes(file.preset));
       res.preset = file.preset;
@@ -132,7 +141,8 @@
               file.basis[k].every((x,i) => Number.isFinite(x) && Math.abs(x-view.pl.basis[k][i]) < 1e-5)))) {
           throw Error(tr(locale, 'The section axes changed. Unlock the frame first.', '截面的坐标轴有变化，请先取消锁定机位。'));
         }
-        res.frame_mm = compatible(file.frame_mm, view, locale);
+        res.frame_mm = compatible(!Array.isArray(file.frame_mm) ? file.frame_mm : file.frame_mm.map((box, i) =>
+          mirrored[i] && Array.isArray(box) ? [box[0], -box[3], box[2], -box[1]] : box), view, locale);
       }
       if (file.detail != null) {
         check(!view.sides && typeof file.detail === 'string' &&
@@ -151,7 +161,8 @@
       check(view.sides ? view.sides.some(s => s.pl.name === section) : section === undefined);
       check(!edits.has(key(item)) && (name === null || validLabel(name)));
       check(at === null || (Array.isArray(at) && at.length === 2 && at.every(v => Number.isFinite(v) && v >= 0 && v <= 1)));
-      edits.set(key(item), {name, at});
+      const side = view.sides ? view.sides.findIndex(s => s.pl.name === section) : 0;
+      edits.set(key(item), {name, at: mirrored[side] ? null : at});
     }
     let matched = 0;
     for (const label of res.labels) {

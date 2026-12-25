@@ -18,7 +18,7 @@ The requirements file (JSON, UTF-8)::
                                    "radius_tolerance": {"percent": "0.1"},
                                    "polishing_overrun_mm": "1.5",
                                    "mount_opening_diameter_mm": "37"},
-                            "*": {"form": {"text": "3/ 2(0.5)"},
+                            "*": {"form": {"indication": "3/ 2(0.5); λ = 632.8 nm"},
                                   "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
       }
     }
@@ -37,9 +37,13 @@ cylindrical edge, as the lens spec states it (``cad.lens_model.Chamfer``: ``widt
 ``angle_deg`` its angle to the surface, or ``"none"``); it is a nominal dimension, deducted from the edge and minimum
 thickness (``thickness``). ``polishing_overrun_mm`` is how far the polishing tool runs radially beyond the clear
 aperture: it adds the OVERRUN domain to the surface's measurements (``dfm``). ``mount_opening_diameter_mm`` is the free
-diameter the mount leaves in front of the surface: the bore of its seat, spacer or retaining ring (``mounting``). A ``"text"`` (fringes, waves, an ISO
-10110 ``3/`` indication) is carried as a declaration and never interpreted: a metric that needs a number reports it as
-``UNINTERPRETED_DECLARATION``.
+diameter the mount leaves in front of the surface: the bore of its seat, spacer or retaining ring (``mounting``).
+
+A form requirement is stated by numbers (``pv``, ``rms``), by an ``"indication"`` or as a ``"text"``. An indication is
+an ISO 10110-5 ``3/A(B/C)`` text, read by ``iso10110``: its irregularity B, converted to nm, is the PV tolerance
+(``FormReading``). One that cannot be read, or states no PV tolerance for the test domain, gives no number and says
+why. A ``"text"`` (fringes, waves) is carried as a declaration and never interpreted, whatever it says: a metric that
+needs a number reports ``UNINTERPRETED_DECLARATION``.
 
 ``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
 ``check_part_keys``. ``defaults`` holds the part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
@@ -48,10 +52,10 @@ then the defaults' ``"*"``; a part field from the part, then the defaults. ``nul
 the layers below it. A ``"*"`` radius tolerance is not applied to a surface without a radius (a plane).
 
 Merging with a lens spec (``for_parts``): the spec's numeric tolerances (centre thickness, outline, radius) are used as
-they are, and so is its chamfer (without its width tolerance); its ISO 10110 code texts (``3/`` form, ``4/``
-centering, ``5/``, ``6/``, roughness, ``0/``-``2/``) are carried as uninterpreted declarations. A field the requirements file states (in any layer, ``null`` included)
-replaces the spec's value of the same field. Every value records its source (``requirements:parts.L1.surfaces.S1.form``,
-``spec:parts.L1.surfaces.S1.form``).
+they are, and so is its chamfer (without its width tolerance). Its ``3/`` form is an indication; its other ISO 10110
+code texts (``4/`` centering, ``5/``, ``6/``, roughness, ``0/``-``2/``) are carried as uninterpreted declarations. A
+field the requirements file states (in any layer, ``null`` included) replaces the spec's value of the same field. Every
+value records its source (``requirements:parts.L1.surfaces.S1.form``, ``spec:parts.L1.surfaces.S1.form``).
 
 Refusals (``WorkflowError``): ``REQUIREMENTS_UNREADABLE`` (not a readable UTF-8 JSON file) and ``REQUIREMENTS_INVALID``
 with ``problems`` ``[{code, path, message}]`` (every problem found, not only the first).
@@ -64,9 +68,10 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 from pathlib import Path
+import re
 from typing import Any, Collection, Mapping, Sequence
 
-from .. import workflow_common as wc
+from .. import iso10110, workflow_common as wc
 from ..cad import lens_model as lm
 from .model import FORM_DEFINITIONS, NUMBER_EXPONENT_LIMIT, UNITS, number_text, within_number_limit
 
@@ -77,7 +82,7 @@ WILDCARD = "*"
 PART_FIELDS = ("centre_thickness_tolerance_mm", "outline_tolerance_mm", "surfaces")
 SURFACE_FIELDS = ("form", "slope_error", "radius_tolerance", "chamfer", "polishing_overrun_mm",
                   "mount_opening_diameter_mm")
-FORM_FIELDS = ("pv", "rms", "definition", "test_domain", "text")
+FORM_FIELDS = ("pv", "rms", "definition", "test_domain", "text", "indication")
 SLOPE_ERROR_FIELDS = ("value", "unit", "window_mm", "text")
 #: Units a form PV / RMS may be given in, and a slope error.
 FORM_UNITS = ("nm", "um", "mm")
@@ -98,6 +103,7 @@ NOT_POSITIVE = "NOT_POSITIVE"
 WRONG_UNIT = "WRONG_UNIT"
 BAD_TEST_DOMAIN = "BAD_TEST_DOMAIN"
 BAD_DEFINITION = "BAD_DEFINITION"
+BAD_INDICATION = "BAD_INDICATION"
 BAD_WILDCARD = "BAD_WILDCARD"
 UNKNOWN_PART = "UNKNOWN_PART"
 PART_IS_GROUP = "PART_IS_GROUP"
@@ -156,11 +162,63 @@ class FormDomain:
 
 
 @dataclass(frozen=True)
+class FormReading:
+    """What an ISO 10110-5 indication gives the checker: the PV tolerance ``pv`` in nm with its ``definition``, or
+    ``None`` and the ``reason`` (``UNINTERPRETED_DECLARATION``: not read; ``NO_PV_TOLERANCE``: read, but it states
+    none). ``message`` shows the conversion or says why there is no number. ``indication``: the parsed terms, ``None``
+    when the text was not read. The power A and the RMS terms are reported and never turned into a PV."""
+
+    pv: Quantity | None
+    definition: str | None
+    message: str
+    reason: str | None = None
+    indication: iso10110.FormIndication | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"pv": None if self.pv is None else self.pv.as_dict(), "definition": self.definition,
+                               "reason": self.reason, "message": self.message}
+        if self.indication is not None:
+            out.update(indication=iso10110.format_form(self.indication),
+                       in_nanometres=iso10110.format_form(iso10110.in_nanometres(self.indication)),
+                       wavelength_nm=number_text(self.indication.wavelength),
+                       wavelength_stated=self.indication.wavelength_stated)
+        return out
+
+
+def read_indication(text: str) -> FormReading:
+    """The PV form tolerance an ISO 10110-5 ``3/`` text states: its irregularity B. With A = 0 there is no power beside
+    it, so B covers the whole deviation (``TOTAL``)."""
+
+    try:
+        form = iso10110.parse_form(text)
+    except iso10110.IndicationError as exc:
+        return FormReading(None, None, f"{text!r} is not interpreted: {exc}", "UNINTERPRETED_DECLARATION")
+    b = form.irregularity
+    if b is None:
+        return FormReading(None, None, f"{text!r} states no irregularity (B), and neither the power nor an RMS value "
+                           "gives a PV", "NO_PV_TOLERANCE", form)
+    if form.test_field_mm is not None:
+        return FormReading(None, None, f"{text!r} holds for every Ø{number_text(form.test_field_mm)} mm field of the "
+                           "surface, which states no PV over the whole test domain", "NO_PV_TOLERANCE", form)
+    if b.number == 0:
+        return FormReading(None, None, f"{text!r} asks for zero irregularity, which cannot be made or inspected",
+                           "NO_PV_TOLERANCE", form)
+    height = b.nanometres(form.wavelength)
+    message = f"{text!r} states B = {b.text()}"
+    if b.unit == iso10110.FRINGE:
+        origin = "stated" if form.wavelength_stated else "not stated: the ISO 10110-5 default"
+        message += (f" fringe spacing{'' if b.number == 1 else 's'} of {number_text(form.wavelength)} nm / 2 = "
+                    f"{number_text(height)} nm PV (wavelength {origin})")
+    no_power = form.power is not None and form.power.number == 0
+    return FormReading(Quantity(height, "nm"), "TOTAL" if no_power else "IRREGULARITY", message, None, form)
+
+
+@dataclass(frozen=True)
 class FormRequirement:
     """A surface form requirement: the PV and RMS tolerances (``None`` when not stated), what they cover
     (``definition``: ``IRREGULARITY`` or ``TOTAL``, ``None`` when not stated), the test domain, and a text declared
-    with it (``text``: fringes, waves or an ISO 10110 ``3/`` indication, never interpreted). A requirement with ``pv``
-    ``None`` and a ``text`` is a declaration only."""
+    with it (``text``). ``pv``, ``rms`` and ``definition`` are the stated ones. An ISO 10110-5 indication is a ``text``
+    with a ``reading``. ``pv_tolerance`` and ``pv_definition`` are what a metric uses, from either."""
 
     pv: Quantity | None
     rms: Quantity | None
@@ -168,11 +226,34 @@ class FormRequirement:
     source: str
     text: str | None = None
     definition: str | None = None
+    reading: FormReading | None = None
+
+    @property
+    def pv_tolerance(self) -> Quantity | None:
+        return self.reading.pv if self.reading is not None else self.pv
+
+    @property
+    def pv_definition(self) -> str | None:
+        return self.reading.definition if self.reading is not None else self.definition
+
+    def no_pv(self) -> tuple[str, str]:
+        """Why ``pv_tolerance`` is ``None``: a reason code and a sentence part."""
+
+        if self.reading is not None:
+            return self.reading.reason or "", self.reading.message
+        if self.text is not None:
+            return "UNINTERPRETED_DECLARATION", (
+                f"the form requirement is the text {self.text!r}, which the checker does not interpret (state form.pv "
+                "with an explicit unit, or an ISO 10110-5 3/A(B/C) text as form.indication)")
+        return "NO_PV_TOLERANCE", "the form requirement states no PV tolerance"
 
     def as_dict(self) -> dict[str, Any]:
-        return {"pv": None if self.pv is None else self.pv.as_dict(),
-                "rms": None if self.rms is None else self.rms.as_dict(), "definition": self.definition,
-                "test_domain": self.domain.as_dict(), "text": self.text, "source": self.source}
+        out = {"pv": None if self.pv is None else self.pv.as_dict(),
+               "rms": None if self.rms is None else self.rms.as_dict(), "definition": self.definition,
+               "test_domain": self.domain.as_dict(), "text": self.text, "source": self.source}
+        if self.reading is not None:
+            out["reading"] = self.reading.as_dict()
+        return out
 
 
 @dataclass(frozen=True)
@@ -406,6 +487,15 @@ def _form(value: Any, path: str, problems: _Problems) -> dict | None:
             out[key] = _quantity(entry[key], f"{path}.{key}", FORM_UNITS, problems)
     if entry.get("text") is not None:
         out["text"] = _text(entry["text"], f"{path}.text", problems)
+    if entry.get("indication") is not None:
+        where = f"{path}.indication"
+        out["indication"] = _text(entry["indication"], where, problems)
+        if out["indication"] is not None and not re.match(r"3\s*/", out["indication"]):
+            problems.add(BAD_INDICATION, where, "must be an ISO 10110 indication starting with 3/ (e.g. 3/ 2(0.5))")
+        beside = [key for key in ("pv", "rms", "definition", "text") if entry.get(key) is not None]
+        if beside:
+            problems.add(BAD_INDICATION, where, f"states the form tolerance itself, so it cannot stand beside "
+                         f"{', '.join(beside)}")
     definition = entry.get("definition")
     if definition is not None:
         if definition in FORM_DEFINITIONS:
@@ -426,9 +516,11 @@ def _form(value: Any, path: str, problems: _Problems) -> dict | None:
         else:
             problems.add(BAD_TEST_DOMAIN, f"{path}.test_domain",
                          f'must be "{CLEAR_APERTURE}" or {{"diameter_mm": x}}')
-    if out.get("pv") is None and out.get("rms") is None and out.get("text") is None:
-        if not any(entry.get(k) is not None for k in ("pv", "rms", "text")):
-            problems.add(MISSING_FIELD, path, "states no pv, rms or text (use null to state no form requirement)")
+    statements = ("pv", "rms", "text", "indication")
+    if all(out.get(k) is None for k in statements):
+        if not any(entry.get(k) is not None for k in statements):
+            problems.add(MISSING_FIELD, path, "states no pv, rms, indication or text (use null to state no form "
+                         "requirement)")
         return None
     return out
 
@@ -661,7 +753,9 @@ def _form_requirement(value: dict, source: str) -> FormRequirement:
         domain = FormDomain(CLEAR_APERTURE, None, f"{source}.test_domain")
     else:
         domain = FormDomain(CLEAR_APERTURE, None, "default")
-    pv, rms = value.get("pv"), value.get("rms")
+    pv, rms, indication = value.get("pv"), value.get("rms"), value.get("indication")
+    if indication is not None:
+        return FormRequirement(None, None, domain, source, text=indication, reading=read_indication(indication))
     return FormRequirement(pv=None if pv is None else Quantity(pv["value"], pv["unit"]),
                            rms=None if rms is None else Quantity(rms["value"], rms["unit"]),
                            domain=domain, source=source, text=value.get("text"), definition=value.get("definition"))
@@ -762,7 +856,7 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
         elif surface_spec is not None and surface_spec.form is not None:
             source = _spec_source(spec, f"surfaces.{sid}.form") if spec is not None else "spec"
             form = FormRequirement(pv=None, rms=None, domain=FormDomain(CLEAR_APERTURE, None, "default"),
-                                   source=source, text=surface_spec.form)
+                                   source=source, text=surface_spec.form, reading=read_indication(surface_spec.form))
 
         slope: SlopeErrorRequirement | None = None
         if "slope_error" in stated:

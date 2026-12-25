@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--requirements", type=Path, metavar="REQ.json", help="structured requirements per part and "
                        "surface (os-optics-kit.dfx-requirements)")
     check.add_argument("--spec", type=Path, metavar="SPEC.json", help="the lens spec of 'cad export' (its numeric "
-                       "tolerances are used; ISO 10110 code texts are carried, not interpreted)")
+                       "tolerances and its 3/ form are used; the other ISO 10110 code texts are carried)")
     _profile_options(check)
     check.add_argument("--rules", dest="packs", action="append", default=[], type=Path, metavar="PACK.json",
                        help="a rule pack: the same as --overlay")

@@ -690,6 +690,7 @@ html, body {
 
 .channel-sub {
   display: block;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--muted);

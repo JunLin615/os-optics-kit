@@ -249,6 +249,20 @@ class PlotAndReportTests(unittest.TestCase):
         self.assertIn("hatched: lower bound", svg)
         self.assertIn("bounded", svg)
 
+    def test_power_plot_without_a_value_keeps_the_scale_of_the_source(self):
+        """A plane behind an untraced diffraction order has an upper bound only and one behind a block receives nothing,
+        while the source emits milliwatts."""
+        from matplotlib.figure import Figure
+        for state, value, upper in (("BOUNDED", None, 0.002), ("UNKNOWN", None, None), ("KNOWN_ZERO", 0.0, None)):
+            left, right = Figure().subplots(1, 2)
+            self.pr.draw_power(left, right, [{"observation_id": "screen", "total_power_W": value, "quantity_state": state,
+                                              "power_complete": False, "power_upper_bound_W": upper}],
+                               {"total_input_W": 0.003, "total_sinks": {}}, self.pr.Style(None))
+            with self.subTest(state=state):
+                self.assertTrue(0.003 <= left.get_ylim()[1] < 0.004)
+                drawn = [y for bar in left.collections for path in bar.get_paths() for _x, y in path.vertices]
+                self.assertAlmostEqual(max(drawn, default=0.0), upper or 0.0)
+
     def test_report_links_resolve_and_hashes_match(self):
         self.pr.plot_sweep(self.dir / "study", "target:spot_radius", out_dir=self.dir / "study" / "plots")
         current = wc.read_json(self.dir / "study" / "samples" / "s0002" / "project.json")

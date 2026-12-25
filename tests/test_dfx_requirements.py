@@ -221,6 +221,18 @@ class ResolutionTests(unittest.TestCase):
         self.assertIsNone(form.pv)
         self.assertEqual(form.text, "3/ 2(0.5)")
 
+    def test_indication_states_the_form_tolerance_alone(self):
+        s1 = lambda form: fx.requirements({"L1": {"surfaces": {"S1": {"form": form}}}})  # noqa: E731
+        form = rq.for_parts([fx.sphere_part()], parse(s1({"indication": "3/ 2(0.5)"})))["L1"].surface("S1").form
+        self.assertEqual((form.pv, form.text), (None, "3/ 2(0.5)"), "pv is the stated number")
+        self.assertEqual((form.pv_tolerance, form.pv_definition),
+                         (rq.Quantity(Decimal("136.5175"), "nm"), "IRREGULARITY"))
+        for bad in ({"indication": "2 fringes"}, {"indication": "3/ 2(0.5)", "pv": {"value": 1, "unit": "um"}},
+                    {"indication": "3/ 2(0.5)", "definition": "TOTAL"}, {"indication": "3/ 2(0.5)", "text": "x"}):
+            with self.subTest(form=bad):
+                self.assertEqual([(p["code"], p["path"]) for p in problems(s1(bad))],
+                                 [("BAD_INDICATION", "parts.L1.surfaces.S1.form.indication")])
+
     def test_no_inputs_give_empty_requirements(self):
         req = rq.for_parts([fx.sphere_part()], None)["L1"]
         self.assertEqual(req, rq.PartRequirements("L1", surfaces=req.surfaces))
