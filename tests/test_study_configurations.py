@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from os_optics_kit import compare_runs as cr
+from os_optics_kit import export_tool
 from os_optics_kit import sensitivity_analysis as sa
 from os_optics_kit import sweep_parameters as sp
 from os_optics_kit import tolerance_study as ts
@@ -79,6 +80,23 @@ def test_a_finished_study_finds_the_project_it_studied_by_its_configuration(fold
     monkeypatch.setattr(study_node, "record", lambda kind, project, *args, **kw: recorded.append(project))
     _run(folder, "sweep", configuration="far")
     assert recorded == [folder / "base.json"]
+
+
+def test_the_tolerance_report_takes_the_project_that_was_studied(folder):
+    """The command asks for the study's base Project: the file with every configuration, not only a sample's copy."""
+    _run(folder, "tolerance", configuration="far")
+
+    def export(name):
+        return invoke(export_tool.main, ["tolerance-report", str(folder / "base.json"), "--tolerance",
+                                         str(folder / "tolerance"), "--out", str(folder / name)])
+    code, document, err = export("report")
+    assert code == 0, err
+    assert document["status"] == "EXPORTED"
+    project = wc.read_json(folder / "base.json")
+    project["configurations"][1]["component_poses"][0]["nominal_pose"]["position_mm"][0] += 1.0
+    tf.write_json(folder / "base.json", project)
+    code, _, err = export("changed")
+    assert code == 4 and "PROJECT_MISMATCH" in err
 
 
 def test_the_run_of_one_configuration_is_current_for_its_project(folder):

@@ -241,7 +241,8 @@ def _counts(tolerance):
 
 
 def _project(argument, tolerance):
-    """``(document, input record)``: PROJECT, else the study's nominal sample Project, else ``(None, None)``."""
+    """``(document, input record)``: PROJECT (in the configuration the study names), else the study's nominal sample
+    Project, else ``(None, None)``."""
     from . import export_tool
 
     if argument is not None:
@@ -251,7 +252,9 @@ def _project(argument, tolerance):
         if not path.is_file():
             return None, None
     document, data = export_tool._project(path)
-    expected = (tolerance["study"].get("base_project") or {}).get("document_sha256")
+    base = tolerance["study"].get("base_project") or {}
+    document = wc.in_configuration(document, base.get("configuration"))
+    expected = base.get("document_sha256")
     digest = wc.canonical_digest(document)
     if expected is not None and digest != expected:
         raise wc.WorkflowError("PROJECT_MISMATCH", f"{path.as_posix()} is not the tolerance study's base Project "
