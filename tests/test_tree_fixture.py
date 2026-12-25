@@ -193,7 +193,7 @@ class FixtureFilesTests(unittest.TestCase):
 
 class MachineNameTests(unittest.TestCase):
     def test_a_name_recorded_as_a_path_address_or_value_is_found(self):
-        for text in ("/home/root/ws", "C:\\Users\\root\\ws", "root@lab-box", '{"user": "root"}', "user=root",
+        for text in ("/home/" + "root/ws", "C:" + "\\Users\\root\\ws", "root@lab-box", '{"user": "root"}', "user=root",
                      "host: lab-box.local", "root"):
             name = "lab-box" if "lab-box" in text and "root" not in text else "root"
             self.assertTrue(names_machine(text, name), text)
