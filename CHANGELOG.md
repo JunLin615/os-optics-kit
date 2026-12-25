@@ -150,6 +150,7 @@ that are not in a release yet come first, under "Unreleased".
 - `export tolerance-report` no longer derives an inverse tolerance from round-off.
 - A run in `RUN/configurations/ID` is compared with that configuration of the Project, so `compare --project` no longer labels a current one `HISTORICAL`.
 - `cad export` carries a diffractive structure instead of dropping it: the drawing has a table with the phase, order and relief the Project states, the STEP header and the notes say that the solid is the base surface only, and `export.json` holds the same data. Without the spec's new `diffractive_tolerance`, or without a relief in the Project, the part is a quotation draft. `dfx check` says that it measures the base surface, `export manufacturing` lists the structure and `export compare` compares it. (#305)
+- Live workspace: the result strip under the bench scrolls (wheel, touch, keyboard) when the frame is too short for it, and **More** beside its title points to the rest. In a narrow frame the Engine's status stands on the target count's own line, so a met count is not left in view without it. In a frame up to 420 px high as well, the toolbar's controls stay on the toolbar, and an open design tree or Diagnostics drawer keeps a usable height. (#306)
 
 ## 0.10.0
 
