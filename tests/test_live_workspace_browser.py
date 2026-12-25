@@ -100,6 +100,10 @@ _SIZES = (
     ("full-1920", 1920, 1080, 0, 1),
 )
 _SCALED = ("scaled-1280", 1280, 792, 555, 2)
+#: Playwright's emulated device scale halves the width of a frame that runs in its own process, which the Viewer's
+#: frame does (Origin-Agent-Cluster). A browser at a real scale of 2 does not. The tests that emulate one keep the frame
+#: in the page's process.
+_EMULATED_SCALE_ARGS = ["--disable-site-isolation-trials"]
 _COMBOS = (("dark", "en"), ("light", "zh-CN"), ("light", "en"), ("dark", "zh-CN"))
 def _longest_name() -> str:
     """A case name as long as ``live run --case-title`` takes (NAME_MAX characters), in words."""
@@ -591,7 +595,8 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
     ws, channel = _cases_channel(tmp_path)
     with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
             sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True,
+                                             args=_EMULATED_SCALE_ARGS)
         try:
             for (theme, locale), on_air in _GRID:
                 s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
@@ -711,7 +716,8 @@ def test_workspace_without_a_design_case_folds_its_columns_and_keeps_the_stage(t
     channel = tmp_path / "ws" / "channel"
     channel.mkdir(parents=True)
     with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True,
+                                             args=_EMULATED_SCALE_ARGS)
         try:
             for (theme, locale), sizes in _EMPTY_GRID:
                 s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
