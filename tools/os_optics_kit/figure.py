@@ -30,6 +30,7 @@ GEOMETRY = ("figure-geometry", "figure-section", "figure-state")
 DRAW = ("figure-paths", "figure-labels", "figure-render")
 SCENE = "opensci.local_viewer.scene"
 SECTION = "opensci.optical_section"
+CUT_MARGIN_MM = 0.001  # wider than the compositor's plane tolerance within 14 m of the origin
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -150,6 +151,42 @@ def _read_source(path: Path, args) -> tuple[dict, str]:
     return built.scene_document, kind
 
 
+def _cut_only(scene: dict) -> dict:
+    """The scene with only the mesh facets a section through its chief rays can cross. A section reads no others and no
+    3D outlines, and a large lens has millions of both. A scene without a plane along two design axes, or a mesh
+    that does not decode, stays whole."""
+    import numpy as np
+
+    try:
+        chief = np.array([p for beam in scene["beams"] for run in beam["runs"] if run["role"] == "PRIMARY"
+                          for p in run["points"]], dtype=float).reshape(-1, 3)
+        low, high = chief.min(0), chief.max(0)
+        planes = [(axis, (low[axis] + high[axis]) / 2) for axis in range(3) if high[axis] - low[axis] <= CUT_MARGIN_MM]
+        if not planes:
+            return scene
+        parts = []
+        for part in scene["parts"]:
+            meshes = []
+            for mesh in part["meshes"]:
+                xyz = np.frombuffer(base64.b64decode(mesh["positions"]), "<f4").reshape(-1, 3)
+                index = np.frombuffer(base64.b64decode(mesh["indices"]), "<u4").reshape(-1, 3)
+                keep = np.zeros(len(index), bool)
+                for axis, offset in planes:
+                    across = xyz[index, axis]
+                    keep |= (across.min(1) <= offset + CUT_MARGIN_MM) & (across.max(1) >= offset - CUT_MARGIN_MM)
+                keep[:1] = True  # a mesh the section misses is still a mesh
+                used, local = np.unique(index[keep], return_inverse=True)
+                small = {**mesh, "indices": base64.b64encode(local.astype("<u4").tobytes()).decode("ascii")}
+                for name in {"positions", "normals"} & mesh.keys():
+                    rows = np.frombuffer(base64.b64decode(mesh[name]), np.uint8).reshape(len(xyz), -1)
+                    small[name] = base64.b64encode(rows[used].tobytes()).decode("ascii")
+                meshes.append(small)
+            parts.append({**part, "meshes": meshes, "outlines": []})
+        return {**scene, "parts": parts}
+    except (KeyError, TypeError, ValueError, IndexError):
+        return scene  # the compositor reports what is wrong with it
+
+
 def _asset(name: str) -> str:
     return resources.files("os_optics_kit.viewer").joinpath("assets", name).read_text(encoding="utf-8")
 
@@ -242,6 +279,9 @@ def _source(page, args, path: Path, file, options, folder: Path) -> dict:
     encoded = _json(doc)
     result: dict = {"source": path.name, "kind": kind, "data_sha256": hashlib.sha256(encoded.encode("ascii")).hexdigest(),
               "outputs": []}
+    if doc.get("schema") == SCENE:
+        doc = _cut_only(doc)
+        encoded = _json(doc)
     presets = PRESETS if args.preset == "all" else (args.preset,)
     if page:
         try:

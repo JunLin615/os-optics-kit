@@ -191,3 +191,26 @@ def test_marker_only_detector_is_named_not_refused(executable, tmp_path):
     record = json.loads((out / "manifest.json").read_bytes())["sources"][0]["outputs"][0]
     assert record["omitted"] == ["DET"]
     assert "fig-1-element-3" in groups(out) and "fig-1-element-4" not in groups(out)
+
+
+def _size(scene):
+    return sum(len(m[key]) for part in scene["parts"] for m in part["meshes"]
+               for key in ("positions", "indices", "normals") if key in m)
+
+
+def test_facets_away_from_the_section_change_nothing(executable, tmp_path, monkeypatch):
+    """A one metre lens has millions of them. The browser gets those the section crosses, for the same drawing."""
+    document = json.loads((CASE / "achromatic-imaging" / "project.json").read_text(encoding="utf-8"))
+    counts, trim = [], figure._cut_only
+
+    def counted(scene):
+        small = trim(scene)
+        counts.append((_size(small), _size(scene)))
+        return small
+
+    monkeypatch.setattr(figure, "_cut_only", counted)
+    less = drawn(tmp_path, document, "--browser", executable, name="less")
+    monkeypatch.setattr(figure, "_cut_only", lambda scene: scene)
+    full = drawn(tmp_path, document, "--browser", executable, name="full")
+    assert counts and all(small < whole / 5 for small, whole in counts)
+    assert (less / "paper.svg").read_bytes() == (full / "paper.svg").read_bytes()
