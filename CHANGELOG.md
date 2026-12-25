@@ -108,6 +108,7 @@ that are not in a release yet come first, under "Unreleased".
 - `cad export` draws small and strongly curved lenses it refused with `DRAWING_DOES_NOT_FIT`. The scale is the largest at which the whole sheet is legible, the ISO 10110 table gives a long radius the width it needs, and the dimension texts and radius leaders of very small parts keep clear of each other.
 - On a `cad export` drawing, the radius leader of a concave surface reaches it from the air side where there is room, instead of through the glass of the rim.
 - The `achromatic-imaging` case says that `studies/sensitivity_imaging.json` runs only through its `workflow.py`, and the refusal of a study parameter without `ops` says when a spec may leave them out.
+- The embedded Live page's `os-optics.ready` names the layout in force when it is sent. A layout the host set while the page still read its example list was reported as the earlier one.
 
 ## 0.10.0
 
