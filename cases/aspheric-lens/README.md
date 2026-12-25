@@ -21,13 +21,13 @@ them with the stop filled is under [At the full f/3.5 stop](#at-the-full-f35-sto
 ![Section through the lens axis, true scale: the stop, L1–L5, the image plane and the traced rays](images/section.png)
 
 The stop ahead of the first element has a 7.143 mm semi-diameter (14.29 mm across), which makes the
-50 mm lens f/3.5 when light fills it. The aspheric terms sit on S1 and S3 (the first element) and on
-S9 and S10 (the last one):
+50 mm lens f/3.5 when light fills it. The aspheric terms sit on S1 and S3 (the fronts of the first
+two elements) and on S9 and S10 (both faces of the last one):
 
 | surface | role | conic | A4 |
 | --- | --- | --- | --- |
 | S1 | front of L1 | −1.7752 | 2.064e−06 |
-| S3 | back of L1 | 42.8691 | −9.612e−06 |
+| S3 | front of L2 | 42.8691 | −9.612e−06 |
 | S9 | front of L5 | 9.6022 | −2.047e−06 |
 | S10 | back of L5 | 4.0369 | 4.320e−06 |
 
@@ -52,8 +52,9 @@ cannot.
 
 The spherical control holds its first field only out to 20° — past that its rays stop reaching the
 image plane at all — and at its 10° off-axis field its Strehl ratio is only 0.023–0.139. The aspheric
-version holds 0.254–0.483 at 12.5°, a field 25 % further out. On axis the two are comparable; at
-this aperture the difference is entirely in the outer field.
+version holds 0.254–0.483 at 12.5°, a field 25 % further out. On axis the two are
+close at 588 and 656 nm and the aspheric version is better at 486 nm (0.773 against 0.505); the large
+difference is in the outer field.
 
 The control also pays by hiding in near-plane surfaces: to hold 20° it drives S4 to R = 443 mm and
 S10 to R = −794 mm. The aspheric version keeps every radius between −96 mm and +173 mm.
@@ -76,8 +77,9 @@ plane at their paraxial focus for 588 nm. RMS ray spots in µm at 486 / 588 / 65
 | f/3.5, edge field | 368 / 284 / 235 | 440 / 399 / 380 |
 
 The advantage in the outer field holds: at 12.5° the aspheric spot is 2.6 to 5.7 times smaller than
-the control's at 10°. On axis it does not: the control is better at 588 and 656 nm. At the edge field
-62–82 % of the light that passes the stop reaches the image plane, against 66–68 % for the control.
+the control's at 10°. On axis neither wins: the aspheric version is better at 486 nm, the control
+at 588 and 656 nm. At the edge field 62–82 % of the light that passes the stop
+reaches the image plane, against 66–68 % for the control.
 
 Neither version is a corrected f/3.5 lens. On axis the aspheric one has 1.0–2.5 waves RMS of
 wavefront error and a Strehl ratio of 0.006–0.042; at 25° the wavefront varies too fast for the ray
