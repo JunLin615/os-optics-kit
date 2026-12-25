@@ -286,6 +286,12 @@ class DiffractiveTexts(unittest.TestCase):
         defaults["surfaces"]["*"]["diffractive_tolerance"] = tolerance
         return ls.drawing_tables(lens_part, ls.resolve(lens_part, load(spec_document(defaults=defaults))))
 
+    def test_another_structure_is_another_part(self):
+        parts = [diffractive_part(), diffractive_part(coefficients_text=("-301", "0.00012")), diffractive_part(order=-1),
+                 diffractive_part(depth_um_text="0.9"), diffractive_part(levels=4), part()]
+        self.assertEqual(len({p.part_id for p in parts}), len(parts))
+        self.assertEqual(diffractive_part(depth_um_text="0.80").part_id, parts[0].part_id)
+
     def test_the_table_states_what_the_project_does(self):
         tables = self.tables(diffractive_part())
         [table] = tables["diffractive_tables"]
