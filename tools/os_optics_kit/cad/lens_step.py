@@ -20,7 +20,8 @@ line (``CONICAL_SURFACE``). Anything else (aspheric or linear terms on a curved 
 the exact sag; its distance from the exact sag along the axis is measured by sampling every knot span densely and must
 not exceed ``max_deviation_mm`` (the points are doubled until it does not; ``SURFACE_APPROXIMATION_EXCEEDS_LIMIT``
 when even ``MAX_POINTS`` do not). Each such surface is stated as an ``Approximation``. Chamfers are not modelled (the
-drawing states them).
+drawing states them). A diffractive structure is not modelled either: the solid has the base surface and its header's
+description says so.
 
 The file is written by ``STEPCAFControl_Writer`` (AP214, millimetres) with the product named as asked, the material id
 as its XCAF material and a fixed header (file name as given, ``TIME_STAMP``, originating system ``os-optics-kit
@@ -804,7 +805,9 @@ def _write(shape: Any, part: lm.LensPart, product_name: str, file_name: str) -> 
         header.SetOrganizationValue(1, text(""))
         header.SetOriginatingSystem(text(f"os-optics-kit {__version__}"))
         header.SetAuthorisation(text(""))
-        header.SetDescriptionValue(1, text("nominal lens part, millimetres"))
+        base = [s.surface_id for s in part.surfaces if s.diffractive is not None]
+        header.SetDescriptionValue(1, text("nominal lens part, millimetres" + (
+            f"; base surface only, without the diffractive structure: {', '.join(base)}" if base else "")))
         with _tempdir.TemporaryDirectory(prefix="os-optics-kit-step-") as folder:
             path = Path(folder) / "part.step"
             if writer.Write(str(path)) != IFSelect_RetDone:

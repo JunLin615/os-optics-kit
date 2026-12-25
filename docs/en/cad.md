@@ -190,6 +190,7 @@ is reported against its id as `UNSUPPORTED` with its problems, and gets no files
 | `SURFACE_NOT_TRANSMITTING` | a reflecting surface (a Mangin mirror) |
 | `MATERIAL_UNSUPPORTED` | a gradient-index or birefringent medium |
 | `OWN_EDGE_UNSUPPORTED`, `EDGE_SHAPE_UNSUPPORTED` | a rectangular own edge on a rotational surface, a round one on a cylindrical surface |
+| `FIELD_UNSUPPORTED` | a surface or element field that this kit does not know (a newer Engine): it may change the part |
 | `GLASS_BODY_INVALID`, `SURFACES_INTERSECT`, `PROFILE_UNDEFINED_INSIDE_OUTLINE` | a body that is no valid solid |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | an asphere the STEP B-spline cannot hold within `--max-deviation` |
 | `STEP_CHECK_FAILED` | a STEP file whose read-back disagrees with the Project (should not happen; report it) |
@@ -202,6 +203,27 @@ production release of the part, whatever the spec holds:
 | --- | --- |
 | `DRAWING_DOES_NOT_FIT` | its texts (long notes or values) cannot be laid out legibly on one A3 sheet; `details.layout` lists what does not fit |
 | `DIMENSION_NOT_EXACT` | a toleranced callout whose nominal is not the model's exact value (should not happen; report it) |
+
+### Diffractive surfaces, and what the files leave out
+
+A lens with a diffractive structure is exported as its base surface plus the structure as data. The drawing has a table
+per diffractive surface with the Project's exact numbers: normalization radius, phase coefficients in radians, order,
+relief depth or design wavelength, blazed order and levels. `export.json` has the same under
+`geometry.surfaces[].diffractive`. The STEP solid, the section views and the dimensions show the base surface only. The
+STEP header and the drawing's notes say so, and the summary lists `not_in_solid: ["S2.diffractive"]`. The Project does
+not say which side of the surface the relief is cut into; agree that with the shop. A production drawing also needs the
+spec's `diffractive_tolerance`, and a relief stated in the Project: a phase alone, or `ideal_efficiency`, gives a
+quotation draft. The files pass on what the design states. They do not show that a shop can make the structure.
+
+Anything else the Project states of the lens that these files do not hold is listed in the element's `omitted` list in
+`export.json`. Three values that may concern how the part is made are also a note on the drawing and in the summary's
+`omitted`: a surface's `scatter`, a model's own outer body (`design_geometry`, unless it only restates the outline) and
+its `power_ratings`.
+
+The other commands read the same base surface. `dfx check` measures it and says so in its `notices`: zones, steps and
+relief depth are not checked. `export manufacturing` lists the structure per surface (in the CSV as additional columns at
+the end) with a `DIFFRACTIVE_BASE_SURFACE` entry in the loss log. `export compare` compares the phase term by term, the
+order and the relief.
 
 ### The manufacturing spec
 
@@ -240,7 +262,7 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 | `material` | a designation text, or `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`, `centre_thickness_tolerance` | a number (± mm) or `{"plus": , "minus": }` (mm); a rectangle's applies to both widths |
 | `centering` | ISO 10110-6 `4/` text |
-| `surfaces.S1` ... | per surface (the Project's surface ids): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness` |
+| `surfaces.S1` ... | per surface (the Project's surface ids): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness`, `diffractive_tolerance` (a text such as `depth ±5 %, zone radii ±2 µm`, for a diffractive surface only) |
 | `notes` | texts printed under the notes |
 
 ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
@@ -250,7 +272,8 @@ a surface the part does not have refuses the request (`SPEC_INVALID`, naming the
 element, or a cemented group as a whole, is `SPEC_PART_UNKNOWN`.
 
 A production drawing needs: the outline and centre thickness tolerances, `4/` centering, and per surface `3/` form,
-`5/` imperfections, a radius tolerance for a curved surface and a coating where the Project coats it. Everything else
+`5/` imperfections, a radius tolerance for a curved surface, a coating where the Project coats it and the relief and
+tolerances of a diffractive structure. Everything else
 is printed where specified and as `-` otherwise; no general tolerance is implied. A part that lacks a required value
 is a **quotation draft**: its status is `QUOTATION_DRAFT`, its drawing carries a watermark, the title-block status
 `QUOTATION DRAFT - NOT FOR PRODUCTION` and a "Missing production data" box naming the fields, and
@@ -270,7 +293,7 @@ a first quotation.
   rectangular part) with the optical axis and hatching; the outline diameter or widths and the centre thickness with
   their tolerances, each clear aperture `Øe`, own-edge diameters and the edge thickness as reference dimensions,
   radius callouts (`R 50 ±0.2% CX`), chamfer callouts; the ISO 10110 table (left surface, material, right surface),
-  an ISO 10110-12 table for each asphere, the notes and the title block (part number, element, material, scale,
+  an ISO 10110-12 table for each asphere, a table for each diffractive structure, the notes and the title block (part number, element, material, scale,
   units, status, Project and its SHA-256, versions). Every dimension the Project states prints its exact value, never
   rounded: centre thickness, outline diameter or widths (exactly twice the stated half widths), radii, clear
   apertures and own edges. A toleranced dimension's limits are therefore the specified limits around the STEP solid's
@@ -286,7 +309,7 @@ a first quotation.
   overrides, and the sheet around the part is scaled by the drawing scale.
 - `export.json`: per element `status`, `files` (names, SHA-256, sizes), `missing_files`, `geometry`, `drawing.callouts` (feature, text,
   value, the model's exact `nominal` (null for the computed edge thickness), tolerance and the `limits_mm` it gives),
-  `specification` (missing fields and where each value came from) and `problems`.
+  `specification` (missing fields and where each value came from), `omitted` and `problems`.
 
 | Status | Exit |
 | --- | --- |
@@ -353,13 +376,14 @@ os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
 ```
 
 `handoff-check/comparison.md` lists the differences: per surface the shape, the clear diameter, the diameter the curve
-ends at and the mechanical diameter; between surfaces the centre thickness or air gap, the smallest and edge thickness of
-the glass and the smallest air gap; then glasses, coatings, order and system data. A quantity only one side states is
-listed as not compared. Faces that cross are listed even when both sides agree, and so is what the surface table does not
-hold, such as targets, detector data and mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2
-`INCOMPLETE`: nothing differs, but something could not be compared. For a STEP file of one lens, import it with
-`cad import` and compare that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not
-show how another program reads the file.
+ends at and the mechanical diameter, and the phase, order and relief of a diffractive structure; between surfaces the
+centre thickness or air gap, the smallest and edge thickness of the glass and the smallest air gap; then glasses,
+coatings, order and system data. A quantity only one side states is listed as not compared. Faces that cross are
+listed even when both sides agree, and so is what the surface table does not hold, such as targets, detector data and
+mounts. Exit 0 is `MATCH`, 1 `DIFFERENT` (or `REFUSED` for a folded or decentred system) and 2 `INCOMPLETE`: nothing
+differs, but something could not be compared. For a STEP file of one lens, import it with `cad import` and compare
+that Project with `--lens ID`. Both sides are read by the same Engine, so the result does not show how another program
+reads the file.
 
 ## Limits
 

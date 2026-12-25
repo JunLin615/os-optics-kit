@@ -187,7 +187,7 @@
         "tools/dfx/profile.md"
       ],
       "tokens": 900,
-      "sha256": "ccc0c5c3dda667458a96958f7367011fffcccebb21fad621f5e80c99e68b4bad"
+      "sha256": "38f4abfd0218c82c2f0fba733c90538e5a268f3501836d5670216d360f34581d"
     },
     {
       "name": "edit",
@@ -750,8 +750,8 @@
     },
     {
       "path": "tools/cad/export.md",
-      "sha256": "7d337f025b4ba0ef1811a8b9c28bcca33fe141e68d552c5037b7d59aea5fc4bf",
-      "tokens": 757
+      "sha256": "1b3a63ba5a4feef818e6010429fcc9c05f1bc1b64b4611195ceed2ea2e18aff8",
+      "tokens": 897
     },
     {
       "path": "tools/candidates.md",
@@ -770,7 +770,7 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "ccc0c5c3dda667458a96958f7367011fffcccebb21fad621f5e80c99e68b4bad",
+      "sha256": "38f4abfd0218c82c2f0fba733c90538e5a268f3501836d5670216d360f34581d",
       "tokens": 900
     },
     {
@@ -795,12 +795,12 @@
     },
     {
       "path": "tools/export/compare.md",
-      "sha256": "dd314b08188287ab77bd2cc5d4093488cc09e40ffc2347c2da7472fa000096f4",
-      "tokens": 735
+      "sha256": "60a3e469ba38c6a915389931c5aff510dd6a9b8b121a9fa95e1d326948b290b0",
+      "tokens": 745
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "6fdcde8c5d08b3dedd676df7cbda89e2f301729c8108faac895cd1b1655fc920",
+      "sha256": "e3e0f78e2d51e0ef6e7e1063e5b353fea80a21d560533a08cad68c6d4a111924",
       "tokens": 899
     },
     {

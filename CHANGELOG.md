@@ -35,6 +35,7 @@ that are not in a release yet come first, under "Unreleased".
 - The `figure` manifest lists the parts left out in `omitted`: those without a shape, and observation planes that no drawn ray reaches.
 - `sweep`, `sensitivity` and `tolerance` take `"configuration"` in the spec and study that configuration of a Project. Without it, or with an unknown id, a Project with configurations is refused before any run (`CONFIGURATION_REQUIRED`, `CONFIGURATION_UNKNOWN`). Before, every sample ended in `ERROR`. `export tolerance-report` accepts the same Project file for such a study.
 - `edit --describe --ids` lists the numbers of an optical model by the pointer `set_optical_model_value` takes, and the members of a compound unit. An optical model id is accepted as an id.
+- `export.json` lists per element what the Project states and the files leave out (`omitted`). A surface's scatter, an outer body that differs from the lens's outline and power ratings are also noted on the drawing and in the `dfx check` notices. A surface or element field of a newer Engine that the Kit does not know is refused (`FIELD_UNSUPPORTED`). (#305)
 
 ### Changed
 
@@ -148,6 +149,7 @@ that are not in a release yet come first, under "Unreleased".
 - `field-points` measures the working f-number of a lens along any design axis, not only +Z, and through a glass that states no bulk loss.
 - `export tolerance-report` no longer derives an inverse tolerance from round-off.
 - A run in `RUN/configurations/ID` is compared with that configuration of the Project, so `compare --project` no longer labels a current one `HISTORICAL`.
+- `cad export` carries a diffractive structure instead of dropping it: the drawing has a table with the phase, order and relief the Project states, the STEP header and the notes say that the solid is the base surface only, and `export.json` holds the same data. Without the spec's new `diffractive_tolerance`, or without a relief in the Project, the part is a quotation draft. `dfx check` says that it measures the base surface, `export manufacturing` lists the structure and `export compare` compares it. (#305)
 
 ## 0.10.0
 
