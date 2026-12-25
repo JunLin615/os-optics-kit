@@ -11,7 +11,7 @@ Project `5000548a.json` (SHA-256 `81094ef6ff8319ad0d6743b59fd3cfe780e87b2bdfbee9
 
 ## L1
 
-Part `P-6A158449F2`, component `L1`, table surfaces 0, 1. Glass `HOYA_LAC7` (LAC7; catalog HOYA_LAC7, release 2026-01-01.2, edition 2017-04-01).
+Part `P-E681D9B5F9`, component `L1`, table surfaces 0, 1. Glass `HOYA_LAC7` (LAC7; catalog HOYA_LAC7, release 2026-01-01.2, edition 2017-04-01).
 
 | Field | Value | Unit | ISO 10110 | Source |
 | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ Part `P-6A158449F2`, component `L1`, table surfaces 0, 1. Glass `HOYA_LAC7` (LAC
 
 ## L2
 
-Part `P-97CD790FC0`, component `L2`, table surfaces 2, 3. Glass `INFRARED_CAF2` (CAF2; catalog INFRARED_CAF2, release 2026-01-01.2, edition 2019-01-23).
+Part `P-6AEE0B3DAF`, component `L2`, table surfaces 2, 3. Glass `INFRARED_CAF2` (CAF2; catalog INFRARED_CAF2, release 2026-01-01.2, edition 2019-01-23).
 
 | Field | Value | Unit | ISO 10110 | Source |
 | --- | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ Part `P-97CD790FC0`, component `L2`, table surfaces 2, 3. Glass `INFRARED_CAF2` 
 
 ## L3
 
-Part `P-1336F48792`, component `L3`, table surfaces 4, 5. Glass `HOYA_LAC7` (LAC7; catalog HOYA_LAC7, release 2026-01-01.2, edition 2017-04-01).
+Part `P-39B2483B02`, component `L3`, table surfaces 4, 5. Glass `HOYA_LAC7` (LAC7; catalog HOYA_LAC7, release 2026-01-01.2, edition 2017-04-01).
 
 | Field | Value | Unit | ISO 10110 | Source |
 | --- | --- | --- | --- | --- |
@@ -161,7 +161,7 @@ Part `P-1336F48792`, component `L3`, table surfaces 4, 5. Glass `HOYA_LAC7` (LAC
 
 ## L4
 
-Part `P-E5606C37AF`, component `L4`, table surfaces 6, 7. Glass `INFRARED_CAF2` (CAF2; catalog INFRARED_CAF2, release 2026-01-01.2, edition 2019-01-23).
+Part `P-51C85F1631`, component `L4`, table surfaces 6, 7. Glass `INFRARED_CAF2` (CAF2; catalog INFRARED_CAF2, release 2026-01-01.2, edition 2019-01-23).
 
 | Field | Value | Unit | ISO 10110 | Source |
 | --- | --- | --- | --- | --- |

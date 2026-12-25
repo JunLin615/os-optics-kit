@@ -73,7 +73,8 @@ class Selection:
     ``solids``: the Engine's optical-solid report of the lowered Project (``OpticalSolidsReport.as_dict()``; ``None``
     when the lowering states none), ``bodies``: every placed glass body of the Project, selected or not, ``mirrors``:
     every placed reflecting surface with the substrate behind it, and ``other_solids``: the IDs of the other optical
-    bodies (prisms, stops, plates without a surface sequence, mirrors with a surface the parts do not describe)."""
+    bodies (prisms, stops, plates without a surface sequence, mirrors with a surface the parts do not describe), and
+    ``part_ids``: the part ID of every glass element, selected or not (``None``: it is no exportable part)."""
 
     parts: tuple[LensPart, ...]
     problems: tuple[ElementProblem, ...]
@@ -84,6 +85,13 @@ class Selection:
     bodies: tuple[GlassBody, ...] = ()
     mirrors: tuple[GlassBody, ...] = ()
     other_solids: tuple[str, ...] = ()
+    part_ids: dict[str, str | None] = field(default_factory=dict)
+
+    @property
+    def element_ids(self) -> frozenset[str]:
+        """The glass elements of ``parts`` and the elements of ``problems``."""
+
+        return frozenset(p.element_id for p in self.parts) | frozenset(p.element_id for p in self.problems)
 
 
 # --------------------------------------------------------------------------------------------- reading
@@ -352,6 +360,38 @@ def _diffractive(surface: Any) -> Diffractive | None:
         ideal_efficiency=bool(phase.ideal_efficiency))
 
 
+#: What a dispersion record says beside the law itself: where a table comes from, how well it holds and at which temperatures.
+_LAW_NOTES = ("origin", "measurement", "max_interpolation_error", "temperature_k_range")
+#: Paired lists of a law whose order means nothing (the terms of a sum).
+_LAW_TERMS = {"SELLMEIER": ("b", "c_um2"), "POWER_SERIES": ("exponents", "coefficients"),
+              "TEMPERATURE_SELLMEIER": ("s_coefficients", "pole_coefficients_um")}
+
+
+def _index_law(record: Any) -> str:
+    """The refractive index a material record states, as one canonical text: its dispersion law and, for a law that is not on
+    vacuum wavelengths and absolute, the reference air. Numbers written differently (``1.50``, ``1.5``), the order of a sum's
+    terms, the names, sources, valid band, loss and thermal data leave it as it is."""
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in sorted(value.items())}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        try:
+            return decimal_text(value) if isinstance(value, (str, int)) and Decimal(value).is_finite() else value
+        except ArithmeticError:
+            return value
+
+    law = {key: plain(value) for key, value in record.dispersion.model_dump(mode="json", exclude_none=True).items() if key not in _LAW_NOTES}
+    if names := _LAW_TERMS.get(law.get("kind", "")):
+        law["terms"] = sorted(zip(*(law.pop(name) for name in names)))
+    reference = getattr(record, "index_reference", None)
+    if reference is not None and (reference.air_wavelength or reference.relative_to_air):
+        law["reference"] = [reference.air_wavelength, reference.relative_to_air,
+                            plain(reference.reference_air.model_dump(mode="json"))]
+    return json.dumps(law, sort_keys=True, separators=(",", ":"))
+
+
 def _nonzero(value: Any) -> str | None:
     return None if value is None or Decimal(value) == 0 else decimal_text(value)
 
@@ -417,7 +457,8 @@ class _Builder:
                 return Material(material_id)
             identity = getattr(record, "identity", None)
             return Material(material_id, record.display_name, getattr(identity, "manufacturer", None),
-                            gradient=False, birefringent=getattr(record, "birefringence", None) is not None)
+                            gradient=False, birefringent=getattr(record, "birefringence", None) is not None,
+                            index_law=_index_law(record))
         record = self.materials.get(material_id)
         if record is None:
             return Material(material_id)
@@ -425,7 +466,8 @@ class _Builder:
         axes = {getattr(a, "material_id", None) for a in getattr(declared, "optic_axes", None) or ()}
         return Material(material_id, record.display_name, None,
                         gradient=record.gradient is not None or record.axial_gradient is not None,
-                        birefringent=record.birefringence is not None or material_id in axes)
+                        birefringent=record.birefringence is not None or material_id in axes,
+                        index_law=_index_law(record))
 
     def _catalog(self, element: _Element) -> bool:
         identity = getattr(element.body, "identity", None)
@@ -633,6 +675,12 @@ class _Builder:
 
     # ----------------------------------------------------------------------------- placed bodies
 
+    def part_ids(self) -> dict[str, str | None]:
+        """The part ID of every glass element of the Project (``Selection.part_ids``)."""
+
+        found = {glass_id: self.geometry(glass_id) for glass_id in self.index.glass if glass_id not in self.index.ambiguous}
+        return {glass_id: part.part_id if isinstance(part, LensPart) else None for glass_id, part in found.items()}
+
     def bodies(self) -> tuple[tuple[GlassBody, ...], tuple[GlassBody, ...], tuple[str, ...]]:
         """Every glass body and every mirror where the Project places it, array cells included, and the IDs of the other
         optical bodies (``Selection``)."""
@@ -777,7 +825,8 @@ def read_selection(source: Path, requested: Sequence[str], *, configuration: str
         lens_ids=lens_ids,
         project={"name": name, "sha256": sha256, "catalog_version": lowered.catalog_version,
                  "configuration": configuration},
-        solids=_solids_report(lowered), bodies=bodies, mirrors=mirrors, other_solids=others)
+        solids=_solids_report(lowered), bodies=bodies, mirrors=mirrors, other_solids=others,
+        part_ids=builder.part_ids())
 
 
 def _lens_like(index: _Index, lens_ids: frozenset[str], ident: str) -> bool:

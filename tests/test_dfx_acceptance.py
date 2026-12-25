@@ -144,6 +144,9 @@ class WorkflowIntegrity(unittest.TestCase):
         # 'export manufacturing' reads the requirements file with the requirements reader, and nothing else of dfx
         self.assertEqual(sorted(set(offenders.pop("tools/os_optics_kit/export_manufacturing.py", []))),
                          ["os_optics_kit.dfx", "os_optics_kit.dfx.requirements"])
+        # 'cad spec --from' reads a requirements file with the same reader
+        self.assertEqual(sorted(set(offenders.pop("tools/os_optics_kit/cad/part_ids.py", []))),
+                         ["os_optics_kit.dfx", "os_optics_kit.dfx.requirements"])
         # An explicit route policy may evaluate the referenced limits. A locked trial may check assembly.
         # Keep the exact dependencies here so an unconditional import in an unrelated command is still caught.
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/constraint_policy.py", [])), {

@@ -55,7 +55,7 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 | `--lens ID` | 只检查这些玻璃元件（`L1`、`UNIT/L4`、`D1:G2`）；默认检查 Project 中的所有透镜 |
 | `--plan PLAN_DIR` | 本 Project 的装配计划，供 DFA 使用（`--plan-revision N`，默认最新修订版） |
 | `--requirements REQ.json` | 按零件和曲面给出的公差（见[要求文件](#要求文件)） |
-| `--spec SPEC.json` | `cad export` 的透镜规格：使用其中的数值公差、倒角和 `3/` [面形标注](#iso-10110-面形标注)，其他 ISO 10110 代码文本只携带不解释 |
+| `--spec SPEC.json` | `cad export` 的透镜规格：使用其中的数值公差、倒角和 `3/` [面形标注](#iso-10110-面形标注)，其他 ISO 10110 代码文本[换算成固定单位](#透镜规格中的其他文本)列出 |
 | `--profile NAME\|FILE\|DIR` | 基础档案：`public-screening`（默认）、档案 JSON 或表格目录 |
 | `--overlay FILE\|DIR` | 叠加在基础档案上的覆盖档案；可重复，后给出的优先（`--rules PACK.json` 与之相同） |
 | `--process ID` | 对每个测量强制使用一个已声明的工艺（默认按曲面形状选择） |
@@ -89,6 +89,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
   `message`、`details`。
 - `coverage`：每条规则的 `state`（`EVALUATED`、`FAMILY_NOT_SELECTED`、`NOT_SELECTED`、`SKIPPED`、
   `DISABLED_BY_PROFILE`、`NO_MEASUREMENTS`）和 `disabled_subjects`；以及 `metrics_without_rules`。
+- `spec_texts`：[透镜规格中的其他文本](#透镜规格中的其他文本)及其含义。
 - `profile`（各层及其哈希和合并后的摘要）、`inputs`（各输入及其 SHA-256）、`sources`、`notices`。
 
 | 结论（outcome） | 状态（status） | 何时出现 |
@@ -366,7 +367,8 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
 - 数字可以是 JSON 数字或十进制文本，按精确值读取：须为 0，或绝对值在 1e-12 到 1e12（不含）之间（否则为
   `BAD_NUMBER`）。单位必须写明：面形 PV 和 RMS 用 `nm`、`um`、`mm`，斜率误差用 `um/mm` 或 `nm/mm`。半径公差为
   `{"percent": x}` 或 `{"mm": x}`。
-- `parts` 以玻璃元件的确切 ID 为键。曲面字段依次取自零件的该曲面条目、零件的 `"*"`、defaults 的 `"*"`；`null`
+- `parts` 以玻璃元件的确切 ID 为键。条目可以用 `part_id` 写明它[所针对的透镜](cad.md#条目所针对的透镜)：如果该 ID 现在是另一片透镜，
+  每份输出都会给出提示和下一步，条目仍照常使用。曲面字段依次取自零件的该曲面条目、零件的 `"*"`、defaults 的 `"*"`；`null`
   表示“无要求”，并屏蔽下层的值。
 - `form.definition` 写明 PV 包含什么：`IRREGULARITY`（去除光焦度后的偏差，如 ISO 10110-5 的不规则度）或 `TOTAL`
   （相对名义面形的全部偏差，含光焦度）。公开的面形等级是不规则度等级，因此内置面形行只比较 `IRREGULARITY` 要求。
@@ -383,7 +385,7 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
   一次：`"surfaces": {"*": {"mount_opening_diameter_mm": "19"}}`。
 - `form.indication` 用 [ISO 10110 `3/` 标注](#iso-10110-面形标注)写明面形要求，代替 `pv`、`rms` 和 `definition`。
 - `text`（光圈数、波长数）作为声明携带，从不解释，即使它看起来像 `3/` 标注：需要数值的指标报告
-  `UNINTERPRETED_DECLARATION`。`--spec` 中的 `0/`-`2/` 和 `4/`-`6/` 代码文本同样如此。
+  `UNINTERPRETED_DECLARATION`。
 - 要求文件中写出的字段会替换规格文件中同名字段的值；每个值都记录其来源。无效文件被拒绝为 `REQUIREMENTS_INVALID`，
   并列出所有问题。
 
@@ -421,6 +423,34 @@ Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does no
 [亚利桑那大学的讲义](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf)。
 未读 2026 版。Python 代码可以单独使用读写功能：`os_optics_kit.iso10110`（`parse_form`、`in_nanometres`、`format_form`；
 [`0/` 至 `6/` 的各代号](cad.md#iso-10110-文本)用 `reading`）。
+
+### 透镜规格中的其他文本
+
+`dfx.json` 的 `spec_texts` 和 `dfx.md` 中的一张表列出 `--spec` 的 `0/`、`1/`、`2/`、`4/`、`5/`、`6/` 文本，以及每条文本
+[换算成固定单位的含义](cad.md#iso-10110-文本)或未能读取的原因。粗糙度按原文列出。其中两个数值可以与限值比较：
+
+| 指标 | 来源 | 不能与之比较的量 |
+| --- | --- | --- |
+| `centring_tilt_arcsec` | `4/` 的表面倾斜 | 光束偏转角、边缘厚度差 |
+| `imperfection_size_mm` | `5/` 的尺寸，即最大疵病面积的平方根 | scratch-dig 数字 |
+
+内置档案没有针对它们的规则：其公开来源没有给出这两个量的限值，或没有说明所给数值是哪一个量。请在叠加层中写明加工厂的能力。
+下例会标出严于 1 角分的要求：
+
+```json
+{
+  "schema": "os-optics-kit.dfx-profile", "schema_version": 1, "kind": "OVERLAY",
+  "profile_id": "my-shop", "profile_version": "1", "status": "SUPPLIER_STATED",
+  "sources": [{"source_id": "SHOP", "title": "Centring statement", "publisher": "My shop", "evidence_type": "USER_DECLARATION"}],
+  "rules": [{"rule_id": "SHOP.TILT", "family": "DFM", "metric": "centring_tilt_arcsec", "comparator": ">=",
+             "title": "Surface tilt tighter than the shop holds"}],
+  "limits": [{"limit_id": "SHOP.TILT.1", "rule_id": "SHOP.TILT", "scope": {}, "value": "1", "unit": "arcmin",
+              "policy": "ADVISORY", "basis": "SUPPLIER_STATED", "source_refs": ["SHOP"]}]
+}
+```
+
+此时未能读取的文本为 `NOT_EVALUATED`，原因是 `UNINTERPRETED_DECLARATION`。`5/T3` 这样的可见度等级没有给出尺寸，
+也是 `NOT_EVALUATED`（`NO_IMPERFECTION_SIZE`）。
 
 ### 倒角与抛光越程
 

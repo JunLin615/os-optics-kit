@@ -293,12 +293,14 @@ def _tolerance_field(tolerance: Any) -> dict:
 def _form_field(form: Any) -> dict:
     if form is None:
         return _field()
+    domain = {key: item for key, item in form.domain.as_dict().items() if key != "source"}
     value: Any = None
     if form.pv is not None or form.rms is not None:
         value = {"pv": None if form.pv is None else form.pv.as_dict(),
                  "rms": None if form.rms is None else form.rms.as_dict(),
-                 "definition": form.definition,
-                 "test_domain": {key: item for key, item in form.domain.as_dict().items() if key != "source"}}
+                 "definition": form.definition, "test_domain": domain}
+    elif form.domain.source != "default":  # a test domain stated beside a text
+        value = {"test_domain": domain}
     iso = form.text if form.text is not None and (form.reading is not None or form.text.startswith("3/")) else None
     if form.text is not None and iso is None:
         value = form.text if value is None else {**value, "text": form.text}
@@ -668,9 +670,18 @@ def _cell(field: dict | None) -> str:
     return text
 
 
+def _test_diameter(field: dict) -> str | None:
+    """The test diameter (mm) stated beside the field's ISO 10110 text, which cannot hold it."""
+    value = field["value"]
+    return value.get("test_domain", {}).get("diameter_mm") if field["iso10110"] and isinstance(value, dict) else None
+
+
 def _converted(field: dict) -> str:
-    """What the field's ISO 10110 code text states in fixed units, or why it is not read."""
-    return iso10110.reading_text(field["reading"]) if "reading" in field else ""
+    """What the field's ISO 10110 code text states in fixed units, or why it is not read, and the test diameter stated
+    beside it."""
+    diameter = _test_diameter(field)
+    return "; ".join(([iso10110.reading_text(field["reading"])] if "reading" in field else [])
+                     + ([f"test diameter {diameter} mm"] if diameter else []))
 
 
 PART_COLUMNS = ("element_id", "component", "glass_index", "cemented_to", "part_number", "material_id", "material_name",
@@ -773,18 +784,22 @@ INDICATION_COLUMNS = ("element_id", "part_id", "field", "iso10110", "term", "val
 
 
 def indication_rows(model: dict) -> list[list[str]]:
-    """One row per term of every ISO 10110 code text, in fixed units; one with a note for a text without terms."""
+    """One row per term of every ISO 10110 code text, in fixed units; one with a note for a text without terms. A test
+    diameter stated beside a text is a term of it."""
     rows = []
     for element in model["elements"]:
         for path, field in fields(element):
             if "reading" not in field:
                 continue
             reading = field["reading"]
-            for term, entry in (reading["terms"] or {"": {"value": "", "unit": None}}).items():
+            terms = dict(reading["terms"] or {"": {"value": "", "unit": None}})
+            if diameter := _test_diameter(field):
+                terms["test_diameter"] = {"value": diameter, "unit": "mm"}
+            for term, entry in terms.items():
                 rows.append([_render(v) for v in (
                     element["element_id"], element["part_id"], path, field["iso10110"], term, entry["value"], entry["unit"],
                     reading.get("applies_to"), reading.get("reference_wavelength_nm"), reading.get("wavelength_stated"),
-                    "" if reading["terms"] else iso10110.reading_text(reading))])
+                    "" if term else iso10110.reading_text(reading))])
     return rows
 
 
@@ -934,7 +949,7 @@ def _summary(status: str, out_dir: Path, files: dict, loss_log: dict, model: dic
 
 
 def export_manufacturing(args) -> dict:
-    from .cad import lens_source, lens_spec
+    from .cad import lens_source, lens_spec, part_ids
     from .dfx import requirements as reqs
 
     project_path = zmx.project_file(args.project)
@@ -976,6 +991,9 @@ def export_manufacturing(args) -> dict:
         return refuse()
     selection = lens_source.read_selection(project_path, [], configuration=args.configuration, all_lenses=True,
                                            document=document)
+    for doc in (spec_doc, requirements_doc):
+        if doc is not None:
+            part_ids.refuse(doc, selection, selection.element_ids)
     if spec_doc is not None:
         lens_spec.check_part_keys(spec_doc, selection.lens_ids)
     if requirements_doc is not None:

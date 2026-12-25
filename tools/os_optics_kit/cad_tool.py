@@ -4,6 +4,7 @@ and export a Project's lens elements as STEP solids with ISO 10110 drawings (PDF
   os-optics-kit cad inspect FILE [--report R.json]
   os-optics-kit cad import FILE --out P.json [--material NAME] [--into BENCH.json --position X,Y,Z --quaternion W,X,Y,Z]
   os-optics-kit cad export PROJECT --lens ID [--lens ID ...] --out DIR [--spec SPEC.json]
+  os-optics-kit cad spec PROJECT --out SPEC.json [--from FILE]
 
 ``inspect`` reads the file and states its unit, bodies, faces and the optic each body's analytic faces make (if any),
 without writing a Project. ``import`` writes a Project: each recognized optic becomes a declared model traced on its exact
@@ -31,6 +32,10 @@ DXF, named by part number, plus ``export.json``. Tolerances, ISO 10110 codes, co
 from ``--spec`` only; a part missing a required value is a ``QUOTATION_DRAFT`` listing the missing fields, and an
 element whose geometry cannot be exported is ``UNSUPPORTED`` with its problems and no files. One whose drawing cannot
 be laid out keeps its checked STEP file alone and is ``INCOMPLETE``.
+
+``spec`` writes a spec file with one entry per lens and the part ID each entry was written for. With ``--from`` it takes an
+existing spec or a ``dfx check`` requirements file: after an edit, each entry goes to the lens it was written for, and one
+whose lens has changed is listed (``INCOMPLETE``) for you to check. ``export`` refuses a spec whose part IDs do not match.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ from . import workflow_common as wc
 #: export: every part exported for production, or drafts, some elements unsupported or without their drawing, nothing
 #: exported.
 EXIT_CODES = {"INSPECTED": 0, "IMPORTED": 0, "INCOMPLETE": 2,
-              "EXPORTED": 0, "QUOTATION_DRAFT": 2, "NOTHING_EXPORTED": 2}
+              "EXPORTED": 0, "QUOTATION_DRAFT": 2, "NOTHING_EXPORTED": 2, "SPEC_WRITTEN": 0}
 ROLES = ("auto", "lens", "window", "prism", "mirror", "mechanical", "ignore")
 UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "um": 0.001, "in": 25.4}
 
@@ -98,7 +103,7 @@ def _material(text: str) -> tuple[str | None, str]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit cad", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{inspect,import,export}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{inspect,import,export,spec}")
 
     def common(sub: argparse.ArgumentParser) -> None:
         sub.add_argument("file", type=Path, help="a .step/.stp, .iges/.igs or .stl file")
@@ -159,6 +164,18 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--max-deviation", type=_positive, metavar="MM", help="largest distance a surface the STEP file "
                      "approximates may lie from the exact one (default 0.0001 mm)")
     exp.add_argument("--overwrite", action="store_true", help="replace the outputs of an earlier export in --out")
+    spec = commands.add_parser("spec", help="write a spec file with the part ID of each lens, or bring one up to date",
+                               description="Write a manufacturing spec with one entry per lens of the Project and the part "
+                               "ID it is for. With --from, write an existing spec or requirements file with each entry at "
+                               "the lens it was written for.")
+    spec.add_argument("project", type=Path, help="a Project JSON file or a saved run directory")
+    spec.add_argument("--from", dest="source_file", type=Path, metavar="FILE", help="a spec of 'cad export' or a "
+                      "requirements file of 'dfx check' (it is not modified)")
+    spec.add_argument("--out", type=Path, required=True, metavar="SPEC.json", help="the file to write")
+    spec.add_argument("--configuration", metavar="ID", help="the configuration of a Project that has several")
+    spec.add_argument("--catalog", type=Path, help="public optical catalog JSON for catalog parts (default: the local "
+                      "catalog store)")
+    spec.add_argument("--overwrite", action="store_true", help="replace an existing --out")
     return parser
 
 
@@ -171,6 +188,10 @@ def main(argv: list[str] | None = None) -> int:
             from .cad import lens_export
 
             return lens_export.export_lenses(args)
+        if args.command == "spec":
+            from .cad import part_ids
+
+            return part_ids.write_spec(args)
         from .cad import assemble
 
         wc.refuse_directory(args.report)

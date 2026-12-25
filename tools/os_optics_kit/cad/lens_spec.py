@@ -20,7 +20,7 @@ The spec file (JSON, UTF-8)::
         "notes": ["Edges fine ground."]
       },
       "parts": {
-        "L1": {"part_number": "OSK-1001", "title": "Biconvex lens f 100", "material": {"designation": "N-BK7 (SCHOTT)"},
+        "L1": {"part_id": "P-1A2B3C4D5E", "part_number": "OSK-1001", "title": "Biconvex lens f 100", "material": {"designation": "N-BK7 (SCHOTT)"},
                "surfaces": {"S1": {"radius_tolerance": {"percent": 0.2}, "coating": "AR 400-700 nm, Ravg < 0.5%"},
                             "S2": {"radius_tolerance": {"mm": 0.05}, "coating": "AR 400-700 nm, Ravg < 0.5%"}}},
         "D1:G1": {"part_number": "OSK-1002", "centering": "4/ 1'"}
@@ -28,13 +28,16 @@ The spec file (JSON, UTF-8)::
     }
 
 ``parts`` is keyed by exact element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``: one glass element each, never a unit or a
-cemented lens as a whole). ``defaults`` holds values for every part (all part fields except ``part_number``) and may
+cemented lens as a whole). ``defaults`` holds values for every part (all part fields except ``part_id`` and ``part_number``) and may
 carry ``surfaces: {"*": {...}}``; a part may also use ``"*"`` for both its surfaces. A value is taken from, in order:
 the part's own surface entry, the part's ``"*"``, the defaults' ``"*"`` (surface fields); the part, the defaults (part
 fields; ``material`` field by field). ``null`` states "not specified" and hides a default. ``notes``: the defaults'
 notes, then the part's. A ``"*"`` coating is not applied to a cemented surface, a ``"*"`` radius tolerance not to a
 surface without a radius (a plane, an axicon); stating either on that surface itself is allowed (a plane's radius
 tolerance is refused: give its power deviation in ``3/``).
+
+``part_id`` (optional) states the part an entry was written for, as ``os-optics-kit cad spec`` writes it. An export refuses a
+spec whose entry is then found at another part (``part_ids``); an entry without one is taken by its element ID alone.
 
 Part fields: ``part_number`` (default: the element ID with ``/`` and ``:`` as ``-``), ``revision``, ``title``,
 ``material`` (a designation text, or ``{"designation", "stress_birefringence" (0/), "bubbles" (1/), "inhomogeneity"
@@ -69,7 +72,7 @@ import re
 from typing import Any, Collection
 
 from .. import iso10110, workflow_common as wc
-from . import lens_model as lm
+from . import lens_model as lm, part_ids
 
 SCHEMA = "os-optics-kit.lens-spec"
 SCHEMA_VERSION = 1
@@ -89,7 +92,7 @@ ISO_CODES = {"form": "3/", "imperfections": "5/", "laser_damage": "6/", "centeri
              "stress_birefringence": "0/", "bubbles": "1/", "inhomogeneity": "2/"}
 #: The codes that may name the raw material with a zero before them (``01/3 × 0,5``).
 RAW_MATERIAL_CODES = ("0/", "1/", "2/")
-PART_FIELDS = ("part_number", "revision", "title", "material", "centre_thickness_tolerance", "outline_tolerance",
+PART_FIELDS = (part_ids.FIELD, "part_number", "revision", "title", "material", "centre_thickness_tolerance", "outline_tolerance",
                "centering", "surfaces", "notes")
 MATERIAL_FIELDS = ("designation", "stress_birefringence", "bubbles", "inhomogeneity")
 SURFACE_FIELDS = ("radius_tolerance", "form", "imperfections", "laser_damage", "coating", "chamfer", "roughness",
@@ -268,7 +271,7 @@ def _validate_material(value: Any, field: str) -> dict:
 
 
 def _validate_entry(entry: Any, field: str, *, defaults: bool) -> dict:
-    allowed = tuple(f for f in PART_FIELDS if not (defaults and f == "part_number"))
+    allowed = tuple(f for f in PART_FIELDS if not (defaults and f in (part_ids.FIELD, "part_number")))
     _check_keys(entry, field, allowed)
     out: dict[str, Any] = {}
     for key, value in entry.items():
@@ -299,6 +302,10 @@ def _validate_entry(entry: Any, field: str, *, defaults: bool) -> dict:
             if len(value) > NOTES_LIMIT:
                 raise _invalid(where, f"has more than {NOTES_LIMIT} notes")
             out[key] = [_text(note, f"{where}[{i}]", NOTE_LIMIT) for i, note in enumerate(value)]
+        elif key == part_ids.FIELD:
+            if not part_ids.valid(value):
+                raise _invalid(where, part_ids.RULE)
+            out[key] = value
         elif key == "part_number":
             out[key] = _text(value, where, PART_NUMBER_LIMIT)
         else:

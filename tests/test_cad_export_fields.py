@@ -228,6 +228,15 @@ class EveryField(unittest.TestCase):
         elif plain is not None:
             self.assertNotEqual(replace(lens_part, omissions=()), replace(plain, omissions=()))
 
+    def test_every_field_the_part_is_made_from_changes_its_part_id(self):
+        for scope in ("surface", "diffractive", "relief", "sequence"):
+            for name, (document, without) in SAMPLES[scope].items():
+                if (lf.FIELDS[scope][name].handling != lf.CARRIED or name == "ideal_efficiency"  # of the simulation only
+                        or (not HAS_DIFFRACTIVE and (scope in ("diffractive", "relief") or name == "diffractive"))):
+                    continue
+                with self.subTest(f"{scope}.{name}"):
+                    self.assertNotEqual(selection(document).parts[0].part_id, selection(without).parts[0].part_id)
+
     def test_a_reflecting_surface_is_refused(self):
         found = selection(lens(traced="REFLECTED"))
         self.assertEqual([p.code for p in found.problems], [lf.FIELDS["surface"]["traced"].text])
@@ -279,6 +288,12 @@ class DiffractiveTexts(unittest.TestCase):
         defaults = complete_defaults()
         defaults["surfaces"]["*"]["diffractive_tolerance"] = tolerance
         return ls.drawing_tables(lens_part, ls.resolve(lens_part, load(spec_document(defaults=defaults))))
+
+    def test_another_structure_is_another_part(self):
+        parts = [diffractive_part(), diffractive_part(coefficients_text=("-301", "0.00012")), diffractive_part(order=-1),
+                 diffractive_part(depth_um_text="0.9"), diffractive_part(levels=4), part()]
+        self.assertEqual(len({p.part_id for p in parts}), len(parts))
+        self.assertEqual(diffractive_part(depth_um_text="0.80").part_id, parts[0].part_id)
 
     def test_the_table_states_what_the_project_does(self):
         tables = self.tables(diffractive_part())

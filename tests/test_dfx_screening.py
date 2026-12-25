@@ -36,7 +36,8 @@ class MetricTests(unittest.TestCase):
     def test_declarations(self):
         ids = [m.metric_id for m in screening.METRICS]
         self.assertEqual(ids, ["centre_thickness_tolerance_mm", "outline_tolerance_mm", "radius_tolerance_percent",
-                               "form_pv_tolerance_nm", "slope_error_tolerance_um_per_mm"])
+                               "form_pv_tolerance_nm", "slope_error_tolerance_um_per_mm", "centring_tilt_arcsec",
+                               "imperfection_size_mm"])
         catalog = metrics.catalog()
         for metric in screening.METRICS:
             self.assertEqual(metric.family, "DFM")
@@ -55,7 +56,7 @@ class MetricTests(unittest.TestCase):
 class ScreeningTests(unittest.TestCase):
     def test_no_requirement_is_never_valued(self):
         found = by_key(measure([fx.sphere_part()]))
-        self.assertEqual(len(found), 2 + 3 * 2)
+        self.assertEqual(len(found), 3 + 4 * 2)
         for (metric_id, subject_id), m in found.items():
             if (metric_id, subject_id) == ("radius_tolerance_percent", "L1/S2"):
                 self.assertEqual((m.state, m.reason), ("NOT_APPLICABLE", "NO_RADIUS"))
@@ -322,6 +323,43 @@ def build_or_problems(*limits: dict) -> tuple[pf.EffectiveProfile | None, list[t
     except wc.WorkflowError as exc:
         assert exc.code == "PROFILE_INVALID", exc.code
         return None, [(p["code"], p["path"]) for p in exc.details["problems"]]
+
+
+class SpecTexts(unittest.TestCase):
+    """The ``4/`` and ``5/`` texts of the lens spec against the limits of a profile."""
+
+    def rows(self, centering: str | None, imperfections: str | None) -> dict[str, dict]:
+        defaults = {"centering": centering, "surfaces": {"S1": {"imperfections": imperfections}}}
+        spec = spec_document({"schema": "os-optics-kit.lens-spec", "schema_version": 1, "parts": {"L1": defaults}})
+        overlay = user_overlay(*({"limit_id": f"L-{rule}", "rule_id": rule, "scope": {}, "unit": unit, "value": value}
+                                 for rule, unit, value in (("SHOP.TILT", "arcmin", "1"), ("SHOP.SIZE", "mm", "0.1"))))
+        overlay["rules"] = [{"rule_id": rule, "family": "DFM", "metric": metric, "comparator": ">=", "title": rule}
+                            for rule, metric in (("SHOP.TILT", "centring_tilt_arcsec"),
+                                                 ("SHOP.SIZE", "imperfection_size_mm"))]
+        profile = pf.build([pf.bundled_layer("public-screening"), pf.Layer(overlay, "shop", "sha")])
+        body = ev.evaluate(measure([fx.part()], None, spec), profile, ev.Selection(families=("DFM",)))
+        return {row["subject"]["id"]: row for row in body["rows"] if row["rule_id"].startswith("SHOP.")}
+
+    def test_a_text_is_compared_in_the_unit_of_the_limit(self):
+        rows = self.rows("4/ 3'", "5/ 3 x 0.16; C2 x 0.4")
+        self.assertEqual({key: (row["outcome"], row["metric"]["value"]) for key, row in rows.items() if key != "L1/S2"},
+                         {"L1": ("PASS", "180"), "L1/S1": ("PASS", "0.16")})
+        rows = self.rows("4/ 30\"", "5/ 1 x 0.04")
+        self.assertEqual((rows["L1"]["outcome"], rows["L1/S1"]["outcome"]), ("ADVISORY", "ADVISORY"))
+        self.assertIn("30 arcsec", rows["L1"]["message"])
+
+    def test_a_text_that_states_no_such_number_is_unknown_with_the_reason(self):
+        for centering, imperfections, reasons in (
+                ("4/ 2", "5/ 60-40", {"L1": "UNINTERPRETED_DECLARATION", "L1/S1": "UNINTERPRETED_DECLARATION"}),
+                ("4/Δ30\"", "5/T3", {"L1": "UNINTERPRETED_DECLARATION", "L1/S1": "NO_IMPERFECTION_SIZE"})):
+            with self.subTest(centering):
+                rows = self.rows(centering, imperfections)
+                self.assertEqual({key: row["reason"] for key, row in rows.items() if key != "L1/S2"}, reasons)
+                self.assertEqual({rows[key]["outcome"] for key in reasons}, {"NOT_EVALUATED"})
+
+    def test_no_text_is_no_requirement(self):
+        rows = self.rows(None, None)
+        self.assertEqual({row["reason"] for row in rows.values()}, {"NO_REQUIREMENT"})
 
 
 SCR_RULES = tuple(f"SCR.{key}.{grade}" for key in ("CT_TOL", "OD_TOL", "RADIUS_TOL", "FORM_PV", "SLOPE_ERR")
