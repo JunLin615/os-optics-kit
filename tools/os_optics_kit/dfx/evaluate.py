@@ -283,6 +283,8 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
             outcome, reason = NOT_EVALUATED, BOUNDARY_UNRESOLVED
             message = (f"{title}: {_measured_text(measurement, metric)} straddles the limit {stated}; the bound "
                        "does not decide it.")
+    if measurement.value is not None and measurement.conversion:
+        message += f" {measurement.conversion}."
     status = OUTCOME_STATUS[outcome]
     if outcome == NOT_EVALUATED and state == OUT_OF_MODEL_SCOPE:
         status = OUT_OF_MODEL_SCOPE

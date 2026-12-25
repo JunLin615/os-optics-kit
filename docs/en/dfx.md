@@ -59,7 +59,7 @@ rule with its metric definition, limit rows and sources.
 | `--lens ID` | only these glass elements (`L1`, `UNIT/L4`, `D1:G2`); default every lens of the Project |
 | `--plan PLAN_DIR` | an assembly plan of this Project for DFA (`--plan-revision N`, default the head) |
 | `--requirements REQ.json` | tolerances per part and surface ([Requirements](#requirements)) |
-| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances and chamfers are used, its ISO 10110 code texts carried |
+| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances, chamfers and `3/` [form indications](#iso-10110-form-indications) are used, its other ISO 10110 code texts carried |
 | `--profile NAME\|FILE\|DIR` | the base profile: `public-screening` (default), a profile JSON or a table directory |
 | `--overlay FILE\|DIR` | an overlay layered on the base; repeatable, later ones win (`--rules PACK.json` is the same) |
 | `--process ID` | one declared process forced on every measurement (default: by surface shape) |
@@ -374,7 +374,7 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
                                "radius_tolerance": {"percent": "0.1"},
                                "polishing_overrun_mm": "1.5",
                                "mount_opening_diameter_mm": "37"},
-                        "*": {"form": {"text": "3/ 2(0.5)"},
+                        "*": {"form": {"indication": "3/ 2(0.5); λ = 632.8 nm"},
                               "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
   }
 }
@@ -395,15 +395,56 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
   Slope errors over different windows are not comparable, so a limit applies only over the window it states (scope
   attribute `slope_window_mm`). The bundled limits hold over 1 mm: a request over another window, or with no
   `window_mm`, is `NOT_EVALUATED` (`NO_LIMIT_IN_SCOPE` or `SCOPE_ATTRIBUTE_UNKNOWN`), never `PASS`. A lens spec
-  from `cad export` has no slope-error field; a slope tolerance inside its `3/` text stays uninterpreted.
+  from `cad export` has no slope-error field; a `3/` text with a slope tolerance in it is not interpreted.
 - `chamfer` and `polishing_overrun_mm` are described [below](#chamfers-and-polishing-overrun).
 - `mount_opening_diameter_mm` is the free diameter the mount leaves in front of the surface
   ([Clear aperture against the mount](#clear-aperture-against-the-mount)). State it once for a barrel under `defaults`,
   `"surfaces": {"*": {"mount_opening_diameter_mm": "19"}}`.
-- A `text` (fringes, waves, an ISO 10110 `3/` indication) is carried as a declaration and never interpreted: a metric
-  that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the ISO code texts of `--spec`.
+- `form.indication` states the form as an [ISO 10110 `3/` indication](#iso-10110-form-indications), in place of `pv`,
+  `rms` and `definition`.
+- A `text` (fringes, waves) is carried as a declaration and never interpreted, also when it looks like a `3/`
+  indication: a metric that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the `0/`-`2/` and
+  `4/`-`6/` code texts of `--spec`.
 - A field the requirements file states replaces the spec's value of the same field; every value records its source.
   An invalid file is refused `REQUIREMENTS_INVALID` with every problem listed.
+
+### ISO 10110 form indications
+
+`form.indication` in the requirements file, and `form` in the lens spec, hold the text of ISO 10110-5:
+`3/A(B/C) RMSx < D; λ = E`. The checker converts its irregularity B to nanometres and uses it as the PV tolerance, with
+the definition `IRREGULARITY`. The row's message shows the conversion:
+
+```text
+Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does not meet >= 158.2 nm
+(SCR.FORM_PV.PRECISION.CONVENTIONAL, ADVISORY). '3/ 2(0.5)' states B = 0.5 fringe spacings of 546.07 nm / 2 =
+136.5175 nm PV (wavelength not stated: the ISO 10110-5 default).
+```
+
+| Term | Reading |
+| --- | --- |
+| a number without a unit | fringe spacings; one is half the test wavelength of surface height |
+| a number with `nm` or `µm` | surface height, no wavelength needed |
+| `λ = E` | the test wavelength in nm; 546.07 nm when absent. The 2015 edition wants it stated: state it |
+| A | the power (sagitta) deviation, reported apart. It is not added to B and not turned into a radius tolerance |
+| B | the peak-to-valley irregularity. With A = 0 it covers the whole deviation, so the definition is `TOTAL` |
+| C, `RMSt`, `RMSi`, `RMSa` | reported in nm. An RMS value never becomes a PV: the ratio depends on the error's shape |
+
+`details.requirement.reading` in `dfx.json` holds the text as read, the same indication in nanometres and the
+wavelength. A
+text that gives no PV is `NOT_EVALUATED`, and the message says why:
+
+- `NO_PV_TOLERANCE`: B is a dash or zero, or the tolerance holds for every small field, `(all Ø 20)`.
+- `UNINTERPRETED_DECLARATION`: the text is not read. Examples are waves (`λ/4`, which may mean surface or wavefront),
+  the cylindric form `3/AX;AY(B)`, numbers with and without a unit in one text, and `1,000`, where the comma may be a
+  decimal or a thousands separator.
+
+The readings come from the sample pages of the
+[1996](https://cdn.standards.iteh.ai/samples/18091/bab82f9168ac4fd0ad94e9fc3c170fca/ISO-10110-5-1996.pdf),
+[2007](https://cdn.standards.iteh.ai/samples/42362/31fa7cfd527c4bd58d500c06e15ab7c1/ISO-10110-5-2007.pdf) and
+[2015](https://cdn.standards.iteh.ai/samples/57566/28b8c4d8e74f405ebe2f2a23b9d7db6d/ISO-10110-5-2015.pdf) editions and
+from [lecture slides of the University of Arizona](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf).
+The 2026 edition was not read. Python code can use the reader and writer alone: `os_optics_kit.iso10110` (`parse_form`,
+`in_nanometres`, `format_form`).
 
 ### Chamfers and polishing overrun
 

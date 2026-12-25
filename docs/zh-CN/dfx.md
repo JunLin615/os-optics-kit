@@ -54,7 +54,7 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 | `--lens ID` | 只检查这些玻璃元件（`L1`、`UNIT/L4`、`D1:G2`）；默认检查 Project 中的所有透镜 |
 | `--plan PLAN_DIR` | 本 Project 的装配计划，供 DFA 使用（`--plan-revision N`，默认最新修订版） |
 | `--requirements REQ.json` | 按零件和曲面给出的公差（见[要求文件](#要求文件)） |
-| `--spec SPEC.json` | `cad export` 的透镜规格：使用其中的数值公差和倒角，ISO 10110 代码文本只携带不解释 |
+| `--spec SPEC.json` | `cad export` 的透镜规格：使用其中的数值公差、倒角和 `3/` [面形标注](#iso-10110-面形标注)，其他 ISO 10110 代码文本只携带不解释 |
 | `--profile NAME\|FILE\|DIR` | 基础档案：`public-screening`（默认）、档案 JSON 或表格目录 |
 | `--overlay FILE\|DIR` | 叠加在基础档案上的覆盖档案；可重复，后给出的优先（`--rules PACK.json` 与之相同） |
 | `--process ID` | 对每个测量强制使用一个已声明的工艺（默认按曲面形状选择） |
@@ -312,7 +312,7 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
                                "radius_tolerance": {"percent": "0.1"},
                                "polishing_overrun_mm": "1.5",
                                "mount_opening_diameter_mm": "37"},
-                        "*": {"form": {"text": "3/ 2(0.5)"},
+                        "*": {"form": {"indication": "3/ 2(0.5); λ = 632.8 nm"},
                               "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
   }
 }
@@ -332,14 +332,49 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
 - `slope_error` 是评价窗口 `window_mm` 内的峰值斜率误差（例如 1 mm 窗口内 1 µm/mm）。不同窗口下的斜率误差不能相互
   比较，因此限值只在它写明的窗口上适用（范围属性 `slope_window_mm`）。内置限值对应 1 mm 窗口：其他窗口的要求，或未写
   `window_mm` 的要求，结果为 `NOT_EVALUATED`（`NO_LIMIT_IN_SCOPE` 或 `SCOPE_ATTRIBUTE_UNKNOWN`），不会是 `PASS`。
-  `cad export` 的透镜规格没有斜率误差字段；其 `3/` 文本中的斜率公差不作解释。
+  `cad export` 的透镜规格没有斜率误差字段；含斜率公差的 `3/` 文本不作解释。
 - `chamfer` 和 `polishing_overrun_mm` 见[下文](#倒角与抛光越程)。
 - `mount_opening_diameter_mm` 是镜座在曲面前留出的自由直径（[通光口径与镜座](#通光口径与镜座)）。整支镜筒可在 `defaults` 下只写
   一次：`"surfaces": {"*": {"mount_opening_diameter_mm": "19"}}`。
-- `text`（光圈数、波长数、ISO 10110 `3/` 标注）作为声明携带，从不解释：需要数值的指标报告
-  `UNINTERPRETED_DECLARATION`。`--spec` 中的 ISO 代码文本同样如此。
+- `form.indication` 用 [ISO 10110 `3/` 标注](#iso-10110-面形标注)写明面形要求，代替 `pv`、`rms` 和 `definition`。
+- `text`（光圈数、波长数）作为声明携带，从不解释，即使它看起来像 `3/` 标注：需要数值的指标报告
+  `UNINTERPRETED_DECLARATION`。`--spec` 中的 `0/`-`2/` 和 `4/`-`6/` 代码文本同样如此。
 - 要求文件中写出的字段会替换规格文件中同名字段的值；每个值都记录其来源。无效文件被拒绝为 `REQUIREMENTS_INVALID`，
   并列出所有问题。
+
+### ISO 10110 面形标注
+
+要求文件的 `form.indication` 和透镜规格的 `form` 写的是 ISO 10110-5 标注：`3/A(B/C) RMSx < D; λ = E`。检查器把其中的
+不规则度 B 换算为纳米，作为 PV 公差使用，定义为 `IRREGULARITY`。该行的消息写出换算过程：
+
+```text
+Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does not meet >= 158.2 nm
+(SCR.FORM_PV.PRECISION.CONVENTIONAL, ADVISORY). '3/ 2(0.5)' states B = 0.5 fringe spacings of 546.07 nm / 2 =
+136.5175 nm PV (wavelength not stated: the ISO 10110-5 default).
+```
+
+| 项 | 读法 |
+| --- | --- |
+| 不带单位的数字 | 条纹间隔数；一个条纹间隔等于半个检测波长的表面高度 |
+| 带 `nm` 或 `µm` 的数字 | 表面高度，不需要波长 |
+| `λ = E` | 检测波长，单位 nm；未写时取 546.07 nm。2015 版要求写明，建议写上 |
+| A | 光焦度（矢高）偏差，单独报告；不与 B 相加，也不换算为半径公差 |
+| B | 不规则度峰谷值。A = 0 时它包含全部偏差，定义为 `TOTAL` |
+| C、`RMSt`、`RMSi`、`RMSa` | 以 nm 报告。RMS 值从不换算为 PV：两者之比取决于误差形状 |
+
+`dfx.json` 的 `details.requirement.reading` 保存读出的标注、以纳米写出的同一标注和波长。
+得不到 PV 的文本为 `NOT_EVALUATED`，消息说明原因：
+
+- `NO_PV_TOLERANCE`：B 为短横或零，或公差针对每个小区域，如 `(all Ø 20)`。
+- `UNINTERPRETED_DECLARATION`：文本未被读取。例如波长数（`λ/4`，可能指表面，也可能指波前）、柱面形式 `3/AX;AY(B)`、
+  同一文本中有的数字带单位而有的不带，以及 `1,000`（逗号可能是小数点，也可能是千位分隔符）。
+
+以上读法依据
+[1996](https://cdn.standards.iteh.ai/samples/18091/bab82f9168ac4fd0ad94e9fc3c170fca/ISO-10110-5-1996.pdf)、
+[2007](https://cdn.standards.iteh.ai/samples/42362/31fa7cfd527c4bd58d500c06e15ab7c1/ISO-10110-5-2007.pdf) 和
+[2015](https://cdn.standards.iteh.ai/samples/57566/28b8c4d8e74f405ebe2f2a23b9d7db6d/ISO-10110-5-2015.pdf) 版的公开样页，以及
+[亚利桑那大学的讲义](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf)。
+未读 2026 版。Python 代码可以单独使用读写功能：`os_optics_kit.iso10110`（`parse_form`、`in_nanometres`、`format_form`）。
 
 ### 倒角与抛光越程
 
