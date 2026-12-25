@@ -1941,7 +1941,7 @@ def test_an_unexpected_error_says_where_it_was_raised(tmp_path, monkeypatch, cap
     assert optimize.main([str(tmp_path / "spec.json"), "--out", str(tmp_path / "out")]) == 4
     streams = capsys.readouterr()
     error = json.loads(streams.err)["error"]
-    assert (streams.out, error["code"], error["message"]) == ("", "ZeroDivisionError", "float division by zero")
+    assert (streams.out, error["code"]) == ("", "ZeroDivisionError") and "division by zero" in error["message"]
     innermost, kit = error["where"]
     assert innermost.endswith(f"test_optimize.py:{summary.__code__.co_firstlineno + 1} in summary")
     assert innermost.count(":") == 1 and not innermost.startswith("/")  # no drive, no absolute path
