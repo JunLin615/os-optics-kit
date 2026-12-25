@@ -480,8 +480,12 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   damaged, the Project cannot be read, ...). **Copy command** gives the `live run` command that recomputes the recorded
   Project as a new attempt in a run directory of its own; run it in a terminal or give it to your assistant. The old
   record stays. Should the Project file change before you run it, the command is refused (`VERSION_CONFLICT`); the page
-  then gives one that uses the channel's copy. The page itself starts nothing. Without the command it says what to do
-  instead: open the newer run of the same version, correct the Project, or run the design again from your own file.
+  then gives one that uses the channel's copy. The page itself starts nothing; in a workbench that runs recomputations
+  (see [embedding](viewer-embedding.md), "Recomputing") **Recompute in the app** asks it to, and the card says whether
+  it started, was refused (for example, the app may not write to the workspace) or failed. Once the new run starts,
+  the old card names it and **Show a*N*** puts it on air; **Figure** opens for the new run only when its own result is
+  current. Without the command it says what to do instead: open the newer run of the same version, correct the
+  Project, or run the design again from your own file.
 - **Fixed wide camera:** `D` or **DIRECT** switches the camera between directed shots and a fixed wide view. Fixed
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The

@@ -70,6 +70,27 @@
     'Its recorded Project is no longer available. Run the design again from your Project file.':
       '记录的工程文件已不存在，请用你的工程文件重新运行此设计。',
     'Copy command': '复制命令', 'Copied': '已复制', 'Press Ctrl+C to copy': '按 Ctrl+C 复制',
+    // the recomputation of such an attempt: by the workbench (embed-bridge.js), and the new run it makes
+    'Recompute to see the beam and make a figure: in the app, or with this command in a terminal or from your assistant. It makes a new run and keeps this record.':
+      '重新计算后可查看光束并制图：可在应用中进行，也可在终端运行此命令或把它交给助手。它会生成新的运行，并保留此记录。',
+    'Recompute in the app': '在应用中重新计算', 'Show {a}': '查看 {a}',
+    'Recomputing as {a}. This record stays as it is.': '正在以 {a} 重新计算，此记录保持不变。',
+    'Recomputed as {a}: its result is being checked. This record stays as it is.': '已重新计算为 {a}，结果正在校验，此记录保持不变。',
+    'The recomputation {a} has no current result either.': '重新计算的 {a} 同样没有当前结果。',
+    'Asking the app to recompute…': '正在请应用重新计算…',
+    'The app is recomputing. The new run appears here when it starts; this record stays as it is.':
+      '应用正在重新计算。新运行开始后会显示在这里，此记录保持不变。',
+    'The app has finished recomputing.': '应用已完成重新计算。',
+    'The recomputation failed in the app. This record stays as it is: try again, or copy the command.':
+      '应用中的重新计算失败。此记录保持不变：可重试，或复制命令。',
+    'The app did not answer. Copy the command instead.': '应用没有响应，请改为复制命令。',
+    'The app could not be asked. Copy the command instead.': '无法向应用发出请求，请改为复制命令。',
+    'The app did not start the recomputation. Copy the command instead.': '应用没有开始重新计算，请改为复制命令。',
+    'The app may not write to this workspace, so it cannot start a new run here. Copy the command and run it where the workspace can be written.':
+      '应用无权写入此工作区，因此无法在这里开始新运行。请复制命令，在可写入此工作区的环境中运行。',
+    'The app is busy with another run. Try again when it is done, or copy the command.': '应用正在进行另一次运行。完成后可重试，或复制命令。',
+    'The recomputation was not started.': '重新计算未开始。',
+    'The app has no Kit to run it with. Copy the command instead.': '应用中没有可用的 Kit，请改为复制命令。',
     'an analysis of this version: it wrote no run to show': '对该版本的一次分析：不产生可显示的运行',
     '{n} run in progress': '{n} 次运行进行中', '{n} runs in progress': '{n} 次运行进行中',
     'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',

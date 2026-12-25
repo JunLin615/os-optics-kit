@@ -24,7 +24,10 @@ _CARD_JS = """() => { const L = window.__live, f = document.querySelector('#resu
     figure = document.getElementById('open-figure'), m = L.stage.model;
   return {on: L.show.attemptKey, text: f ? Array.from(f.querySelectorAll('p')).map(p => p.textContent) : [],
     command: f && f.querySelector('code') ? f.querySelector('code').textContent : null,
-    button: f && f.querySelector('button') ? f.querySelector('button').textContent : null,
+    button: f && f.querySelector('button.f-copy') ? f.querySelector('button.f-copy').textContent : null,
+    show: f && f.querySelector('button.f-show') ? f.querySelector('button.f-show').textContent : null,
+    host: f && f.querySelector('button.f-host') ? [f.querySelector('button.f-host').disabled,
+      (f.querySelector('.f-host-said') || {}).textContent || null, (f.querySelector('.f-host-msg') || {}).textContent || null] : null,
     figure: [figure.disabled, figure.title], bench: m ? m.attemptKey : null,
     beam: !!(m && m.state && m.state.traced > 0)}; }"""
 _RECOMPUTE = ("Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. "
@@ -107,8 +110,9 @@ def test_a_result_that_is_not_current_says_why_and_a_recompute_brings_its_beam_b
         card = _card(page, "stale/1", "c.command && c.command.includes('v1.project.json')")
         project.write_bytes(recorded)
         card = _card(page, "stale/1", "c.command && !c.command.includes('v1.project.json')")
-        page.click(".f-help button")
-        page.wait_for_function("() => document.querySelector('.f-help button').textContent === 'Copied'", timeout=5000)
+        page.click(".f-help button.f-copy")
+        page.wait_for_function("() => document.querySelector('.f-help button.f-copy').textContent === 'Copied'",
+                               timeout=5000)
         assert page.evaluate("() => navigator.clipboard.readText()") == card["command"]
         page.evaluate("() => window.__live.auto()")
         words = shlex.split(card["command"])
@@ -121,6 +125,11 @@ def test_a_result_that_is_not_current_says_why_and_a_recompute_brings_its_beam_b
         card = _card(page, "stale/1", "c.text.length === 2")
         assert card["text"] == [_STALE, "Run a2 of the same version has a current result."], card
         assert (card["command"], card["beam"], card["figure"]) == (None, False, [True, _STALE]), card
+        # standalone, no app runs it: no such button, and the recomputed run is one press away
+        assert (card["host"], card["show"]) == (None, "Show a2"), card
+        page.click(".f-help button.f-show")
+        page.wait_for_function("() => window.__live.show.attemptKey === 'stale/2'", timeout=10000)
+        card = _card(page, "stale/1", "c.text.length === 2")
         assert {path.name: path.read_bytes() for path in old_run.iterdir() if path.is_file()} == record
         # a recomputation that fails has no beam, and none of another case's either
         failed = vb._LiveAttempt(channel, "taken", project, run_dir=tmp_path / "failed", project_sha256=_sha256(project))
@@ -191,18 +200,86 @@ def test_the_command_is_reachable_and_copied_in_the_workbench(browser, tmp_path)
             s.frame.wait_for_function("() => { const m = window.__live.stage.model; return m && m.owner === 'stale'; }",
                                       timeout=30000)
             # (an embedded page stays hidden until the host's theme and language are there, then draws the card again)
-            s.frame.wait_for_function("""() => { const b = document.querySelector('.f-help button');
+            s.frame.wait_for_function("""() => { const b = document.querySelector('.f-help button.f-copy');
               if (!b || getComputedStyle(b).visibility !== 'visible' || b !== window.__helpButton) {
                 window.__helpButton = b; window.__helpSince = performance.now(); return false; }
               return performance.now() - window.__helpSince > 500; }""", timeout=20000, polling=100)
-            button = s.frame.locator(".f-help button")
+            button = s.frame.locator(".f-help button.f-copy")
             button.scroll_into_view_if_needed(timeout=5000)
             s.shot(f"recovery-{size[0]}")
             button.click(timeout=5000)
-            s.frame.wait_for_function("() => document.querySelector('.f-help button').textContent === '已复制'",
+            s.frame.wait_for_function("() => document.querySelector('.f-help button.f-copy').textContent === '已复制'",
                                       timeout=5000)
             fits = s.frame.evaluate("""() => { const f = document.querySelector('.f-help'),
               r = document.getElementById('results'); return [f.scrollWidth <= f.clientWidth, r.scrollWidth <= r.clientWidth]; }""")
             assert fits == [True, True], (size, fits)
+        assert not s.errors, s.errors
+        s.close()
+
+
+def _host_asks(s) -> list[dict]:
+    """The recompute requests the framed page sent the stand-in workbench."""
+    return s.page.evaluate("() => window.__msgs.filter(m => m.fromViewer && m.data.type === 'os-optics.recompute')"
+                           ".map(m => m.data)")
+
+
+def test_a_workbench_that_runs_recomputations_is_asked_and_its_answer_shown(browser, tmp_path):
+    """A workbench whose challenge lists the action is offered "Recompute in the app" beside the command: the press sends
+    it the very arguments of the command shown, its refusal is said with the next step (the command stays), and a
+    started recomputation closes the button until the new run, a record of its own, has a current result and is one
+    press away; the Figure entry opens for the new run only."""
+    channel = tmp_path / "ws" / "channel"
+    project = vb._live_project(tmp_path / "ws" / "lens.json", 0.001)
+    _stale(channel, project, tmp_path / "ws" / "old")
+    shots = ws._shots(tmp_path)
+    with ws._viewer(channel) as (server, identity), ws._workbench(server.url) as port:
+        s = ws._Session(browser, port, server, identity, size=ws._SIZES[0], theme="dark", locale="en", shots=shots)
+        assert "recompute" in s.ready["capabilities"], s.ready
+        frame = s.frame
+        frame.wait_for_function("() => { const a = window.__live.live.atts['stale/1']; "
+                                "return a && a.resultState === 'not-current'; }", timeout=30000)
+        # this host runs no recomputation: the command alone
+        card = _card(frame, "stale/1", "c.button")
+        assert (card["host"], card["text"][1]) == (None, _RECOMPUTE), card
+        s.page.evaluate("m => window.toViewer(m)", {**vb._challenge(vb._nonce(), identity), "actions": ["recompute"]})
+        s.page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer && m.data.type === 'os-optics.ready')"
+                                 ".length === 2", timeout=10000)
+        card = _card(frame, "stale/1", "c.host && c.button")
+        assert card["host"] == [False, None, None], card
+        assert card["text"][1] == ("Recompute to see the beam and make a figure: in the app, or with this command in a "
+                                   "terminal or from your assistant. It makes a new run and keeps this record."), card
+        frame.click(".f-help button.f-host")
+        s.page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.recompute')",
+                                 timeout=10000)
+        (ask,) = _host_asks(s)
+        assert (ask["attempt"], ask["case"], ask["argv"]) == ("stale/1", "stale", shlex.split(card["command"])[1:]), ask
+        assert ask["argv"][:2] == ["live", "run"] and ask["run_dir"] in ask["argv"], ask
+        # refused: the reason and the next step, the button open again, the command still there
+        s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "refused",
+                "reason": "WORKSPACE_READ_ONLY", "message": "This workspace is open read-only."})
+        card = _card(frame, "stale/1", "c.host && c.host[1]")
+        assert card["host"] == [False, "The app may not write to this workspace, so it cannot start a new run here. "
+                                       "Copy the command and run it where the workspace can be written.",
+                                "This workspace is open read-only."], card
+        assert card["button"] == "Copy command", card
+        s.shot("recompute-refused")
+        # asked again and started: the button closed while the host runs it, as the host would (its own Kit, no shell)
+        frame.click(".f-help button.f-host")
+        s.page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer && m.data.type === 'os-optics.recompute')"
+                                 ".length === 2", timeout=10000)
+        ask = _host_asks(s)[1]
+        s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "started"})
+        card = _card(frame, "stale/1", "c.host && c.host[0]")
+        assert card["host"][1].startswith("The app is recomputing."), card
+        done = subprocess.run([sys.executable, *KIT, *ask["argv"]], capture_output=True, text=True, timeout=300)
+        assert done.returncode in (0, 1, 2, 3), done.stderr
+        s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "finished"})
+        vb._wait_atts(frame, "A['stale/2'] && L.isCurrent(A['stale/2']) && A['stale/2'].landed", 60000)
+        card = _card(frame, "stale/1", "c.show")
+        assert card["text"] == [_STALE, "Run a2 of the same version has a current result."], card
+        assert (card["show"], card["host"], card["beam"], card["figure"][0]) == ("Show a2", None, False, True), card
+        frame.click(".f-help button.f-show")
+        card = _card(frame, "stale/2", "c.beam && !c.figure[0]")
+        assert card["text"] == [], card
         assert not s.errors, s.errors
         s.close()

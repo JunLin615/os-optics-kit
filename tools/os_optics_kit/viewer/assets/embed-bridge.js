@@ -6,7 +6,7 @@
  * /api/embed/config (and, where the browser reports it, the frame's actual ancestor origin); an opaque "null"
  * origin and the Viewer's own origin never are.
  *
- *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id, downloads?}
+ *   parent -> viewer  os-optics.auth.challenge {v: 1, nonce, instance_id, downloads?, actions?}
  *   viewer -> parent  os-optics.auth.proof     {v: 1, nonce, instance_id, proof}   to that exact origin
  *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page, capabilities?}   after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
@@ -17,6 +17,10 @@
  *   parent -> viewer  os-optics.layout         {v: 1, layout}                      only once authenticated
  *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
  *   viewer -> parent  os-optics.download       {v: 1, instance_id, filename, mime, data}   only once authenticated
+ *   viewer -> parent  os-optics.recompute      {v: 1, instance_id, request_id, attempt, case, argv, command, run_dir}
+ *                                                                                  only once authenticated
+ *   parent -> viewer  os-optics.recompute.status {v: 1, instance_id?, request_id, state, reason?, message?}
+ *                                                                                  only once authenticated
  *
  * Capabilities: the Live page announces "examples" in `capabilities` in its ready (sent once the page's scripts have
  * run): it then shows a bundled, catalog-free example design on os-optics.example.show (`case`: a bundled case name;
@@ -71,6 +75,22 @@
  * launchers), an exact origin (`dsh-app://app`, `http://127.0.0.1:5173`: equal strings only, as browsers serialize
  * event.origin in lowercase) or an http(s) host with a `:*` port. embed.py validates them and applies the same rule.
  *
+ * The Live page also announces "recompute": a finished attempt whose result is not current can be run again as a new
+ * attempt (live-panels.js). A host that runs such a recomputation with its own Kit says so in its challenge
+ * (`actions: ["recompute"]`); the page then offers it beside the copyable command, and on the viewer's press only
+ * (never by itself) sends os-optics.recompute: `request_id` (this request's own id, [A-Za-z0-9_-]{8,64}), `attempt`
+ * (the attempt key "<case>/<n>"), `case`, `argv` (the arguments of `os-optics-kit`, always "live", "run", ...: the
+ * host runs them with its own Kit, as a list and never through a shell), `command` (the same as one line, for the
+ * host's log) and `run_dir` (the new attempt's run directory). The bridge reads argv from its own server's recompute
+ * route (/api/live/cases/<case>/attempts/<n>/recompute), never from the page. The host answers with
+ * os-optics.recompute.status naming that `request_id`: `state` "started" (the run began), "refused" (it did not
+ * start it), "failed" (it began and did not finish) or "finished"; an optional `reason` code ([A-Z][A-Z0-9_]{0,63}:
+ * WORKSPACE_READ_ONLY, BUSY, DECLINED, KIT_UNAVAILABLE or another) and `message` (at most 300 characters, shown as
+ * text). A status for an id this page did not send (or after its final state) is ignored, and so is one with another
+ * state; the page hears the rest as the window event "os-optics:recompute-status" {detail: {request_id, attempt,
+ * state, reason, message}}. Without the host action (an older host, a standalone page) the page offers the copyable
+ * command only, as before.
+ *
  * Inside the Live page's own Inspect overlay (live-inspect.js: a same-origin frame of /audit) the bridge stays inert:
  * that frame's parent is the Live page, not the workbench, and the workbench never addresses it.
  *
@@ -87,7 +107,8 @@
   // a frame of the Viewer's own page (the Live page's Inspect overlay): not the workbench's, nothing to answer
   try { if (window.parent.location.origin === location.origin) return; } catch (e) { /* cross-origin: the workbench */ }
   var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
-  var cfg = null, queue = [], parentOrigin = null, authed = false, hostZip = false, challengeSeq = 0, lastSelection = '';
+  var cfg = null, queue = [], parentOrigin = null, authed = false, hostZip = false, hostRecompute = false, challengeSeq = 0,
+    lastSelection = '';
   var outbox = Promise.resolve();
   function pageKind() { return window.__live ? 'live' : (location.pathname === '/audit' ? 'audit' : 'classic'); }
 
@@ -143,6 +164,7 @@
     var caps = exampleApi() ? ['examples'] : [];
     if (window.__live) caps.push('layout');
     if (window.__live && typeof window.__live.scopeTo === 'function') caps.push('scope', 'design-scope');
+    if (window.__live) caps.push('recompute');
     caps.push('download');
     return caps;
   }
@@ -183,6 +205,7 @@
     authed = false; parentOrigin = null;
     var seq = ++challengeSeq, origin = e.origin, nonce = d.nonce;
     var zip = Array.isArray(d.downloads) && d.downloads.indexOf('zip') >= 0;
+    var rerun = Array.isArray(d.actions) && d.actions.indexOf('recompute') >= 0;
     fetch('/api/embed/proof?nonce=' + encodeURIComponent(nonce) + '&instance_id=' + encodeURIComponent(cfg.instance_id),
           {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -190,7 +213,7 @@
         if (!p || seq !== challengeSeq || p.nonce !== nonce || p.instance_id !== cfg.instance_id) return;
         window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
                                    proof: p.proof}, origin);
-        parentOrigin = origin; authed = true; hostZip = zip; lastSelection = '';  // after the proof: this seq's authentication
+        parentOrigin = origin; authed = true; hostZip = zip; hostRecompute = rerun; lastSelection = '';  // after the proof: this seq's authentication
         // ready names the page and what it can do: both known once its scripts have run
         whenLoaded(function () {
           if (seq !== challengeSeq) return;
@@ -393,6 +416,56 @@
     return true;
   }
 
+  // ------------------------------------------------------------------------------------------- recompute, by the host
+  // the host runs a recomputation the viewer asked for (Live page, a host whose challenge lists the action)
+  var REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/, REASON = /^[A-Z][A-Z0-9_]{0,63}$/, ARGV_MAX = 64, ARG_MAX = 4096;
+  var RECOMPUTE_STATES = ['started', 'refused', 'failed', 'finished'], asks = Object.create(null);
+  function recomputeAvailable() { return authed && !!parentOrigin && hostRecompute && !!window.__live; }
+  function requestId() {
+    var b = new Uint8Array(12), out = 'r';
+    crypto.getRandomValues(b);
+    for (var i = 0; i < b.length; i++) out += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+    return out;
+  }
+  // the arguments of `os-optics-kit` as the server's recompute route gives them: a `live run` and nothing else
+  function runArgs(argv) {
+    if (!Array.isArray(argv) || argv.length < 3 || argv.length > ARGV_MAX || argv[0] !== 'live' || argv[1] !== 'run') return null;
+    for (var i = 0; i < argv.length; i++) if (typeof argv[i] !== 'string' || argv[i].length > ARG_MAX) return null;
+    return argv.slice();
+  }
+  // `key`: an attempt key "<case>/<n>". A promise of the request's id once it is sent, or of null when it is not (no
+  // host action, not authenticated, no Project left to run again, a lost connection)
+  function recompute(key) {
+    var cut = typeof key === 'string' ? key.lastIndexOf('/') : -1;
+    var caseKey = cut > 0 ? key.slice(0, cut) : '', n = cut > 0 ? key.slice(cut + 1) : '';
+    if (!recomputeAvailable() || !caseKey || caseKey.length > 300 || !/^[1-9][0-9]{0,8}$/.test(n)) return Promise.resolve(null);
+    var seq = challengeSeq;
+    return fetch('/api/live/cases/' + encodeURIComponent(caseKey) + '/attempts/' + n + '/recompute',
+                 {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (doc) {
+        var argv = doc && runArgs(doc.argv);
+        if (!argv || typeof doc.command !== 'string' || typeof doc.run_dir !== 'string') return null;
+        if (seq !== challengeSeq || !recomputeAvailable()) return null;
+        var id = requestId();
+        asks[id] = key;
+        post('os-optics.recompute', {request_id: id, attempt: key, 'case': caseKey, argv: argv, command: doc.command,
+                                     run_dir: doc.run_dir});
+        return id;
+      }, function () { return null; });
+  }
+  function onRecomputeStatus(d) {
+    var id = d.request_id;
+    if (typeof id !== 'string' || !REQUEST_ID.test(id) || !Object.prototype.hasOwnProperty.call(asks, id)) return;
+    if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
+    if (RECOMPUTE_STATES.indexOf(d.state) < 0) return;
+    var key = asks[id];
+    if (d.state !== 'started') delete asks[id];   // a final state: nothing more is taken for it
+    emit('os-optics:recompute-status', {request_id: id, attempt: key, state: d.state,
+                                         reason: typeof d.reason === 'string' && REASON.test(d.reason) ? d.reason : null,
+                                         message: str(d.message)});
+  }
+
   // ------------------------------------------------------------------------------------------- dispatch
   function handle(e) {
     if (e.source !== window.parent || !approved(e.origin)) return;
@@ -406,6 +479,7 @@
     else if (d.type === 'os-optics.locale') onLocale(d);
     else if (d.type === 'os-optics.example.show') onExample(d);
     else if (d.type === 'os-optics.layout') onLayout(d);
+    else if (d.type === 'os-optics.recompute.status') onRecomputeStatus(d);
   }
   window.addEventListener('message', function (e) {
     if (cfg) handle(e);
@@ -459,6 +533,9 @@
     // a download for the host to save (engine-save.js): {filename, url | blob} -> true when the host is sent it
     download: download,
     // the name the host is sent for a file name, or null (for tests and tools)
-    downloadName: downloadName
+    downloadName: downloadName,
+    // the host runs a recomputation (live-panels.js): may it now, and ask it for one attempt (a promise of its id)
+    recomputeAvailable: recomputeAvailable,
+    recompute: recompute
   };
 })();

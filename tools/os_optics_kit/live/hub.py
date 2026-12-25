@@ -810,9 +810,11 @@ class LiveHub:
             return "ok", att.session, att.session_key
 
     def recompute(self, case_key: str, n: int) -> tuple[str, dict[str, Any] | None]:
-        """``("ok", {"attempt_key", "command", "run_dir"})``: the ``live run`` command that runs the attempt's recorded
-        Project again as a new attempt of its version, into a run directory of its own (the old record stays), and is
-        refused (VERSION_CONFLICT) once the file holds other content than that version; else
+        """``("ok", {"attempt_key", "command", "argv", "run_dir"})``: the ``live run`` command that runs the attempt's
+        recorded Project again as a new attempt of its version, into a run directory of its own (the old record stays),
+        and is refused (VERSION_CONFLICT) once the file holds other content than that version. ``command`` is that
+        command as one line for this machine's shell; ``argv`` its arguments after ``os-optics-kit`` as a list (what a
+        workbench that runs the recomputation with its own Kit passes, without a shell). Else
         ``(code, None)`` with CASE_NOT_FOUND, ATTEMPT_NOT_FOUND or PROJECT_UNAVAILABLE (its bytes are nowhere left).
         Nothing is started here: the page only shows the command."""
         if not valid_case_key(case_key):
@@ -844,7 +846,8 @@ class LiveHub:
         command = ["os-optics-kit", "live", "run", str(project), "--out-dir", new, "--case", tail.case_id,
                    *version, "--channel", str(self.channel.resolve()), *(["--keep-current"] if keep else []),
                    *(["--", *engine_args] if engine_args else [])]
-        return "ok", {"attempt_key": f"{case_key}/{n}", "command": _command_line(command), "run_dir": new}
+        return "ok", {"attempt_key": f"{case_key}/{n}", "command": _command_line(command), "argv": command[1:],
+                      "run_dir": new}
 
     def version_project(self, case_key: str, version_id: str) -> tuple[str, bytes | None]:
         """``("ok", bytes)`` of the Project copy the channel holds for one version, else ``(code, None)`` with code
