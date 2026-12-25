@@ -46,7 +46,7 @@ jobs:
           selections = {
               "full": set(ci_plan.JOBS),
               "unit": {"unit"},
-              "engine": {"engine", "tests", "windows", "tools"},
+              "engine": {"engine", "windows"},
               "browser": {"engine", "browser"},
               "cases": {"engine", "cases"},
               "mains": {"mains"},
