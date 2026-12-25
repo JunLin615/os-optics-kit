@@ -69,7 +69,9 @@ os-optics-kit edit project.json --describe --ids L2
 
 The run passes with 1.99607 mm. `--describe` lists every component, observation plane and target by ID; with
 `--ids` it shows the current pose of L2, its local axes in the design frame, its catalog product with the valid
-wavelength band, and the operations that can change it.
+wavelength band, and the operations that can change it. For a component with a declared optical model it also lists the
+model's numbers by the `path` that `set_optical_model_value` takes, and for a compound unit its members, whose
+`optical_model_id` works with `--ids` too.
 
 Look for an alternative second lens of the same diameter near 100 mm focal length:
 

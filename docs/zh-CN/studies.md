@@ -26,6 +26,17 @@
 - 用[分组干预](sensitivity-interventions.md)追查哪些偏差造成失效。用[温度研究](thermal-study.md)检查材料适用范围、结构变化和焦点漂移。
 - [约束策略](constraint-policy.md)指定哪些工艺检查只供诊断，哪些要进入搜索或逐件验收。
 
+### 研究带配置的 Project
+
+一次扫描、灵敏度或公差研究只评估一个配置。在规格中用 `"configuration": "wide"` 指定它；每个样本都是该配置下的
+Project 加上该样本的改动。不指定时，规格在任何运行之前就被拒绝（`CONFIGURATION_REQUIRED`；Project 未声明的 id 为
+`CONFIGURATION_UNKNOWN`；两者都列出可用的 id）。要比较各配置，用同一规格对每个配置各运行一次。
+`os-optics project run` 得到的两个配置的运行可以直接比较：
+
+```bash
+os-optics-kit compare run/configurations/wide run/configurations/tele --project zoom.json --out cmp
+```
+
 ## 用多个工作进程运行研究
 
 ```bash
@@ -39,12 +50,14 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 `--workers 4` 一次启动四个工作进程，每个进程只导入一次引擎，随后持续评估样本直到研究完成。结果与串行
 运行相同：`table.csv` 和 `summary.json` 按规划顺序列出样本，数值和结果哈希一致；只有 `seconds`、每条
 记录的 `timing`、运行它的工作进程以及 `study.json` 中的执行信息不同。`--workers auto` 根据待运行的样本数
-及其运行时间估算总耗时：加 `--resume` 时取本研究已完成样本 `timing.run_s` 的中位数，否则按每个样本 0.2 s
-计。只有当工作进程（每个启动约 4 s）至少节省 10 % 时才并行，最多 4 个；因此 31 个及以下样本的新规划串行
-运行。该估算按串行的单样本速度计算每个工作进程，每个工作进程的启动时间（4 s）和内存（150 MiB）也是固定
-估计值，加 `--resume` 时同样如此；下文的实测显示工作进程更慢，因此 `auto` 可能高估较多工作进程的收益。
-指定 `--scheduler serial` 时，`--workers auto` 串行运行。试验显示样本更耗时时，请自己指定
-工作进程数。
+及其运行时间估算总耗时。加 `--resume` 时取本研究已完成样本 `timing.run_s` 的中位数。新研究先逐个运行最初的
+样本并计时，通常为两个：其中最长的一个包含一次性的启动时间，因此不计入。一旦工作进程（每个启动约 4 s）能为
+其余样本至少节省 10 % 的时间，就由最多 4 个工作进程接手；否则继续串行，`auto` 在每个样本之后重新判断。
+`study.json` 的 `execution.workers_choice` 记录所依据的数值（`seconds_per_sample`、
+`seconds_per_sample_source`、`measured_samples`，以及选择时剩余的 `samples`）。该估算按串行的单样本速度计算
+每个工作进程，每个工作进程的启动时间（4 s）是固定估计值。每个工作进程的内存按已测样本的峰值计算（至少 150 MiB），
+合计不超过可用内存的 80 %。下文的实测显示工作进程更慢，
+因此 `auto` 可能高估较多工作进程的收益。指定 `--scheduler serial` 时，`--workers auto` 串行运行。
 
 每个工作进程只使用一个数值库线程（`OPENBLAS_NUM_THREADS`、`OMP_NUM_THREADS`、`MKL_NUM_THREADS`），使
 工作进程数 x 线程数不超过逻辑 CPU 数；超过时请求被拒绝。工作进程启动之前，命令先取得每个 Project 指定的
@@ -236,13 +249,15 @@ os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --o
   正态分布为 `k` sigma。
 - **灵敏度** `S`：灵敏度研究在标称值处给出的目标导数，按参数名匹配。报告从不估算导数：灵敏度研究中没有的参数，其贡献为
   null 并附原因。
-- **贡献** `|S × T|`，公差先换算为灵敏度参数的单位。
+- **贡献** `|S × T|`，公差先换算为灵敏度参数的单位。共轴透镜的偏心或倾斜一阶导数接近零，灵敏度研究以
+  `NEAR_EXTREMUM` 标出；此时贡献为 `|S × T| + |C| T² / 2`，`C` 是该研究的二阶差分，写在该行的备注中。
 - **RSS 总量** `sqrt(Σ 贡献²)`，以及每个参数的 **RSS 占比** `贡献² / Σ 贡献²`。
 - **余量** `B`：目标标称值到最近边界的距离。只有精确的标称值才给出余量，判定规则是 kit 的精确值规则，作用于标称样本
   记录。`BOUNDED`、`QUANTITY_UNKNOWN`、`OUTSIDE_MODEL`、`UNDECIDED` 或 `NO_VALUE` 的值不给出余量、RSS / 余量和反向
   公差；`nominal_value_kind` 给出值的类别，`NOMINAL_NOT_EXACT` 记入损失日志。缺少该记录时，类别取自 `summary.json`
   中的副本，它无法证明值是精确的：类别为 `UNVERIFIED`，不给出余量。
-- **反向公差** `sqrt(share) × B / |S|`：该参数单独占用 `B²` 的这一份额时的公差。份额默认为 1/N（N 为有贡献的参数
+- **反向公差** `sqrt(share) × B / |S|`：该参数单独占用 `B²` 的这一份额时的公差。有二阶差分时，它是贡献等于
+  `sqrt(share) × B` 的 `T`。份额默认为 1/N（N 为有贡献的参数
   个数），可用 `--share` 指定。
 
 以 `"value_use": "reported"` 运行的灵敏度研究可能对非精确值做差分。这样的导数不给出贡献（`SENSITIVITY_NOT_EXACT`）。
@@ -297,7 +312,8 @@ if __name__ == "__main__":
 ```
 
 使用多个工作进程时，执行器启动的工作进程会导入调用它的脚本：请把调用放在 `if __name__ == "__main__":`
-之下。每一批使用新的研究目录：对样本已经运行过的目录，`execute_study` 除非以 `resume=True` 调用，否则会
+之下。否则工作进程无法启动：指定数量时每个样本都记为失败，`workers="auto"` 则在调用进程内运行新研究。
+每一批使用新的研究目录：对样本已经运行过的目录，`execute_study` 除非以 `resume=True` 调用，否则会
 拒绝（`STUDY_STARTED`）。评估器（每个请求一次引擎运行）和调度器都是 `execute_study` 的参数；调用方可以
 传入自己的函数 `f(request, sample_dir, limits) -> record`。调度器对象一旦被取消（调用 `cancel()`，或在它
 运行期间按 Ctrl-C），在调用其 `reset()` 之前不再运行任何作业：续跑时请使用新的调度器，或先对原调度器调用

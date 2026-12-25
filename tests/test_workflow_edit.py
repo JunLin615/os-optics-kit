@@ -8,6 +8,7 @@ import json
 import math
 import unittest
 
+from tests import lens_export_fixtures
 from tests.workflow_fixtures import KIT, TempDir, by_id, expander, invoke, quiet_environment, requires_engine
 
 quiet_environment()
@@ -231,6 +232,63 @@ class EditOpTests(unittest.TestCase):
 
 
 @requires_engine
+class CompoundUnitTests(unittest.TestCase):
+    """A lens record: one component whose members carry their own optical models."""
+
+    def setUp(self):
+        self.document = lens_export_fixtures.compound_project()
+        models = {m["model_id"]: m["model"] for m in self.document["optical_models"]}
+        self.unit = models["OBJ"]
+        self.unit["members"] = [m for m in self.unit["members"] if m["member_id"] != "LA"]
+        self.document["optical_models"] = [m for m in self.document["optical_models"] if m["model_id"] != "OBJ-LA"]
+        last = models["OBJ-D2"]["surfaces"][-1]
+        self.back = 15.0 + float(last["vertex_z_mm"])  # the outer vertex, where a derived envelope ends
+        self.assertLess(float(last["radius_mm"]), 0)
+        self.unit["envelope"].update(z_max_mm=repr(self.back), status="DERIVED")
+
+    def edit(self, path, value, model_id="OBJ"):
+        out = ep.apply_edits(self.document, [{"op": "set_optical_model_value", "model_id": model_id, "path": path,
+                                              "value": value}])
+        return out["project"], next(m["model"] for m in out["project"]["optical_models"] if m["model_id"] == "OBJ")
+
+    def test_a_derived_envelope_follows_a_member_that_an_edit_moves_past_it(self):
+        _, unit = self.edit("/members/2/pose/position_mm/2", 15.2)
+        self.assertAlmostEqual(float(unit["envelope"]["z_max_mm"]), self.back + 0.2, places=5)
+        self.assertEqual(unit["envelope"]["z_min_mm"], self.unit["envelope"]["z_min_mm"])
+        _, inside = self.edit("/members/2/pose/position_mm/2", 14.9)
+        self.assertEqual(inside["envelope"], self.unit["envelope"])
+        last = len(next(m["model"]["surfaces"] for m in self.document["optical_models"]
+                        if m["model_id"] == "OBJ-D2")) - 1
+        _, thicker = self.edit(f"/surfaces/{last}/vertex_z_mm", self.back - 15.0 + 0.1, "OBJ-D2")
+        self.assertAlmostEqual(float(thicker["envelope"]["z_max_mm"]), self.back + 0.1, places=5)
+
+    def test_a_study_reads_the_nominal_of_the_member_and_not_of_the_envelope_that_follows(self):
+        from os_optics_kit.sensitivity_analysis import base_nominal
+
+        surfaces = next(m["model"]["surfaces"] for m in self.document["optical_models"] if m["model_id"] == "OBJ-D2")
+        radius = {"name": "R", "unit": "mm", "ops": [{
+            "op": "set_optical_model_value", "model_id": "OBJ-D2", "value": "$value",
+            "path": f"/surfaces/{len(surfaces) - 1}/radius_mm"}]}
+        self.assertEqual(base_nominal(self.document, radius), float(surfaces[-1]["radius_mm"]))
+
+    def test_a_stated_envelope_still_refuses_that_member(self):
+        self.unit["envelope"]["status"] = "NOMINAL"
+        with self.assertRaises(wc.WorkflowError) as refused:
+            self.edit("/members/2/pose/position_mm/2", 15.2)
+        self.assertIn("MEMBER_OUTSIDE_ENVELOPE", json.dumps(refused.exception.as_dict()))
+
+    def test_describe_lists_the_pointers_an_edit_takes(self):
+        unit, member = ep.describe(self.document, ["OBJ", "OBJ-L1"])["objects"]
+        self.assertEqual(unit["optical_model"]["members"][0], {"member_id": "L1", "optical_model_id": "OBJ-L1"})
+        self.assertEqual(unit["optical_model"]["values"]["/members/2/pose/position_mm/2"], {"value": 15.0, "unit": "mm"})
+        self.assertNotIn("/envelope/z_max_mm", unit["optical_model"]["values"])  # derived: it follows the members
+        self.assertEqual((member["kind"], member["used_by"]), ("optical_model", ["OBJ"]))
+        path, entry = next((p, v) for p, v in member["values"].items() if p.endswith("/radius_mm"))
+        self.assertEqual(entry["unit"], "mm")
+        self.edit(path, entry["value"] * 1.01, "OBJ-L1")
+
+
+@requires_engine
 class EditFileTests(unittest.TestCase):
     OPS = [{"op": "transform", "selector": {"ids": ["L2"]}, "translation_mm": [0, 0, 1], "frame": {"component": "L2"}}]
 
@@ -327,6 +385,18 @@ class EditFileTests(unittest.TestCase):
         self.assertEqual(out["missing"], ["zz"])
         self.assertIn("pivots", out["conventions"]["transform"])
         self.assertLess(len(json.dumps(out)), 6000)
+
+    def test_describe_refuses_a_file_that_is_no_project(self):
+        """``os-optics project example > p.json`` without a catalog leaves the Engine's error document in the file."""
+        other = self.base.with_name("not-a-project.json")
+        for data, code in ((b'{"status": "ERROR", "problems": []}', "PROJECT_INVALID"), (b"{,}", "JSONDecodeError"),
+                           (b"\x89PNG\r\n\x1a\n", "JSONDecodeError")):
+            other.write_bytes(data)
+            exit_code, out, err = invoke(ep.main, [str(other), "--describe"])
+            self.assertEqual((exit_code, out), (4, None))
+            error = json.loads(err)["error"]
+            self.assertEqual(error["code"], code)
+            self.assertIn("not-a-project.json", error["message"])
 
 
 class HelpTests(unittest.TestCase):

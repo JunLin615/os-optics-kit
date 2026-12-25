@@ -157,7 +157,8 @@ def record_planned(study_dir: str | os.PathLike, document: dict[str, Any]) -> di
         stated = base.get("document_sha256")
         found = [path for path in _base_candidates(study_dir, named) if path.is_file()]
         project = next((path for path in found if not isinstance(stated, str)
-                        or wc.canonical_digest(wc.read_json(path)) == stated), None)
+                        or wc.canonical_digest(wc.in_configuration(wc.read_json(path), base.get("configuration")))
+                        == stated), None)
         if project is None:
             from ..live import record as live_record
 

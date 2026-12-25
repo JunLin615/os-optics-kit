@@ -89,7 +89,7 @@ def base_nominal(document, parameter):
     for value in _PROBES:
         try:
             probes.append(apply_edits(document, sweep.substitute(copy.deepcopy(ops), value, unit),
-                                      validate=False)["project"])
+                                      validate=False, follow=False)["project"])
         except EditError as exc:
             raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: {exc}", parameter=name,
                                    error=exc.as_dict()) from None

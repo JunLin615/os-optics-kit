@@ -350,6 +350,31 @@ class ProcessScheduler:
                 self._retire(worker)
         return self._spawn() if len(self._pool) < self.workers else None
 
+    def wait_until_ready(self):
+        """Start every worker before any job is handed out and wait until one is ready; False when all of them ended
+        first (a script that calls its study without the ``__main__`` guard, or read from standard input)."""
+        while len(self._pool) < self.workers:
+            self._spawn()
+        while self._pool:
+            conns = [w.conn for w in self._pool if not isinstance(w.conn, _NoConnection)]
+            if conns:
+                multiprocessing.connection.wait(conns, timeout=0.25)
+            for worker in list(self._pool):
+                alive = worker.process.is_alive()  # read first: what it sent before it ended is then in the channel
+                try:
+                    if worker.conn.poll():
+                        self._became_ready(worker, worker.conn.recv())
+                        return True
+                except (EOFError, OSError):
+                    alive = False
+                if not alive:
+                    self._retire(worker, terminate=True)
+        return False
+
+    def _became_ready(self, worker, message):
+        worker.ready, worker.pid, worker.startup_s = True, message[1], message[2]
+        self.startup.append({"worker": f"pid-{message[1]}", "startup_s": round(message[2], 3), "problem": message[3]})
+
     # ---------------------------------------------------------------------------------------- run
     def run(self, jobs, worker, *, on_result):
         jobs = iter(jobs)
@@ -418,10 +443,8 @@ class ProcessScheduler:
                     self._lost(worker, on_result)
                     break
                 if message[0] == "ready":
-                    worker.ready, worker.pid, worker.startup_s = True, message[1], message[2]
+                    self._became_ready(worker, message)
                     worker.job_started = time.monotonic()
-                    self.startup.append({"worker": f"pid-{message[1]}", "startup_s": round(message[2], 3),
-                                         "problem": message[3]})
                     continue
                 job, worker.job = worker.job, None
                 if message[0] == "result":

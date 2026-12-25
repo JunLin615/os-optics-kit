@@ -461,6 +461,17 @@ class FileTest(unittest.TestCase):
         self.assertEqual(body.name, "LP-Ø25 'α'")
         self.assertEqual(document.header["name"], "LP-Ø25.step")
 
+    def test_names_of_any_length_are_written_and_found(self):
+        """Open CASCADE folds the lines at 72 bytes: at these lengths in front of a comma or a parenthesis, or in the
+        middle of the name (and of a character)."""
+        for name in ("A" * 25, "A" * 27, "A" * 57, "A" * 58, "A" * 80, "é" * 40):
+            with self.subTest(name=name):
+                result = build(BICONVEX, product_name=name, file_name="part.step")
+                self.assertTrue(result.check["ok"], result.check["problems"])
+                self.assertIn(f"'part {BICONVEX.part_id}, element L1'".encode(), result.data)
+                with TempDir() as folder:
+                    self.assertEqual(reread(folder, result)[1].name, name)
+
     def test_deterministic_in_process_and_across_processes(self):
         parts = {"BICONVEX": BICONVEX, "EVEN_ASPHERE": EVEN_ASPHERE, "CYLINDRICAL": CYLINDRICAL}
         first = {name: build(part).data for name, part in parts.items()}

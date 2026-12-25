@@ -14,12 +14,12 @@ an unchanged solid: a lost flat rim keeps both.
 
 ## What is compared
 
-Surfaces are matched in sequence; element names may change. Per surface: radius, conic, aspheric terms, clear diameter,
-the diameter the curve ends at (`curved_diameter_mm`; a wider glass has a flat rim), mechanical diameter, side wall,
-coating, and of the glass the index at the source's wavelengths (one wavelength: F and C lines too) and absorption,
-scattering and thermal data. Between surfaces: centre thickness or air gap, the smallest and edge thickness of the
-glass, the smallest air gap (across a stop too). For the system: stop, aperture, wavelengths, fields, object, image,
-environment.
+Surfaces are matched in sequence; element names may change. Per surface: radius, conic, aspheric terms, clear
+diameter, the diameter the curve ends at (`curved_diameter_mm`; a wider glass has a flat rim), mechanical diameter,
+side wall, coating, diffractive phase, order and relief, and of the glass the index at the source's wavelengths (one
+wavelength: F and C lines too) and absorption, scattering and thermal data. Between surfaces: centre thickness or air
+gap, the smallest and edge thickness of the glass, the smallest air gap (across a stop too). For the system: stop,
+aperture, wavelengths, fields, object, image, environment.
 
 ## Outputs
 

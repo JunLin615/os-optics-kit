@@ -11,6 +11,8 @@ SPEC.json (keys; quantities are a bare number in the parameter's unit or {"value
   {
     "base_project": "base.json",                 # or "design": {"builder": ..., "arguments": {...}} as in
                                                  # os-optics-kit sensitivity; --base overrides
+    "configuration": "wide",                     # needed when the base Project declares configurations, as in
+                                                 # os-optics-kit sensitivity
     "targets": ["spot_radius"],                  # targets that must all PASS for a sample to PASS (default: all)
     "samples": 200,                              # number of sampled designs (the nominal run is extra)
     "seed": 20261018,                            # integer >= 0; --seed overrides
@@ -222,8 +224,12 @@ def target_distributions(rows, targets, units, value_use="exact"):
         values = [v for v in values if isinstance(v, (int, float))]
         statuses = {}
         for r in rows:
-            key = r.get(f"target:{target_id}:status") if _used(r, target_id, value_use) else \
-                r["outcome"]
+            key = r.get(f"target:{target_id}:status")
+            # Outside its model a target may still read PASS: the sample's outcome says what that is worth. Any other
+            # unused value keeps its own status, which the sample's outcome (another target's FAIL) does not tell.
+            if not _used(r, target_id, value_use) and (
+                    r.get(f"target:{target_id}:value_kind") in (None, "OUTSIDE_MODEL")):
+                key = r["outcome"]
             statuses[key or "NO_VALUE"] = statuses.get(key or "NO_VALUE", 0) + 1
         population = ("samples with a finite exact target value and applicable dependencies" if value_use == "exact"
                       else "samples with a finite reported target value (values_used counts their kinds)")

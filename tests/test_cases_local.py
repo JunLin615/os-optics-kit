@@ -47,6 +47,25 @@ def test_failed_baseline_never_starts_candidate(local, tmp_path, monkeypatch):
     assert not (tmp_path / "out" / CASE / "candidate").exists()
 
 
+@pytest.mark.parametrize("field, reproduced", [("engine_input_hash", True), ("project_hash", False)])
+def test_only_another_input_hash_is_noted_as_a_reproduced_design(local, tmp_path, monkeypatch, field, reproduced):
+    recorded, expected = wc.read_json(local / "images.json")["run"], wc.read_json(local / "expected.json")
+    hashes = {key: recorded[key] for key in ("project_hash", "engine_input_hash")} | {field: "0" * 64}
+    manifest = {"project": {"project_hash": {"digest": hashes["project_hash"]}},
+                "engine_run": {"input_hash": {"digest": hashes["engine_input_hash"]}}}
+
+    def run(project, run_dir, *args, **kwargs):
+        run_dir.mkdir()
+        wc.write_json(run_dir / "manifest.json", manifest)
+        return 0, {"status": "PASS"}, ""
+
+    monkeypatch.setattr(cases, "run_project", run)
+    monkeypatch.setattr(cases, "actual_outcome", lambda summary: {**expected, "run_status": "PASS"})
+    entry = cases.verify_case(CASE, tmp_path / "out", {}, local=local)
+    assert entry["baseline_checks"] == {"outcome": "MATCH", "image_run": "MISMATCH"}
+    assert ("note" in entry) is reproduced
+
+
 @pytest.mark.skipif(find_spec("os_optics") is None, reason="needs a native baseline")
 def test_another_image_run_blocks_candidate_even_when_all_assessments_match(local, tmp_path):
     images = wc.read_json(local / "images.json")
@@ -58,6 +77,7 @@ def test_another_image_run_blocks_candidate_even_when_all_assessments_match(loca
     entry = result["cases"][0]
     assert entry["baseline_checks"] == {"outcome": "MATCH", "image_run": "MISMATCH"}
     assert entry["actual"] == entry["expected"]
+    assert "the design is reproduced" in entry["note"]
     assert result["status"] == entry["baseline_result"] == entry["result"] == "MISMATCH"
     assert [diff["field"] for diff in entry["differences"]] == ["images.run.engine_input_hash"]
     assert entry["candidate"] == {"decision": "NOT_RUN", "reason": "BASELINE_NOT_REPRODUCED"}

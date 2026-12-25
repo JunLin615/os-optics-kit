@@ -19,6 +19,8 @@ SPEC.json (keys; quantities are a bare number in the stated unit or {"value": x,
     "base_project": "base.json",                 # relative to SPEC.json; --base overrides. Or, instead:
     "design": {"builder": "expander_focus",      # a builder of os_optics_kit.optical_designs (catalog-free: no
                "arguments": {"f3_mm": 100}},     # catalog); arguments in the units of their names
+    "configuration": "wide",                     # needed when the base Project declares configurations: the one
+                                                 # every sample changes and runs
     "targets": ["spot_radius"],                  # target ids to differentiate (default: all targets)
     "parameters": [
       {"name": "L2_axial", "unit": "mm",         # unit of nominal, steps, scale and the "$value" placeholder
@@ -91,7 +93,6 @@ some derivative unavailable, 4 refused spec or invalid input, 130 cancelled (the
 from __future__ import annotations
 
 import argparse
-import copy
 import math
 from pathlib import Path
 import time
@@ -130,11 +131,18 @@ METHOD_TEXT = {
 
 def resolve_base(spec, *, spec_dir=None, base=None, base_path=None, build=None):
     """The base Project and its description: ``base`` (a document), ``build`` (a function of the parameter values),
-    the spec's ``design`` (an optical_designs builder) or its ``base_project`` file (relative to ``spec_dir``)."""
+    the spec's ``design`` (an optical_designs builder) or its ``base_project`` file (relative to ``spec_dir``), in the
+    spec's ``configuration`` when the Project declares configurations."""
     if build is not None:
         return None, {"source": "build_function", "build_function": getattr(build, "__qualname__", repr(build))}
+    document, info = _base_document(spec, spec_dir=spec_dir, base=base, base_path=base_path)
+    document, configuration = wc.study_base(spec, document)
+    return document, {**info, **configuration}
+
+
+def _base_document(spec, *, spec_dir, base, base_path):
     if base is not None:
-        return copy.deepcopy(base), {"source": "document", "file": None if base_path is None
+        return base, {"source": "document", "file": None if base_path is None
                                      else Path(base_path).as_posix()}
     design = spec.get("design")
     if design is not None:
@@ -780,6 +788,7 @@ def _tornado(pr, plt, entries, target_id, unit, out_dir, source, engine, catalog
     ax.set_xlabel(f"change of {target_id} from nominal [{unit}]")
     ax.set_title(f"{target_id}: target change at the largest usable step")
     ax.legend(fontsize=6.5, frameon=False, loc="best")
+    pr.use_chinese_fonts(fig)
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     text = pr.caption(source, out_dir, engine_build=engine, catalog_version=catalog)
     return pr.save(fig, out_dir, f"tornado_{target_id}", text)

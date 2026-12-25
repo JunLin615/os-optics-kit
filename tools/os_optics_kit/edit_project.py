@@ -20,11 +20,14 @@ vocabulary, applied in order to a copy of BASE; ``changes`` objects are merged a
   add_component / remove_component, add_observation / remove_observation, add_target / remove_target
   add_optical_model / update_optical_model / remove_optical_model, add_model_material / update_model_material /
   remove_model_material, add_model_coating / remove_model_coating
+  set_value              {address, value}   any other field, at an address of stable ids: "environment/pressure_pa",
+                          "observations/image/aperture/radius_mm" (null removes the field)
   set_optical_model_value {model_id, path, value}   one number of a declared model's document, by JSON pointer
                           into "model" (e.g. "/surfaces/1/radius_mm", "/surfaces/0/aspheric_coefficients/0"); the
                           member must exist and hold a number or a decimal string (a string stays a string, written
                           with repr); value in the unit of the member's name suffix or {"value", "unit"}. Applied as
-                          the Engine's update_optical_model with the whole model document
+                          the Engine's update_optical_model with the whole model document. The DERIVED envelope of a
+                          compound unit grows with a member that the edit moves past it; a stated one stays
   transform              {selector: {ids|groups|instances|kinds}, translation_mm?, rotation?: {axis, angle_deg} |
                           {quaternion_wxyz}, frame?: "design" | {"component": ID}, pivot?: "frame_origin" |
                           "selection_centroid" | {"point_mm": [x, y, z]} | {"component": ID}}
@@ -57,6 +60,7 @@ matches it, reports already_applied: true and writes nothing. Any other existing
 
 --describe prints a compact index of the Project's objects (id, kind, role); with --ids it adds, per object, the
 current editable values with units and frames, the supported operations, retained DOFs, transform frames and pivots,
+the numbers of its optical model by the JSON pointer set_optical_model_value takes (an optical model id is an id too),
 and the model / catalog wavelength bands from public data (advisory: the Engine run decides validity).
 
 Output: one JSON document on stdout. Exit 0 edited / already applied / described. With --run, status and exit
@@ -73,7 +77,7 @@ import copy
 import math
 from pathlib import Path
 
-from . import pattern_files, project_diff
+from . import pattern_files, project_diff, unit_envelope
 from . import workflow_common as wc
 from .design_scope import guard_delivery
 
@@ -302,12 +306,13 @@ def normalize_ops(document, ops):
     return list(ops), [normalize_op(op, index, document) for index, op in enumerate(ops)]
 
 
-def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pattern_dir=None):
+def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pattern_dir=None, follow=True):
     """Normalize explicit units, delegate semantic edits to the Engine, and record the change.
 
     The Engine applies the whole batch before validation. A refused operation or final
     check leaves the original document and files unchanged. ``pattern_dir``: the folder of the
-    Project file, where the check reads its modulator pattern files.
+    Project file, where the check reads its modulator pattern files. ``follow=False``: only what the operations
+    themselves write, without the derived envelope that ``unit_envelope`` makes follow them.
     """
     from os_optics.local.project_ops import (
         ProjectOpError, ProjectUpdateError, apply_project_ops, update_project,
@@ -321,6 +326,10 @@ def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pat
             before = current
             applied.append(engine_op(op, current, index))  # a kit op becomes an Engine op on the current document
             current = apply_project_ops(current, [applied[-1]])
+            if follow and op["op"] in KIT_OPS:
+                for follow_up in unit_envelope.follow(before, current, op["model_id"]):
+                    applied.append(follow_up)
+                    current = apply_project_ops(current, [follow_up])
             changes.append({"op_index": index, "op": op["op"], "affected": _affected(before, current)})
         # require_check: an edited Project that does not pass the Engine's check is refused (PROJECT_REJECTED with
         # the check's problems), not returned with an unchecked result
@@ -473,6 +482,42 @@ CONVENTIONS = {
 }
 
 
+#: Longest list of plain numbers (a sampled map, a coefficient table) that ``--describe`` writes out.
+LISTED_NUMBERS = 32
+
+
+def _model_values(node, pointer=""):
+    """``{JSON pointer: value with unit}`` of the numbers ``set_optical_model_value`` reaches in a model document, but
+    those the document marks ``DERIVED``. A list of more than ``LISTED_NUMBERS`` numbers is one entry."""
+    if isinstance(node, dict):
+        if node.get("status") == "DERIVED":
+            return {}
+        items = [(str(key).replace("~", "~0").replace("/", "~1"), value) for key, value in node.items()
+                 if key != "model_version"]
+    elif isinstance(node, list):
+        if len(node) > LISTED_NUMBERS and all(_as_number(value) is not None for value in node):
+            return {pointer: {"numbers": len(node), "indices": f"{pointer}/0 to {pointer}/{len(node) - 1}"}}
+        items = [(str(i), value) for i, value in enumerate(node)]
+    else:
+        number = _as_number(node)
+        if number is None:
+            return {}
+        unit = _member_unit(pointer[1:].split("/"))
+        return {pointer: {"value": number, "unit": unit} if unit else number}
+    return {path: value for token, member in items for path, value in _model_values(member, f"{pointer}/{token}").items()}
+
+
+def _describe_model(model_id, model):
+    """A declared model's kind and editable numbers; a compound's members with the models that hold their surfaces."""
+    entry = {"optical_model_id": model_id, "model_kind": model.get("model_kind")}
+    if model.get("members"):
+        entry["members"] = [{"member_id": m.get("member_id"), "optical_model_id": m.get("model_id")}
+                            for m in model["members"]]
+        entry["detail"] = "a member's surfaces: --ids with its optical_model_id"
+    entry["values"] = _model_values(model)
+    return entry
+
+
 def describe(document, ids=None):
     """Compact object index (``ids`` None) or per-object editing facts (module docstring)."""
     comps = document.get("components") or []
@@ -515,8 +560,7 @@ def describe(document, ids=None):
                 entry["applicability"]["catalog"] = _catalog_band(c["product"].get("optical_sku"))
             if c.get("optical_model_id"):
                 model = (models.get(c["optical_model_id"]) or {}).get("model") or {}
-                entry["optical_model"] = {"optical_model_id": c["optical_model_id"],
-                                          "model_kind": model.get("model_kind")}
+                entry["optical_model"] = _describe_model(c["optical_model_id"], model)
                 entry["ops"] += ["set_component_model", "set_component_product", "update_optical_model",
                                  "set_optical_model_value"]
                 entry["applicability"]["model_valid_band_nm"] = model.get("valid_band_nm")
@@ -536,6 +580,13 @@ def describe(document, ids=None):
             if entry["metric_unit"] is not None and entry["metric_unit"] != t.get("unit"):
                 entry["warning"] = "TARGET_UNIT_MISMATCH"
             details.append(entry)
+        elif ident in models:
+            model = models[ident].get("model") or {}
+            details.append({"id": ident, "kind": "optical_model", **_describe_model(ident, model),
+                            "used_by": [x["instance_id"] for x in comps if x.get("optical_model_id") == ident]
+                            + [m["model_id"] for m in models.values() if any(
+                                part.get("model_id") == ident for part in (m.get("model") or {}).get("members") or [])],
+                            "ops": ["set_optical_model_value", "update_optical_model", "remove_optical_model"]})
         else:
             missing.append(ident)
     return {"objects": details, "missing": missing, "conventions": CONVENTIONS}
@@ -560,7 +611,11 @@ def main(argv=None):
         args = parser.parse_args(argv)
         if args.describe:
             ids = [i for i in args.ids.split(",") if i] if args.ids else None
-            return {"status": "DESCRIBED", **describe(wc.read_json(args.base), ids)}
+            document = wc.read_json(args.base)
+            if not isinstance(document, dict) or document.get("schema") != "opensci.project":
+                raise wc.WorkflowError("PROJECT_INVALID", f"{args.base} is not an OS Optics Project (its schema is not "
+                                       f"opensci.project); 'os-optics project check \"{args.base}\"' says more")
+            return {"status": "DESCRIBED", **describe(document, ids)}
         if args.edits is None or args.out is None:
             raise ValueError("--edits and --out are required (or use --describe)")
         wc.refuse_directory(args.out)

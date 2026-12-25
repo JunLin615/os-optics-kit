@@ -1114,8 +1114,11 @@
       alerts.appendChild(h("div", "inline-alert", t("exhaustedBudgets", { list: exec.budgets.exhausted.join(", ") })));
     }
     if (snap.project_check && snap.project_check.checked && snap.project_check.ok === false) {
-      var pCount = (snap.project_check.problems || []).length || 1;
-      alerts.appendChild(h("div", "inline-alert err", t("validationProblems", { count: pCount })));
+      var problems = snap.project_check.problems || [];
+      var alert = h("div", "inline-alert err", t("validationProblems", { count: problems.length || 1 }));
+      // the first one in the Engine's words (it names the field), so a mistyped key is seen without opening the details
+      if (problems.length && problems[0].message) alert.appendChild(h("div", "alert-problem", problems[0].message));
+      alerts.appendChild(alert);
     }
   }
 

@@ -635,6 +635,11 @@ html, body {
   border-color: var(--err-border);
 }
 
+.inline-alert .alert-problem {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
 /* ─── Power Ledger ────────────────────────────────────────────────── */
 
 .power-hero {
