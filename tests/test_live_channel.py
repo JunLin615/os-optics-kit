@@ -959,7 +959,8 @@ class PathMapTests(unittest.TestCase):
     def test_the_engines_output_in_another_code_page_names_the_project_as_given(self):
         """The Engine writes in the locale's code page (a Chinese Windows: GBK), not in the file system's encoding,
         and escapes on stderr what that page does not hold."""
-        for encoding, name in (("gbk", "透镜.json"), ("ascii:backslashreplace", "é透镜.json")):
+        for encoding, name in (("gbk", "透镜.json"), ("ascii:backslashreplace", "é透镜.json"),
+                               ("latin-1:replace", "é透镜.json")):
             with self.subTest(encoding=encoding), TempDir() as tmp:
                 (tmp / name).write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
                 done = subprocess.run(
@@ -968,9 +969,11 @@ class PathMapTests(unittest.TestCase):
                     env={**fake_env(tmp, "echo"), "PYTHONIOENCODING": encoding})
                 self.assertEqual(done.returncode, 64)
                 self.assertNotIn(b".live-", done.stdout + done.stderr)
-                shown = name.encode(encoding.partition(":")[0], "backslashreplace")
-                self.assertIn(b"error: cannot read the project: '" + shown + b"'", done.stderr)
-                self.assertIn(b"/" + shown + b'"}', done.stdout.replace(b"\\\\", b"/"))
+                codec, _, errors = encoding.partition(":")
+                self.assertIn(b"error: cannot read the project: '" + name.encode(codec, "backslashreplace") + b"'",
+                              done.stderr)
+                self.assertIn(b"/" + name.encode(codec, errors or "strict") + b'"}',
+                              done.stdout.replace(b"\\\\", b"/"))
 
     def test_the_code_page_of_the_locale_is_mapped(self):
         with mock.patch.dict(os.environ), mock.patch("locale.getencoding", return_value="cp936"):

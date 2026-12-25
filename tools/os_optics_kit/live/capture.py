@@ -142,12 +142,15 @@ def _path_map(copy: str, project: str) -> list[tuple[bytes, bytes]]:
     """Byte replacements that turn the private copy's file name back into the Project's wherever the Engine prints
     it: as is (any folder form around it then reads as the Project's path as given), JSON-escaped, and in the
     encoding its output has: ``PYTHONIOENCODING``, else the locale's code page (GBK on a Chinese Windows, where
-    file names are UTF-8), with the escapes stderr writes for a character that encoding does not hold."""
+    file names are UTF-8), with the escapes stderr writes for a character that encoding does not hold, or what the
+    error handler ``PYTHONIOENCODING`` names writes on stdout."""
     names = os.path.basename(copy), os.path.basename(project)
     forms = [[os.fsencode(name) for name in names], [json.dumps(name)[1:-1].encode("ascii") for name in names]]
-    for encoding in (os.environ.get("PYTHONIOENCODING", "").partition(":")[0], locale.getencoding()):
-        with contextlib.suppress(LookupError):  # none named, or no such encoding
-            forms.append([name.encode(encoding, "backslashreplace") for name in names])
+    named, _, errors = os.environ.get("PYTHONIOENCODING", "").partition(":")
+    for encoding, handler in ((named, "backslashreplace"), (named, errors or "strict"),
+                              (locale.getencoding(), "backslashreplace")):
+        with contextlib.suppress(LookupError, UnicodeError):  # none named, no such one, or one that cannot write it
+            forms.append([name.encode(encoding, handler) for name in names])
     return list(dict.fromkeys((old, new) for old, new in forms))
 
 
