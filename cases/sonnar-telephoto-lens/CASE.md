@@ -49,7 +49,7 @@ os-optics results imaging run --monitor image_plane --request imaging-request.js
 | `on_axis_spot` | `spot_rms_mm` | `image_plane` | 0.006 mm, SRC0 | 0.000032 mm, MET |
 | `edge_field_spot` | `spot_rms_mm` | `image_plane` | 0.020 mm, SRC2 | 0.001341 mm, MET |
 
-Both bound the arriving beam's ray-footprint RMS.
+Both read the spot of the run's 2 mm waist beams (about f/21), not of the filled pupil.
 
 ## Baseline
 

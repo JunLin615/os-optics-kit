@@ -74,8 +74,8 @@
     },
     {
       "name": "aspheric-lens",
-      "title": "Even aspheres carry a five-element f/3.5 lens to 25 degree half field",
-      "summary": "Five elements at f/3.5 reach 25 deg half field with even aspheres on four surfaces; a spherical control reaches only 20 deg. The engine reports a scalar diffraction MTF at every field and wavelength.",
+      "title": "Even aspheres widen the field of a five-element lens, compared at f/15.6",
+      "summary": "A 50 mm lens with an f/3.5 stop, evaluated with 1.6 mm radius beams (f/15.6). With even aspheres on four surfaces, light reaches the image plane at 25 deg half field; with spheres only, at 20 deg. Scalar diffraction MTF at every field and wavelength.",
       "path": "cases/aspheric-lens",
       "class": "lens",
       "domain": [
@@ -146,6 +146,7 @@
         "prescription.csv",
         "project.json",
         "studies/aspheric.csv",
+        "studies/full-stop-request.json",
         "studies/optimize-aspheric.json",
         "studies/spherical-control.csv"
       ],

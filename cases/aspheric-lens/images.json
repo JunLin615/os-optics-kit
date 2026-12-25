@@ -28,19 +28,19 @@
       "file": "images/mtf.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "dcb8af7c8f03b8568a3544eae64b9a947fec6a3b2efe5cff27a04bdead7843fb"
+      "sha256": "6fac7bd0b889f04ae9cb1eb0a643bf53265f4e3b2a5c2758dd5f2eeca12f3dcd"
     },
     {
       "file": "images/strehl.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "b0ea67a308a25eebb7e3a010deb2fc697bf6e656afbd364f70103a0ee29021f4"
+      "sha256": "f6d633de456604caf9f81a1182f408a8f6d317945197cbf51a24909d7cb5027d"
     },
     {
       "file": "images/spot.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "8ea9a96657236b8d7f2430100b619d198f6dca0f2eddcad72c4883a4bc254dd3"
+      "sha256": "fdf334b5b8040106f4b1d5eca1d8057bc6e9ce720400bf069bfb15e9ff67d6d3"
     }
   ],
   "project_sha256": "3a21f17579691051de13eeb4ea3a1d46ac45bb89e40f5a41ee043be2d97c22c8",
