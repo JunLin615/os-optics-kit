@@ -1922,6 +1922,7 @@
       : origin === 'unlinked' ? "Published outside any conversation. It is not evidence for this conversation's work."
         : "Published by another conversation in this workspace. It is not evidence for this conversation's work.");
     U.back.textContent = '← ' + LT(req ? 'Back to this requirement' : 'Back to this conversation');
+    relayout();   // the columns start under a banner that reaches over them
   }
 
   // ================================================================================================ selection
@@ -2582,7 +2583,8 @@
       // a phone-wide window puts the bar's right end on a strip of its own under the bar (live.css): the stage starts
       // under whichever is lower
       var te = top.querySelector('.top-end');
-      var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0, ins.top);
+      var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0,
+        bannerB, ins.top);
       y0 = (topBottom + clamp(H * 0.05, 16, 56)) / H;
       y1 = (Math.min(status.offsetTop, H - ins.bottom) - clamp(H * 0.03, 10, 32)) / H;
     }
@@ -2601,6 +2603,7 @@
     show.feat = null;
     setTimeout(function () {
       measureStrip();
+      measureBanner();
       pushSafeRect(true);
       if (vtree.isOpen()) vtree.place();
       if (earlier.isOpen()) earlier.place();
@@ -3082,6 +3085,17 @@
     var b = Math.round(stripEl.getBoundingClientRect().bottom) + 'px';
     if (b !== stripB) $('live-app').style.setProperty('--strip-b', stripB = b);
   }
+  // the reference banner, where it reaches over the columns (a frame too narrow to hold it between them): where it
+  // ends. The columns and the stage start under it (live-example.css, safeRect)
+  var bannerB = 0;
+  function measureBanner() {
+    var app = $('live-app'), seats = $('seats'), results = $('results');
+    var b = scopeUI && !workspaceOn ? scopeUI.bar.getBoundingClientRect() : null;
+    var over = !!b && b.width > 0 && (b.left < seats.offsetLeft + seats.offsetWidth || b.right > results.offsetLeft);
+    bannerB = over ? Math.round(b.bottom) : 0;
+    app.classList.toggle('banner-over', over);
+    app.style.setProperty('--banner-b', bannerB + 'px');
+  }
   // (after a change of the strip's controls: measured at the next frame; the stage's frame follows only if it moved)
   var stripAt = 0;
   function stripSoon() {
@@ -3090,7 +3104,7 @@
       stripAt = 0;
       var was = stripB;
       measureStrip();
-      if (stripB !== was) pushSafeRect(false);
+      if (stripB !== was) { measureBanner(); pushSafeRect(false); }
     });
   }
   var relayoutAt = 0;
@@ -3099,6 +3113,7 @@
     relayoutAt = requestAnimationFrame(function () {
       relayoutAt = 0;
       measureStrip();
+      measureBanner();
       measureStage();
       panels.place();
       pushSafeRect(true);
