@@ -37,6 +37,10 @@
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat {
   position: relative; top: auto !important; height: auto !important; flex: 0 0 auto;
 }
+/* the line of the folded seats: at the column's foot, after the seats when they fill the column */
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-idle {
+  position: static; order: 1; flex: none; align-self: flex-start; margin-top: auto;
+}
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-head {
   height: auto; min-height: 22px; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0;
 }
@@ -113,16 +117,18 @@
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-org {
     order: 4; flex: 0 0 100%; padding: 0; border: 0; font-size: 8.5px; line-height: 1.2; letter-spacing: 0; overflow-wrap: break-word;
   }
-  /* a tab at most as wide as the strip (beside its disclosure): a name longer than that takes a second line (the bar
-     a little taller for it) */
+  /* a tab at most as wide as the strip (beside its disclosure), but never narrower than a long name in two lines needs
+     (a strip shorter than that scrolls): a longer name takes a second line (the bar a little taller for it), the last */
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tabs { container-type: inline-size; }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab {
-    height: auto; min-height: 32px; max-width: calc(100cqw - 20px); padding-block: 3px 4px;
+    height: auto; min-height: 32px; max-width: max(100cqw - 20px, 230px); padding-block: 3px 4px;
   }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .label {
-    white-space: normal; overflow-wrap: anywhere; line-height: 1.15;
+    white-space: normal; overflow-wrap: anywhere; line-height: 1.2;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
-  /* the small line ends at the tab's edge: what the case is doing gives way first, then its agent */
+  /* the small line ends before the tab's mark: what the case is doing gives way first, then its agent, then its tags */
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .sub { overflow-x: clip; }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab :is(.who, .act) { overflow: hidden; text-overflow: ellipsis; }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .act { flex-shrink: 1000; }
   /* the deck: the commands and the activity lanes, half the width each (the rate is at each lane's end, the counts
