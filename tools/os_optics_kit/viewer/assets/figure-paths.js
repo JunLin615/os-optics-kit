@@ -165,24 +165,52 @@
     return marks.join('');
   }
 
+  // Lines of different colours that lie on one another take turns along the path, so that each colour shows.
+  function turns(a, colors, i) {
+    const all = [...new Set(colors)];
+    if (all.length < 2) return '';
+    const dash = 2.4*a.lw;
+    return attr('stroke-linecap','butt') + attr('stroke-dasharray', n(dash)+' '+n(dash*(all.length-1))) +
+      attr('stroke-dashoffset', n(-dash*all.indexOf(colors[i])));
+  }
+
+  // One sample per wavelength is drawn over the last. Give each stretch closer than a stroke its turn; a stretch
+  // where the wavelengths separate stays a solid line of its own colour.
+  function samplePath(line, i, others, colors, a, width, extra) {
+    const near = j => others.map((other, k) => k === i || (colors[k] !== colors[i] && j < other.length &&
+      dist(other[j-1],line[j-1]) < width && dist(other[j],line[j]) < width) ? colors[k] : null).filter(Boolean);
+    const runs = [];
+    for (let j = 1; j < line.length; j++) {
+      const shared = near(j).sort(), key = shared.join();
+      if (runs.at(-1)?.key === key) runs.at(-1).points.push(line[j]);
+      else runs.push({key, shared, points:[line[j-1],line[j]]});
+    }
+    return runs.map(r => path(r.points, colors[i], width, extra + turns(a, r.shared, r.shared.indexOf(colors[i])))).join('');
+  }
+
   function light(ch, a, layout, map, prefix) {
     const {rays,styles} = ch;
     const dense = rays.length > 4;
     const crowded = rays.length >= 8 || (a.mono && dense) || (a.narrow && dense);
     const edges = [], centers = [], segments = new Map();
+    const fans = rays.map(r => layout.pupils ? r.pupils.map(line => line.map(map)) : []);
+    const colors = styles.map(s => s.color);
+    const mixed = !a.mono && ch.waves.length > 1;
     for (const [i, r] of rays.entries()) {
       const {color, dash} = styles[i];
       if (layout.pupils && r.pupils.length) {
-        const samples = r.pupils.map(line => line.map(map));
+        const samples = fans[i];
         const first = samples[0], last = samples.at(-1);
         let fan = '';
         if (first !== last && first.length === last.length && first.length === r.chief.length) {
           fan += shape(envelope(first, last), color, 'none', 0, opacity(crowded ? .012 : dense ? .038 : a.video ? .18 : .107));
         }
-        for (const line of samples) {
+        for (const [k, line] of samples.entries()) {
           const boundary = line === first || line === last;
           const value = crowded ? (boundary ? .35 : .14) : (boundary ? (dense ? .54 : .84) : .32);
-          fan += path(line, color, a.lw*(boundary ? .143 : .106), opacity(value) + (dense ? '' : dash));
+          const width = a.lw*(boundary ? .143 : .106), extra = opacity(value) + (dense ? '' : dash);
+          fan += mixed ? samplePath(line, i, fans.map(f => f[k] || []), colors, a, width, extra) :
+            path(line, color, width, extra);
         }
         edges.push(group(prefix+'fan-'+(i+1), fan));
       }
@@ -200,10 +228,18 @@
           path(r.chief.map(map), color, a.lw*(crowded ? .154 : dense ? .20 : layout.pupils ? .249 : .32), (crowded ? opacity(.74) : '') + dash)));
       }
     }
-    for (const leg of segments.values()) {
+    // A lens parts the chief rays of an oblique field by less than a stroke. They take turns like the ones on one path.
+    const legs = [...segments.values()].map(leg => ({owners:leg.owners, line:[map(leg.p),map(leg.q)],
+      colors:[...new Set(leg.owners.map(i => colors[i]))]}));
+    for (const leg of legs) {
       const waves = new Set(leg.owners.map(i => rays[i].lambda));
       const pen = styles[leg.owners[0]];
-      centers.push(path([map(leg.p),map(leg.q)], waves.size > 1 ? a.common : pen.color,
+      const shared = [...new Set(legs.filter(o => o.line.every((p, i) => dist(p,leg.line[i]) < .36*a.lw)).flatMap(o => o.colors))].sort();
+      if (shared.length > 1) {
+        for (const color of leg.colors) centers.push(path(leg.line, color, .36*a.lw, turns(a, shared, shared.indexOf(color))));
+        continue;
+      }
+      centers.push(path(leg.line, waves.size > 1 ? a.common : pen.color,
         a.lw*(waves.size > 1 ? .36 : .25), waves.size > 1 ? '' : pen.dash));
     }
     const markers = layout.arrows && !prefix.endsWith('detail-') ? group(prefix+'direction',arrows(ch,a,map)) : '';

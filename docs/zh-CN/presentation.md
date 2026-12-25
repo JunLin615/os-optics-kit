@@ -149,8 +149,11 @@ os-optics-kit present build compare/presentation.json
 
 有多个运行时，`init` 会加入：
 
-- 每个运行一张视图，全部使用同一取景范围（`framing_sources`），系统以同一比例显示；
-- `targets-compare`（图类型 `targets`）：每个目标在各运行中的取值，以及界限和判定；
+- 每个运行一张视图，全部使用同一取景范围（`framing_sources`），系统以同一比例显示。如果某个运行在这一范围内
+  只占很小一部分，会得到两张视图：`view-<source>` 使用自己的取景范围，`view-<source>-shared` 使用共同比例，
+  用于对比；
+- `targets-compare`（图类型 `targets`）：每个目标在各运行中的取值，以及界限和判定。目标较多、分图小到难以辨认时，
+  改画成表格，每个目标一行，每个运行一列。也可以把 `layout` 设为 `panels` 或 `table` 自行指定；
 - `views-compare`（类型 `compose`）：视图以 `row` 布局并排；第二个运行是第一个运行调整后的结果时，把 `layout`
   改为 `before-after`。
 
@@ -165,6 +168,9 @@ os-optics-kit present build compare/presentation.json
 布局：`row`、`column`、`grid`、`before-after` 和 `system-plot`（系统视图与结果图并排，如上文的
 `system-and-result`）。在 `presentation.json` 中调整顺序、标签或布局后重新构建即可，例如
 `--set assets.views-compare.layout=column`。分图来自已构建的素材，不需要新的运行。
+
+封闭的镜筒会在视图中挡住透镜。在该视图中加入 `"cut": ["BARREL"]`，镜筒会沿光轴在朝向相机的一侧剖开；加入
+`"hide": ["BARREL"]` 则不画镜筒。两者都使用运行中的部件 ID。
 
 ## 对比已保存的处方
 

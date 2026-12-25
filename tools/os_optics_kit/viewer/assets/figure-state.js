@@ -72,16 +72,50 @@
     return {
       schema, version: 2, plane: view.pl.name, wavelength_nm: defaultWave(view), ...preset(name),
       ...(view.pl.basis ? {basis: view.pl.basis, offset_mm: view.pl.offset} : {}), ...turned(view),
-      labels: labels(view), label_mode: 'auto', fields: 'all', arrows: false, font_percent: 100, detail: null, magnification: 4, frame_mm: null,
+      labels: labels(view), label_mode: 'auto', fields: 'all', arrows: false, input_mm: null, font_percent: 100, detail: null, magnification: 4, frame_mm: null,
     };
   }
 
-  function frame(view) {
-    return (view.sides || [view]).map(s => s.box.slice());
+  // The part of a line from ``mm`` before the point ``to`` on, measured along the unit vector ``d``.
+  function trimmed(line, to, d, mm) {
+    const along = p => (p[0] - to[0]) * d[0] + (p[1] - to[1]) * d[1] + mm;
+    const [a, b] = line, before = along(a), after = along(b);
+    if (before >= 0 || after <= 0) return line;
+    const t = before / (before - after);
+    return [[a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])], ...line.slice(1)];
   }
 
-  function compatible(saved, view, locale) {
-    const bounds = frame(view);
+  // The sides of a view with the light that arrives from its start drawn only over the last ``mm`` before the first
+  // part it meets, and the frame that then holds everything. Light from a drawn emitter keeps its length.
+  function shorten(view, mm) {
+    const sides = view.sides || [view];
+    if (mm == null) return sides;
+    const cut = sides.map(s => {
+      const fixed = s.optics.some(o => o.type === 'emitter');
+      const rays = s.rays.map(r => {
+        const [a, b] = r.chief, length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (fixed || r.parent || !(length > mm)) return r;
+        const d = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+        return {...r, chief: trimmed(r.chief, b, d, mm), pupils: r.pupils.map(line => trimmed(line, b, d, mm))};
+      });
+      const points = rays.flatMap(r => [r.chief, ...r.pupils]).flat()
+        .concat(s.optics.flatMap(o => [o.box.slice(0, 2), o.box.slice(2)]));
+      const box = [0, 1].map(i => points.reduce((v, p) => Math.min(v, p[i]), Infinity))
+        .concat([0, 1].map(i => points.reduce((v, p) => Math.max(v, p[i]), -Infinity)))
+        .map((v, i) => i < 2 ? Math.max(v, s.box[i]) : Math.min(v, s.box[i]));
+      return {...s, rays, box};
+    });
+    if (cut.length === 1) return cut;
+    const left = Math.min(...cut.map(s => s.box[0])), right = Math.max(...cut.map(s => s.box[2]));
+    return cut.map((s, i) => ({...s, box: [left, sides[i].box[1], right, sides[i].box[3]]}));
+  }
+
+  function frame(view, mm = null) {
+    return shorten(view, mm).map(s => s.box.slice());
+  }
+
+  function compatible(saved, view, mm, locale) {
+    const bounds = frame(view, mm);
     if (!Array.isArray(saved) || saved.length !== bounds.length ||
         !saved.every(box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) &&
           box[0] < box[2] && box[1] < box[3])) throw Error(tr(locale, 'Invalid framing.', '画幅坐标无效。'));
@@ -134,6 +168,10 @@
         check(['all','three','five'].includes(file.fields));
         res.fields = file.fields;
       }
+      if (file.input_mm != null) {
+        check(Number.isFinite(file.input_mm) && file.input_mm > 0);
+        res.input_mm = file.input_mm;
+      }
       if (file.frame_mm != null) {
         if (view.pl.basis && (!file.basis || !Number.isFinite(file.offset_mm) ||
             Math.abs(file.offset_mm-view.pl.offset) > 1e-4 ||
@@ -142,7 +180,7 @@
           throw Error(tr(locale, 'The section axes changed. Unlock the frame first.', '截面的坐标轴有变化，请先取消锁定机位。'));
         }
         res.frame_mm = compatible(!Array.isArray(file.frame_mm) ? file.frame_mm : file.frame_mm.map((box, i) =>
-          mirrored[i] && Array.isArray(box) ? [box[0], -box[3], box[2], -box[1]] : box), view, locale);
+          mirrored[i] && Array.isArray(box) ? [box[0], -box[3], box[2], -box[1]] : box), view, res.input_mm, locale);
       }
       if (file.detail != null) {
         check(!view.sides && typeof file.detail === 'string' &&
@@ -187,7 +225,7 @@
     // A batch may include the layout's own preset. Reuse its exact paper
     // dimensions, ink and line weight before applying explicit overrides.
     if (overrides.preset && overrides.preset !== layout.preset) Object.assign(layout, preset(overrides.preset));
-    for (const k of [...toggles, 'wavelength_nm', 'width_mm', 'png_dpi', 'stroke_percent', 'magnification', 'label_mode', 'fields', 'arrows', 'font_percent']) {
+    for (const k of [...toggles, 'wavelength_nm', 'width_mm', 'png_dpi', 'stroke_percent', 'magnification', 'label_mode', 'fields', 'arrows', 'input_mm', 'font_percent']) {
       if (overrides[k] != null) layout[k] = overrides[k];
     }
     if (overrides.detail != null) {
@@ -200,11 +238,11 @@
         layout.detail = detailId(found[0]);
       }
     }
-    if (overrides.lock_frame) layout.frame_mm = frame(view);
+    if (overrides.lock_frame) layout.frame_mm = frame(view, layout.input_mm);
     const resolved = restore(cuts, layout, locale);
     if (file) resolved.matched = start.matched;
     return resolved;
   }
 
-  scope.OSOFigureState = {views, choose, preset, usage, defaults, setup, restore, frame, detailId, validLabel};
+  scope.OSOFigureState = {views, choose, preset, usage, defaults, setup, restore, frame, shorten, detailId, validLabel};
 })(window);

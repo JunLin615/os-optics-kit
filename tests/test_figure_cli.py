@@ -94,6 +94,7 @@ def test_batch_names_are_independent_and_never_replace_existing_files(tmp_path, 
     ["--dpi", "150"], ["--width-mm", "12"], ["--plane", "YY"], ["--preset", "all"],
     ["--layers"], ["--stroke-percent", "300"], ["--wavelength-nm", "NaN"],
     ["--section-index", "-1"], ["--detail", "waist", "--no-pupils"],
+    ["--input-mm", "0"], ["--input-mm", "nan"],
 ])
 def test_invalid_request_has_no_outputs(tmp_path, capsys, args):
     path = put(tmp_path / "input.json", section())

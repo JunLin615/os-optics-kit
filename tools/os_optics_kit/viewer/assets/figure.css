@@ -23,7 +23,7 @@ h1, h2, p { margin: 0; }
 h1 { padding-left: 14px; margin-left: 14px; border-left: 1px solid var(--line); font-size: 15px; font-weight: 600; }
 h2 { font-size: 13px; font-weight: 650; }
 button, input, select, textarea { font: inherit; color: inherit; min-width: 0; margin: 0; accent-color: var(--accent); }
-button, select, input[type="text"], textarea {
+button, select, input[type="text"], input[type="number"], textarea {
   border: 1px solid var(--line); border-radius: 7px; height: var(--control); background: var(--field);
   padding: 0 9px;
 }
