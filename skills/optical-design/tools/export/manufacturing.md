@@ -19,7 +19,7 @@ coaxial Project, in sequence. Not requested: offer it.
   (as in `cad export`), glass (id, name, provenance, n_d, V_d), centre and edge thickness, outline diameter, tolerances, `4/`, and per surface the
   radius (ISO text `R CX`/`CC`/`PL`), conic, asphere, clear and mechanical diameter, sags, form, slope error, `5/`, `6/`,
   roughness, coating, chamfer. Aperture plates apart.
-- Every field is `{value, unit, iso10110, source}`. `source` names the surface table entry
+- Each field: `{value, unit, iso10110, source}`. `source` names the surface table entry
   (`surface_table:...`), the kit's part or the input entry (`spec:defaults.centering`). Table
   numbers are exact decimal texts; edge thickness and sags hold to 1e-6 mm.
 - An ISO 10110 text also has `reading`: `terms` in fixed units (form in nm with `reference_wavelength_nm`), or a
@@ -30,7 +30,7 @@ coaxial Project, in sequence. Not requested: offer it.
 - `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md`.
 - With `--tolerance`: per element `tolerances` (its sampled offsets, contribution and RSS share per target) and
   `not_simulated`; `other_tolerances` belong to no element. Also `DIR/manufacturing-tolerances.csv`.
-- With `--xlsx`, `DIR/manufacturing.xlsx`.
+- `--xlsx`: `DIR/manufacturing.xlsx`.
 - `DIR/loss-log.json`: the `export zmx` loss log shape with `export: "manufacturing"`. Kit entries
   (`source: "kit"`): `SPEC_FIELD_MISSING` (one per element and field), `INDICATION_NOT_READ`,
   `COATING_PERFORMANCE_ONLY`, `DIFFRACTIVE_BASE_SURFACE` (sags without the relief).
