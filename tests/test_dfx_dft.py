@@ -334,7 +334,7 @@ class ExampleTests(unittest.TestCase):
         ratio = self.measure(methods=only_undetermined)[("form_test_uncertainty_ratio", "L1/S1@CLEAR")]
         self.assertEqual((ratio.state, ratio.reason), ("UNRESOLVED", "METHOD_FEASIBILITY_UNDETERMINED"))
 
-    def test_no_requirement_and_uninterpreted_text(self):
+    def test_no_requirement_text_and_indication(self):
         found = self.measure(pv=None, profilometer_u=fx.qualified_u())
         ratio = found[("form_test_uncertainty_ratio", "L1/S1@CLEAR")]
         self.assertEqual((ratio.state, ratio.reason), ("NOT_APPLICABLE", "NO_FORM_REQUIREMENT"))
@@ -342,13 +342,19 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(count.value, Decimal(1), "counts are measured over the clear aperture by default")
         self.assertEqual(count.details["test_domain"], {"kind": "CLEAR_APERTURE", "source": "default",
                                                         "diameter_mm": "36"})
-        spec = spec_document({"schema": "os-optics-kit.lens-spec", "schema_version": 1,
-                              "defaults": {"surfaces": {"*": {"form": "3/ -(0.1)"}}}})
-        found = by_key(run([fx.conic_example()], None, fx.example_methods(profilometer_u=fx.qualified_u()),
-                           spec=spec))
+        methods = fx.example_methods(profilometer_u=fx.qualified_u())
+        found = by_key(run([fx.conic_example()], {"S1": {"form": {"text": "3/ -(0.1)"}}}, methods))
         ratio = found[("form_test_uncertainty_ratio", "L1/S1@CLEAR")]
         self.assertEqual((ratio.state, ratio.reason), ("MISSING_INPUT", "UNINTERPRETED_DECLARATION"))
         self.assertIn("'3/ -(0.1)'", ratio.message)
+        spec = spec_document({"schema": "os-optics-kit.lens-spec", "schema_version": 1,
+                              "defaults": {"surfaces": {"*": {"form": "3/ -(0.1)"}}}})
+        found = by_key(run([fx.conic_example()], None, methods, spec=spec))
+        ratio = found[("form_test_uncertainty_ratio", "L1/S1@CLEAR")]
+        in_nm = self.measure(pv="27.3035", profilometer_u=fx.qualified_u())[
+            ("form_test_uncertainty_ratio", "L1/S1@CLEAR")]
+        self.assertEqual((ratio.state, ratio.value), ("EXACT", in_nm.value), "0.1 x 546.07 nm / 2 = 27.3035 nm")
+        self.assertIn("0.1 fringe spacings of 546.07 nm / 2 = 27.3035 nm PV", ratio.conversion)
         self.assertEqual(found[("form_test_methods_standard_count", "L1/S1@CLEAR")].state, "EXACT")
 
     def test_no_methods(self):

@@ -68,7 +68,6 @@ def _pyplot():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    plt.rcParams.update(LEGACY_RC)
     return plt
 
 
@@ -141,6 +140,7 @@ class Style:
 
 @contextmanager
 def styled(style):
+    """pyplot with the style's settings; the process's own settings are back afterwards."""
     plt = _pyplot()
     rc = LEGACY_RC if style.legacy else style.theme.rc()
     with plt.rc_context(rc):

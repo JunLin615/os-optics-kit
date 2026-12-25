@@ -380,10 +380,10 @@ Beam expander (catalog-free, os-optics 0.14.0). The independent ABCD optimum of 
 
 Aspheric lens ([aspheric-lens](../../cases/aspheric-lens), `studies/optimize-aspheric.json`): five variables (L1
 front radius, L5 back radius, L5 front fourth-order term, L2 front conic, image-plane position) in local ranges, the
-nine spot RMS targets as objectives, the paraxial EFL held at 50 ± 0.25 mm, glass at least 3 mm thick, and the
-vignetting bounded with `rays` constraints (every pupil ray on axis and at 12.5°, at least 75 % at 25°). Same start,
-bounds, requirements and budget (150 evaluations) for both methods; os-optics 0.14.0, wall times on a shared
-machine.
+nine spot RMS targets as objectives (of the case's 1.6 mm beams, about f/15.6), the paraxial EFL held at 50 ± 0.25 mm,
+glass at least 3 mm thick, and the vignetting bounded with `rays` constraints (every pupil ray on axis and at 12.5°,
+at least 75 % at 25°). Same start, bounds, requirements and budget (150 evaluations) for both methods; os-optics
+0.14.0, wall times on a shared machine.
 
 | Method | Status | Evaluations (start / steps / probes) | Feasible | Objective (start 162.0) | 25° F spot (start 86.2 µm) | Wall time |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -72,13 +72,26 @@ ENGINE_JOBS = frozenset({"tests", "windows", "tools", "cases", "browser", "dist"
 # The installed-Engine test suite runs in len(TEST_GROUPS) + 1 jobs, each with one pytest worker per runner core
 # (--dist loadscope: a class, with its setUpClass, stays on one worker): one job per tuple and a last one with every other
 # test file, so each test runs in exactly one group and a new test file joins the last. An entry FILE::CLASS runs that class
-# there and the rest of the file in the group that lists the file (else the last group). The three files below trace dense
-# ray bundles in a few long classes (the longest 167 s of 540 s in run 51391358330) and would hold up the last group.
+# there and the rest of the file in the group that lists the file (else the last group). The files below hold about half
+# of the suite's test time in runs 51449040001 and 51493835924 (tests.xml); the long ones that are left run in the last group.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
     (
         "tests/test_ray_fans_engine.py",
-        "tests/test_field_aberrations_refractive_engine.py",
+        "tests/test_field_aberrations_engine.py",
         "tests/test_field_aberrations_known_mapping_engine.py",
+        "tests/test_field_aberrations_refractive_engine.py",
+        "tests/test_field_aberrations_stop_engine.py",
+        "tests/test_cad_export.py",
+        "tests/test_contrib_engine.py",
+        "tests/test_live_demo.py",
+        "tests/test_live_run_node.py",
+        "tests/test_optimize.py",
+        "tests/test_study_session.py",
+        "tests/test_tolerance_compensation.py",
+        "tests/test_tree_commands.py",
+        "tests/test_tree_portfolio.py",
+        "tests/test_tree_recovery.py",
+        "tests/test_zoom_engine.py",
     ),
 )
 # Tests that load every core themselves, or hold real processes to limits of about a second: they run after the parallel
@@ -211,10 +224,12 @@ DEMO_COMMANDS = ("edit", "sweep", "present")
 RELEASE_PREPARATION = PACKAGE + "_version.py"
 # The Windows job runs these (pytest file patterns) with the selected Engine, with or without a test that needs the
 # Engine: the design tree's file locks, atomic replaces, crash recovery and multi-process stress behave differently on
-# Windows. A changed Kit module selects them when it belongs to the design tree, a tree module imports it, or one of
-# these files imports it; Linux runs every test file a change reaches in the unit job and the Engine test groups.
+# Windows. A change to the design tree, to a module it imports or to the command line that runs it (WINDOWS_COMMANDS)
+# selects those that reach it, a change to any other Kit module only those that import it; Linux runs every test file a
+# change reaches in the unit job and the Engine test groups.
 WINDOWS_TESTS = ("tests/test_tree_*.py",)
 WINDOWS_PACKAGE = "tree"
+WINDOWS_COMMANDS = ("__main__", "cli", "node_tool")
 # How many imports may lie between a changed Kit module and the modules a test imports or the commands it runs for a
 # "pull_request" plan to run that test. A "push" plan runs every test file that reaches the change, at any distance.
 NEAR = 2
@@ -701,14 +716,13 @@ class Repository:
                 {"cli", "__main__"} | {table.get(name) for name in commands} - {None}, feed=feed)
         return self._closures[key]
 
-    def windows_modules(self) -> set[str]:
-        """The Kit modules whose change runs the Windows tests: the design tree, what it imports and what the Windows
-        test files import, directly."""
+    def windows_readers(self, modules: set[str], reaching: set[str]) -> set[str]:
+        """The Windows tests a change to the Kit modules runs, of the test files that reach it (WINDOWS_TESTS)."""
         graph = self.graph()
-        found = {module for module in graph if module == WINDOWS_PACKAGE or module.startswith(WINDOWS_PACKAGE + ".")}
-        found |= {name for module in set(found) for name in graph[module]}
-        found |= {name for rel in self.windows_tests() for name in self.imports_of(rel)}
-        return found & set(graph)
+        tree = {module for module in graph if module == WINDOWS_PACKAGE or module.startswith(WINDOWS_PACKAGE + ".")}
+        tree |= {name for module in set(tree) for name in graph[module]} | set(WINDOWS_COMMANDS)
+        tests = reaching & set(self.windows_tests())
+        return tests if modules & tree else {rel for rel in tests if modules & self.imports_of(rel)}
 
 
 _WORD = re.compile(r"[A-Za-z][\w-]*")
@@ -1007,9 +1021,8 @@ def plan_paths(paths, repo: Repository | None = None, *, event: str = "pull_requ
                 if page_file:  # the server hands these files out; no Python code runs them
                     reaching = {rel for rel in reaching if PAGE_READERS.search(repo.text(rel)) or pure.name in repo.text(rel)}
                 plan.add_tests(reaching, why)
-                if plan.windows is not None and not page_file and (
-                        affected & repo.windows_modules() or named & set(repo.windows_tests())):
-                    plan.windows |= reaching & set(repo.windows_tests())
+                if plan.windows is not None and not page_file:
+                    plan.windows |= repo.windows_readers(affected, reaching) | named & set(repo.windows_tests())
                 if not page_file and affected & repo.check_reach():
                     plan.add("tools", why)
             if path in EVERY_CASE:

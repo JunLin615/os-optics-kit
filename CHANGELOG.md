@@ -29,6 +29,9 @@ that are not in a release yet come first, under "Unreleased".
 - `dfx check` screens the light on each lens surface and the mount around it. From a saved run (`dfx check RUN`) it reads the largest angle of incidence and how far it leaves the coating's stated range. It compares the clear aperture with the mount opening (`mount_opening_diameter_mm` in the requirements file, or the mount of an assembly plan). Where the run lacks some of the rays that reach a surface, the angle is a lower bound and never passes. (#119)
 - With an assembly plan, `dfx check` also reports whether each post holder, post and mount can be lowered straight to its place in the plan's order. Tool access is listed as a gap, because no input declares it. (#119)
 - Case `dfx-review`: a two-lens condenser that meets its optical target and is hard to make, with the `dfx check` rows it gets. (#118)
+- `os-optics-kit node mark REF delivery` and `node commit --mark delivery` answer `criteria_changes`: every criterion that was changed or dropped since the requirement first evaluated it, with the old and new value, the node and its reason, and the result under the original criterion. Changes of the system aperture, the sources and the measurement planes are listed beside it. (#229)
+- Skill page `workflows/delivery-depth/intake-notes.md`: example notes to the user for a production-yield request, a compact handheld design, a request that grows on the way, and the delivery. (#229)
+- `os-optics-kit dfx check` reads ISO 10110-5 form indications (`3/A(B/C) RMSx < D; λ = E`) from the new `form.indication` of the requirements file. The irregularity B is the PV tolerance: a fringe spacing is half the test wavelength, 546.07 nm unless the text states one. The row shows the conversion, or says why a text gives no number. `form.text` is still never interpreted. The Python module `os_optics_kit.iso10110` reads, converts and writes these indications on its own. (#121, #134)
 
 ### Changed
 
@@ -44,6 +47,10 @@ that are not in a release yet come first, under "Unreleased".
 - The external comparisons of the four interop cases were rerun with os-optics 0.19.0, and the case pages and guides name the versions used. The agreement figures are unchanged, except that the metasurface pages give 5.8 % as the largest spot-radius deviation of the test set: the earlier 4.3 % left out the 1.5 degree case. (#54)
 - `cad export` keeps the checked STEP file of a lens whose drawing cannot be laid out on one A3 sheet. The element is `INCOMPLETE` (it was `UNSUPPORTED` with no files), `missing_files` names the PDF and DXF, and the export is `INCOMPLETE` with exit 2.
 - The bundled `public-screening` profile is 2026.12.2. A Project checked without a saved run and mount openings now has `NOT_EVALUATED` DFM rows, so its DFM status is `UNKNOWN`, and `--fail-on warning` or `unknown` exits 1. Give the data, or skip `FAB.AOI.MAX`, `FAB.AOI.RANGE` and `FAB.CA.MOUNT.MIN`.
+- The tolerance, manufacturing table, CAD export and team pages link the delivery-depth rule: what nobody asked for is offered as a next step, not made. A missed criterion of the agent's own is reported as a limitation with a remedy. (#229)
+- The audit page words the Engine's notices, power channels, path endings and common target issues in English and Chinese, with the exact code beside each. (#182)
+- In the workbench, the Command Center's deck is as tall as its content, and its command rows and activity lanes say when a run belongs to another conversation or to none. (#183, #189)
+- `dfx check --spec` uses the `3/` form text of the lens spec, which it used to carry without reading. A spec whose form rows were `NOT_EVALUATED` can now get a decision, so a `--fail-on` result can change. (#121)
 
 ### Fixed
 
@@ -108,6 +115,13 @@ that are not in a release yet come first, under "Unreleased".
 - `cad export` draws small and strongly curved lenses it refused with `DRAWING_DOES_NOT_FIT`. The scale is the largest at which the whole sheet is legible, the ISO 10110 table gives a long radius the width it needs, and the dimension texts and radius leaders of very small parts keep clear of each other.
 - On a `cad export` drawing, the radius leader of a concave surface reaches it from the air side where there is room, instead of through the glass of the rim.
 - The `achromatic-imaging` case says that `studies/sensitivity_imaging.json` runs only through its `workflow.py`, and the refusal of a study parameter without `ops` says when a spec may leave them out.
+- The embedded Live page's `os-optics.ready` names the layout in force when it is sent. A layout the host set while the page still read its example list was reported as the earlier one.
+- Drawing a result plot no longer changes the Matplotlib settings of the Python process, so a later figure in the same process does not depend on an earlier one. (#244)
+- Returning to the Command Center, or reloading the page, shows a result the tab has already shown at once instead of replaying its close-ups. (#187)
+- The banner over another conversation's result stays readable in narrow workbench panes instead of breaking into single letters over the stage. (#189)
+- Live page: Diagnostics no longer shows a scrollbar when its content fits, a seat's name stays clear of the word "thinking", and the assistant's name on command rows follows the language. (#183, #220)
+- Case `aspheric-lens` names the aperture of its figures. The Strehl ratios, spots, MTF and targets are computed with 1.6 mm radius beams, which is f/15.6, not at the lens's f/3.5 stop; the title, both pages, the case sheet and the figures now say so. A new section compares both designs with the stop filled (`studies/full-stop-request.json`): the aspheres keep their advantage off axis, and neither version is a corrected f/3.5 lens. No recorded value changed. (#299)
+- The case sheet of `sonnar-telephoto-lens` says that its two spot targets read the 2 mm waist beams (about f/21), not the filled f/2.4 pupil.
 
 ## 0.10.0
 

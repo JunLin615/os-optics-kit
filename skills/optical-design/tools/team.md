@@ -29,7 +29,7 @@ kind: tool
   `ledger list [--kind K] [--all]`.
 - `route open NAME --intent TEXT [--branch B]`, `route set NAME --status active|paused|stopped --reason TEXT`,
   `route note NAME TEXT [--spent TEXT]`.
-- `task open NAME --mandate TEXT [--role ROLE]`, `task mandate|close NAME TEXT`,
+- `task open NAME --mandate TEXT [--role ROLE]` (scope: `workflows/delivery-depth.md`), `task mandate|close NAME TEXT`,
   `task handoff NAME FILE [--instance LABEL]`, `task instance NAME LABEL --start|--end`.
 - `role list|show ROLE`: lead, optical-staff, mission-staff, tactical-commander, secretary.
 - `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`; mission staff: `review start`.
@@ -66,4 +66,4 @@ os-optics-kit team review start mission
 
 ## Version
 
-0.2.0: who did what (`tools/team/record.md`). 0.1.0: first version.
+0.2.0: who did what.

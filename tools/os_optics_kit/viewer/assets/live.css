@@ -8,8 +8,10 @@
    paper). Triplets (r, g, b) take an alpha where used; the --cv-* ones are read by the canvases and the --gl-* ones
    (0..1 display colours) by the 3D stage (live-theme.js).
    Layouts (prefs.js sets data-os-optics-layout on <html>): this file is the presentation (the broadcast; standalone by
-   default). The engineering workspace (the default when the workbench embeds the page) is live-workspace.css, scoped
-   to data-os-optics-layout="workspace": its docks (.dock), headers (.dock-h), open stage cell (.stage-cell) and
+   default). A page that embeds this one chooses either layout (os-optics.layout): the OS Optics workbench opens the
+   presentation as its Command Center (live-embedded.css) and may switch to the engineering workspace, which is also what
+   an embedded page shows when its host names none. The workspace is live-workspace.css, scoped to
+   data-os-optics-layout="workspace": its docks (.dock), headers (.dock-h), open stage cell (.stage-cell) and
    diagnostics control (.diagbtn) take no part here. */
 :root {
   color-scheme: dark;
@@ -805,6 +807,8 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .lr .ls { font: 600 10.5px/1 var(--mono); color: var(--seat); flex: 0 0 auto; max-width: 7em; overflow: hidden; text-overflow: ellipsis; }
 .lr .lv { font: 600 9.5px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-hi2); flex: 0 0 3.6em; }
 .lr .lx { color: var(--ink-hi2); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.lr .lo { font: 500 10px/1 var(--sans); color: var(--ink-2); border: 1px solid currentColor; border-radius: 3px; padding: 1px 4px; flex: 0 0 auto; }
+.lr .lo:empty { display: none; }
 .lr .lp { color: var(--dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1000 auto; }
 .lr .la { margin-left: auto; font: 500 10px/1 var(--mono); color: var(--dim); flex: 0 0 auto; padding-right: 2px; }
 .lr.edit .lx { color: var(--edit); }

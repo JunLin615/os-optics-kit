@@ -71,8 +71,9 @@ detailed 3D bench, directed automatically. On the left is one seat per design ca
 run it, on the right the results, and along the bottom an instrument deck. Each design case gets a browser-style tab,
 and each tab opens the case's version history. It is opt-in; nothing else changes.
 
-**Two layouts.** In a browser tab of its own the Live page is this broadcast, the *presentation*. Framed by the OS
-Optics workbench it opens as an engineering *workspace* instead:
+**Two layouts.** In a browser tab of its own the Live page is this broadcast, the *presentation*. In a frame, the host
+chooses the layout. The OS Optics workbench opens the presentation as its Command Center and may switch to the
+engineering *workspace*, which is also what a frame shows when its host names no layout:
 
 - one toolbar with the design cases' tabs (each name whole; the tabs wrap to further rows rather than being cut) and
   the camera, hold-view, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces
@@ -87,9 +88,9 @@ Optics workbench it opens as an engineering *workspace* instead:
 - no brand corner and no link that leaves the workbench; the parts of the frame the workbench's floating chat covers
   are kept clear.
 
-What you fold or open stays for that Viewer page's session. The workbench may switch the layout to the presentation
-and back ([embedding](viewer-embedding.md)); its choice is the workbench's. The bullets below describe the page
-itself; the brand corner, the deck and the strands are the presentation's (in the workspace: the Diagnostics drawer).
+What you fold or open stays for that Viewer page's session. The layout is the host's choice
+([embedding](viewer-embedding.md)). The bullets below describe the page itself; the brand corner, the deck and the
+strands are the presentation's (in the workspace: the Diagnostics drawer).
 
 ```bash
 # One command: five lens cases of the kit, worked on at once by three seats
@@ -413,7 +414,8 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
 - **Shots:** the director returns to a wide operations shot (seats, bench, results) and moves in for close-ups:
   - the glass while the Engine computes;
   - the element an edit changed;
-  - the light reaching the image plane when a result lands.
+  - the light reaching the image plane when a result lands. A tab plays this once per result. When the page is built
+    again in that tab (you return from the workbench's chat, or reload), the bench is there at once with its light.
 - **Scene style.** A design is drawn as optics alone or on a laboratory bench (`live case style`, above).
 - **Light on the bench.** A straight lens train may show a faint guide while the run is in progress.
   A folded bench waits for the trace. Light then follows the verified ray segments, turning at each reflection
@@ -438,7 +440,10 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
 - **Deck (presentation; the workspace's Diagnostics drawer):** the recent commands, an activity lane per seat (Engine progress over the last two minutes, with its
   commands and results marked), the interaction rate in events per second with its last five minutes, and the run
   counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a run's end
-  (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
+  (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`). Where the page follows
+  one conversation or requirement, a command row or lane of other work says whose it is, as its tab does (`Not linked to
+  a conversation`, `From another conversation`, `earlier conversation`). In the workbench the deck is as tall as its
+  instruments need, up to about a fifth of the frame.
 - **Thinking pulse:** between two calls of the agent's (nothing runs, nothing reported for 3 seconds) the activity
   panel shows a quiet pulse with the time since the last call, `thinking, 12 s`, and the seat of that call says
   `thinking`. After 3 minutes without a call it reads `waiting`. It claims nothing more: no text of the agent's, no
@@ -753,6 +758,7 @@ requirements under `designs`: `id`, `name`, `statement` (and `title`, `spec` as 
 - **Interactive 3D optical path & traced rays** — reuses the engine's local 3D viewer directly (offline, zero CDN), distinguishes traced branches, drawable rays and recorded plane-crossing rows (working cleanly on `--ray-data summary` runs and runs without observation planes), and pairs the view with branch color chips showing power and termination.
 - **Honest unevaluated geometry** — Project-only views resolve catalog and nominal dimensions through the engine's layout API without running ray tracing; parts lacking resolved dimensions are explicitly tagged as schematic placeholders.
 - **Power ledger** — total input power, power residual, conservation check, stacked channel proportion bar, exact channel values/units (`W`, `mW`, `µW`) and per-element breakdown.
+- **Engine codes in words** — notices, power channels, path endings and target issues read as words in the page's language, each with its exact code (`BULK_LOSS_UNKNOWN`, `UNTRACED_REFLECTION`) beside it for a report.
 - **Execution, integrity & freshness** — separates execution completion (`COMPLETED` vs `PARTIAL` with exhausted budgets), model scope, manifest hash integrity and freshness (`CURRENT` vs `HISTORICAL`).
 - **Target assessments & observation planes** — displays `MET`, `UNMET`, `INDETERMINATE` and `NOT_APPLICABLE` assessments alongside measured values, declared bounds and bounded/untraced power intervals on partial runs.
 - **Bilingual UI (`EN` / `中文`)** — switch display language directly in the top bar without restarting.

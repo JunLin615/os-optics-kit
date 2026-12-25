@@ -1,6 +1,6 @@
 /* OS Optics Live: the engineering workspace layout (<html data-os-optics-layout="workspace">, set by prefs.js before
-   the first paint: the default when the OS Optics workbench embeds the page; the host may switch to the presentation
-   and back over the bridge, os-optics.layout).
+   the first paint: what an embedded page shows until its host names a layout. The host chooses this one or the
+   presentation, and may switch between them, over the bridge: os-optics.layout).
 
    The presentation (live.css alone) is the broadcast: panels floating over a full-bleed stage, an instrument deck at
    the bottom, strands of light between them. The workspace puts the optical model and the design controls first:
@@ -420,6 +420,10 @@
 /* (the word stands where the seat's action chip, RESULT or RUN, would: the chip steps out of sight while it shows, and
    keeps its room, so nothing moves) */
 :root[data-os-optics-layout="workspace"] .seat.thinking .seat-act { visibility: hidden; }
+/* (a name or an agent that would reach under the word ends before it, on the lines it had: live-panels.js clearWord) */
+:root[data-os-optics-layout="workspace"] .seat-head :is(.seat-name, .seat-who).cut {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden;
+}
 
 /* ---------------------------------------------------------------- the diagnostics drawer (the instrument deck) */
 :root[data-os-optics-layout="workspace"] .status {
@@ -431,8 +435,8 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
   grid-auto-rows: var(--ws-deck-row);
   grid-auto-flow: row dense;
-  /* two rows of instruments at most (the stage keeps as much at least), then it scrolls */
-  max-height: calc(2 * var(--ws-deck-row) + 3 * var(--ws-gap)); min-height: 0; overflow-y: auto; scrollbar-width: thin;
+  /* two rows of instruments and the drawer's own rule at most (the stage keeps as much at least), then it scrolls */
+  max-height: calc(2 * var(--ws-deck-row) + 3 * var(--ws-gap) + 1px); min-height: 0; overflow-y: auto; scrollbar-width: thin;
   gap: var(--ws-gap); padding: var(--ws-gap); background: var(--ws-base); border-top: var(--ws-rule) solid var(--ws-border);
 }
 :root[data-os-optics-layout="workspace"] #live-app.ws-diag .status { display: grid; }
@@ -458,6 +462,7 @@
   max-width: 100%; min-width: auto; flex: 0 1 auto; overflow: visible; text-overflow: clip; overflow-wrap: break-word;
 }
 :root[data-os-optics-layout="workspace"] .lr .ls { font: 600 11px/16px var(--ws-code); }
+:root[data-os-optics-layout="workspace"] .lr .lo { font: 500 11px/14px var(--ws-font); padding: 0 4px; }
 :root[data-os-optics-layout="workspace"] .lr :is(.lt, .la) { display: inline; font: 500 10px/16px var(--ws-code); }
 :root[data-os-optics-layout="workspace"] .rate-v b, :root[data-os-optics-layout="workspace"] .num b { text-shadow: none; }
 :root[data-os-optics-layout="workspace"] .rate-v span { display: inline; }

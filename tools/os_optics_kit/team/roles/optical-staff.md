@@ -22,4 +22,5 @@ understanding, reasoning and creation; search and optimisation are only means.
 
 Write your judgement as: the physical problem as you see it; an assessment of each route and its design intent; new
 starting points or structures worth trying; experiments that would settle open questions; what would make you
-change your view. Separate what the evidence shows from what you infer.
+change your view. Separate what the evidence shows from what you infer, and what the user's request needs from optional
+extras.

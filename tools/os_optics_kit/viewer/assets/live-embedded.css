@@ -7,11 +7,12 @@
      - a seat's case name and agents wrap to further lines of the seat (the seats stack in their column as tall as
        their words, and the column scrolls); where the column is the narrow rail (a frame under 640px) a seat shows
        its colour and counts with its case's name under them, the rail's width;
+     - the deck as tall as its instruments' content, up to a share of the frame's height;
      - the result's case and project, the other cases' rows and the deck's command rows wrap instead of cutting;
        the activity lanes name the cases whole (live-panels.js: further lines when one is too short; under 400px
        the commands and the activity each take the deck's width, the deck scrolling); the close-up's caption wraps.
-   The strands, the deck and the close-up stay the presentation's own. Sizes come from the type (em) or the content:
-   no share of the frame. A page of its own (data-os-optics-embedded absent) is untouched. */
+   The strands, the deck and the close-up stay the presentation's own. Sizes come from the type (em) or the content.
+   A page of its own (data-os-optics-embedded absent) is untouched. */
 
 /* ---------------------------------------------------------------- no brand corner */
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] {
@@ -69,7 +70,14 @@
   white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25;
 }
 
-/* ---------------------------------------------------------------- the deck's command rows: a row grows a line */
+/* ---------------------------------------------------------------- the deck: its height, and its command rows */
+/* what its fullest instrument needs (live-panels.js fitDeck), never more than the broadcast's share of the height; the
+   commands beyond that leave at the bottom, fading, and a list that fits does not fade */
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] {
+  --deck-h: clamp(150px, var(--deck-need, 0px), calc(20.6vh + 30px));
+}
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .log.whole { -webkit-mask-image: none; mask-image: none; }
+/* a row grows a line */
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .lr {
   height: auto; min-height: var(--row); flex: 0 0 auto; flex-wrap: wrap; align-items: baseline; gap: 1px 7px;
   white-space: normal; line-height: 1.3;

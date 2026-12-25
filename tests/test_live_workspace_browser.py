@@ -100,6 +100,10 @@ _SIZES = (
     ("full-1920", 1920, 1080, 0, 1),
 )
 _SCALED = ("scaled-1280", 1280, 792, 555, 2)
+#: Playwright's emulated device scale halves the width of a frame that runs in its own process, which the Viewer's
+#: frame does (Origin-Agent-Cluster). A browser at a real scale of 2 does not. The tests that emulate one keep the frame
+#: in the page's process.
+_EMULATED_SCALE_ARGS = ["--disable-site-isolation-trials"]
 _COMBOS = (("dark", "en"), ("light", "zh-CN"), ("light", "en"), ("dark", "zh-CN"))
 def _longest_name() -> str:
     """A case name as long as ``live run --case-title`` takes (NAME_MAX characters), in words."""
@@ -246,7 +250,9 @@ _WS_JS = """() => {
     return null;
   };
   const labels = [];
-  document.querySelectorAll('.tab .label, .tab .who, .seat-name, .seat-who, .dock-t, .f-label, .f-proj, .f-seat, '
+  // (a seat that says "thinking" ends its name before the word: test_live_history_browser.py)
+  document.querySelectorAll('.tab .label, .tab .who, .seat:not(.thinking) .seat-name, .seat:not(.thinking) .seat-who, '
+                            + '.dock-t, .f-label, .f-proj, .f-seat, '
                             + '.top-end > *, .run .rl, .earlier, .hist-n, .hist-span').forEach(e => {
     if (!shown(e) || !e.textContent.trim()) return;
     labels.push({sel: e.id ? '#' + e.id : e.className, text: e.textContent.trim().slice(0, 60), cut: cut(e)});
@@ -589,7 +595,8 @@ def test_workspace_is_the_embedded_default_and_fits_every_frame_theme_language_a
     ws, channel = _cases_channel(tmp_path)
     with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
             sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True,
+                                             args=_EMULATED_SCALE_ARGS)
         try:
             for (theme, locale), on_air in _GRID:
                 s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
@@ -709,7 +716,8 @@ def test_workspace_without_a_design_case_folds_its_columns_and_keeps_the_stage(t
     channel = tmp_path / "ws" / "channel"
     channel.mkdir(parents=True)
     with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True,
+                                             args=_EMULATED_SCALE_ARGS)
         try:
             for (theme, locale), sizes in _EMPTY_GRID:
                 s = _Session(browser, port, server, instance_id, size=_SIZES[0], theme=theme, locale=locale,
@@ -832,6 +840,20 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
             page.wait_for_timeout(800)
             assert frame.evaluate("() => window.__live.workspace.state().layout") == "workspace"
+            # a layout set after the proof, while the page still reads its example list, is the one ready names
+            held: list = []
+            page.route("**/api/examples", lambda route: held.append(route))
+            page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
+            page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
+                                   "&& m.data.type === 'os-optics.auth.proof')", timeout=10000)
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
+            frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+            assert held and not page.evaluate("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')")
+            for route in held:
+                route.continue_()
+            page.wait_for_function("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')", timeout=10000)
+            assert page.evaluate("() => window.__msgs.find(m => m.data.type === 'os-optics.ready').data.layout"
+                                 ) == "presentation"
             ctx.close()
 
             s = _Session(browser, port, server, instance_id, size=size, theme="dark", locale="en", shots=shots)
@@ -905,6 +927,69 @@ _FRAMES_JS = """(() => {
   };
   requestAnimationFrame(step);
 })();"""
+
+
+_DECK_JS = """() => { const d = document.getElementById('status'), L = document.getElementById('cmdlog');
+  const last = [...document.querySelectorAll('#cmdlog-in .lr')].pop();
+  return {deck: d.getBoundingClientRect().height, bar: d.offsetWidth - d.clientWidth, over: d.scrollHeight - d.clientHeight, H: innerHeight,
+          log: L.clientHeight, rows: document.getElementById('cmdlog-in').offsetHeight, faded: getComputedStyle(L).maskImage !== 'none',
+          parts: [...d.querySelectorAll('.dp')].map(p => [p.className, p.scrollHeight - p.clientHeight]),
+          safe: window.__live.safeRect().y1, last: !!last}; }"""
+
+
+def test_diagnostics_and_the_embedded_deck_are_as_tall_as_their_content(tmp_path):
+    """At 1600 x 1000: two rows of instruments fit the Diagnostics drawer without a scrollbar, and it still scrolls in a
+    pane that holds less. The Command Center's deck is as tall as its instruments need: low while there is little to show,
+    taller with more commands, up to its share of the frame, where the oldest rows leave at the bottom."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    channel = tmp_path / "ws" / "channel"
+    vb._live_run(channel, ROOT / "cases" / "achromatic-imaging" / "project.json", tmp_path / "run", case="lens",
+                 case_title="Lens relay", agent="agent-a")
+    with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("light", "en"), ("dark", "zh-CN")):
+                s = _Session(browser, port, server, instance_id, size=("full-1600x1000", 1600, 1000, 0, 1), theme=theme,
+                             locale=locale, shots=shots)
+                s.settle("lens")
+                s.frame.click("#diagbtn")
+                s.settle(None)
+                for size in (("full-1600x1000", 1600, 1000, 0, 1), ("full-1000x1000", 1000, 1000, 0, 1)):   # one row, two
+                    s.resize(size)
+                    s.settle(None)
+                    d = s.frame.evaluate(_DECK_JS)
+                    assert d["over"] <= 0 and d["bar"] == 0, (size, theme, d)
+                    s.shot(f"fit-diagnostics-{size[1]}-{locale}-{theme}")
+                s.resize(_PANES[2])
+                s.settle(None)
+                assert s.frame.evaluate(_DECK_JS)["over"] > 0
+                s.resize(("full-1600x1000", 1600, 1000, 0, 1))
+
+                s.send({"type": "os-optics.layout", "layout": "presentation"})
+                s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+                s.frame.evaluate("() => window.__live.setCamera('wide')")
+                s.settle("lens")
+                s.frame.wait_for_function(_HOME_JS, timeout=10000)
+                s.page.wait_for_timeout(600)
+                low = s.frame.evaluate(_DECK_JS)
+                assert low["deck"] < 0.19 * low["H"] and low["rows"] <= low["log"] and not low["faded"], (theme, low)
+                assert all(over <= 0 for _name, over in low["parts"]), (theme, low)
+                s.shot(f"fit-deck-few-{locale}-{theme}")
+                s.frame.evaluate("""() => { const L = window.__live, a = Object.values(L.live.atts)[0];
+                                            for (let i = 0; i < 20; i++) L.panels.logAction(a, 'edit', 'L1 radius ' + i, 'edit'); }""")
+                s.frame.wait_for_function("() => document.querySelectorAll('#cmdlog-in .lr').length >= 20", timeout=15000)
+                s.page.wait_for_timeout(1500)
+                full = s.frame.evaluate(_DECK_JS)
+                assert full["deck"] > low["deck"] + 30 and full["deck"] <= 0.206 * full["H"] + 31, (theme, low, full)
+                assert full["rows"] > full["log"] and full["faded"] and full["safe"] < low["safe"], (theme, low, full)
+                s.shot(f"fit-deck-many-{locale}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
 
 
 def test_first_reveal_waits_for_the_hosts_layout(tmp_path):
