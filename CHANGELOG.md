@@ -31,6 +31,7 @@ that are not in a release yet come first, under "Unreleased".
 - Case `dfx-review`: a two-lens condenser that meets its optical target and is hard to make, with the `dfx check` rows it gets. (#118)
 - `os-optics-kit node mark REF delivery` and `node commit --mark delivery` answer `criteria_changes`: every criterion that was changed or dropped since the requirement first evaluated it, with the old and new value, the node and its reason, and the result under the original criterion. Changes of the system aperture, the sources and the measurement planes are listed beside it. (#229)
 - Skill page `workflows/delivery-depth/intake-notes.md`: example notes to the user for a production-yield request, a compact handheld design, a request that grows on the way, and the delivery. (#229)
+- `os-optics-kit dfx check` reads ISO 10110-5 form indications (`3/A(B/C) RMSx < D; λ = E`) from the new `form.indication` of the requirements file. The irregularity B is the PV tolerance: a fringe spacing is half the test wavelength, 546.07 nm unless the text states one. The row shows the conversion, or says why a text gives no number. `form.text` is still never interpreted. The Python module `os_optics_kit.iso10110` reads, converts and writes these indications on its own. (#121, #134)
 
 ### Changed
 
@@ -47,6 +48,7 @@ that are not in a release yet come first, under "Unreleased".
 - `cad export` keeps the checked STEP file of a lens whose drawing cannot be laid out on one A3 sheet. The element is `INCOMPLETE` (it was `UNSUPPORTED` with no files), `missing_files` names the PDF and DXF, and the export is `INCOMPLETE` with exit 2.
 - The bundled `public-screening` profile is 2026.12.2. A Project checked without a saved run and mount openings now has `NOT_EVALUATED` DFM rows, so its DFM status is `UNKNOWN`, and `--fail-on warning` or `unknown` exits 1. Give the data, or skip `FAB.AOI.MAX`, `FAB.AOI.RANGE` and `FAB.CA.MOUNT.MIN`.
 - The tolerance, manufacturing table, CAD export and team pages link the delivery-depth rule: what nobody asked for is offered as a next step, not made. A missed criterion of the agent's own is reported as a limitation with a remedy. (#229)
+- `dfx check --spec` uses the `3/` form text of the lens spec, which it used to carry without reading. A spec whose form rows were `NOT_EVALUATED` can now get a decision, so a `--fail-on` result can change. (#121)
 
 ### Fixed
 
