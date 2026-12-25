@@ -79,6 +79,9 @@ Kit 在 `origin.lens` 中保留调用方提供的原始报告。Kit 未独立核
 彼此相等，通光半径取原两面较小值。面号只在各模型内有效，原后表面随第二片进入新模型。
 须另行检查间隙和制造可行性。
 
+组合单元的成员因变异而超出该单元的 `DERIVED` 包络时，包络随之扩大，与 `edit` 相同。其他状态的包络是边界，
+变异会被拒绝（`MEMBER_OUTSIDE_ENVELOPE`）。
+
 `materials.json` 仅记录换材提案，位于配置展开、几何变更和恢复之前。可将文件字节交给
 Lens 的 `audit_material_substitution`。若替换被拒绝，使用流程记录的失败原因。
 引擎在展开配置时拒绝换材提案，`architecture.json` 会在 `materials` 阶段记录

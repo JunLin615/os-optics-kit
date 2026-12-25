@@ -277,6 +277,57 @@ class CompoundUnitTests(unittest.TestCase):
             self.edit("/members/2/pose/position_mm/2", 15.2)
         self.assertIn("MEMBER_OUTSIDE_ENVELOPE", json.dumps(refused.exception.as_dict()))
 
+    def move(self, document=None, **fields):
+        out = ep.apply_edits(document or self.document, [
+            {"op": "transform_member", "model_id": "OBJ", "member_id": "D2", **fields}])["project"]
+        unit = next(m["model"] for m in out["optical_models"] if m["model_id"] == "OBJ")
+        return out, unit, {m["member_id"]: m["pose"] for m in unit["members"]}
+
+    def test_a_member_is_tilted_about_its_own_origin_and_moved_along_its_own_axes(self):
+        tilted, unit, poses = self.move(rotation={"axis": [2, 0, 0], "angle_deg": {"value": 20, "unit": "mrad"}})
+        angle = math.degrees(0.02)
+        for got, want in zip(poses["D2"]["quaternion_wxyz"], axis_angle([1, 0, 0], angle)):
+            self.assertAlmostEqual(got, want, places=12)
+        self.assertEqual(poses["D2"]["position_mm"], [0.0, 0.0, 15.0])
+        self.assertEqual(poses["L1"], self.unit["members"][0]["pose"])
+        self.assertGreater(float(unit["envelope"]["z_max_mm"]), self.back)  # the tilted rim reaches further back
+
+        _, _, moved = self.move(tilted, translation_mm=[0, {"value": 500, "unit": "um"}, 0],
+                                rotation={"axis": [1, 0, 0], "angle_deg": -angle})
+        own_y = qrot(axis_angle([1, 0, 0], angle), [0.0, 1.0, 0.0])
+        for got, want in zip(moved["D2"]["position_mm"], [0.5 * own_y[0], 0.5 * own_y[1], 15.0 + 0.5 * own_y[2]]):
+            self.assertAlmostEqual(got, want, places=12)
+        for got, want in zip(moved["D2"]["quaternion_wxyz"], [1.0, 0.0, 0.0, 0.0]):
+            self.assertAlmostEqual(got, want, places=12)
+
+    def test_a_member_move_that_cannot_be_read_is_refused(self):
+        tilt = {"axis": [1, 0, 0], "angle_deg": 1}
+        for code, fields in (("NOT_FOUND", {"member_id": "D9", "rotation": tilt}),
+                             ("NOT_FOUND", {"model_id": "OBJ-L1", "rotation": tilt}),
+                             ("BAD_ARGUMENT", {}),
+                             ("BAD_ARGUMENT", {"rotation": tilt, "pivot": "frame_origin"}),
+                             ("BAD_ARGUMENT", {"rotation": {"axis": [0, 0, 0], "angle_deg": 1}}),
+                             ("BAD_ARGUMENT", {"translation_mm": [0, 1]}),
+                             ("UNIT_INCOMPATIBLE", {"rotation": {**tilt, "angle_deg": {"value": 1, "unit": "mm"}}})):
+            with self.subTest(fields=fields), self.assertRaises(ep.EditError) as refused:
+                self.move(**fields)
+            self.assertEqual(refused.exception.details["op_code"], code)
+
+    def test_a_study_tilts_a_member_from_where_it_is(self):
+        from os_optics_kit import tolerance_binds
+        from os_optics_kit.sensitivity_analysis import normalize_spec
+        from os_optics_kit.sweep_parameters import substitute
+
+        parameter = {"name": "tilt", "unit": "deg", "ops": [{
+            "op": "transform_member", "model_id": "OBJ", "member_id": "D2",
+            "rotation": {"axis": [1, 0, 0], "angle_deg": "$value"}}]}
+        spec = normalize_spec({"parameters": [parameter]}, base=self.document)["parameters"][0]
+        self.assertEqual((spec["nominal"], spec["steps"]), (0.0, [0.01, 0.1]))
+        unmoved = ep.apply_edits(self.document, substitute(parameter["ops"], 0.0, "deg"))["record"]
+        self.assertEqual(unmoved["base"]["project_hash"], unmoved["result"]["project_hash"])
+        self.assertEqual(tolerance_binds.binding(parameter, self.document)["binds"],
+                         {"element": "OBJ/D2", "surface": None, "field": "tilt_x"})
+
     def test_describe_lists_the_pointers_an_edit_takes(self):
         unit, member = ep.describe(self.document, ["OBJ", "OBJ-L1"])["objects"]
         self.assertEqual(unit["optical_model"]["members"][0], {"member_id": "L1", "optical_model_id": "OBJ-L1"})

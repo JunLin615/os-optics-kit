@@ -16,15 +16,20 @@ Spec (keys; quantities are a bare number in the stated unit or ``{"value": x, "u
       "objective": [{"target": "spot_radius", "goal": 0, "scale": 0.02}],   # goal, scale in the target unit
       "compensators": [{"name": "refocus", "unit": "mm", "ops": [... "$value" ...],
                         "nominal": 0, "bounds": [-1, 1], "tolerance": 0.001}],
-      "max_evaluations": 100, "max_sweeps": 4, "cost_tolerance": 1e-6
+      "max_evaluations": 100, "max_sweeps": 4, "cost_tolerance": 1e-6,
+      "line_search": "parabolic"                         # the default; "golden": golden-section steps only
     }
 
 The objective is ``sum(((value - goal) / scale) ** 2)`` over the objective targets of one run; only exact values
 (``workflow_common.target_value_use`` kind ``EXACT``) enter it. A compensator's ops are applied to the as-built
 Project with ``"$value"`` = nominal + offset (as tolerance parameters), so a transform op moves or tilts the as-built
 component further; its offset is searched within ``bounds`` (offsets, compensator unit) to within ``tolerance``
-(default 1e-3 of the bounds width). Solver: cyclic coordinate descent, one golden-section line search over the full
-bounds per compensator per sweep, starting at offset 0; converged when a single compensator's line search finished,
+(default 1e-3 of the bounds width). Solver: cyclic coordinate descent, one line search over the full bounds per
+compensator per sweep, starting at offset 0. ``line_search`` ``parabolic`` steps to the minimum of the parabola through
+the three best trials while that stays well inside the bracket, else takes a golden-section step (Brent's method);
+``golden`` takes golden-section steps only. Both end with the minimum bracketed to ``tolerance``. The plan records the
+method; a plan without one (recorded before there was a choice, or a locked-focus plan) is solved with ``golden``, and a
+resume of such a study keeps it. Converged when a single compensator's line search finished,
 or when a full sweep improved the objective by at most ``cost_tolerance``. A trial whose objective target has no
 exact value (bounded, outside the model, unknown or ungraded) is infeasible: it is kept in the trace with ``cost``
 null and never selected.
@@ -58,7 +63,7 @@ is terminated only when one sample's evaluation passes ``engine_runs`` times the
 
 Identity: each sample request carries the plan (label ``compensation_plan``) and the SHA-256 of its result-affecting
 settings (label ``evaluation_sha256``, ``plan_identity``: objective terms, compensators with their ops, nominal,
-bounds and tolerance, ``max_evaluations``, ``max_sweeps``, ``cost_tolerance``), which enters the request hash. A
+bounds and tolerance, ``max_evaluations``, ``max_sweeps``, ``cost_tolerance``, ``line_search``), which enters the request hash. A
 resume with a changed plan therefore runs the compensated samples again (the nominal run is kept); a change that
 leaves these settings as they are (a description, whether a nominal was given or read from the base Project) keeps
 them. An evaluation interrupted after its as-built run is run again on resume: the saved as-built run directory alone
@@ -98,6 +103,8 @@ WORSE_TOLERANCE = 1e-9
 SAME_FIELD_TOLERANCE = 1e-12
 DEFAULTS = {"max_evaluations": 100, "max_sweeps": 4, "cost_tolerance": 1e-6}
 TRACE_LIMIT = 200
+PARABOLIC, GOLDEN = "parabolic", "golden"
+LINE_SEARCHES = {PARABOLIC: "parabolic or golden-section steps (Brent)", GOLDEN: "golden-section line search"}
 _INVPHI = (math.sqrt(5.0) - 1.0) / 2.0
 
 
@@ -110,10 +117,11 @@ def _positive_int(raw, key):
     return value
 
 
-def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
+def normalize(raw, *, document, targets, units, parameter_names, enabled=True, line_search=PARABOLIC):
     """The validated compensation of a tolerance spec, or None when it is off (absent, ``enabled: false`` or
     ``enabled`` False here). ``document``: the base Project (nominals of set_* ops); ``targets``: target ids of the
-    base Project; ``units``: ``{target id: unit}``; ``parameter_names``: tolerance parameter names (no clash)."""
+    base Project; ``units``: ``{target id: unit}``; ``parameter_names``: tolerance parameter names (no clash);
+    ``line_search``: the method of a plan that states none."""
     from . import parameters as params
 
     if raw is None or not enabled:
@@ -122,7 +130,9 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
         raise wc.WorkflowError("SPEC_INVALID", "compensation must be an object")
     known = {"enabled", "objective", "compensators", "max_evaluations", "max_sweeps", "cost_tolerance",
              "description"}
-    if "conditions" in raw:
+    if "conditions" not in raw:
+        known.add("line_search")
+    else:
         known.update(("conditions", "components", "focus_offsets_mm", "imaging", "assembly", "constraint_policy"))
     unknown = sorted(set(raw) - known)
     if unknown:
@@ -187,10 +197,16 @@ def normalize(raw, *, document, targets, units, parameter_names, enabled=True):
     plan = {"objective": terms, "compensators": out, "max_evaluations": _positive_int(raw, "max_evaluations"),
             "max_sweeps": _positive_int(raw, "max_sweeps"), "cost_tolerance": float(cost_tolerance),
             "objective_definition": "sum over objective targets of ((value - goal) / scale)^2",
-            "solver": "cyclic coordinate descent, golden-section line search within bounds, start at offset 0"}
+            "solver": f"cyclic coordinate descent, {LINE_SEARCHES[GOLDEN]} within bounds, start at offset 0"}
     if "conditions" in raw:
         from . import locked_focus
         return locked_focus.normalize(raw, plan, document, units)
+    method = raw.get("line_search", line_search)
+    if method not in LINE_SEARCHES:
+        raise wc.WorkflowError("SPEC_INVALID", f"compensation.line_search must be one of {list(LINE_SEARCHES)}")
+    if method != GOLDEN:  # golden: the plan (and its identity) of a study from before there was a choice
+        plan.update(line_search=method, solver=f"cyclic coordinate descent, {LINE_SEARCHES[method]} within bounds, start "
+                    "at offset 0")
     return plan
 
 
@@ -214,11 +230,12 @@ IDENTITY_KEYS = {"objective": ("target", "unit", "goal", "scale"),
 def plan_identity(plan):
     """SHA-256 of the settings of a normalized plan that decide a compensated result: the objective terms, the
     compensators (name, unit, nominal, ops, bounds, tolerance) and the solver settings ``max_evaluations``,
-    ``max_sweeps`` and ``cost_tolerance``. Descriptions (``nominal_source``, ``objective_definition``, ``solver``)
+    ``max_sweeps``, ``cost_tolerance`` and ``line_search`` (left out for ``golden``). Descriptions (``nominal_source``, ``objective_definition``, ``solver``)
     are left out."""
     basis = {key: [{field: entry.get(field) for field in fields} for entry in plan[key]]
              for key, fields in IDENTITY_KEYS.items()}
-    basis.update({key: plan[key] for key in ("max_evaluations", "max_sweeps", "cost_tolerance")})
+    basis.update({key: plan[key] for key in ("max_evaluations", "max_sweeps", "cost_tolerance", "line_search")
+                  if key != "line_search" or plan.get(key, GOLDEN) != GOLDEN})
     if "conditions" in plan:
         basis.update({key: plan[key] for key in ("conditions", "components", "focus_offsets_mm", "imaging",
                                                 "assembly", "constraint_policy", "acceptance_enabled") if key in plan})
@@ -403,7 +420,7 @@ def objective_value(record, terms):
     return cost, values
 
 
-def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance, start_cost=None):
+def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance, start_cost=None, line_search=GOLDEN):
     """Minimise ``evaluate(offsets) -> cost`` over the compensator offsets within their bounds (module docstring).
 
     ``evaluate`` raises SolveFailure for a failed trial (the solve stops, FAILED) and NotExact for an infeasible one
@@ -412,6 +429,7 @@ def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance
     Returns ``{state, reason, offsets, cost, start_cost, evaluations, sweeps, converged, at_bounds, trace}``; never
     raises for a failed trial."""
     names = [c["name"] for c in compensators]
+    search = _golden_search if line_search == GOLDEN else _parabolic_search
     trace, cache = [], {}
     best = {"offsets": {n: 0.0 for n in names}, "cost": start_cost}
     count = {"n": 0}
@@ -455,7 +473,7 @@ def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance
             sweeps += 1
             before = best["cost"]
             for comp in compensators:
-                _line_search(f, best, comp)
+                search(f, best, comp)
             if len(compensators) == 1 or before - best["cost"] <= cost_tolerance:
                 converged = True
                 break
@@ -468,8 +486,8 @@ def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance
                                "message": "no trial gave exact objective values", "evaluations": count["n"]},
                       False, sweeps)
     if not converged:
-        # One golden-section search down to the tolerance for each compensator in turn. Several need a second sweep, which
-        # shows that the first one settled.
+        # One golden-section search down to the tolerance for each compensator in turn (parabolic steps usually need about
+        # half of it). Several need a second sweep, which shows that the first one settled.
         sweep = sum(2 + math.ceil(math.log((c["bounds"][1] - c["bounds"][0]) / c["tolerance"]) / -math.log(_INVPHI))
                     for c in compensators)
         needed = f"the search takes about {sweep}" if len(compensators) == 1 else \
@@ -489,7 +507,51 @@ def solve(evaluate, compensators, *, max_evaluations, max_sweeps, cost_tolerance
     return out
 
 
-def _line_search(f, best, comp):
+def _parabolic_search(f, best, comp):
+    """Brent's search of one compensator's offset over its bounds, the others at the best point: it starts at that point,
+    whose cost is known, and ends when the bracket reaches no further than the tolerance from the best offset."""
+    name, (a, b), tol = comp["name"], comp["bounds"], comp["tolerance"]
+    base = dict(best["offsets"])
+
+    def g(x):
+        return f({**base, name: x})
+
+    least = tol / 2.0  # the shortest step: two of them bracket the minimum to the tolerance
+    x = w = v = base[name]  # the best offset, the second best and the one before it
+    fx = fw = fv = g(x)
+    step = previous = 0.0
+    while max(x - a, b - x) > tol:
+        middle, parabola = (a + b) / 2.0, None
+        if abs(previous) > least and math.isfinite(fx + fw + fv):
+            r, q = (x - w) * (fx - fv), (x - v) * (fx - fw)
+            p, q = (x - v) * q - (x - w) * r, 2.0 * (r - q)
+            # inside the bracket, and shorter than half the step before the last one
+            if q and a < x + p / q < b and abs(p / q) < abs(previous) / 2.0:
+                parabola = p / q
+                if min(x + parabola - a, b - x - parabola) < tol:
+                    parabola = math.copysign(least, middle - x)
+        if parabola is None:
+            previous = (a if x >= middle else b) - x
+            step = (1.0 - _INVPHI) * previous
+        else:
+            previous, step = step, parabola
+        u = x + (step if abs(step) >= least else math.copysign(least, step))
+        fu = g(u)
+        if fu <= fx:
+            a, b = (x, b) if u >= x else (a, x)
+            v, fv, w, fw, x, fx = w, fw, x, fx, u, fu
+        else:
+            a, b = (u, b) if u < x else (a, u)
+            if fu <= fw or w == x:
+                v, fv, w, fw = w, fw, u, fu
+            elif fu <= fv or v in (x, w):
+                v, fv = u, fu
+    for edge in comp["bounds"]:  # as in the golden-section search
+        if abs(edge - x) <= tol:
+            g(edge)
+
+
+def _golden_search(f, best, comp):
     """Golden-section search of one compensator's offset over its bounds, the others at the best point."""
     name, (a, b), tol = comp["name"], comp["bounds"], comp["tolerance"]
     base = dict(best["offsets"])
@@ -591,7 +653,8 @@ def compensate(request, record, sample_dir, plan, run=None, limits=None):
         zero = None
     reproduces = zero is not None and wc.canonical_digest(zero) == wc.canonical_digest(request["project"])
     solved = solve(evaluate, compensators, max_evaluations=plan["max_evaluations"], max_sweeps=plan["max_sweeps"],
-                   cost_tolerance=plan["cost_tolerance"], start_cost=start_cost if reproduces else None)
+                   cost_tolerance=plan["cost_tolerance"], start_cost=start_cost if reproduces else None,
+                   line_search=plan.get("line_search", GOLDEN))
     shutil.rmtree(sample_dir / "compensation", ignore_errors=True)
     block.update({"evaluations": solved["evaluations"], "sweeps": solved["sweeps"], "converged": solved["converged"],
                   "trace": solved["trace"], "best_trial": {"offsets": solved["offsets"], "cost": solved["cost"],

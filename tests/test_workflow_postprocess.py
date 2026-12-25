@@ -226,6 +226,13 @@ class PlotAndReportTests(unittest.TestCase):
         self.assertTrue(power["conserved"])
         self.assertIn("received power [W]", Path(power["out"]["svg"]).read_text(encoding="utf-8"))
 
+    def test_a_figure_with_nothing_to_name_draws_no_legend_and_no_warning(self):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.pr.plot_histogram([None], "mm", self.dir / "plots", "empty", title="no values")
+
     def test_power_plot_preserves_unknown_and_bound_states(self):
         from unittest.mock import Mock, patch
         monitors = [

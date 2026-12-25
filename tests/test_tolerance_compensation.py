@@ -66,6 +66,68 @@ def _request():
 
 # --------------------------------------------------------------------------------------------- solver
 
+SMOOTH = {"bowl": lambda x: (x - 0.3) ** 2, "spot": lambda x: 0.01 + (x + 0.45) ** 2 + 0.4 * (x + 0.45) ** 4,
+          "kink": lambda x: abs(x - 0.123), "flat": lambda x: 1.0 if abs(x) > 0.6 else (x - 0.5) ** 2,
+          "edge": lambda x: (x - 0.99995) ** 2}
+
+
+@pytest.mark.parametrize("name", list(SMOOTH))
+def test_both_line_searches_find_the_minimum_to_the_tolerance(name):
+    cost = SMOOTH[name]
+    found = {method: cm.solve(lambda o: cost(o["refocus"]), [COMP], max_evaluations=200, max_sweeps=2, cost_tolerance=0.0,
+                              start_cost=cost(0.0), line_search=method) for method in cm.LINE_SEARCHES}
+    least = min((cost(i / 50000.0), i / 50000.0) for i in range(-50000, 50001))[1]
+    for out in found.values():
+        assert abs(out["offsets"]["refocus"] - least) <= 1.2 * COMP["tolerance"]
+
+
+def test_parabolic_steps_need_less_than_half_the_evaluations_of_a_two_compensator_solve():
+    pair = [dict(COMP, name="a"), dict(COMP, name="b")]
+
+    def cost(o):
+        return 0.02 + (o["a"] - 0.2) ** 2 + (o["b"] + 0.4) ** 2 + 0.1 * (o["a"] * o["b"]) ** 2
+
+    golden, parabolic = (cm.solve(cost, pair, max_evaluations=400, max_sweeps=6, cost_tolerance=1e-6, start_cost=cost(
+        {"a": 0.0, "b": 0.0}), line_search=method) for method in (cm.GOLDEN, cm.PARABOLIC))
+    assert golden["state"] == parabolic["state"] == cm.SOLVED
+    assert parabolic["evaluations"] < 0.5 * golden["evaluations"]
+    assert parabolic["cost"] <= golden["cost"] + 1e-6
+
+
+def test_the_plan_records_its_line_search_and_one_without_it_is_golden():
+    raw = {"objective": [{"target": "spot", "scale": 1}], "compensators": [
+        {**COMP, "ops": [{"op": "transform", "translation_mm": [0, 0, "$value"]}]}]}
+    kw = {"document": {}, "targets": ["spot"], "units": {"spot": "mm"}, "parameter_names": []}
+    new, old = cm.normalize(raw, **kw), cm.normalize({**raw, "line_search": "golden"}, **kw)
+    assert new["line_search"] == "parabolic" and "Brent" in new["solver"]
+    assert "line_search" not in old and "golden" in old["solver"]  # the plan of a study recorded before the choice
+    assert cm.normalize(raw, line_search=cm.GOLDEN, **kw) == old
+    assert cm.plan_identity(new) != cm.plan_identity(old)
+    with pytest.raises(wc.WorkflowError, match="line_search"):
+        cm.normalize({**raw, "line_search": "newton"}, **kw)
+
+
+@engine
+def test_resuming_a_study_recorded_before_the_choice_keeps_its_golden_samples(tmp_path):
+    from os_optics_kit import tolerance_study as ts
+
+    spec = json.loads(REFOCUS.read_text(encoding="utf-8"))
+    spec["samples"], spec["max_evaluations"] = 1, 2
+    old = copy.deepcopy(spec)
+    old["compensation"]["line_search"] = "golden"
+    kw = {"spec_dir": REFOCUS.parent, "plots": False, "report": False, "evaluator": "session"}
+    ts.run_tolerance(old, tmp_path / "study", **kw)
+    before = json.loads((tmp_path / "study/samples/s0001/sample.json").read_text(encoding="utf-8"))
+    summary = ts.run_tolerance(spec, tmp_path / "study", resume=True, **kw)
+    assert ts.compact(summary)["execution"]["ran"] == 0
+    assert "golden" in summary["compensation"]["solver"]["solver"]
+    ts.run_tolerance(spec, tmp_path / "new", **kw)
+    after = json.loads((tmp_path / "new/samples/s0001/sample.json").read_text(encoding="utf-8"))
+    assert after["compensation"]["evaluations"] < before["compensation"]["evaluations"]
+    old_cost, new_cost = (r["compensation"]["objective"]["compensated"]["cost"] for r in (before, after))
+    assert new_cost == pytest.approx(old_cost, rel=1e-3)
+
+
 def test_solve_finds_interior_minimum_and_starts_at_as_built():
     out = cm.solve(lambda o: (o["refocus"] - 0.3) ** 2, [COMP], max_evaluations=60, max_sweeps=3,
                    cost_tolerance=1e-12, start_cost=0.09)
@@ -1064,8 +1126,8 @@ def test_engine_interrupted_plain_tolerance_sample_is_still_read_back(tmp_path):
 
 @engine
 def test_engine_worker_time_stop_counts_every_engine_run_of_a_sample(tmp_path, monkeypatch):
-    """Two workers and a 1 s limit per Engine run (each run of this design takes a fraction of it): about 34 trials
-    make one sample longer than a single run's limit, and the sample is still solved, not terminated."""
+    """Two workers and a 1 s limit per Engine run (each run of this design takes a fraction of it): about 34 golden-section
+    trials make one sample longer than a single run's limit, and the sample is still solved, not terminated."""
     from os_optics_kit import tolerance_study as ts
     from os_optics_kit.study import execute as ex
 
@@ -1073,6 +1135,7 @@ def test_engine_worker_time_stop_counts_every_engine_run_of_a_sample(tmp_path, m
     spec = _refocus(0.0)
     spec["samples"], spec["max_evaluations"] = 1, 2
     spec["compensation"]["compensators"][0]["tolerance"] = 1e-6
+    spec["compensation"]["line_search"] = "golden"
     summary = ts.run_tolerance(spec, tmp_path / "s", spec_dir=REFOCUS.parent, plots=False, report=False,
                                workers=2, limits={"time_limit_s": 1.0})
     brief = ts.compact(summary)

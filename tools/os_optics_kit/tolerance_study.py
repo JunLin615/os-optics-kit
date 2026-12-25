@@ -84,7 +84,8 @@ or unavailable values and unrelated diagnostics remain visible in the sample rec
 Compensation (optional; --no-compensation ignores it and gives the same samples): every sample is recorded in three
 stages, nominal (s0000), as_built (the sample record) and compensated (the as-built Project with the compensator
 offsets that minimise sum(((value - goal) / scale)^2) over exact objective target values, found by coordinate
-descent with golden-section line searches within the bounds, starting at offset 0). Before any run the compensator
+descent with parabolic line searches in a safeguarded bracket within the bounds, starting at offset 0; "line_search":
+"golden" takes golden-section steps only). Before any run the compensator
 ops must apply at offset 0 and both bounds (SPEC_INVALID), leave the base Project unchanged at offset 0
 (NOMINAL_MISMATCH) and leave every as-built sample unchanged at offset 0 (COMPENSATOR_OVERLAP: a set_* compensator on
 a field a parameter perturbs). Each sample's solve state is SOLVED, FAILED with a reason (AS_BUILT_ERROR,
@@ -267,8 +268,10 @@ def zero_offset_check(rows, nominal_row, targets):
 # --------------------------------------------------------------------------------------------- study
 
 def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_tolerance, plots, report,
-          compensation=True, evaluator="run_project", keep_runs=None, replay_samples=None):
-    """Validate, draw or replay, and prepare the study header before creating an output directory."""
+          compensation=True, evaluator="run_project", keep_runs=None, replay_samples=None,
+          line_search=comp_mod.PARABOLIC):
+    """Validate, draw or replay, and prepare the study header before creating an output directory. ``line_search``: the
+    compensation's search where the spec states none."""
     document, base_info = sa.resolve_base(spec, spec_dir=spec_dir, base=base, base_path=base_path, build=build)
     normalized = normalize_spec(spec, build=build, base=document, seed=seed, samples=samples,
                                 zero_tolerance=zero_tolerance)
@@ -285,7 +288,8 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     if "physical_groups" in normalized and compensation and isinstance(raw_plan, dict) and raw_plan.get("enabled", True):
         groups.check_assessment_ops(raw_plan)
     plan = comp_mod.normalize(raw_plan, document=document, targets=list(units), units=units,
-                              parameter_names=[p["name"] for p in parameters], enabled=compensation)
+                              parameter_names=[p["name"] for p in parameters], enabled=compensation,
+                              line_search=line_search)
     physical = None
     if "physical_groups" in normalized:
         if build is not None:
@@ -327,6 +331,13 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     return normalized, document, header, targets, drawn, physical
 
 
+def _recorded_line_search(study_dir):
+    """The compensation search of the study a resume continues, so that a kit with another default keeps its samples."""
+    path = Path(study_dir) / "study.json"
+    plan = (wc.read_json(path).get("normalized") or {}).get("compensation") if path.is_file() else None
+    return comp_mod.PARABOLIC if plan is None else plan.get("line_search", comp_mod.GOLDEN)
+
+
 def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spec_dir=None, overwrite=False,
                    seed=None, samples=None, zero_tolerance=False, resume=False, plots=True, report=True,
                    outputs=None, compensation=True, evaluator="run_project", keep_runs=None, replay_samples=None):
@@ -338,7 +349,8 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
     normalized, document, header, targets, drawn, physical = _draw(
         spec, base=base, build=build, base_path=base_path, spec_dir=spec_dir, seed=seed, samples=samples,
         zero_tolerance=zero_tolerance, plots=plots, report=report, compensation=compensation,
-        evaluator=evaluator or "run_project", keep_runs=keep_runs, replay_samples=replay_samples)
+        evaluator=evaluator or "run_project", keep_runs=keep_runs, replay_samples=replay_samples,
+        line_search=_recorded_line_search(study_dir) if resume else comp_mod.PARABOLIC)
     parameters = normalized["parameters"]
     plan = normalized.get("compensation")
     sample_labels = {"role": "sample"} if plan is None else {

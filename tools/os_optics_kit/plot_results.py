@@ -124,6 +124,8 @@ class Style:
             ax.set_title(self.title_override or text, **kwargs)
 
     def legend(self, ax, **kwargs):
+        if not ax.get_legend_handles_labels()[0]:
+            return  # nothing to name
         if self.legacy:
             ax.legend(**kwargs)
             return

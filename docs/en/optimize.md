@@ -110,6 +110,24 @@ the status `STOPPED`, with the best feasible evaluation as `best`. A last point 
 constraint scales), as SLSQP lands on a binding nonlinear constraint, counts as on it. Use `slsqp`, or a smaller constraint `scale` (a
 stiffer penalty), when a constraint is expected to bind.
 
+Choosing the method. For spot RMS objectives, start with `slsqp`, above all when there are fewer spot targets than
+variables. `trf` estimates the curvature from the residuals' first derivatives, so two spot targets show it two directions
+of a 14-variable design; `slsqp` builds its estimate up from successive gradients. Use `trf` when `rays` limits bind:
+`slsqp` steps through a limit whose derivative reads zero, and on the aspheric lens it stayed at the start. When a search
+stalls, rerun with the other method from the same start; the history shows which one got further. Best feasible objective
+(sum of squared spot RMS / 0.01 mm) after a number of evaluations, same start and limits for both, os-optics 0.19.0:
+
+| Design | Variables / spots | Limits | Start | `trf` after 40, 120 | `slsqp` after 40, 120 |
+| --- | --- | --- | --- | --- | --- |
+| Cemented doublet, front radius 3 % off | 4 / 3 | none | 17.5 | 0.0030, 0.0008 | 0.0008, 0.0008 (converged at 109) |
+| Sonnar telephoto lens, two radii off | 5 / 2 | `rays` | 0.347 | 0.0233, 0.0135 | 0.0154, 0.0124 |
+| The same lens, all radii free, five off | 14 / 2 | `rays`, EFL | 1.27 | 0.120, 0.0184 | 0.0245, 0.0110 |
+| Aspheric lens of [Verification](#verification) | 5 / 9 | `rays` bind, EFL, thickness | 162 | 97.1, 94.1 | 161.9, 161.9 |
+| Cemented doublet, front radius and image plane only | 2 / 3 | none | 17.5 | 0.00076, 0.00076 (converged at 64) | 0.00084 (converged at 26) |
+
+After 400 evaluations the 14-variable search reached 0.0115 with `trf` and 0.00045 with `slsqp`. `x_scale: "jac"` gave
+`trf` no consistent gain on the first four.
+
 ## Parallel probes
 
 Finite-difference probes are most of a search's evaluations: a central-difference Jacobian of n variables is 2n
@@ -274,8 +292,8 @@ itself), `history.jsonl` (one line per engine evaluation: `index`, `role` (`star
 
 A centre and an edge of sound thickness can enclose a point where the two surfaces almost meet, and two lenses can
 close up at their rims while the vertices stay apart. `best.geometry` measures both on the best Project: the smallest
-thickness of every glass element and the smallest air gap between neighbouring glass bodies, with the certified search
-of [`dfx`](dfx.md). With `robust`, every directly reviewed candidate has the same record in `robust.reviews[]`. It
+thickness of every glass element and the smallest gap between neighbouring lenses and mirrors, tilted, decentred and
+folded layouts included ([how it is measured](dfx.md#walls-and-air-gaps)). With `robust`, every directly reviewed candidate has the same record in `robust.reviews[]`. It
 runs on promoted candidates only, not at each search step, and it **reports**: the ranking, the status, the exit code
 and `best-project.json` are the same whatever it finds. To make a thickness steer the search, use a `solids`
 constraint or a [policy](constraint-policy.md) rule.
@@ -284,17 +302,18 @@ constraint or a [policy](constraint-policy.md) rule.
 
 | Status | Meaning |
 | --- | --- |
-| `GEOMETRY_ERROR` | surfaces cross, or a profile is not defined: the part cannot exist |
-| `UNRESOLVED` | not decided: a surface shape the search does not describe, a tilted or decentred pair too close for its bound, a limit that is not decided, or `error` when the check could not run |
+| `GEOMETRY_ERROR` | surfaces cross, two bodies share volume, or a profile is not defined: the part cannot exist |
+| `UNRESOLVED` | not decided: a surface shape the search does not describe, a gap too close to contact to tell, a limit that is not decided, or `error` when the check could not run |
 | `LIMIT_NOT_MET` | sound geometry that misses a limit of the given profile; `limits` holds the rule, the limit and its policy |
 | `WARNING` | the Engine warns (`KNIFE_EDGE`), or two bodies touch |
 | `OK` | none of these; without a profile it says nothing about manufacture |
 
 - `findings`: every subject that is not `OK`, with `element_ids`, `surface_ids`, `minimum_mm` at `location` (radius
-  from the axis; `VERTEX`, `INTERIOR` or `RIM`), `bound_mm` (the certified lower bound; `tight` when the two agree), and
+  from the axis; `VERTEX`, `INTERIOR` or `RIM`) and, for a gap, its two `points_mm`, `bound_mm` (the certified lower bound; `tight` when the two agree), and
   `reasons`;
 - `minimum_wall` and `minimum_air_gap`: the limiting element and pair, also when nothing is wrong (also on stdout);
-- `cemented`: glass in contact by design, which is no gap; `without_body`: thin lenses.
+- `cemented`: glass in contact by design, which is no gap; `without_body`: thin lenses; `not_measured`: other optics
+  that take part in no gap, such as prisms and stops.
 
 No limit applies unless the spec names a profile. Rules on `min_thickness_mm`, `edge_thickness_mm` and
 `min_air_gap_mm` apply. The bundled `public-screening` limits only the edge: set the others in your own profile.

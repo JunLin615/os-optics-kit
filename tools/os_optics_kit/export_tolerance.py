@@ -92,7 +92,8 @@ def wilson(passes, n, z=Z95):
     denominator = 1.0 + z2 / n
     centre = (p + z2 / (2.0 * n)) / denominator
     half = z * math.sqrt(p * (1.0 - p) / n + z2 / (4.0 * n * n)) / denominator
-    return {"low": max(0.0, centre - half), "high": min(1.0, centre + half)}
+    # No pass and no failure end the interval exactly at 0 and 1, where the difference leaves round-off.
+    return {"low": max(0.0, centre - half) if passes else 0.0, "high": min(1.0, centre + half) if passes < n else 1.0}
 
 
 def _number(value):
@@ -348,7 +349,7 @@ def _bind(parameter, stated_from, project, log, role):
     template.setdefault("name", name)
     if "binds" not in template and parameter.get("binds") is not None:
         template["binds"] = parameter["binds"]
-    result = tb.binding(template, project)
+    result = tb.binding(template, project, members=True)
     where = f"{role}:{name}"
     if result["binds"] is None:
         log.add("PARAM_UNBOUND", "DEGRADED", where, "binds", f"{role} {name!r} is bound to no element, surface and "
@@ -373,7 +374,7 @@ def _sensitivity_parameter(name, tolerance_row, sensitivity, project, log):
     template = dict(sensitivity["templates"].get(name) or {}, name=name)
     if "binds" not in template and sens.get("binds") is not None:
         template["binds"] = sens["binds"]
-    other = tb.binding(template, project)
+    other = tb.binding(template, project, members=True)
     same_ops = wc.canonical_json(template.get("ops")) == wc.canonical_json(
         tolerance_row["ops"]) and template.get("ops") is not None
     same_binding = other["binds"] is not None and other["binds"] == tolerance_row["binds"]
@@ -429,6 +430,11 @@ def _offset_for(change, sensitivity, second):
     """The offset whose ``_contribution`` is ``change``; at least one of the two derivatives is not zero."""
     slope = abs(sensitivity)
     return 2.0 * change / (slope + math.sqrt(slope * slope + 2.0 * abs(second or 0.0) * change))
+
+
+#: Beside the budgets of a study with compensation.
+UNCOMPENSATED = ("The budget is uncompensated: its RSS total and inverse tolerances leave out the study's compensators. "
+                 "Compare it with the as-built yield, not with the compensated one.")
 
 
 def _budgets(parameters, tolerance, sensitivity, project, share, log):
@@ -789,6 +795,8 @@ def markdown(report):
                             f"{_fmt(margin['bounds']['maximum'])})")
                          + f"; RSS / margin: {_fmt(budget['margin_used'])}. Inverse tolerances use share "
                          f"{_fmt(budget['inverse_share'])} ({budget['inverse_share_source']}).")
+            if report["budget_note"]:
+                lines += ["", report["budget_note"]]
         lines.append("")
         lines += _table(["parameter", "tolerance", "sensitivity", "sensitivity unit", "contribution", "RSS share",
                          "inverse tolerance", "flags", "note"],
@@ -893,7 +901,8 @@ def build_report(tolerance, sensitivity, project, project_input, share):
                        "source", "sha256", "document_sha256", "checked_against_study")},
                    "share": share},
         "parameters": [{k: v for k, v in p.items() if k != "ops"} for p in parameters],
-        "budgets": budgets, "yield": yields, "compensators": compensators,
+        "budgets": budgets, "budget_note": None if compensators is None else UNCOMPENSATED,
+        "yield": yields, "compensators": compensators,
         "compensators_reason": None if compensators is not None else
         "the study declared no compensation (or ran with --no-compensation)",
         "not_simulated": not_simulated, "definitions": dict(DEFINITIONS),
@@ -969,7 +978,7 @@ def export_tolerance_report(args):
                                              **{Path(f).stem: f for f in tables}},
         **({"locked_focus": report["yield"]["locked_focus"]} if "locked_focus" in report["yield"] else {}),
         "counts": report["counts"],
-        "refused": wc.bounded([{"code": e["code"], "where": e["where"], "field": e["field"]} for e in refused], 10),
+        "refused": export_tool.refused_entries(entries),
         "degraded": sorted({e["code"] for e in entries if e["status"] == "DEGRADED"}),
         "unbound": [p["name"] for p in report["parameters"] if p["binds"] is None],
         "yield": None if as_built is None else {"fraction": as_built["fraction"], "wilson_95": as_built["wilson_95"]},

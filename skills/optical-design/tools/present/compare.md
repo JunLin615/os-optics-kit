@@ -6,7 +6,8 @@ from the saved runs through `compare`, and views from the engine viewer.
 ## Start
 
 `present init RUN_A RUN_B [RUN_C] --labels "Before,After" --out DIR` adds a view per run with one
-shared framing (`framing_sources`), a `targets` plot of all runs and a `row` of the views; set its
+shared framing (`framing_sources`; a much smaller run also gets a view in its own framing, and its shared one is
+`view-<source>-shared`), a `targets` plot of all runs and a `row` of the views; set its
 `layout` to `before-after` when the second run is the changed first. With a study as well,
 `system-and-result` pairs a view with a study curve.
 
@@ -20,7 +21,8 @@ shared framing (`framing_sources`), a `targets` plot of all runs and a `row` of 
 One panel per target in its own unit (a target reported in different units gets separate panels),
 one point per run with its value and assessment, the target bounds as a band, and with `reference`
 the difference of each run to it. A target a run does not have is marked "missing", a value that
-is not exact "no value"; neither is drawn as zero.
+is not exact "no value"; neither is drawn as zero. `layout: auto` switches to a table, one row per target and one column
+per run, when the panels get too small for their texts; `panels` or `table` chooses.
 
 ## Composition
 
@@ -39,6 +41,7 @@ is not exact "no value"; neither is drawn as zero.
 - `shared.y` / `shared.color`: `auto` shares one value axis or colour scale only for the same quantity
   in the same unit; `true` for the same unit; `false`; or `[min, max]` in display units. Sweep, target
   and power panels are redrawn, so they stay vector in SVG/PDF.
+- `cut` or `hide` with part IDs opens or leaves out a barrel in a view asset.
 - Views keep their aspect ratio; `trim` crops uniform margins. Views share one framing only when their
   view assets list the same `framing_sources`.
 
