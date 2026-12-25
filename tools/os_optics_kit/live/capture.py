@@ -342,8 +342,14 @@ def _inside(path: Path, other: Path) -> bool:
     return path == other or other in path.parents
 
 
+#: What Windows reports of a process that Ctrl-C or Ctrl-Break ended before it could stop by itself.
+STATUS_CONTROL_C_EXIT = 0xC000013A
+
+
 def _exit_code(returncode: int) -> int:
     # A child killed by a signal reports -N; a shell reports 128 + N, which is also what sys.exit can carry.
+    if returncode == STATUS_CONTROL_C_EXIT:
+        return 130  # a cancelled run, as after Ctrl-C (and sys.exit cannot carry the number)
     return 128 - returncode if returncode < 0 else returncode
 
 
@@ -791,11 +797,13 @@ def _interrupt(proc: subprocess.Popen[bytes]) -> None:
 def _forward_signals(proc: subprocess.Popen[bytes]) -> dict[int, Any]:
     """Pass SIGINT, SIGTERM and SIGHUP on to the child unchanged, so it stops as a plain run would: Ctrl-C makes
     the Engine record CANCELLED and exit 130, SIGTERM ends it as it ends `os-optics project run`. A signal this
-    process ignores (SIGINT of a background job) stays ignored, as it is for the child."""
+    process ignores (SIGINT of a background job) stays ignored, as it is for the child. On Windows the child is sent
+    Ctrl-C and Ctrl-Break (SIGBREAK) by the console itself; this process outlives them, to end the attempt and remove
+    the private copy."""
 
     def forward(signum: int, _frame: Any) -> None:
         if os.name == "nt":
-            return  # the console delivered Ctrl-C to the child too; keep reading its output
+            return  # the console delivered Ctrl-C or Ctrl-Break to the child too; keep reading its output
         if proc.poll() is None:
             try:
                 proc.send_signal(signum)
@@ -803,7 +811,7 @@ def _forward_signals(proc: subprocess.Popen[bytes]) -> dict[int, Any]:
                 pass
 
     previous: dict[int, Any] = {}
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+    for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
         signum = getattr(signal, name, None)
         if signum is not None and signal.getsignal(signum) is not signal.SIG_IGN:
             previous[signum] = signal.signal(signum, forward)

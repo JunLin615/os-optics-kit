@@ -71,7 +71,8 @@ FAKE_ENGINE = textwrap.dedent('''
     if mode == "wait":
         try:
             rec("phase_started", "untraced_light")
-            while True:
+            give_up = time.monotonic() + 120  # (no test that fails leaves it behind for good)
+            while time.monotonic() < give_up:
                 time.sleep(0.05)
         except KeyboardInterrupt:
             print(json.dumps({"status": "CANCELLED", "execution": {"outcome": "CANCELLED"}}, indent=1))
@@ -667,11 +668,11 @@ class LiveRunTests(unittest.TestCase):
             self.assertFalse(odd.active)
 
     @unittest.skipIf(os.name == "nt", "POSIX signals")
-    def _stopped(self, signum: int) -> tuple[subprocess.Popen, str, dict]:
+    def _stopped(self, signum: int, tool: str = RUN_LIVE_TOOL) -> tuple[subprocess.Popen, str, dict]:
         with TempDir() as tmp:
             project, channel = _project(tmp), tmp / "channel"
             proc = subprocess.Popen(
-                [sys.executable, "-c", RUN_LIVE_TOOL,
+                [sys.executable, "-c", tool,
                  "run", str(project), "--out-dir", str(tmp / "run"), "--channel", str(channel), "--case", "s"],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self._env(tmp, "wait"))
             events = channel / "designs" / "s" / "attempts" / "events-1.jsonl"
@@ -691,6 +692,7 @@ class LiveRunTests(unittest.TestCase):
                         proc.kill()
                         proc.communicate()
             end = _read(channel / "designs" / "s" / "attempts" / "end-1.json")
+            self.assertEqual([p.name for p in project.parent.iterdir()], [project.name])  # its private copy is gone
             return proc, out, end
 
     def test_ctrl_c_cancels_the_run_as_it_cancels_a_plain_run(self):
@@ -705,6 +707,15 @@ class LiveRunTests(unittest.TestCase):
         proc, out, end = self._stopped(signal.SIGTERM)
         self.assertEqual((proc.returncode, out), (128 + signal.SIGTERM, ""))
         self.assertEqual((end["exit_code"], end["execution_outcome"]), (128 + signal.SIGTERM, None))
+
+    def test_ctrl_break_ends_the_attempt_and_leaves_nothing_behind(self):
+        """Windows' Ctrl-Break, played by a signal a POSIX system can send."""
+        played = "import signal\nsignal.SIGBREAK = signal.SIGUSR1\n" + RUN_LIVE_TOOL
+        proc, _out, end = self._stopped(signal.SIGUSR1, played)
+        self.assertEqual((proc.returncode, end["exit_code"]), (128 + signal.SIGUSR1,) * 2)
+
+    def test_an_engine_windows_ended_for_ctrl_break_is_a_cancelled_run(self):
+        self.assertEqual(capture._exit_code(0xC000013A), 130)  # STATUS_CONTROL_C_EXIT, no exit code sys.exit takes
 
 
 
