@@ -363,6 +363,29 @@ class PlanTests(unittest.TestCase):
                 self.assertFalse(result["run"]["windows"])
                 self.assertEqual(result["windows_files"], "")
 
+    def test_only_the_design_tree_and_what_runs_it_select_every_windows_test_that_reaches_them(self):
+        """Another module the CLI can load selects the Windows tests that import it, and none when none does."""
+        user, other = "tests/test_tree_zz_user_probe.py", "tests/test_tree_zz_other_probe.py"
+        text = ("from os_optics_kit import {}\nfrom os_optics_kit.tree import store\n"
+                "RUN = ['-m', 'os_optics_kit', 'node', '--reason', 'a clearer view']\n")  # 'view' is a command too
+        repo = _repository_with({user: text.format("viewer_tool"), other: text.format("cli")})
+
+        def windows(path):
+            result = ci_plan.outputs(ci_plan.plan_paths([path], repo), repo, event="pull_request", paths=[path])
+            return set(result["windows_files"].split())
+
+        for name in ("tree/store.py", "tree/nodes.py", "node_tool.py", "_filelock.py", "workflow_common.py",
+                     "project_diff.py", "cli.py", "__main__.py"):
+            with self.subTest(module=name):
+                self.assertTrue((ROOT / ci_plan.PACKAGE / name).is_file())
+                self.assertLessEqual({user, other}, windows(ci_plan.PACKAGE + name))
+        self.assertIn(user, windows(f"{ci_plan.PACKAGE}viewer_tool.py"))
+        self.assertNotIn(other, windows(f"{ci_plan.PACKAGE}viewer_tool.py"))
+        for name in ("sweep_parameters.py", "gallery.py", "sfr.py"):
+            with self.subTest(module=name):
+                self.assertTrue((ROOT / ci_plan.PACKAGE / name).is_file())
+                self.assertEqual(windows(ci_plan.PACKAGE + name), set())
+
     def test_other_data_under_docs_selects_the_tests_and_scripts_that_read_it(self):
         """A file under docs/ that is not Markdown (a contract, an example, a fixture) is read by tests: the test files
         that name it or its folder, as a path or as joined segments, and those that name a script reading it."""
