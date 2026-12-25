@@ -34,6 +34,8 @@ goal, a proxy or a diagnostic.
 A brief is a starting prompt for a fresh instance of a role, written by the kit from the record so the lead passes
 only the returned 'prompt' line, not its own conclusions. A review is two-stage: the stage-one brief withholds the
 team's criteria, views and rankings ('withheld' lists them); 'history' is refused until the initial judgement is in.
+Name a judgement's FILE after its review (R1-initial.md, R1-final.md), since reviewers may share a folder: 'submit'
+refuses a text that another review already holds. Submitting the same text to the same review again changes nothing.
 Private skills: task scope in .os-optics/team/skills, project scope in .os-optics/skills, user scope in
 $OS_OPTICS_USER_SKILLS (default ~/.os-optics/skills). Nothing here publishes a skill.
 

@@ -365,13 +365,13 @@
       "name": "mission-review",
       "kind": "workflow",
       "description": "An independent mission review: does the design work still serve the user's root goal? Staff judge first from the user's own words and the raw results only, then compare with the team's criteria history, resource allocation and opportunity cost, and recommend; the lead decides.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "command": "os-optics-kit team review",
       "requires": "none",
       "path": "workflows/mission-review.md",
       "pages": [],
-      "tokens": 884,
-      "sha256": "1814895f3513ae28b02bedee11a277840e6040132e2d6f37414ee097bbe550c6"
+      "tokens": 894,
+      "sha256": "e824f3ab25411c0cd5902cf7d3f8038dd757fe3cf544e7425cf6ffafd9517f26"
     },
     {
       "name": "mode",
@@ -422,6 +422,7 @@
       "path": "tools/node.md",
       "pages": [
         "tools/node/check.md",
+        "tools/node/repair.md",
         "tools/node/runs.md",
         "tools/node/solutions.md"
       ],
@@ -432,15 +433,15 @@
       "name": "optical-review",
       "kind": "workflow",
       "description": "An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional methods and experiments proposed rather than run.",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "command": "os-optics-kit team review",
       "requires": "none",
       "path": "workflows/optical-review.md",
       "pages": [
         "workflows/optical-review/methods.md"
       ],
-      "tokens": 899,
-      "sha256": "d1884e51d5e520b84d248e6955855437a54b766249a63a2edbd7680b677822cb"
+      "tokens": 897,
+      "sha256": "25f8dce177602b03769f02ff0346efa9d26fa58f10748eede91db3d8650ee6dc"
     },
     {
       "name": "optimize",
@@ -627,8 +628,8 @@
       "pages": [
         "tools/team/record.md"
       ],
-      "tokens": 896,
-      "sha256": "4b6a8882d550b599170c886ed9de2ea2f5f1a2d98bf5e38c3542dcc543c0905a"
+      "tokens": 898,
+      "sha256": "2470e3d36d82a5dabcce9ecd5e7039ddbd13a7bd176c2aefee947dedf7021c9a"
     },
     {
       "name": "tolerance",
@@ -750,8 +751,8 @@
     },
     {
       "path": "tools/cad/export.md",
-      "sha256": "712add789660c2b8456d525400f75792c2bf3fe7da73f04ab1772c7e95f9eb26",
-      "tokens": 900
+      "sha256": "af8d553d4c779aded9e93fbce1994e92bac785291c9f223b4928c8478fd2bafd",
+      "tokens": 899
     },
     {
       "path": "tools/candidates.md",
@@ -910,8 +911,13 @@
     },
     {
       "path": "tools/node/check.md",
-      "sha256": "181b57f03bfd39fbb945dd237f7fe7a5946e3eecaa7301c5da81df08da21a46c",
-      "tokens": 843
+      "sha256": "8899ebac74f74500f2e82455ac2a022e83b837eb37059309809a76b76ea7682b",
+      "tokens": 885
+    },
+    {
+      "path": "tools/node/repair.md",
+      "sha256": "a213acc6a56b0fed0d4a6228765d6b713b8799fc7d9ef183015c0f9139ea7675",
+      "tokens": 296
     },
     {
       "path": "tools/node/runs.md",
@@ -1035,8 +1041,8 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "4b6a8882d550b599170c886ed9de2ea2f5f1a2d98bf5e38c3542dcc543c0905a",
-      "tokens": 896
+      "sha256": "2470e3d36d82a5dabcce9ecd5e7039ddbd13a7bd176c2aefee947dedf7021c9a",
+      "tokens": 898
     },
     {
       "path": "tools/team/record.md",
@@ -1105,8 +1111,8 @@
     },
     {
       "path": "workflows/design-tree/refusals.md",
-      "sha256": "f855bc7679dd66ce9e4d0e3ca9403bebcd6672e30d2f8d245961d8684d62b62d",
-      "tokens": 899
+      "sha256": "8b6fdbfaeaf09ef6d6a5728fc9fa5a3f4e48e811aae6c508caf6dee78024bba2",
+      "tokens": 900
     },
     {
       "path": "workflows/lens-starting-point.md",
@@ -1135,13 +1141,13 @@
     },
     {
       "path": "workflows/mission-review.md",
-      "sha256": "1814895f3513ae28b02bedee11a277840e6040132e2d6f37414ee097bbe550c6",
-      "tokens": 884
+      "sha256": "e824f3ab25411c0cd5902cf7d3f8038dd757fe3cf544e7425cf6ffafd9517f26",
+      "tokens": 894
     },
     {
       "path": "workflows/optical-review.md",
-      "sha256": "d1884e51d5e520b84d248e6955855437a54b766249a63a2edbd7680b677822cb",
-      "tokens": 899
+      "sha256": "25f8dce177602b03769f02ff0346efa9d26fa58f10748eede91db3d8650ee6dc",
+      "tokens": 897
     },
     {
       "path": "workflows/optical-review/methods.md",

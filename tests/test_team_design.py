@@ -327,9 +327,9 @@ class ContinuationTests(DesignCase):
 
         def review(rid: str, session: str):
             with self.bound(A, staff(session, "rA")):
-                api.review_submit(rid, self.write(f"{rid}-i.md", "first"), stage="initial")
+                api.review_submit(rid, self.write(f"{rid}-initial.md", f"first of {rid}"), stage="initial")
                 api.review_history(rid)
-                api.review_submit(rid, self.write(f"{rid}-f.md", "second"), stage="final")
+                api.review_submit(rid, self.write(f"{rid}-final.md", f"second of {rid}"), stage="final")
 
         review(rids[0], "st-same")
         review(rids[1], "st-same")

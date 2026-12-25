@@ -33,7 +33,8 @@ kind: tool
   `task handoff NAME FILE [--instance LABEL]`, `task instance NAME LABEL --start|--end`.
 - `role list|show ROLE`: lead, optical-staff, mission-staff, tactical-commander, secretary.
 - `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`; mission staff: `review start`.
-- `review start optical|mission [--focus TEXT]`, `review submit ID --stage initial|final FILE`, `review history ID`.
+- `review start optical|mission [--focus TEXT]`, `review submit ID --stage initial|final ID-STAGE.md`,
+  `review history ID`.
 - `skill new NAME --scope task|project|user --description TEXT (--method TEXT | --from ID...)`, `skill list`,
   `skill show NAME`, `skill promote NAME --to project|user`.
 - `status`. All take `--workspace DIR`.

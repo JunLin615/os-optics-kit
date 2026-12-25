@@ -62,6 +62,8 @@ lock through the kit's CLI or Python API).
 
 1. `VERSION`: JSON with `schema == "os-optics-kit.tree"` and `schema_version == 1`. Stop on anything else.
 2. `refs/heads/<branch>`: a node ID (64 lowercase hex digits) and a newline. A branch is a solution's newest node.
+   Skip a file whose name is no branch name (`[a-z0-9][a-z0-9._-]{0,62}`), such as `s1~damaged`, the unreadable file
+   a repair kept.
    `refs/HEAD`: `ref: refs/heads/<branch>` and a newline (symbolic), or a node ID and a newline (detached). A tree
    has no `refs/HEAD` until its first node; in a tree of an earlier kit it may name a branch that does not exist yet.
 3. `nodes/<node_id>.json`: the node (`schema`, `schema_version`, `node_id`, `identity`, `recorded`). `node_id` equals
@@ -106,7 +108,8 @@ from pathlib import Path
 store = Path("docs/design-tree/fixture/.os-optics")
 version = json.loads((store / "VERSION").read_text(encoding="utf-8"))
 assert (version["schema"], version["schema_version"]) == ("os-optics-kit.tree", 1)
-heads = {ref.name: ref.read_text(encoding="utf-8").strip() for ref in (store / "refs" / "heads").iterdir()}
+heads = {ref.name: ref.read_text(encoding="utf-8").strip() for ref in (store / "refs" / "heads").iterdir()
+         if not ref.name.startswith(".") and "~" not in ref.name}
 nodes = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in (store / "nodes").glob("*.json")}
 segments = sorted((store / "events").glob("*.jsonl")) if (store / "events").is_dir() else []
 events = []
