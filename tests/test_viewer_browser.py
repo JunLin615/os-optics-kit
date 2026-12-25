@@ -1490,7 +1490,10 @@ def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     import io
 
     from os_optics_kit.live.capture import run_stream
+    from tests.workflow_fixtures import catalog_available
 
+    if re.search(r'"catalog_version":\s*"', project.read_text(encoding="utf-8")) and not catalog_available():
+        pytest.skip("no catalog release is installed")
     err = io.StringIO()
     code = run_stream(project, out_dir, channel=channel, stdout=io.StringIO(), stderr=err, **options)
     assert code in (0, 1, 2, 3), (code, err.getvalue())
@@ -1727,6 +1730,57 @@ _LIVE_PASS_JS = """async s => { const frame = () => new Promise(r => requestAnim
 
 def _assert_same_view(st: dict, ref: dict) -> None:
     assert max(abs(a - b) for a, b in zip(st["pose"], ref["pose"])) < 1e-9 * ref["fitD"], (st, ref)
+
+
+#: every camera plan the page went through once a design is on air (mode, shot), from its first script on
+_LIVE_PLANS_JS = """(() => { const seen = window.__plans = [];
+  const look = () => { const L = window.__live, d = L && L.director;
+    if (L && L.show && L.show.attempt && d.shot) { const p = d.mode + ' ' + d.shot.kind; if (seen[seen.length - 1] !== p) seen.push(p); }
+    requestAnimationFrame(look); };
+  requestAnimationFrame(look); })();"""
+
+
+def test_live_page_built_again_in_its_tab_shows_a_seen_result_at_once(tmp_path):
+    """A result's close-ups play when a tab first shows it. The page built again in that tab (the workbench back from
+    its chat, a reload) opens on the bench with the whole light on it, the result in place, the camera at HOME. A newer
+    result still gets its own show there, and another tab still gets the first one."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    with _live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
+            errors: list[str] = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.add_init_script(_LIVE_PLANS_JS)
+            page.goto(server.url, wait_until="domcontentloaded")
+            page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+            _live_run(channel, _live_project(tmp_path / "a" / "lens.json", 0.001), tmp_path / "run-1", case="lens",
+                      case_title="Lens relay")
+            page.wait_for_function("() => window.__plans.includes('reveal follow')", timeout=30000)
+
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_function(_LIVE_READY_JS, timeout=30000)
+            page.wait_for_function("() => window.__live.show.attempt === 'lens/1'", timeout=30000)
+            back = page.evaluate("() => { const L = window.__live, a = L.live.atts['lens/1']; "
+                                 "return {head: L.director.revealHead, landed: a.landed}; }")
+            assert back == {"head": 1.2, "landed": True}, back
+            page.evaluate(_LIVE_PASS_JS, 15)
+            assert page.evaluate("() => window.__plans") == ["settled home"]
+
+            _live_run(channel, _live_project(tmp_path / "a" / "lens.json", 0.002), tmp_path / "run-2", case="lens")
+            page.wait_for_function("() => window.__live.show.attempt === 'lens/2' && window.__plans.includes('reveal follow')",
+                                   timeout=30000)
+            assert not errors, errors
+
+            other = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")
+            other.add_init_script(_LIVE_PLANS_JS)
+            other.goto(server.url, wait_until="domcontentloaded")
+            other.wait_for_function("() => window.__plans.includes('reveal follow')", timeout=30000)
+        finally:
+            browser.close()
 
 
 def test_live_hold_keeps_the_viewers_framing_until_released(tmp_path):
@@ -5543,9 +5597,10 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
     with ViewerSession(resolve_target(project), poll_interval=0.2) as session:
         session.load_initial()
         session.start()
+        # (a busy machine's lower resolution pales the beam: this check reads its colour at the full one)
         with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0, live_channel=channel,
                                embed=config) as server, \
-                _workbench_pages(server.url + "?camera=wide", lambda port: f"http://localhost:{port}/sibling.html",
+                _workbench_pages(server.url + "?camera=wide&quality=fixed", lambda port: f"http://localhost:{port}/sibling.html",
                                  frame=(1280, 800)) as port, \
                 sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=browser_path, headless=True)

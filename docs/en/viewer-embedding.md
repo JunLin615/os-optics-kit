@@ -311,11 +311,12 @@ show, since the workbench asked for the workspace; otherwise `"waiting"`, `"own"
 filter is the page's own: it is not part of the protocol, and the echoed state does not change with it.
 
 **Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
-(`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the embedded
-engineering workspace, the default when framed) or `"presentation"` (the broadcast look, the default standalone). The
-page then sets `data-os-optics-layout` on its root element and dispatches the DOM event `os-optics:layout` with
-`{layout}` for its layout code. The choice is the host's: it is never stored. Any other value, a message before the
-proof, and the message on a page without the capability (the audit and classic pages) are ignored.
+(`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the
+embedded engineering workspace, shown when the host names no layout) or `"presentation"` (the broadcast look, the
+default standalone). The page then sets `data-os-optics-layout` on its root element and dispatches the DOM event
+`os-optics:layout` with `{layout}` for its layout code. The choice is the host's: it is never stored. Any other
+value, a message before the proof, and the message on a page without the capability (the audit and classic pages)
+are ignored.
 Inside the workbench the presentation drops its own brand corner (the workbench's header names the product) and reads
 whole at the frame's size: tabs as wide as their names (a name wider than a narrow frame's strip takes a second line),
 the seats' names and agents, the result's rows and the deck's command rows wrapping instead of being cut, and the

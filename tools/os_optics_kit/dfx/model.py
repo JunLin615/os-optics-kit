@@ -272,6 +272,8 @@ class Measurement:
     one-sided bound); a limit is decided only when the whole interval falls on one side of it.
     ``reason``: a stable code for a state without a value (``NO_SPEC``, ``SURFACE_SHAPE_UNSUPPORTED``, ...) or a
     qualifier of a value; ``message``: one sentence for a person.
+    ``conversion``: how the value follows from a text of the inputs (an ISO 10110 indication, its wavelength); every
+    row with the value shows it, in its message, its ``details.conversion`` and the Markdown report.
     ``location``: where the value occurs (``{"r_mm": "17.098", "region": "INTERIOR"}``), as JSON-safe texts.
     ``context``: the scope attributes (``SCOPE_ATTRIBUTES``) of this subject: numbers as ``Decimal``, enums as text.
     ``details``: anything else a reader needs (the candidate methods of a DFT row, the Engine finding of a DFA row),
@@ -288,6 +290,7 @@ class Measurement:
     location: dict[str, Any] = field(default_factory=dict)
     context: dict[str, Any] = field(default_factory=dict)
     details: dict[str, Any] = field(default_factory=dict)
+    conversion: str | None = None
 
     def __post_init__(self) -> None:
         if self.state not in MEASUREMENT_STATES:

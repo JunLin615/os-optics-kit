@@ -283,6 +283,10 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
             outcome, reason = NOT_EVALUATED, BOUNDARY_UNRESOLVED
             message = (f"{title}: {_measured_text(measurement, metric)} straddles the limit {stated}; the bound "
                        "does not decide it.")
+    details = dict(measurement.details)
+    if measurement.value is not None and measurement.conversion:
+        message += f" {measurement.conversion}."
+        details["conversion"] = measurement.conversion
     status = OUTCOME_STATUS[outcome]
     if outcome == NOT_EVALUATED and state == OUT_OF_MODEL_SCOPE:
         status = OUT_OF_MODEL_SCOPE
@@ -295,7 +299,7 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
                    "lower": _text(lower), "upper": _text(upper), "location": dict(measurement.location),
                    "reason": measurement.reason, "context": _context_texts(context)},
         "limit": block, "outcome": outcome, "status": status, "reason": reason, "message": message,
-        "details": dict(measurement.details),
+        "details": details,
         "profile": {"profile_id": (origin or {}).get("profile_id", profile.profile_id),
                     "profile_version": (origin or {}).get("profile_version", profile.profile_version),
                     "profile_status": (origin or {}).get("status", profile.status)},

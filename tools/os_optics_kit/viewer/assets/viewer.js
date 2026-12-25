@@ -176,10 +176,13 @@
       waitingTag: "Waiting",
       errorTag: "Error",
       waitingHolding: "Input is incomplete or failed verification — holding last verified snapshot (Rev #{rev}) so geometry and numbers stay consistent. Updates automatically once valid files settle.",
+      cannotShow: "{message}",
       waitingIntegrityHolding: "Run files failed manifest integrity check (incomplete or mixed write) — holding last verified snapshot (Rev #{rev}). Updates automatically once valid files settle.",
       exhaustedBudgets: "Compute budget reached: {list}. Bounded or indeterminate values reflect untraced power.",
       validationProblems: "Project validation reported {count} issue(s). Expand Snapshot & Source Details to inspect.",
       historicalTitle: "Withheld Historical Run Reference",
+      historicalReasons: "Reasons",
+      problemsTitle: "Project Validation Problems",
       detailInputPath: "Input path",
       detailProjectPath: "Project file",
       detailRunDir: "Run directory",
@@ -227,11 +230,57 @@
         DETECTED: "Detected",
         ABSORBED: "Absorbed",
         OUTSIDE_ACTIVE_AREA: "Outside active area",
+        OUTSIDE_ACCEPTANCE: "Outside the detector's acceptance angle",
         ESCAPED: "Escaped",
+        CLIPPED: "Stopped by a mount or an obstruction",
+        APERTURE_TRUNCATION: "Cut off by an aperture",
+        UNTRACED_REFLECTION: "Reflected, not traced further",
+        UNTRACED_TRANSMISSION: "Transmitted, not traced further",
+        COATING_ABSORPTION: "Lost in a coating",
+        BULK_ABSORPTION: "Absorbed in a material",
+        BULK_LOSS_UNKNOWN: "Material loss not known",
+        POLARIZER_REJECTION: "Rejected by a polarizer",
+        ELEMENT_TRANSMISSION_LOSS: "Lost in an element",
+        ATTENUATOR_ABSORPTION: "Absorbed by an attenuator",
+        BLOCKED_BACK_SIDE: "Blocked by an element's back side",
+        BLOCKED_BY_BACK_SIDE: "Blocked by an element's back side",
+        TERMINATED_OUT_OF_MODEL: "Ended outside the model's scope",
+        BELOW_POWER_FLOOR: "Too weak to follow",
+        SOURCE_NOT_TRACED: "Source line not traced",
+        UNMODELLED_RESPONSE: "Not covered by the element's model",
+        SURFACE_SCATTER: "Scattered at a surface",
+        BULK_SCATTER: "Scattered in a material",
+        NONLINEAR_CONVERSION: "Converted to a second harmonic",
         PATH_LIMIT: "Path budget limit",
         STEP_LIMIT: "Step budget limit",
         INTERACTION_LIMIT: "Interaction limit",
-        TRUNCATED: "Truncated"
+        TRUNCATED: "Truncated",
+        MAX_INTERACTIONS: "Interaction limit",
+        ZERO_POWER: "Too weak to follow",
+        TRACE_BUDGET: "Trace budget used up",
+        GRAZING_INCIDENCE: "Grazing incidence",
+        MEDIUM_MISMATCH: "Media do not match",
+        MATERIAL_OUT_OF_RANGE: "Outside the material's wavelength range",
+        COATING_OUT_OF_RANGE: "Outside the coating's data range",
+        DEGENERATE_SURFACE: "Undefined surface direction",
+        ANNULAR_BEAM_NOT_FOLLOWED: "Ring-shaped beam not followed",
+        TRUNCATED_BEAM_NOT_FOLLOWED: "Truncated beam not followed",
+        ND_UNCOATED_REGION: "Met the attenuator's uncoated region",
+        FARADAY_RESPONSE_UNAVAILABLE: "No Faraday rotator data",
+        RETARDANCE_UNAVAILABLE: "No retardance data"
+      },
+      issues: {
+        BULK_LOSS_NOT_ESTABLISHED: "The loss in a material is not known",
+        UNTRACED_LIGHT_BOUNDED: "Light that was not traced further may reach this plane",
+        MAX_PATHS: "The path limit was reached",
+        OUT_OF_MODEL_SCOPE: "Outside the model's scope",
+        INCOMPLETE_TRACE: "The trace is incomplete",
+        SCATTERED_LIGHT_NOT_FOLLOWED: "Scattered light is not followed",
+        INCOMPLETE_ENVELOPE: "The beam's extent is not complete",
+        GAUSSIAN_SEVERE_TRUNCATION: "An aperture cuts the beam too much for a Gaussian model",
+        PHASE_UNDEFINED: "The phase is not defined",
+        NUMERICAL_FAILURE: "The calculation did not converge",
+        GRATING_RESPONSE_UNAVAILABLE: "No grating data for this case"
       },
       assessments: {
         MET: "Met",
@@ -274,7 +323,9 @@
         RAY_DATA_SUMMARY_ONLY: "Summary ray data (--ray-data summary): drawable branches and power ledger are shown; the optional per-ray plane-crossing table is absent.",
         SCHEMATIC_GEOMETRY_USED: "Schematic placeholder geometry is used for parts without resolved catalog or nominal dimensions ({parts}).",
         CONFIGURATION_NOT_IN_RUN: "Selected configuration is not recorded in the attached run; showing its uncomputed Project geometry preview only.",
-        TREE_GEOMETRY_PREVIEW: "Project geometry preview of design-tree node {node}: no matching run or archived evidence, so this is not a computed result."
+        TREE_GEOMETRY_PREVIEW: "Project geometry preview of design-tree node {node}: no matching run or archived evidence, so this is not a computed result.",
+        TREE_ARCHIVED_EVIDENCE: "Saved result of design-tree node {node}, checked against its recorded hash. Its run directory is not available.",
+        PROJECT_CHECK_FAILED: "The Project did not pass the Engine's checks. The snapshot and source details list the problems."
       }
     },
     zh: {
@@ -369,10 +420,13 @@
       waitingTag: "等待写入",
       errorTag: "读取异常",
       waitingHolding: "检测到文件未写齐或校验未通过——已保持上一份有效快照（Rev #{rev}），确保几何与数值严格一致；待文件写入完整后自动恢复更新。",
+      cannotShow: "暂时无法显示此结果。服务器说明：{message}",
       waitingIntegrityHolding: "运行目录未通过 manifest 完整性校验（可能处于半写入或新旧文件混杂状态）——已保持上一份有效快照（Rev #{rev}），待有效结果落盘后自动恢复。",
       exhaustedBudgets: "触发计算预算上限：{list}。部分物理量或目标判定为有界区间或待定状态。",
       validationProblems: "工程校验发现 {count} 项问题，可展开下方「快照绑定与来源详情」查看。",
       historicalTitle: "已隔离的历史运行记录（不代表当前工程）",
+      historicalReasons: "原因",
+      problemsTitle: "工程检查发现的问题",
       detailInputPath: "输入路径",
       detailProjectPath: "工程文件",
       detailRunDir: "运行目录",
@@ -420,11 +474,57 @@
         DETECTED: "探测器接收",
         ABSORBED: "元件吸收",
         OUTSIDE_ACTIVE_AREA: "有效区外截断",
+        OUTSIDE_ACCEPTANCE: "超出探测器接收角",
         ESCAPED: "逸出系统",
+        CLIPPED: "被镜框或遮挡物拦截",
+        APERTURE_TRUNCATION: "孔径截断",
+        UNTRACED_REFLECTION: "反射光，未继续追迹",
+        UNTRACED_TRANSMISSION: "透射光，未继续追迹",
+        COATING_ABSORPTION: "膜层损耗",
+        BULK_ABSORPTION: "材料吸收",
+        BULK_LOSS_UNKNOWN: "材料损耗未知",
+        POLARIZER_REJECTION: "被偏振片滤除",
+        ELEMENT_TRANSMISSION_LOSS: "元件透过损耗",
+        ATTENUATOR_ABSORPTION: "衰减片吸收",
+        BLOCKED_BACK_SIDE: "被元件背面挡住",
+        BLOCKED_BY_BACK_SIDE: "被元件背面挡住",
+        TERMINATED_OUT_OF_MODEL: "超出模型范围而终止",
+        BELOW_POWER_FLOOR: "功率过低，不再追迹",
+        SOURCE_NOT_TRACED: "光源谱线未追迹",
+        UNMODELLED_RESPONSE: "元件模型未涵盖",
+        SURFACE_SCATTER: "表面散射",
+        BULK_SCATTER: "材料内散射",
+        NONLINEAR_CONVERSION: "转换为二次谐波",
         PATH_LIMIT: "路径预算截断",
         STEP_LIMIT: "步数预算截断",
         INTERACTION_LIMIT: "交互次数上限",
-        TRUNCATED: "能量截断"
+        TRUNCATED: "能量截断",
+        MAX_INTERACTIONS: "交互次数上限",
+        ZERO_POWER: "功率过低，不再追迹",
+        TRACE_BUDGET: "追迹预算用尽",
+        GRAZING_INCIDENCE: "掠入射",
+        MEDIUM_MISMATCH: "介质不匹配",
+        MATERIAL_OUT_OF_RANGE: "超出材料波长范围",
+        COATING_OUT_OF_RANGE: "超出膜层数据范围",
+        DEGENERATE_SURFACE: "表面方向无法确定",
+        ANNULAR_BEAM_NOT_FOLLOWED: "环形光束未继续追迹",
+        TRUNCATED_BEAM_NOT_FOLLOWED: "截断光束未继续追迹",
+        ND_UNCOATED_REGION: "落在衰减片未镀膜区",
+        FARADAY_RESPONSE_UNAVAILABLE: "缺少法拉第旋转器数据",
+        RETARDANCE_UNAVAILABLE: "缺少相位延迟数据"
+      },
+      issues: {
+        BULK_LOSS_NOT_ESTABLISHED: "材料内的损耗未知",
+        UNTRACED_LIGHT_BOUNDED: "未继续追迹的光可能到达此观测面",
+        MAX_PATHS: "达到路径数上限",
+        OUT_OF_MODEL_SCOPE: "超出模型适用范围",
+        INCOMPLETE_TRACE: "追迹不完整",
+        SCATTERED_LIGHT_NOT_FOLLOWED: "散射光未继续追迹",
+        INCOMPLETE_ENVELOPE: "光束范围不完整",
+        GAUSSIAN_SEVERE_TRUNCATION: "孔径截断过多，高斯模型不适用",
+        PHASE_UNDEFINED: "相位无定义",
+        NUMERICAL_FAILURE: "计算未收敛",
+        GRATING_RESPONSE_UNAVAILABLE: "缺少此情形的光栅数据"
       },
       assessments: {
         MET: "达成",
@@ -473,7 +573,9 @@
         RAY_DATA_SUMMARY_ONLY: "当前运行保存为摘要光线模式（--ray-data summary）：3D 光线分支与功率账本完整可用，可选的逐光线平面交叉明细表未记录。",
         SCHEMATIC_GEOMETRY_USED: "部分未计算元件缺少目录或标称尺寸（{parts}），已按示意占位几何绘制并明确标注。",
         CONFIGURATION_NOT_IN_RUN: "所选构型未包含在关联的运行目录中，当前仅展示该构型的未计算工程几何预览。",
-        TREE_GEOMETRY_PREVIEW: "设计树节点 {node} 的工程几何预览：没有匹配的运行结果或归档证据，因此这不是计算结果。"
+        TREE_GEOMETRY_PREVIEW: "设计树节点 {node} 的工程几何预览：没有匹配的运行结果或归档证据，因此这不是计算结果。",
+        TREE_ARCHIVED_EVIDENCE: "设计树节点 {node} 的归档结果，已核对记录的哈希。其运行目录已不可用。",
+        PROJECT_CHECK_FAILED: "工程未通过引擎检查，具体问题见“快照绑定与来源详情”。"
       }
     }
   };
@@ -499,7 +601,7 @@
     }
     if (typeof val === "string" && vars) {
       Object.keys(vars).forEach(function (k) {
-        val = val.replace("{" + k + "}", String(vars[k]));
+        val = val.replace("{" + k + "}", function () { return String(vars[k]); });
       });
     }
     return val;
@@ -639,6 +741,23 @@
   function channelLabel(code) {
     var map = (STRINGS[lang] && STRINGS[lang].channels) || STRINGS.en.channels;
     return map[code] || code;
+  }
+
+  // a code of the Engine's in this page's words, with the code itself beside them for a report
+  function codeCell(label, code) {
+    var box = h("div");
+    box.appendChild(h("span", "", label));
+    if (label !== code) box.appendChild(h("span", "channel-sub", code));
+    return box;
+  }
+
+  function channelCell(code) {
+    return code ? codeCell(channelLabel(code), code) : h("span", "", "—");
+  }
+
+  function issueLabel(code) {
+    var dict = STRINGS[lang] || STRINGS.en;
+    return dict.issues[code] || dict.channels[code] || code;
   }
 
   function assessmentLabel(code) {
@@ -854,7 +973,7 @@
     box.className = "banner " + (isErr ? "banner-error" : "banner-warning");
     var main = h("div", "banner-main");
     main.appendChild(h("span", "banner-tag", isErr ? t("errorTag") : t("waitingTag")));
-    var msgText = envelope.error.message || envelope.error.code || "";
+    var msgText = t("cannotShow", { message: envelope.error.message || envelope.error.code || "" });
     var heldSnap = displayedSnapshot || envelope.last_valid_snapshot;
     if (heldSnap) {
       var holdKey = envelope.error.code === "RUN_INTEGRITY_FAILED" ? "waitingIntegrityHolding" : "waitingHolding";
@@ -882,6 +1001,8 @@
 
       var dictNotices = (STRINGS[lang] && STRINGS[lang].notices) || {};
       var localized = dictNotices[n.code];
+      // (the Engine's own error code of a Project it refused: one sentence for all of them)
+      if (!localized && snap.project_check && n.code === snap.project_check.error_code) localized = dictNotices.PROJECT_CHECK_FAILED;
       if (lang === "en" && (n.observation_ids || n.target_ids)) localized = n.message;
       var displayMsg = n.message;
       if (localized) {
@@ -898,17 +1019,12 @@
       var affected = n.observation_ids || n.target_ids || [];
       if (affected.length) displayMsg += " " + affected.join(", ");
       main.appendChild(h("span", "", displayMsg));
-      row.appendChild(main);
+      // the sentence is for the reader, the exact code beside it for a report
       if (n.code) {
-        // a notice this page words in its language shows those words; its code stays on the row (its tooltip and
-        // data-code) for a report. One it does not know shows the server's words with the code beside them.
         row.setAttribute("data-code", n.code);
-        if (localized) {
-          row.title = n.code;
-        } else {
-          row.appendChild(h("span", "banner-code", n.code));
-        }
+        main.appendChild(h("span", "banner-code", n.code));
       }
+      row.appendChild(main);
       // Keep per-plane and per-target guidance near its data and leave room for the scene on small screens.
       if (n.target_ids) el("targets-body").appendChild(row);
       else if (n.code === "UNTRACED_POWER_DIAGNOSTIC") el("quantities-body").appendChild(row);
@@ -1089,12 +1205,7 @@
       var dot = h("span", "swatch");
       dot.style.background = channelColor(c.channel, idx);
       chWrap.appendChild(dot);
-      var txtWrap = h("div");
-      txtWrap.appendChild(h("span", "", channelLabel(c.channel)));
-      if (channelLabel(c.channel) !== c.channel) {
-        txtWrap.appendChild(h("span", "channel-sub", c.channel));
-      }
-      chWrap.appendChild(txtWrap);
+      chWrap.appendChild(channelCell(c.channel));
       tdCh.appendChild(chWrap);
       tr.appendChild(tdCh);
 
@@ -1130,7 +1241,9 @@
         var tr = document.createElement("tr");
         var elemId = row.element_id || row.surface_id || row.instance_id || "—";
         tr.appendChild(h("td", "mono", elemId));
-        tr.appendChild(h("td", "", channelLabel(row.channel || row.sink || "—")));
+        var tdSink = document.createElement("td");
+        tdSink.appendChild(channelCell(row.channel || row.sink));
+        tr.appendChild(tdSink);
         var pw = row.power_W !== undefined ? row.power_W : row.total_power_W;
         var tdP = h("td", "num", formatPower(pw));
         tdP.title = formatExactWatts(pw);
@@ -1198,7 +1311,11 @@
       }
       if (row.message) tdAss.title = row.message;
       if (row.issue_codes && row.issue_codes.length && code !== "MET") {
-        tdAss.appendChild(h("span", "subline", row.issue_codes.join(", ")));
+        row.issue_codes.forEach(function (issue) {
+          var cell = codeCell(issueLabel(issue), issue);
+          cell.className = "subline";
+          tdAss.appendChild(cell);
+        });
       }
       tr.appendChild(tdAss);
 
@@ -1311,6 +1428,7 @@
       chip.appendChild(h("span", "branch-chip-id", b.path_id || "—"));
       chip.appendChild(h("span", "", formatPower(b.final_power_W)));
       if (b.termination) {
+        chip.title = b.termination;
         chip.appendChild(h("span", "muted", "· " + channelLabel(b.termination)));
       }
       chips.appendChild(chip);
@@ -1354,7 +1472,9 @@
       tdPow.title = formatExactWatts(b.final_power_W);
       tr.appendChild(tdPow);
 
-      tr.appendChild(h("td", "", b.termination ? channelLabel(b.termination) : "—"));
+      var tdEnd = document.createElement("td");
+      tdEnd.appendChild(channelCell(b.termination));
+      tr.appendChild(tdEnd);
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
@@ -1460,7 +1580,7 @@
         [t("detailRunDir"), hist.run_dir || "—"],
         [t("detailProjectHash"), hist.project_hash || "—"],
         [t("detailInputHash"), hist.engine_input_hash || "—"],
-        ["Reasons", (hist.freshness_reasons || []).join(", ") || "—"]
+        [t("historicalReasons"), (hist.freshness_reasons || []).join(", ") || "—"]
       ].forEach(function (pair) {
         hKv.appendChild(h("div", "kv-key", pair[0]));
         hKv.appendChild(h("div", "kv-val", pair[1]));
@@ -1471,7 +1591,7 @@
 
     if (snap.project_check && snap.project_check.problems && snap.project_check.problems.length) {
       var pBox = h("div", "historical-box");
-      pBox.appendChild(h("h4", "", "Project Validation Problems"));
+      pBox.appendChild(h("h4", "", t("problemsTitle")));
       snap.project_check.problems.forEach(function (prob) {
         var line = typeof prob === "string" ? prob : JSON.stringify(prob);
         pBox.appendChild(h("div", "mono", line));
