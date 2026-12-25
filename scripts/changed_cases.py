@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # the command path `python -m os_optics_kit cases verify` takes to its exit code (__main__.py, __init__.py,
 # _version.py, cli.py) and the modules cases.py imports, directly or through another of them (modulator_place.py,
 # modulator.py and workflow_common.py regenerate the modulator pattern files a case binds, which pattern_files.py
-# resolves; workflow_common.py imports result_summary.py (which checks design_scope.py before reading a run) and
-# _filelock.py; _output.py prints the results;
+# resolves; workflow_common.py imports result_summary.py (which checks design_scope.py before reading a run, and finds
+# the results of one configuration with run_configurations.py) and _filelock.py; _output.py prints the results;
 # _tempdir.py makes the folders cases.py and modulator_place.py write in; cli.py
 # runs _mplconfig.py before every command).
 EVERY_CASE = frozenset({
@@ -56,6 +56,7 @@ EVERY_CASE = frozenset({
     "tools/os_optics_kit/pattern_files.py",
     "tools/os_optics_kit/workflow_common.py",
     "tools/os_optics_kit/result_summary.py",
+    "tools/os_optics_kit/run_configurations.py",
     "tools/os_optics_kit/design_scope.py",
     "tools/os_optics_kit/_filelock.py",
     "tools/os_optics_kit/_tempdir.py",

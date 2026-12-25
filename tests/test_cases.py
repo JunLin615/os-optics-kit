@@ -30,13 +30,14 @@ CATALOG_FREE = "ideal-lens-focus"
 INDEX_KEYS = ("name", "title", "summary", "path", "class", "domain", "provenance", "publication", "source", "scale",
               "engine", "catalog", "tools", "tags", "images", "files", "project_sha256")
 LENS_CASES = ("achromatic-imaging", "aspheric-lens", "sonnar-telephoto-lens", "midwave-infrared-imager",
-              "cylindrical-light-sheet", "ideal-lens-focus", "interop-metasurface", "three-group-zoom")
+              "cylindrical-light-sheet", "dfx-review", "ideal-lens-focus", "interop-metasurface", "three-group-zoom")
 #: derived scale of every case: (band, elements, sources, branches), as the case library rules give it
 EXPECTED_SCALE = {
     "achromatic-imaging": ("small", 1, 1, 0), "aspheric-lens": ("medium", 5, 9, 0),
     "beam-expander": ("small", 2, 1, 0), "bounded-aberration-correction": ("small", 2, 1, 0),
     "cylindrical-light-sheet": ("small", 1, 1, 0), "detector-measurements": ("medium", 1, 1, 1),
-    "dmd-diffraction-orders": ("small", 1, 1, 0), "slm-vortex-fourier": ("small", 1, 1, 0),
+    "dfx-review": ("small", 2, 1, 0), "dmd-diffraction-orders": ("small", 1, 1, 0),
+    "slm-vortex-fourier": ("small", 1, 1, 0),
     "expansion-focus": ("small", 3, 1, 0), "focus-requirement": ("small", 1, 1, 0),
     "ideal-lens-focus": ("small", 1, 1, 0), "interop-diffraction": ("small", 1, 1, 0),
     "interop-metasurface": ("small", 1, 1, 0), "interop-optimization": ("small", 2, 1, 0),

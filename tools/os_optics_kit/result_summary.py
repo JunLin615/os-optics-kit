@@ -220,9 +220,9 @@ def summarize_run(directory, *, details=False, verify=True, configuration=None):
 
     directory = Path(directory)
     if configuration is not None:
-        from .mtf import resolve_run
+        from .run_configurations import configuration_directory
 
-        directory = resolve_run(directory, configuration)
+        directory = configuration_directory(directory, configuration)
     results = load_run(directory, verify=bool(verify))
     artifacts = {"run_directory": directory, "manifest": directory / "manifest.json"}
     artifacts.update({item["role"]: directory / item["name"]

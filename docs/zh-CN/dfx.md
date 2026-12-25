@@ -43,7 +43,7 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 - Project JSON；
 - 已保存的运行目录：单独给出时检查该运行的 Project；加 `--project P.json` 时检查 `P.json`，并记录该运行相对于它
-  的新鲜度（`inputs.run.freshness`）；
+  的新鲜度（`inputs.run.freshness`）。只有以运行目录为来源，才有[膜层上的入射角](#膜层上的入射角)；
 - 装配计划目录（`os-optics assembly plan`）：检查其最新修订版的 Project，或用 `--plan-revision N` 指定；此时 DFA
   族使用该计划。
 
@@ -67,9 +67,12 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 ```bash
 os-optics project run docs/examples/dfx/project.json --out-dir run
 os-optics-kit dfx check run --project docs/examples/dfx/project.json --family dfm --out dfx-run
-os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.INFLECTION.MAX \
-  --fail-on warning --out dfx-gate
+os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-gate --fail-on warning \
+  --skip FAB.INFLECTION.MAX --skip FAB.AOI.MAX --skip FAB.AOI.RANGE --skip FAB.CA.MOUNT.MIN
 ```
+
+单独一个 Project 既没有追迹光线，也没有镜座，需要这些数据的规则为 `NOT_EVALUATED`，`--fail-on warning` 和 `unknown`
+都会把它计入。请提供数据（已保存的运行、镜座开口），或者像上面那样跳过这些规则。
 
 ## 阅读报告
 
@@ -92,7 +95,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 | `ADVISORY` | `WARNING` | 不满足，策略为 `ADVISORY` |
 | `MANUAL_REVIEW` | `UNKNOWN` | 不满足，策略为 `MANUAL`：由人来决定 |
 | `FAIL` | `FAIL` | 不满足，策略为 `HARD` |
-| `NOT_EVALUATED` | `UNKNOWN`（几何超出模型时为 `OUT_OF_MODEL_SCOPE`） | 未作判定，`reason` 说明原因：缺数据（`NO_QUALIFIED_UNCERTAINTY`、`UNCERTAINTY_NOT_APPLICABLE`、`UNCERTAINTY_APPLICABILITY_UNKNOWN`、`UNCERTAINTY_UNBOUND`、`NO_ASSEMBLY_PLAN`、`UNINTERPRETED_DECLARATION`）、范围内没有限值（`NO_LIMIT_IN_SCOPE`、`SCOPE_ATTRIBUTE_UNKNOWN`）、超出模型、边界未定（`BOUNDARY_UNRESOLVED`） |
+| `NOT_EVALUATED` | `UNKNOWN`（几何超出模型时为 `OUT_OF_MODEL_SCOPE`） | 未作判定，`reason` 说明原因：缺数据（`NO_SAVED_RUN`、`NO_MOUNT_STATED`、`NO_QUALIFIED_UNCERTAINTY`、`UNCERTAINTY_NOT_APPLICABLE`、`UNCERTAINTY_APPLICABILITY_UNKNOWN`、`UNCERTAINTY_UNBOUND`、`NO_ASSEMBLY_PLAN`、`UNINTERPRETED_DECLARATION`）、范围内没有限值（`NO_LIMIT_IN_SCOPE`、`SCOPE_ATTRIBUTE_UNKNOWN`）、超出模型、边界未定（`BOUNDARY_UNRESOLVED`） |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | 规则与该对象无关（非球面规则用于球面、未提出要求） |
 
 缺失的东西绝不会报告为 `PASS`。区间值只有当区间内每个值都满足限值时才算通过。限值行为 `DISABLED` 的对象不产生行，
@@ -134,6 +137,32 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 - 超出模型范围：柱面、环面、Zernike、XY 和双锥曲面，锥透镜项以及薄透镜（`OUT_OF_MODEL_SCOPE`）。Project 不含倒角，因此除非要求文件或
   规格文件写明倒角（[见下](#倒角与抛光越程)），`check` 测量的是倒角前的玻璃。显式轮廓请使用 `pose`。
 
+#### 膜层上的入射角
+
+以已保存的运行为来源（`dfx check RUN`）时，对每个空气与玻璃的界面，根据运行记录在 `ray_data.json` 中的光线给出两个指标。光线
+包括每条光路的主光线和光瞳光线，涵盖所有光源和波长。这里不会重新追迹。法线取自 Project 所写曲面在记录点处的法线。
+
+- `coating_incidence_deg`：光线与法线在空气中的最大夹角。从玻璃一侧射来的光按出射角计，因此透镜两面的读法相同。
+- `coating_range_excess_deg`：夹角超出该曲面自身膜层记录 `valid_aoi_deg` 范围多少。引擎只用主光线与这个范围比较。
+  只写一个设计角度的膜层记录没有给出范围（`COATING_STATES_ONE_ANGLE`）。
+
+`public-screening` 要求增透膜面和未镀膜面的入射角不超过 30°（`FAB.AOI.MAX`，某供应商的宽带膜按 ±30° 给出指标），并要求不超出膜层
+自身的范围（`FAB.AOI.RANGE`），两者都是 `ADVISORY`。反射镜、分束镜、滤光片和偏振器没有这类公开限值，对应的限值行为 `DISABLED`。
+
+数值只对记录的光线成立。高斯光束最外圈的光瞳光线约在 1.2 倍光束半径处，并不在通光口径边缘。`details` 同时给出最大光线高度和
+通光半径，可以看出口径有多大部分被采样。没有运行（`NO_SAVED_RUN`）、运行对应 Project 的另一个版本（`RUN_NOT_CURRENT`）或没有
+光线穿过该曲面（`NO_RAY_AT_SURFACE`）时，该行为 `NOT_EVALUATED`。
+
+运行只记录了主光线、没有记录所有光源，或只记录了扩展光源的部分光线时，数值为 `BOUNDED`，只是下界：它可以违反限值，但不能满足限值。引擎没有把某条光线继续追迹到该曲面时也是如此（`RAYS_NOT_FOLLOWED`）：光瞳光线接下来遇到的
+曲面与主光线不同，例如落在阵列的另一个小透镜上，或从小透镜旁边经过、直接射到后面的大透镜上。
+
+#### 通光口径与镜座
+
+`mount_aperture_margin_mm` 是镜座在曲面前留出的自由直径与该曲面通光直径之差的一半，两者按同心计算。镜座遮住部分通光口径时为负，
+由 `FAB.CA.MOUNT.MIN` 报告为 `ADVISORY`。Project 不含镜座，因此开口取自要求文件（[`mount_opening_diameter_mm`](#要求文件)：镜座台阶、
+隔圈或压圈的内径），否则取自装配计划中夹持该目录透镜的镜座所写的通光口径。两者都没有时，该行为 `NOT_EVALUATED`
+`NO_MOUNT_STATED`。它只检查光路，不涉及支承宽度、接触应力和偏心。
+
 ### DFA：光学实体与装配计划
 
 来自引擎对 Project 光学实体的检查：光学实体相互重叠、光路上的接触（光从一个实体进入另一个实体处没有空气间隙）、
@@ -152,6 +181,14 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.I
 接触和计划错误（`DFA.PLAN_ERRORS`）为 `HARD`；各类别规则为 `ADVISORY` 或 `MANUAL`。计划未评估的检查会把计数扩展
 为区间，因此限值 0 绝不会被静默满足。没有计划时，各计划行为 `NOT_EVALUATED` `NO_ASSEMBLY_PLAN`；属于其他 Project
 的计划为 `PLAN_PROJECT_MISMATCH`。
+
+`plan_insertion_blocked_count` 采用计划自身的装配顺序。对每个接杆座、接杆和镜座，它统计先装好的零件中（不含它自己的支承件）有几个
+挡在它竖直放下所经过的空间里。最终布局没有碰撞时仍可能不满足，例如先装的宽镜座伸到了后装接杆座的位置上方。零件形状取引擎检查布局时
+所用的方盒。因此计数只说明有方盒挡路，倾斜放入或换一个顺序也许能避开，`DFA.PLAN_INSERTION` 要求人工审查（`MANUAL`）。侧向装入和旋入
+没有建模，镜筒中的透镜也不在计划里。
+
+工具和调整的操作空间（`plan_access_region_blocked_count`）有定义但不评估：Project、计划和机械文档都没有写明手、扳手或调节件需要多大
+空间。对应规则 `DFA.PLAN_ACCESS` 是 `DISABLED` 缺口，只出现在覆盖记录中。
 
 ### DFT：曲面面形检测
 
@@ -273,7 +310,8 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
                                         "test_domain": {"diameter_mm": "36"}},
                                "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
                                "radius_tolerance": {"percent": "0.1"},
-                               "polishing_overrun_mm": "1.5"},
+                               "polishing_overrun_mm": "1.5",
+                               "mount_opening_diameter_mm": "37"},
                         "*": {"form": {"text": "3/ 2(0.5)"},
                               "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
   }
@@ -296,6 +334,8 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
   `window_mm` 的要求，结果为 `NOT_EVALUATED`（`NO_LIMIT_IN_SCOPE` 或 `SCOPE_ATTRIBUTE_UNKNOWN`），不会是 `PASS`。
   `cad export` 的透镜规格没有斜率误差字段；其 `3/` 文本中的斜率公差不作解释。
 - `chamfer` 和 `polishing_overrun_mm` 见[下文](#倒角与抛光越程)。
+- `mount_opening_diameter_mm` 是镜座在曲面前留出的自由直径（[通光口径与镜座](#通光口径与镜座)）。整支镜筒可在 `defaults` 下只写
+  一次：`"surfaces": {"*": {"mount_opening_diameter_mm": "19"}}`。
 - `text`（光圈数、波长数、ISO 10110 `3/` 标注）作为声明携带，从不解释：需要数值的指标报告
   `UNINTERPRETED_DECLARATION`。`--spec` 中的 ISO 代码文本同样如此。
 - 要求文件中写出的字段会替换规格文件中同名字段的值；每个值都记录其来源。无效文件被拒绝为 `REQUIREMENTS_INVALID`，
@@ -329,7 +369,7 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
 
 ## 内置档案
 
-`public-screening` 2026.12.1 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
+`public-screening` 2026.12.2 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
 明示的筛查假设，并附出处；推导出的行（`DERIVED_SCREENING`）写明它依据的假设。它不含扩展不确定度，因此在你补充之前
 `T / (2U)` 规则为 `NOT_EVALUATED`。标为 `DISABLED` 的行是没有公开来源的范围，它们不产生行，只出现在覆盖记录中。
 
@@ -360,7 +400,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --profile my-profile --ou
 UTF-8；列表项用 `|` 分隔；空单元格表示无值）。`methods.csv` 中 `expanded_uncertainty_applies_to` 写成用 `;` 分隔的
 `属性=条件`（例如 `surface_shape=CONIC|EVEN_ASPHERE;test_diameter_mm=[0,40]`），`expanded_uncertainty_subjects` 是
 `|` 列表。`PROFILE.md` 是生成的视图，从不读取。导出、导入再导出的结果逐字节相同。导入会拒绝未知或缺失的列、
-未知文件或格式错误的单元格（`TABLE_INVALID`，指明文件、行和列）。
+未知文件或格式错误的单元格（`TABLE_INVALID`，指明文件、行和列）。旧版 Kit 导出的表格没有 `coating_kind` 列，仍可导入。
 
 - 编辑过的导出目录是完整的 `BASE` 档案：用 `--profile` 使用它。修改限值时，把 `profile.csv` 中的 `status` 和所改
   行的 `basis` 设为 `USER_DEFINED` 或 `SUPPLIER_STATED`；`PUBLIC_SCREENING` 层不能含有这两种值，也不能含有任何
@@ -386,6 +426,11 @@ UTF-8；列表项用 `|` 分隔；空单元格表示无值）。`methods.csv` �
 - `policy`：`HARD`（不满足即 `FAIL`）、`ADVISORY`（`ADVISORY`）、`MANUAL`（`MANUAL_REVIEW`）、`DISABLED`（不评估，
   列入覆盖记录）。
 
+## 示例：难加工，也难装配
+
+案例 [dfx-review](../../cases/dfx-review/README.zh-CN.md) 是一个双透镜聚光镜，光学目标满足，玻璃却很难加工。案例页面带着镜筒压圈
+的数据对已保存的运行执行 `dfx check`，并列出得到的各行。
+
 ## 示例：能加工，但无法验证
 
 `docs/examples/dfx/` 中有一个 N-BK7 平凸二次非球面透镜（`project.json`：R 50 mm，二次曲面常数 −0.1，中心厚度
@@ -402,11 +447,12 @@ os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examp
 
 | 族 | 行数 | 状态 | PASS | NOT_EVALUATED | NOT_APPLICABLE |
 | --- | --- | --- | --- | --- | --- |
-| DFM | 24 | PASS | 15 | 0 | 9 |
+| DFM | 27 | UNKNOWN | 15 | 3 | 9 |
 | DFT | 6 | UNKNOWN | 4 | 1 | 1 |
 
-所有适用的 DFM 行都通过，例如边缘厚度 1.84459 mm ≥ 1.0 mm，加工域上的偏离斜率 1.95054 µm/mm ≤ 2 µm/mm，面形 PV
-700 nm ≥ 632.8 nm（精密级典型值），均在 `CNC_ASPHERE` 下。S1 的 DFT 行：
+有测量值的 DFM 行都通过，例如边缘厚度 1.84459 mm ≥ 1.0 mm，加工域上的偏离斜率 1.95054 µm/mm ≤ 2 µm/mm，面形 PV
+700 nm ≥ 632.8 nm（精密级典型值），均在 `CNC_ASPHERE` 下。其余三行（两行入射角、一行镜座）为 `NOT_EVALUATED`：单独一个
+Project 没有追迹光线，也没有镜座。S1 的 DFT 行：
 
 | 规则 | 实测 | 限值 | 结论 | 原因 |
 | --- | --- | --- | --- | --- |
@@ -427,6 +473,6 @@ os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examp
 | --- | --- | --- | --- | --- |
 | `DFT.FORM_TUR.MIN` | 3.5 | ≥ 4（`MANUAL`） | MANUAL_REVIEW | `LIMIT_NOT_MET` |
 
-T / (2U) = 700 nm / 200 nm = 3.5，低于 4:1 规则。DFM 通过，而 DFT 无法用这种方法验证该规格：放宽面形公差、认定一种
+T / (2U) = 700 nm / 200 nm = 3.5，低于 4:1 规则。玻璃可以加工，而 DFT 无法用这种方法验证该规格：放宽面形公差、认定一种
 更好的方法，或经评审接受较低的比值。报告中的档案此时为 `my-metrology` 1，`USER_DEFINED`，叠加在 `public-screening`
 之上。两次运行都以 0 退出；加上 `--fail-on unknown` 可使其以 1 退出。

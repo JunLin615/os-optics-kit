@@ -379,6 +379,59 @@
       "project_sha256": "6e994324258538a2870721d770707c0ff08ad815f7f312e7e805283f7bf351c2"
     },
     {
+      "name": "dfx-review",
+      "title": "A condenser that meets its target and is hard to make",
+      "summary": "A two-lens 633 nm condenser meets its spot target, but its glass is a poor candidate for manufacture and assembly. dfx check, run by hand, lists the sharp edge, the thin meniscus, the wide clear aperture, the ring that covers it and the coating angles, and rejects a spacer that is 0.2 mm too short.",
+      "path": "cases/dfx-review",
+      "class": "lens",
+      "domain": [
+        "gaussian-beam"
+      ],
+      "provenance": "self-built",
+      "publication": "own-work",
+      "scale": {
+        "band": "small",
+        "elements": 2,
+        "sources": 1,
+        "branches": 0
+      },
+      "engine": "0.19.0",
+      "catalog": null,
+      "tools": [
+        "dfx"
+      ],
+      "tags": [
+        "manufacturability",
+        "requirement-check",
+        "focusing"
+      ],
+      "images": [
+        {
+          "file": "images/iso.png",
+          "kind": "system-view",
+          "view": "iso"
+        },
+        {
+          "file": "images/section.png",
+          "kind": "system-view",
+          "view": "section"
+        }
+      ],
+      "files": [
+        "CASE.md",
+        "README.md",
+        "README.zh-CN.md",
+        "data/requirements.json",
+        "data/short-spacer.json",
+        "expected.json",
+        "images.json",
+        "images/iso.png",
+        "images/section.png",
+        "project.json"
+      ],
+      "project_sha256": "fda26c99cb8ecf99a21f6c3d5211506096e121e46b0d38ce793ee0111babbc43"
+    },
+    {
       "name": "dmd-diffraction-orders",
       "title": "Diffraction orders of a generic micromirror device",
       "summary": "A 532 nm beam meets a generic 1920 x 1080, 7.56 µm, ±12° DMD at 24° along its tilt diagonal. On and off light follow the law of reflection; the orders of 4-on/4-off stripes match an independent array-factor computation, and a moved far-field aperture collects them.",

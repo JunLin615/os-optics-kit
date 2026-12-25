@@ -44,9 +44,9 @@ from typing import Any
 from .. import workflow_common as wc
 from . import metrics
 from .model import (
-    CHARACTERISTICS, COMPARATORS, DISABLED, DOMAINS, ELEMENT_SHAPES, FAMILIES, FORM_DEFINITIONS, NUMBER_EXPONENT_LIMIT,
-    POLICIES, SCOPE_ATTRIBUTES, SURFACE_FORMS, SURFACE_SHAPES, MetricDef, to_decimal, unit_dimension,
-    within_number_limit,
+    CHARACTERISTICS, COATING_KINDS, COMPARATORS, DISABLED, DOMAINS, ELEMENT_SHAPES, FAMILIES, FORM_DEFINITIONS,
+    NUMBER_EXPONENT_LIMIT, POLICIES, SCOPE_ATTRIBUTES, SURFACE_FORMS, SURFACE_SHAPES, MetricDef, to_decimal,
+    unit_dimension, within_number_limit,
 )
 
 SCHEMA = "os-optics-kit.dfx-profile"
@@ -89,7 +89,8 @@ DEPARTURE_KEYS = ("max_departure_um", "max_departure_slope_um_per_mm")
 #: Known tokens of the enum scope attributes the checker produces (``process`` and ``material`` are open).
 ENUM_TOKENS: dict[str, tuple[str, ...]] = {"surface_shape": SURFACE_SHAPES, "surface_form": SURFACE_FORMS,
                                           "domain": DOMAINS, "element_shape": ELEMENT_SHAPES,
-                                          "characteristic": CHARACTERISTICS, "form_definition": FORM_DEFINITIONS}
+                                          "characteristic": CHARACTERISTICS, "form_definition": FORM_DEFINITIONS,
+                                          "coating_kind": COATING_KINDS}
 #: The profile's lists and the id field of their entries, in document order.
 LISTS: dict[str, str] = {"sources": "source_id", "processes": "process_id", "methods": "method_id",
                          "rules": "rule_id", "limits": "limit_id"}

@@ -195,6 +195,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "material": "enum",             # the element's material id (N-BK7, ...)
     "characteristic": "enum",       # DFT: SURFACE_FORM, ...
     "element_shape": "enum",        # ROUND | RECTANGULAR outline
+    "coating_kind": "enum",         # the kind of the surface's coating record, NONE without a coating (COATING_KINDS)
     "outline_diameter_mm": "number",  # an element's outline diameter (a rectangle: its diagonal)
     "clear_diameter_mm": "number",    # the larger clear-aperture diameter of the element's two surfaces / the surface's
     "test_diameter_mm": "number",     # DFT: the diameter of the required test domain
@@ -209,6 +210,10 @@ SURFACE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
 DOMAINS = ("CLEAR", "MACHINED", "OVERRUN")
 CHARACTERISTICS = ("SURFACE_FORM",)
 ELEMENT_SHAPES = ("ROUND", "RECTANGULAR")
+#: The Engine's coating kinds; ``NONE``: the Project puts no coating on the surface, or states it uncoated;
+#: ``UNSTATED``: it names a coating whose record or kind is not known.
+COATING_KINDS = ("NONE", "ANTI_REFLECTION", "DIELECTRIC_HIGH_REFLECTOR", "METALLIC_REFLECTOR", "BEAMSPLITTER",
+                 "DICHROIC", "BANDPASS", "EDGEPASS", "NOTCH", "NEUTRAL_DENSITY", "UNSTATED")
 #: What a requested surface form PV covers (requirements ``form.definition``): ``IRREGULARITY`` the deviation left
 #: after the power (the best-fit radius change) is removed, as the irregularity of ISO 10110-5 and of supplier tables;
 #: ``TOTAL`` the whole deviation from the nominal surface, power included.

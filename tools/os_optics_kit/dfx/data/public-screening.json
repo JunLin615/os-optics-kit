@@ -28,6 +28,15 @@
    "value": "0"
   },
   {
+   "assumption": "A gap: no assembly plan or mechanical document states the region a tool, a hand or an adjuster needs, so the rule has nothing to evaluate.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_ACCESS.NO_REGIONS",
+   "policy": "DISABLED",
+   "rule_id": "DFA.PLAN_ACCESS",
+   "scope": {},
+   "source_refs": []
+  },
+  {
    "assumption": "Zero findings is the screening target. Retained degrees of freedom the hardware does not deliver or ranges exceeded. The Engine's own check stays the authority.",
    "basis": "DERIVED_SCREENING",
    "limit_id": "DFA.PLAN_ADJUSTMENT.ZERO",
@@ -88,6 +97,19 @@
    "scope": {},
    "source_refs": [
     "S-OS-OPTICS-CHECKS"
+   ],
+   "unit": "count",
+   "value": "0"
+  },
+  {
+   "assumption": "Each part is lowered straight down in the plan's order. A box in the way may be avoided by another path or order, so a person decides.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_INSERTION.ZERO",
+   "policy": "MANUAL",
+   "rule_id": "DFA.PLAN_INSERTION",
+   "scope": {},
+   "source_refs": [
+    "S-OS-ASSEMBLY-PLAN"
    ],
    "unit": "count",
    "value": "0"
@@ -244,6 +266,46 @@
    "value": "4"
   },
   {
+   "assumption": "A broadband AR coating with a published angle range is used on the surface. An AR coating designed for the surface's own angles can go beyond.",
+   "basis": "PUBLISHED_TYPICAL",
+   "limit_id": "FAB.AOI.MAX.AR",
+   "note": "Definition: the angle range one supplier's broadband '+' coatings are specified for, ±30°, applied to every recorded ray. Applicability: average reflectance over the coating's band; a V-coat or a standard coating without a stated range may hold for less.",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.AOI.MAX",
+   "scope": {
+    "coating_kind": "ANTI_REFLECTION|NONE"
+   },
+   "source_refs": [
+    "S-EO-AR"
+   ],
+   "unit": "deg",
+   "value": "30"
+  },
+  {
+   "assumption": "A mirror, splitter or filter coating is designed for its own angle, and no public source in this profile states a common limit: FAB.AOI.RANGE compares it with the range its own record states.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.AOI.MAX.OTHER_COATINGS",
+   "policy": "DISABLED",
+   "rule_id": "FAB.AOI.MAX",
+   "scope": {
+    "coating_kind": "DIELECTRIC_HIGH_REFLECTOR|METALLIC_REFLECTOR|BEAMSPLITTER|DICHROIC|BANDPASS|EDGEPASS|NOTCH|NEUTRAL_DENSITY|UNSTATED"
+   },
+   "source_refs": []
+  },
+  {
+   "assumption": "The angle range the coating's own record states covers every recorded ray. The Engine checks the chief ray against it; the pupil rays are screened here.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.AOI.RANGE.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.AOI.RANGE",
+   "scope": {},
+   "source_refs": [
+    "S-OS-COATING-RECORD"
+   ],
+   "unit": "deg",
+   "value": "0"
+  },
+  {
    "basis": "PUBLISHED_TYPICAL",
    "limit_id": "FAB.ASPECT.MAX.CNC",
    "note": "Definition: Diameter / centre thickness (the article defines aspect ratio as diameter/center thickness). Source: 'Form error of high-aspect-ratio parts (>12:1) can change enough to move the part out of tolerance when no longer held in place for polishing.' Applicability: Subaperture-polished aspheres (Optimax author, 2013). Relevant when the form tolerance is tight.",
@@ -354,6 +416,19 @@
    ],
    "unit": "mm",
    "value": "1.0"
+  },
+  {
+   "assumption": "The mount keeps the whole clear aperture open. The source gives no allowance, so decentring, tolerances and stray light are not in the limit; an overlay can ask for more.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "FAB.CA.MOUNT.MIN.ZERO",
+   "policy": "ADVISORY",
+   "rule_id": "FAB.CA.MOUNT.MIN",
+   "scope": {},
+   "source_refs": [
+    "S-UA-LENS-MOUNTS"
+   ],
+   "unit": "mm",
+   "value": "0"
   },
   {
    "assumption": "No public source in this profile states a limit of this rule for these processes: the rule is not evaluated there (the report's coverage lists the subjects). A supplier or user overlay can add one.",
@@ -2176,7 +2251,7 @@
   }
  ],
  "profile_id": "public-screening",
- "profile_version": "2026.12.1",
+ "profile_version": "2026.12.2",
  "rules": [
   {
    "comparator": "<=",
@@ -2193,6 +2268,14 @@
    "metric": "optical_body_overlap_count",
    "rule_id": "DFA.OVERLAP",
    "title": "No optical bodies sharing volume"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_access_region_blocked_count",
+   "rule_id": "DFA.PLAN_ACCESS",
+   "title": "Tool and adjustment access"
   },
   {
    "comparator": "<=",
@@ -2233,6 +2316,14 @@
    "metric": "plan_error_finding_count",
    "rule_id": "DFA.PLAN_ERRORS",
    "title": "No plan findings of severity ERROR"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFA",
+   "metric": "plan_insertion_blocked_count",
+   "rule_id": "DFA.PLAN_INSERTION",
+   "title": "Straight insertion in the plan's order"
   },
   {
    "comparator": "<=",
@@ -2328,6 +2419,23 @@
    "comparator": "<=",
    "enabled": true,
    "family": "DFM",
+   "metric": "coating_incidence_deg",
+   "note": "Read from the rays of a saved run. A surface without a coating is measured too: the angle is what its AR coating would be ordered for.",
+   "rule_id": "FAB.AOI.MAX",
+   "title": "Angle of incidence for an AR coating"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "coating_range_excess_deg",
+   "rule_id": "FAB.AOI.RANGE",
+   "title": "Incidence inside the coating's stated range"
+  },
+  {
+   "comparator": "<=",
+   "enabled": true,
+   "family": "DFM",
    "metric": "outline_to_centre_thickness_ratio",
    "note": "A cost knee or form-stability limit of the polishing route, not a feasibility limit.",
    "rule_id": "FAB.ASPECT.MAX",
@@ -2349,6 +2457,14 @@
    "metric": "aperture_margin_mm",
    "rule_id": "FAB.CA.MARGIN.MIN",
    "title": "Radial margin from clear aperture to edge"
+  },
+  {
+   "comparator": ">=",
+   "enabled": true,
+   "family": "DFM",
+   "metric": "mount_aperture_margin_mm",
+   "rule_id": "FAB.CA.MOUNT.MIN",
+   "title": "Mount leaves the clear aperture open"
   },
   {
    "comparator": "<=",
@@ -2826,6 +2942,17 @@
    "url": "https://avantierinc.com/solutions/the-complete-guide-to-aspheric-lens/"
   },
   {
+   "accessed": "2026-12-25",
+   "evidence_type": "VENDOR_EDUCATIONAL",
+   "excerpt": "VIS-EXT+ [350-700nm]: Ravg <0.5% @ 350 - 700nm @ ±30° AOI; NIR+ [600-1050nm]: Ravg <0.5% @ 600 - 1050nm @ ±30° AOI; SWIR+ [900-1700nm]: Ravg <0.5% @ 900 - 1700nm @ ±30° AOI",
+   "locator": "Standard coating table: rows VIS-EXT+, NIR+ and SWIR+",
+   "note": "Only the '+' broadband coatings state an angle range. The other rows (VIS 0°, VIS-EXT, ...) state none; VIS 45° is a coating for 45° incidence.",
+   "publisher": "Edmund Optics",
+   "source_id": "S-EO-AR",
+   "title": "Anti-Reflection (AR) Coatings",
+   "url": "https://www.edmundoptics.eu/resources/application-notes/optics/anti-reflection-coatings/"
+  },
+  {
    "accessed": "2026-12-06",
    "evidence_type": "VENDOR_CAPABILITY",
    "excerpt": "Asphere Figure Error (P - V) @ 633nm | 5λ | 1λ | λ/10 ... Peak Slope Error | 1μm/mm per 1mm window | 0.35μm/mm per 1mm window | 0.15μm/mm per 1mm window",
@@ -2991,6 +3118,26 @@
    "url": "https://go.optimaxsi.com/specifying-manufacturing-and-measuring-aspheric-lens-part-one"
   },
   {
+   "accessed": "2026-12-25",
+   "evidence_type": "DERIVED_ASSUMPTION",
+   "locator": "os_optics.assembly_plan.contract (PlacementV1.assembly_order, support, pose_in_lab); os_optics.assembly_plan.kernel.assemble.chain_bodies",
+   "note": "The plan states the order, the carrier and the place of every part; the bodies are the boxes the Engine's layout check uses. Neither states a region for tools or hands.",
+   "publisher": "os-optics (JunLin615/os-optics)",
+   "source_id": "S-OS-ASSEMBLY-PLAN",
+   "title": "os-optics Engine assembly-plan contract and layout bodies",
+   "url": "https://github.com/JunLin615/os-optics"
+  },
+  {
+   "accessed": "2026-12-25",
+   "evidence_type": "DERIVED_ASSUMPTION",
+   "locator": "PublicCoatingV1.valid_aoi_deg and aoi_reference; local.validity (COATING_AOI_OUTSIDE_RANGE, checked for the chief ray)",
+   "note": "The range is the Project's or the catalog's own statement about that coating, not a published typical value.",
+   "publisher": "os-optics (JunLin615/os-optics)",
+   "source_id": "S-OS-COATING-RECORD",
+   "title": "os-optics Engine coating record: the angle range its values hold for",
+   "url": "https://github.com/JunLin615/os-optics"
+  },
+  {
    "accessed": "2026-12-06",
    "evidence_type": "DERIVED_ASSUMPTION",
    "locator": "os_optics.optical_solids (OPTICAL_BODIES_OVERLAP/TOUCH, MEMBER_OUTSIDE_ENVELOPE); os_optics.assembly_plan.findings.FINDING_RULES",
@@ -3087,6 +3234,17 @@
    "source_id": "S-SCHOTT-TIE40",
    "title": "TIE-40 Optical glass for precision molding (Version September 2023)",
    "url": "https://media.schott.com/api/public/content/7fbeac84a2b046de851cfa4bdb97fba1"
+  },
+  {
+   "accessed": "2026-12-25",
+   "evidence_type": "CONVENTION",
+   "excerpt": "Balance with optical design to maintain clear aperture, but limit strays | Choose ID for optical clear aperture",
+   "locator": "PDF page 2 (Design approach for lens mounts) and page 13 (Geometry for conical interface, or tangent contact)",
+   "note": "Course slides. They name the clear aperture as what the seat's inner diameter is chosen for, and give no allowance in mm.",
+   "publisher": "University of Arizona, College of Optical Sciences (J. H. Burge)",
+   "source_id": "S-UA-LENS-MOUNTS",
+   "title": "Mounting of Optical Components: Mounting of lenses",
+   "url": "https://wp.optics.arizona.edu/optomech/wp-content/uploads/sites/53/2016/08/26-Mounting-of-lenses-1.pdf"
   }
  ],
  "statement": "Public-data screening, not supplier approved. Each limit is a published typical capability, a published instrument range or a stated screening assumption (basis DERIVED_SCREENING), with its sources; none is a supplier's commitment, a quote or an acceptance criterion. Test-method envelopes are representative instruments' published ranges, not a supplier's capability, and the profile carries no expanded uncertainty. Standards are cited by catalogue only: no normative ISO semantics are asserted.",

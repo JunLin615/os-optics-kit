@@ -107,7 +107,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((l1.front.convexity, l1.back.convexity), ("CX", "CX"))
         self.assertEqual(l1.outline, lm.Outline(lm.CIRCLE, (12.7, 12.7), ("12.7", "12.7")))
         self.assertEqual(l1.front.clear_aperture.half_widths_text, ("11.5", "11.5"))
-        self.assertEqual(l1.front.coating, lm.Coating(fx.AR_COATING, "ANTI_REFLECTION", "Visible AR R=0.5%"))
+        self.assertEqual(l1.front.coating, lm.Coating(fx.AR_COATING, "ANTI_REFLECTION", "Visible AR R=0.5%",
+                                                           ("0", "20"), "AIR_EQUIVALENT"))
         self.assertEqual(l1.material, lm.Material("N-BK7", "N-BK7"))
         self.assertEqual(l1.source, lm.PartSource("L1", None, "DECLARED", model_id="L1",
                                                   display_name="Biconvex singlet R50", custom_part_key="L1",

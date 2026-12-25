@@ -26,6 +26,9 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit barrel generate` puts a provisional, opaque barrel (straight or stepped, with optional lips and baffles) around a coaxial lens or lens group, as a separate derived Project. The size comes from the glass, a bore that does not take the glass is refused, and the source Project is not changed. (#271)
 - `os-optics-kit barrel compare` traces the same rays without and with the barrel and states, per field and wavelength, how much light is lost and at which wall. `barrel check` says whether the barrel still fits its lenses and configuration. (#271)
 - `os-optics-kit summary --configuration ID` reads one configuration of a run, and `fans` reports the zones available in each fan (`fan_zones_available`). (#45)
+- `dfx check` screens the light on each lens surface and the mount around it. From a saved run (`dfx check RUN`) it reads the largest angle of incidence and how far it leaves the coating's stated range. It compares the clear aperture with the mount opening (`mount_opening_diameter_mm` in the requirements file, or the mount of an assembly plan). Where the run lacks some of the rays that reach a surface, the angle is a lower bound and never passes. (#119)
+- With an assembly plan, `dfx check` also reports whether each post holder, post and mount can be lowered straight to its place in the plan's order. Tool access is listed as a gap, because no input declares it. (#119)
+- Case `dfx-review`: a two-lens condenser that meets its optical target and is hard to make, with the `dfx check` rows it gets. (#118)
 
 ### Changed
 
@@ -40,6 +43,7 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit present init --animate` plays back the first target that varies over the study, and a missing matplotlib or Pillow is reported as `PLOT_EXTRA_MISSING`. (#45)
 - The external comparisons of the four interop cases were rerun with os-optics 0.19.0, and the case pages and guides name the versions used. The agreement figures are unchanged, except that the metasurface pages give 5.8 % as the largest spot-radius deviation of the test set: the earlier 4.3 % left out the 1.5 degree case. (#54)
 - `cad export` keeps the checked STEP file of a lens whose drawing cannot be laid out on one A3 sheet. The element is `INCOMPLETE` (it was `UNSUPPORTED` with no files), `missing_files` names the PDF and DXF, and the export is `INCOMPLETE` with exit 2.
+- The bundled `public-screening` profile is 2026.12.2. A Project checked without a saved run and mount openings now has `NOT_EVALUATED` DFM rows, so its DFM status is `UNKNOWN`, and `--fail-on warning` or `unknown` exits 1. Give the data, or skip `FAB.AOI.MAX`, `FAB.AOI.RANGE` and `FAB.CA.MOUNT.MIN`.
 
 ### Fixed
 

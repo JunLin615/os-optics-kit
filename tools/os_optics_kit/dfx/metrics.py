@@ -1,8 +1,8 @@
 """The catalog of every metric the DFX checker measures: the union of the family modules' ``METRICS``.
 
 A profile's rules refer to metrics by ``metric_id``; ``catalog()`` is what profile validation checks them against.
-The family modules declare their own metrics (``dfm.METRICS``, ``dfa.METRICS``, ``dft.METRICS``,
-``screening.METRICS``) next to the code that measures them.
+The family modules (DFM: ``dfm``, ``incidence``, ``mounting``, ``screening``; DFA: ``dfa``, ``insertion``; DFT: ``dft``)
+declare their own ``METRICS`` next to the code that measures them.
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ def catalog() -> dict[str, MetricDef]:
     """``metric_id`` -> ``MetricDef`` of every metric, checked for unique ids and known families, subjects, units and
     scope attributes."""
 
-    from . import dfa, dfm, dft, screening
+    from . import dfa, dfm, dft, incidence, insertion, mounting, screening
 
     metrics: dict[str, MetricDef] = {}
-    for module in (dfm, screening, dfa, dft):
+    for module in (dfm, incidence, mounting, screening, dfa, insertion, dft):
         for metric in module.METRICS:
             if metric.metric_id in metrics:
                 raise AssertionError(f"metric {metric.metric_id} is declared twice")
