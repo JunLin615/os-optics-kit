@@ -111,7 +111,8 @@ METRICS: tuple[MetricDef, ...] = (
         "T / (2U), the largest over the methods that are feasible for the surface, have areal coverage and state a "
         "qualified expanded uncertainty U (basis USER_QUALIFIED, CALIBRATION_REPORT or SUPPLIER_STATED; its k in "
         "details) that applies to the surface (its applies_to predicates hold for the context and its subjects, "
-        "when given, name the element or surface): T is the required PV form tolerance (form.pv), U converted "
+        "when given, name the element or surface): T is the required PV form tolerance (form.pv, or the irregularity B "
+        "of an ISO 10110-5 indication), U converted "
         "exactly to T's unit. BOUNDED when an UNDETERMINED method or a U of unknown applicability would give a "
         "larger ratio; UNRESOLVED when only such methods exist. No form requirement: NOT_APPLICABLE (nothing to "
         "verify); no PV tolerance, a U that does not apply (UNCERTAINTY_NOT_APPLICABLE) or is bound to nothing "
@@ -500,14 +501,11 @@ def _ratio(form: rq.FormRequirement | None, candidates: list[dict[str, Any]]) ->
     if form is None:
         return {"state": NOT_APPLICABLE, "reason": "NO_FORM_REQUIREMENT",
                 "message": "no surface form requirement is stated, so there is no tolerance to verify"}
-    if form.pv is None:
-        if form.text is not None:
-            return {"state": MISSING_INPUT, "reason": "UNINTERPRETED_DECLARATION",
-                    "message": f"the form requirement is the text {form.text!r}, which the checker does not "
-                               "interpret (state form.pv with an explicit unit)"}
-        return {"state": MISSING_INPUT, "reason": "NO_PV_TOLERANCE",
-                "message": "the form requirement states no PV tolerance"}
-    tolerance_mm = convert(form.pv.value, form.pv.unit, "mm")
+    pv = form.pv_tolerance
+    if pv is None:
+        reason, why = form.no_pv()
+        return {"state": MISSING_INPUT, "reason": reason, "message": why}
+    tolerance_mm = convert(pv.value, pv.unit, "mm")
     usable = [c for c in candidates if c["coverage"] in AREAL and c["verdict"] in (FEASIBLE, UNDETERMINED)]
     ratios: list[tuple[Fraction, dict[str, Any], str]] = []
     for candidate in usable:
@@ -524,7 +522,7 @@ def _ratio(form: rq.FormRequirement | None, candidates: list[dict[str, Any]]) ->
         if state in (APPLICABLE, APPLICABILITY_UNKNOWN):
             entry["ratio"] = number_text(to_decimal(r))
         entries.append(entry)
-    details = {"tolerance": form.pv.as_dict(), "ratios": entries}
+    details = {"tolerance": pv.as_dict(), "ratios": entries}
     decided = [(r, c) for r, c, state in ratios if c["verdict"] == FEASIBLE and state == APPLICABLE]
     open_ = [(r, c, state) for r, c, state in ratios
              if state == APPLICABILITY_UNKNOWN or (state == APPLICABLE and c["verdict"] == UNDETERMINED)]
@@ -552,7 +550,7 @@ def _ratio(form: rq.FormRequirement | None, candidates: list[dict[str, Any]]) ->
     best, best_candidate = max(decided, key=lambda item: (item[0], str(item[1]["method_id"])))
     uncertainty = best_candidate["uncertainty"]
     details.update(method_id=best_candidate["method_id"], k=uncertainty["k"], expanded_uncertainty=uncertainty)
-    message = (f"T / (2U) = {number_text(form.pv.value)} {form.pv.unit} / (2 x {uncertainty['value']} "
+    message = (f"T / (2U) = {number_text(pv.value)} {pv.unit} / (2 x {uncertainty['value']} "
                f"{uncertainty['unit']}, k = {uncertainty['k']}) = {number_text(to_decimal(best))} with "
                f"{best_candidate['method_id']}")
     higher = [(r, state) for r, _, state in open_ if r > best]
@@ -660,7 +658,7 @@ def _surface_measurements(part: lm.LensPart, surface: lm.LensSurface, req: rq.Su
         "form_test_uncertainty_ratio", subject, ratio["state"], value=ratio.get("value"), lower=ratio.get("lower"),
         upper=ratio.get("upper"), reason=ratio.get("reason"),
         message=f"{subject.subject_id}: {ratio['message']}.", location=location, context=context,
-        details=ratio_details))
+        details=ratio_details, conversion=None if form is None or form.reading is None else form.reading.message))
     return out
 
 

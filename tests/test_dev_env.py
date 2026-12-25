@@ -38,14 +38,17 @@ def repository(folder: Path, name: str, files: dict[str, str]) -> str:
 
 class DevEnv(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        folder = tempfile.TemporaryDirectory()  # its cleanup also removes Git's read-only object files on Windows
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
         self.engine = self.tmp / "engine"
         self.version_file = self.engine / dev_env.VERSION_FILES["os-optics"][0]
         self.commit = repository(self.engine, "os-optics", {
             dev_env.VERSION_FILES["os-optics"][0]: '__version__ = "0.19.0"\n', "a.py": "a = 1\n"})
-        self.scratch = self.tmp / "scratch"
-        self.scratch.mkdir()
+        self.new_scratch()
+
+    def new_scratch(self):
+        self.scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=self.tmp))
 
     def refused(self, code, call, *args):
         with self.assertRaises(dev_env.Refused) as caught:
@@ -59,16 +62,14 @@ class DevEnv(unittest.TestCase):
         self.assertNotIn("local_edits", clean.record)
         (self.engine / "a.py").write_text("a = 2\n", encoding="utf-8")
         (self.engine / "new.py").write_text("n = 1\n", encoding="utf-8")
-        shutil.rmtree(self.scratch)
-        self.scratch.mkdir()
+        self.new_scratch()
         self.assertIn("a.py, new.py", self.refused("LOCAL_EDITS", dev_env.named, "os-optics", str(self.engine), False,
                                                    self.scratch))
         # a named commit does not read the working tree
         committed = dev_env.named("os-optics", f"{self.engine}@main", False, self.scratch).copy(self.tmp / "committed")
         self.assertEqual((committed / "a.py").read_text(encoding="utf-8"), "a = 1\n")
         self.assertFalse((committed / "new.py").exists())
-        shutil.rmtree(self.scratch)
-        self.scratch.mkdir()
+        self.new_scratch()
         status, objects = git(self.engine, "status", "--porcelain"), git(self.engine, "count-objects")
         dirty = dev_env.named("os-optics", str(self.engine), True, self.scratch)
         self.assertEqual(dirty.record["local_edits"], ["a.py", "new.py"])
@@ -128,8 +129,7 @@ class DevEnv(unittest.TestCase):
         self.assertIn(f'"0.19.0+git.{self.commit[:7]}"',
                       (folder / dev_env.VERSION_FILES["os-optics"][0]).read_text(encoding="utf-8"))
         document["commits"]["os-optics"]["commit"] = "1" * 40
-        shutil.rmtree(self.scratch)
-        self.scratch.mkdir()
+        self.new_scratch()
         self.refused("REVISION_UNKNOWN", dev_env.listed, "os-optics", document, self.scratch)
 
     def test_a_provided_wheel_must_have_its_recorded_digest(self):

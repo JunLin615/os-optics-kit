@@ -1490,7 +1490,10 @@ def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     import io
 
     from os_optics_kit.live.capture import run_stream
+    from tests.workflow_fixtures import catalog_available
 
+    if re.search(r'"catalog_version":\s*"', project.read_text(encoding="utf-8")) and not catalog_available():
+        pytest.skip("no catalog release is installed")
     err = io.StringIO()
     code = run_stream(project, out_dir, channel=channel, stdout=io.StringIO(), stderr=err, **options)
     assert code in (0, 1, 2, 3), (code, err.getvalue())
