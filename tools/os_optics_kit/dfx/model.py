@@ -201,6 +201,7 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "test_diameter_mm": "number",     # DFT: the diameter of the required test domain
     "form_definition": "enum",        # IRREGULARITY | TOTAL: what a requested form PV covers (power excluded or not)
     "slope_window_mm": "number",      # the evaluation window of a requested slope error (requirements window_mm)
+    "access_purpose": "enum",         # DFA: what a declared access region is for (ACCESS_PURPOSES), NONE: none declared
 }
 
 #: Values of the enum scope attributes the checker itself produces (a profile may also name process / material /
@@ -214,6 +215,10 @@ ELEMENT_SHAPES = ("ROUND", "RECTANGULAR")
 #: ``UNSTATED``: it names a coating whose record or kind is not known.
 COATING_KINDS = ("NONE", "ANTI_REFLECTION", "DIELECTRIC_HIGH_REFLECTOR", "METALLIC_REFLECTOR", "BEAMSPLITTER",
                  "DICHROIC", "BANDPASS", "EDGEPASS", "NOTCH", "NEUTRAL_DENSITY", "UNSTATED")
+#: What a declared access region of an assembly plan is for (requirements ``access_regions``): ``TOOL`` a key or
+#: screwdriver at a fastener, ``ADJUSTMENT`` a hand or a tool at an adjuster, ``HAND`` a hand placing or holding a part;
+#: ``NONE``: the requirements declare no region.
+ACCESS_PURPOSES = ("TOOL", "ADJUSTMENT", "HAND", "NONE")
 #: What a requested surface form PV covers (requirements ``form.definition``): ``IRREGULARITY`` the deviation left
 #: after the power (the best-fit radius change) is removed, as the irregularity of ISO 10110-5 and of supplier tables;
 #: ``TOTAL`` the whole deviation from the nominal surface, power included.
@@ -274,6 +279,8 @@ class Measurement:
     qualifier of a value; ``message``: one sentence for a person.
     ``conversion``: how the value follows from a text of the inputs (an ISO 10110 indication, its wavelength); every
     row with the value shows it, in its message, its ``details.conversion`` and the Markdown report.
+    ``covers``: what part of the subject the value holds for, where that is less than the whole (the rays of a run reach
+    r = 4.2 mm of a 9 mm clear radius); every row with the value shows it the same way (``details.covers``).
     ``location``: where the value occurs (``{"r_mm": "17.098", "region": "INTERIOR"}``), as JSON-safe texts.
     ``context``: the scope attributes (``SCOPE_ATTRIBUTES``) of this subject: numbers as ``Decimal``, enums as text.
     ``details``: anything else a reader needs (the candidate methods of a DFT row, the Engine finding of a DFA row),
@@ -291,6 +298,7 @@ class Measurement:
     context: dict[str, Any] = field(default_factory=dict)
     details: dict[str, Any] = field(default_factory=dict)
     conversion: str | None = None
+    covers: str | None = None
 
     def __post_init__(self) -> None:
         if self.state not in MEASUREMENT_STATES:

@@ -45,6 +45,24 @@ an ISO 10110-5 ``3/A(B/C)`` text, read by ``iso10110``: its irregularity B, conv
 why. A ``"text"`` (fringes, waves) is carried as a declaration and never interpreted, whatever it says: a metric that
 needs a number reports ``UNINTERPRETED_DECLARATION``.
 
+``access_regions`` (optional) declares the room a tool, an adjustment or a hand needs at a part of an assembly plan
+(``insertion``: ``plan_access_region_blocked_count``)::
+
+    "access_regions": [
+      {"region_id": "M1-knobs", "holding": "L1", "purpose": "ADJUSTMENT", "needed": "ASSEMBLED",
+       "box_mm": {"min": ["-35", "-20", "0"], "max": ["-12", "20", "40"]}, "note": "tip/tilt knobs at the back"},
+      {"region_id": "H2-screw", "item": "hld-2", "purpose": "TOOL", "needed": "AT_PLACEMENT",
+       "box_mm": {"min": [15, -6, 2], "max": [60, 6, 14]}}
+    ]
+
+``region_id`` is unique (letters, digits and ``. _ -``). The region belongs to one plan item: ``item`` (a plan item id,
+``hld-2``) or ``holding`` (the design instance of an optic: the item that carries it, its mount). ``box_mm`` is a box
+in that item's own frame (the frame its mechanical identity and its plan pose use), ``min`` below ``max`` on every
+axis. ``purpose`` is ``TOOL`` (a key or a screwdriver at a fastener), ``ADJUSTMENT`` (a hand or a tool at an
+adjuster) or ``HAND`` (a hand placing or holding the part). ``needed``: ``AT_PLACEMENT`` (while the item is set, in
+the plan's order: the parts set before it count) or ``ASSEMBLED`` (with every part of the plan in place). The region
+is free room the user states; nothing about it is inferred.
+
 ``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
 ``check_part_keys``. ``part_id`` (optional) states the part an entry was written for (``cad.part_ids``).
 ``defaults`` holds the other part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
@@ -94,6 +112,11 @@ CLEAR_APERTURE = "CLEAR_APERTURE"
 #: ``FormDomain.kind`` of a stated diameter.
 DIAMETER = "DIAMETER"
 TEXT_LIMIT = 200
+ACCESS_FIELDS = ("region_id", "item", "holding", "purpose", "needed", "box_mm", "note")
+#: Declared access purposes (``model.ACCESS_PURPOSES`` without ``NONE``) and when the room is needed.
+DECLARED_PURPOSES = ("TOOL", "ADJUSTMENT", "HAND")
+NEEDED = ("AT_PLACEMENT", "ASSEMBLED")
+REGION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 #: Problem codes of ``validate`` / ``REQUIREMENTS_INVALID``.
 SCHEMA_MISMATCH = "SCHEMA_MISMATCH"
@@ -111,6 +134,8 @@ UNKNOWN_PART = "UNKNOWN_PART"
 PART_IS_GROUP = "PART_IS_GROUP"
 UNKNOWN_SURFACE = "UNKNOWN_SURFACE"
 NO_RADIUS = "NO_RADIUS"
+BAD_REGION = "BAD_REGION"
+DUPLICATE_REGION = "DUPLICATE_REGION"
 
 
 # --------------------------------------------------------------------------------------------- records
@@ -371,15 +396,41 @@ class PartRequirements:
 
 
 @dataclass(frozen=True)
+class AccessRegion:
+    """A declared access region (``access_regions``): its id, the plan item it belongs to (``item``) or the optic whose
+    carrier it belongs to (``holding``), what it is for, when it is needed, its box in the item's own frame (mm) and
+    where it was stated."""
+
+    region_id: str
+    item: str | None
+    holding: str | None
+    purpose: str
+    needed: str
+    box_min_mm: tuple[Decimal, Decimal, Decimal]
+    box_max_mm: tuple[Decimal, Decimal, Decimal]
+    source: str
+    note: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"region_id": self.region_id, "purpose": self.purpose, "needed": self.needed,
+                               "box_mm": {"min": [number_text(v) for v in self.box_min_mm],
+                                          "max": [number_text(v) for v in self.box_max_mm]},
+                               "source": self.source}
+        out.update({"item": self.item} if self.item is not None else {"holding": self.holding})
+        return out if self.note is None else {**out, "note": self.note}
+
+
+@dataclass(frozen=True)
 class RequirementsDocument:
-    """A validated requirements file: its name, the SHA-256 of its bytes, and its ``defaults`` and ``parts`` entries
-    (numbers as ``Decimal``)."""
+    """A validated requirements file: its name, the SHA-256 of its bytes, its ``defaults`` and ``parts`` entries
+    (numbers as ``Decimal``) and its declared ``access_regions``."""
 
     name: str
     sha256: str
     defaults: dict
     parts: dict[str, dict]
     description: str | None = None
+    access_regions: tuple[AccessRegion, ...] = ()
 
 
 # --------------------------------------------------------------------------------------------- validation
@@ -638,13 +689,71 @@ def _entry(entry: Any, path: str, problems: _Problems, *, defaults: bool) -> dic
     return out
 
 
+def _vector(value: Any, path: str, problems: _Problems) -> tuple[Decimal, Decimal, Decimal] | None:
+    if not isinstance(value, list) or len(value) != 3:
+        problems.add(BAD_TYPE, path, "must be a list of three numbers (x, y, z in mm)")
+        return None
+    numbers = [_decimal(v, f"{path}[{k}]", problems, positive=False) for k, v in enumerate(value)]
+    return None if any(n is None for n in numbers) else (numbers[0], numbers[1], numbers[2])  # type: ignore[return-value]
+
+
+def _access_regions(value: Any, problems: _Problems) -> list[AccessRegion]:
+    """The ``access_regions`` list, validated."""
+
+    if not isinstance(value, list):
+        problems.add(BAD_TYPE, "access_regions", "must be a list of regions")
+        return []
+    out: list[AccessRegion] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(value):
+        path = f"access_regions[{index}]"
+        checked = _keys(entry, path, ACCESS_FIELDS, problems, ("region_id", "purpose", "needed", "box_mm"))
+        if checked is None:
+            continue
+        region_id = checked.get("region_id")
+        if not isinstance(region_id, str) or not REGION_ID.fullmatch(region_id):
+            problems.add(BAD_REGION, f"{path}.region_id", "is a letter or digit, then letters, digits and . _ - (at "
+                         "most 64 characters)")
+            region_id = None
+        elif region_id in seen:
+            problems.add(DUPLICATE_REGION, f"{path}.region_id", f"{region_id!r} is declared twice")
+        seen.add(str(region_id))
+        anchors = [key for key in ("item", "holding") if checked.get(key) is not None]
+        if len(anchors) != 1:
+            problems.add(BAD_REGION, path, "names its part by exactly one of item (a plan item id) or holding (the "
+                         "design instance of the optic its carrier holds)")
+        else:
+            _text(checked[anchors[0]], f"{path}.{anchors[0]}", problems)
+        purpose, needed = checked.get("purpose"), checked.get("needed")
+        if "purpose" in checked and purpose not in DECLARED_PURPOSES:
+            problems.add(BAD_REGION, f"{path}.purpose", f"must be one of {', '.join(DECLARED_PURPOSES)}")
+        if "needed" in checked and needed not in NEEDED:
+            problems.add(BAD_REGION, f"{path}.needed", f"must be one of {', '.join(NEEDED)}")
+        note = None if checked.get("note") is None else _text(checked["note"], f"{path}.note", problems)
+        box = _keys(checked.get("box_mm", {}), f"{path}.box_mm", ("min", "max"), problems, ("min", "max")) \
+            if "box_mm" in checked else None
+        low = high = None
+        if box is not None and "min" in box and "max" in box:
+            low, high = _vector(box["min"], f"{path}.box_mm.min", problems), _vector(box["max"], f"{path}.box_mm.max",
+                                                                                      problems)
+            if low is not None and high is not None and any(a >= b for a, b in zip(low, high)):
+                problems.add(BAD_REGION, f"{path}.box_mm", "needs min below max on every axis")
+                low = None
+        if region_id is None or len(anchors) != 1 or purpose not in DECLARED_PURPOSES or needed not in NEEDED \
+                or low is None or high is None:
+            continue
+        out.append(AccessRegion(region_id, checked.get("item"), checked.get("holding"), str(purpose), str(needed),
+                                low, high, f"requirements:{path}", note))
+    return out
+
+
 def validate(document: Any) -> tuple[dict, dict[str, dict], list[dict[str, str]]]:
     """Validate a parsed requirements document: ``(defaults, parts, problems)`` with numbers as ``Decimal``; the
-    entries are usable only when ``problems`` is empty."""
+    entries are usable only when ``problems`` is empty (``access_regions``: ``validate_access_regions``)."""
 
     problems = _Problems()
-    top = _keys(document, "", ("schema", "schema_version", "description", "defaults", "parts"), problems,
-                ("schema", "schema_version"))
+    top = _keys(document, "", ("schema", "schema_version", "description", "defaults", "parts", "access_regions"),
+                problems, ("schema", "schema_version"))
     if top is None:
         return {}, {}, problems.items
     if "schema" in top and top["schema"] != SCHEMA:
@@ -665,7 +774,17 @@ def validate(document: Any) -> tuple[dict, dict[str, dict], list[dict[str, str]]
                 problems.add(UNKNOWN_PART, "parts", "element IDs must be exact glass-element IDs (no empty or \"*\")")
                 continue
             parts[element_id] = _entry(entry, f"parts.{element_id}", problems, defaults=False)
+    if "access_regions" in top:
+        _access_regions(top["access_regions"], problems)
     return defaults, parts, problems.items
+
+
+def validate_access_regions(document: Any) -> tuple[list[AccessRegion], list[dict[str, str]]]:
+    """The declared access regions of a parsed requirements document and the problems found in them."""
+
+    problems = _Problems()
+    value = document.get("access_regions", []) if isinstance(document, dict) else []
+    return _access_regions(value, problems), problems.items
 
 
 def _reject_constant(name: str) -> Any:
@@ -697,8 +816,10 @@ def parse(data: bytes, name: str) -> RequirementsDocument:
                                                               if len(problems) > 1 else ""),
                                requirements=name, problems=problems)
     description = document.get("description")
+    regions, _problems = validate_access_regions(document)
     return RequirementsDocument(name=name, sha256=hashlib.sha256(data).hexdigest(), defaults=defaults, parts=parts,
-                                description=None if description is None else str(description).strip())
+                                description=None if description is None else str(description).strip(),
+                                access_regions=tuple(regions))
 
 
 def load_requirements(path: Path) -> RequirementsDocument:

@@ -100,7 +100,8 @@ def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence
         from . import dfa, insertion
 
         found.extend(dfa.measure(selection, inputs.plan))
-        found.extend(insertion.measure(inputs.plan, configuration=selection.project.get("configuration")))
+        found.extend(insertion.measure(inputs.plan, configuration=selection.project.get("configuration"),
+                                       regions=() if inputs.requirements is None else inputs.requirements.access_regions))
     if "DFT" in families:
         from . import dft
 

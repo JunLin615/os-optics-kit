@@ -152,8 +152,10 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
 `public-screening` 要求增透膜面和未镀膜面的入射角不超过 30°（`FAB.AOI.MAX`，某供应商的宽带膜按 ±30° 给出指标），并要求不超出膜层
 自身的范围（`FAB.AOI.RANGE`），两者都是 `ADVISORY`。反射镜、分束镜、滤光片和偏振器没有这类公开限值，对应的限值行为 `DISABLED`。
 
-数值只对记录的光线成立。高斯光束最外圈的光瞳光线约在 1.2 倍光束半径处，并不在通光口径边缘。`details` 同时给出最大光线高度和
-通光半径，可以看出口径有多大部分被采样。没有运行（`NO_SAVED_RUN`）、运行对应 Project 的另一个版本（`RUN_NOT_CURRENT`）或没有
+数值只对记录的光线成立。高斯光束最外圈的光瞳光线约在 1.2 倍光束半径处，并不在通光口径边缘，超出部分不做外推。每个带数值的行都在
+消息、`details.covers` 和 `dfx.md` 中写明这一点，例如 "It holds for the 97 recorded rays, out to r = 5.88705 mm of the 7 mm
+clear radius (84 %)"。`details` 还给出 `largest_ray_height_mm`、`clear_radius_mm` 和 `covered_fraction_of_clear_radius`。要筛查
+充满的通光口径，请运行一个充满口径的光源。没有运行（`NO_SAVED_RUN`）、运行对应 Project 的另一个版本（`RUN_NOT_CURRENT`）或没有
 光线穿过该曲面（`NO_RAY_AT_SURFACE`）时，该行为 `NOT_EVALUATED`。
 
 运行只记录了主光线、没有记录所有光源，或只记录了扩展光源的部分光线时，数值为 `BOUNDED`，只是下界：它可以违反限值，但不能满足限值。引擎没有把某条光线继续追迹到该曲面时也是如此（`RAYS_NOT_FOLLOWED`）：光瞳光线接下来遇到的
@@ -185,11 +187,16 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
 
 `plan_insertion_blocked_count` 采用计划自身的装配顺序。对每个接杆座、接杆和镜座，它统计先装好的零件中（不含它自己的支承件）有几个
 挡在它竖直放下所经过的空间里。最终布局没有碰撞时仍可能不满足，例如先装的宽镜座伸到了后装接杆座的位置上方。零件形状取引擎检查布局时
-所用的方盒。因此计数只说明有方盒挡路，倾斜放入或换一个顺序也许能避开，`DFA.PLAN_INSERTION` 要求人工审查（`MANUAL`）。侧向装入和旋入
-没有建模，镜筒中的透镜也不在计划里。
+所用的方盒，以及计划为客户零件、光源、声明的包络或锚定光学件预留的包络（取其外接方盒；其下方保持空出的立柱不算实体）。两者都没有的
+零件（例如没有包络的客户零件）使计数保持开放。计数只说明有方盒挡路，倾斜放入或换一个顺序也许能避开，`DFA.PLAN_INSERTION` 要求人工审查
+（`MANUAL`）。以下情况没有建模，并列在每行的 `details.not_modelled` 中：侧向、倾斜或旋入式装入（计划只给位置，不给路径）；镜筒或组合
+单元中的透镜（计划把单元作为一个零件放置）；光学件如何装入镜座、客户如何安装自己的零件（`details.own_insertion_not_modelled` 列出
+这些条目）。
 
-工具和调整的操作空间（`plan_access_region_blocked_count`）有定义但不评估：Project、计划和机械文档都没有写明手、扳手或调节件需要多大
-空间。对应规则 `DFA.PLAN_ACCESS` 是 `DISABLED` 缺口，只出现在覆盖记录中。
+`plan_access_region_blocked_count` 统计手、工具或调整所需空间中的实体数。Project、计划和机械文档都没有写明这一空间，因此在要求文件中
+声明（[`access_regions`](#操作空间)）。每个区域一行，`plan:r0002/access:ID`：`AT_PLACEMENT` 统计该区域所属条目之前装好的零件，
+`ASSEMBLED` 统计所有已放置的零件。计数大于 0 时 `DFA.PLAN_ACCESS.ZERO` 要求人工审查（`MANUAL`）。没有声明区域时，该规则的行
+`access_purpose` 为 `NONE`，由 `DISABLED` 缺口行 `DFA.PLAN_ACCESS.NO_REGIONS` 覆盖，只出现在覆盖记录中。
 
 ### DFT：曲面面形检测
 
@@ -389,6 +396,31 @@ DFM 详情保留引擎的原始发现及可用的对应厚度记录。有限实�
 - 要求文件中写出的字段会替换规格文件中同名字段的值；每个值都记录其来源。无效文件被拒绝为 `REQUIREMENTS_INVALID`，
   并列出所有问题。
 
+### 操作空间
+
+`access_regions` 声明装配计划中某个零件处工具、调整或手所需的空间：
+
+```json
+"access_regions": [
+  {"region_id": "M1-knobs", "holding": "L1", "purpose": "ADJUSTMENT", "needed": "ASSEMBLED",
+   "box_mm": {"min": ["-35", "-20", "0"], "max": ["-12", "20", "40"]}, "note": "tip/tilt knobs at the back"},
+  {"region_id": "H2-screw", "item": "hld-2", "purpose": "TOOL", "needed": "AT_PLACEMENT",
+   "box_mm": {"min": [15, -6, 2], "max": [60, 6, 14]}}
+]
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `region_id` | 唯一；字母或数字开头，其后为字母、数字和 `. _ -` |
+| `item` 或 `holding` | 二者取一：计划条目 id（`hld-2`、`mnt-1`），或光学件的设计实例，指承载它的条目（其镜座） |
+| `box_mm` | 该条目自身坐标系中的方盒，即其机械标识和计划位姿所用的坐标系；每个轴上 `min` 小于 `max` |
+| `purpose` | `TOOL`（紧固件处的扳手或螺丝刀）、`ADJUSTMENT`（调节件处的手或工具）、`HAND`（放置或扶持零件的手）；即该行的范围属性 `access_purpose` |
+| `needed` | `AT_PLACEMENT`（按计划顺序安装该条目时）或 `ASSEMBLED`（所有零件就位后） |
+| `note` | 可选文本 |
+
+区域由你声明，不做任何推断。计划修订中不存在的条目的区域为 `NOT_EVALUATED` `ACCESS_ITEM_NOT_IN_PLAN`；没有计划时为
+`NO_ASSEMBLY_PLAN`。零件的位姿若不只是绕竖直轴转动，其区域按外接方盒计（`details.region_box` 为 `BOX_AROUND_TURNED_REGION`）。
+
 ### ISO 10110 面形标注
 
 要求文件的 `form.indication` 和透镜规格的 `form` 写的是 ISO 10110-5 标注：`3/A(B/C) RMSx < D; λ = E`。检查器把其中的
@@ -480,7 +512,7 @@ Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does no
 
 ## 内置档案
 
-`public-screening` 2026.12.2 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
+`public-screening` 2026.12.3 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
 明示的筛查假设，并附出处；推导出的行（`DERIVED_SCREENING`）写明它依据的假设。它不含扩展不确定度，因此在你补充之前
 `T / (2U)` 规则为 `NOT_EVALUATED`。标为 `DISABLED` 的行是没有公开来源的范围，它们不产生行，只出现在覆盖记录中。
 
