@@ -120,6 +120,13 @@ if sys.platform == "win32":
     _kernel32.LocalFree.restype = _PVOID
     _kernel32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
     _kernel32.GetSystemDirectoryW.restype = wintypes.UINT
+    _kernel32.GetVolumePathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _kernel32.GetVolumePathNameW.restype = wintypes.BOOL
+    _kernel32.GetVolumeInformationW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD,
+                                                ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+                                                ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.DWORD]
+    _kernel32.GetVolumeInformationW.restype = wintypes.BOOL
+    _FILE_PERSISTENT_ACLS = 0x00000008
     _advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
     _advapi32.OpenProcessToken.restype = wintypes.BOOL
     _advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, _PVOID, wintypes.DWORD,
@@ -254,6 +261,17 @@ if sys.platform == "win32":
         handle = msvcrt.get_osfhandle(fd)
         return _acl_problem(lambda *a: _advapi32.GetSecurityInfo(handle, _SE_FILE_OBJECT, *a), protected=False)
 
+    def _volume_without_acls(folder: Path) -> str | None:
+        """The file system of ``folder``'s volume when it keeps no access control (FAT32, exFAT, many network
+        shares: ``FILE_PERSISTENT_ACLS`` unset), else None (also when Windows does not say)."""
+        root = ctypes.create_unicode_buffer(32768)
+        if not _kernel32.GetVolumePathNameW(str(folder), root, len(root)):
+            return None
+        flags, name = wintypes.DWORD(), ctypes.create_unicode_buffer(261)
+        if not _kernel32.GetVolumeInformationW(root.value, None, 0, None, None, ctypes.byref(flags), name, len(name)):
+            return None
+        return None if flags.value & _FILE_PERSISTENT_ACLS else (name.value or "unknown")
+
     def _protect_windows(folder: Path) -> None:
         """A protected ACL on ``folder``: no inherited entries, full control for this user only, inherited by its
         files; ``icacls`` from the system directory by its full path."""
@@ -351,6 +369,10 @@ def protect_dir(folder: Path, *, managed: bool) -> None:
         if sys.platform == "win32":
             if folder.is_symlink() or not folder.is_dir():
                 raise _unprotected(folder, "not a directory (or a link)")
+            file_system = _volume_without_acls(folder)
+            if file_system is not None:  # kit#197 item 4: no ACL can be set or read back there
+                raise _unprotected(folder, f"its drive ({file_system}) keeps no access control; give --endpoint-file "
+                                   "a file in a new folder on an NTFS drive, for example under %LOCALAPPDATA%")
             if managed:
                 _protect_windows(folder)
             problem = _path_acl_problem(folder, protected=True)  # read back: fail closed

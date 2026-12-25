@@ -53,6 +53,7 @@ import uuid
 from . import _output
 from .result_summary import ArgumentParser  # noqa: F401 - the tools' parser (usage errors exit 4)
 from .result_summary import EXIT_CODES, ERROR_EXIT, error_document, exit_status, json_cli_stdout, summarize_results
+from .result_summary import located
 from .result_summary import EXECUTION_INCOMPLETE_EXIT, requirement_exit_code  # noqa: F401 - used by the tools
 from .result_summary import summary_execution
 
@@ -715,8 +716,10 @@ def in_configuration(document, configuration_id):
 
 
 def _problems(exc):
+    """The problems an Engine refusal lists, else the exception as one (with ``where`` it was raised when it is a
+    bug rather than a refusal: ``error_document``)."""
     return [problem.as_dict() for problem in getattr(exc, "problems", ())] or [
-        {"code": type(exc).__name__, "message": str(exc)}]
+        located({"code": type(exc).__name__, "message": str(exc)}, exc)]
 
 
 def target_bounds(target):

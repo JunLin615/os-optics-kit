@@ -110,7 +110,55 @@ def error_document(exc):
         refused = denied_read(exc)
         if refused is not None:
             return refused.as_dict()
-    return dependency_error(exc) or {"code": getattr(exc, "code", None) or type(exc).__name__, "message": str(exc)}
+    found = dependency_error(exc)
+    if found:
+        return found
+    return located({"code": getattr(exc, "code", None) or type(exc).__name__, "message": str(exc)}, exc)
+
+
+def located(error: dict, exc: BaseException) -> dict:
+    """``error`` with ``where`` ``exc`` was raised (``exception_where``) when ``exc`` is a bug rather than a refusal
+    (it has no ``code`` of its own)."""
+    where = None if getattr(exc, "code", None) else exception_where(exc)
+    return {**error, "where": where} if where else error
+
+
+#: This Kit's package: ``exception_where`` names its innermost frame too.
+_KIT_PACKAGE = __name__.split(".")[0]
+
+
+def _frame_name(frame) -> str:
+    """``package/module.py:LINE in FUNCTION``: the file relative to the import root it was loaded from (never a
+    folder of the user's), else its bare name."""
+    path = Path(frame.filename)
+    roots = []
+    for entry in sys.path:
+        try:
+            root = Path(entry or ".").resolve()
+            roots.append(path.resolve().relative_to(root))
+        except (OSError, ValueError, RuntimeError):
+            continue
+    name = min(roots, key=lambda rel: len(rel.parts)).as_posix() if roots else path.name
+    return f"{name}:{frame.lineno} in {frame.name}"
+
+
+def exception_where(exc) -> list[str] | None:
+    """Where an unexpected exception (one without a ``code`` of its own: a bug, not a refusal) was raised, so that a
+    report of it can be located (kit#197 item 8): the innermost frame of its traceback, then the innermost frame of
+    this Kit when the innermost is in another package (the Engine, NumPy, SciPy). None without a traceback."""
+    import traceback
+
+    try:
+        frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ is not None else []
+        if not frames:
+            return None
+        where = [_frame_name(frames[-1])]
+        kit = [frame for frame in frames if _KIT_PACKAGE in Path(frame.filename).parts]
+        if kit and kit[-1] is not frames[-1]:
+            where.append(_frame_name(kit[-1]))
+        return where
+    except Exception:  # noqa: BLE001 - a location is a hint; it never replaces the error it describes
+        return None
 
 
 def _result_notices(targets, observations):

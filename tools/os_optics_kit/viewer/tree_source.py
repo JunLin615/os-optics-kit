@@ -16,7 +16,9 @@ Render sources of a node, in this order (the first that holds wins; each refusal
    plain (``.json``) or gzip-compressed (``.gz``: the artifact's ``ext``/``name`` carries the encoding); both must
    state the node's Project and one scene (``scene_content_hash``). Reads and decompression are bounded.
 3. ``preview``: the node's Project (verified object and resources) written to a private temporary folder and shown
-   as the labeled Project geometry preview.
+   as the labeled Project geometry preview. The folder (``os-optics-kit-view-tree-*``) names the Viewer that made
+   it (``owner.json``); a Viewer that ended without removing its own (``TerminateProcess``, ``SIGKILL``) leaves it to
+   the next tree Viewer to start (``sweep_previews``).
 
 Every view is pinned to one snapshot identity (its scene and evidence are served by ``snapshot_id``); a run view is
 checked again (cheap stats): the poller drops a view whose run directory or linked attempts changed (it builds
@@ -79,7 +81,9 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import socket
 import stat
+import tempfile
 import threading
 import time
 from typing import Any, Callable
@@ -123,6 +127,11 @@ MAX_PROVISIONAL = 20
 #: The longest requirement name a document carries (a registration's own limit is shorter; a title of an earlier
 #: registration may not be).
 REQUIREMENT_NAME_MAX = 300
+#: The temporary folder of a tree's previews (``_preview_folder``), the record in it of the Viewer that made it, and
+#: how long a folder of an older Kit (which names no Viewer) stays unchanged before a later Viewer removes it.
+PREVIEW_PREFIX = "os-optics-kit-view-tree-"
+PREVIEW_OWNER = "owner.json"
+LEGACY_PREVIEW_AGE_S = 7 * 24 * 3600
 #: The attempts in progress are read from the live hub at most this often.
 RUNNING_TTL_S = 1.0
 #: A tree whose journal names more nodes than this is opened from its commit events; its node files are read in the
@@ -643,6 +652,60 @@ class _ReadSoFar(st.TreeStore):
         raise st.missing("node", self.rel(self.node_path(node_id)))
 
 
+def _preview_owner() -> dict[str, Any]:
+    from ..study.store import process_state
+
+    return {"pid": os.getpid(), "started": process_state(os.getpid())[1], "host": socket.gethostname()}
+
+
+def _owner_ended(owner: Any) -> bool:
+    """Whether the Viewer an ``owner.json`` names has ended on this machine (a record of another machine, or one that
+    cannot be read as one, is never taken for an ended Viewer)."""
+    from ..study.store import process_state
+
+    if not isinstance(owner, dict) or owner.get("host") != socket.gethostname():
+        return False
+    pid, started = owner.get("pid"), owner.get("started")
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        return False
+    alive, token = process_state(pid)
+    return not alive or (token is not None and started is not None and token != started)
+
+
+def sweep_previews(temp_dir: str | os.PathLike | None = None, *, now: float | None = None) -> list[Path]:
+    """Remove the preview folders of tree Viewers that have ended (module docstring) from ``temp_dir`` (default: the
+    temporary folder previews are made in): one whose owner record names a Viewer process that is gone, and one of an
+    older Kit, with no owner record, when neither it nor anything directly in it changed for LEGACY_PREVIEW_AGE_S.
+    A folder of a running Viewer, of another machine or of another user (unreadable) is left. Never raises; returns
+    the folders removed."""
+    removed: list[Path] = []
+    now = time.time() if now is None else now
+    try:
+        root = Path(temp_dir if temp_dir is not None else tempfile.gettempdir())
+        entries = [entry for entry in os.scandir(root) if entry.name.startswith(PREVIEW_PREFIX)]
+    except OSError:
+        return removed
+    for entry in entries:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            folder = Path(entry.path)
+            owner_file = folder / PREVIEW_OWNER
+            if owner_file.is_file():
+                ended = _owner_ended(json.loads(owner_file.read_text(encoding="utf-8")))
+            else:
+                newest = max([entry.stat(follow_symlinks=False).st_mtime,
+                              *(child.stat(follow_symlinks=False).st_mtime for child in os.scandir(folder))])
+                ended = now - newest > LEGACY_PREVIEW_AGE_S
+            if ended:
+                shutil.rmtree(folder, ignore_errors=True)
+                if not folder.exists():
+                    removed.append(folder)
+        except (OSError, ValueError):
+            continue
+    return removed
+
+
 class TreeSource:
     """One workspace's design tree, read-only, for the viewer's ``/api/tree/*`` routes and SSE stream.
 
@@ -705,6 +768,7 @@ class TreeSource:
 
     def start(self) -> None:
         if self._thread is None:
+            sweep_previews()  # what Viewers that were ended without their close() left behind
             self._thread = threading.Thread(target=self._loop, name="os-optics-kit-view-tree", daemon=True)
             self._thread.start()
 
@@ -1616,13 +1680,19 @@ class TreeSource:
         return NodeView(node_id, "archived", state, key=key, label=_project_label("archived"), tried=tried)
 
     def _preview_folder(self, node_id: str) -> Path:
-        """A new folder for a node's preview in this tree's temporary folder, which the first preview makes: a viewer
-        that is killed without one leaves nothing behind."""
+        """A new folder for a node's preview in this tree's temporary folder, which the first preview makes (with the
+        record of this Viewer, ``sweep_previews``): a viewer that is killed without one leaves nothing behind."""
         with self._lock:
             if self._closed:
                 raise TreeSourceError("VIEWER_CLOSING", "the viewer is stopping", 503)
             if self._temp_root is None:
-                self._temp_root = Path(_tempdir.mkdtemp(prefix="os-optics-kit-view-tree-")).resolve()
+                root = Path(_tempdir.mkdtemp(prefix=PREVIEW_PREFIX)).resolve()
+                try:
+                    (root / PREVIEW_OWNER).write_text(json.dumps(_preview_owner()), encoding="utf-8")
+                except OSError:
+                    shutil.rmtree(root, ignore_errors=True)
+                    raise
+                self._temp_root = root
             return Path(_tempdir.mkdtemp(prefix=f"{node_id[:12]}-", dir=self._temp_root))
 
     def _preview_view(self, node_id: str, node: dict, key: int, tried: list[dict]) -> NodeView:

@@ -54,7 +54,7 @@ from .._engine import require_engine
 from .._filelock import open_lock
 from ..study.store import _try_lock, _unlock, process_state
 from . import registry
-from .. import _output, design_scope
+from .. import _output, _winjob, design_scope
 from ..workflow_common import WorkflowError
 from .channel import (channels_root, default_channel, default_label, default_stream_id, design_stream_id,
                       file_identity, keep_folder_channel, make_channel, run_dirs_lock_roots)
@@ -221,9 +221,10 @@ def _run_dir_lock(run_dir: Path) -> list[int]:
     """Take the locks of the run directory (``run-dirs/<hash>.lock`` in each of ``run_dirs_lock_roots``: beside the
     user's channels folder and in its workspace's channel folder, so it holds across channels and across a workspace
     created between two runs) and return their descriptors; release with ``_release``. RUN_DIR_BUSY while another
-    live run, or the Engine a killed one left behind (``_run_engine``; POSIX), holds one. A lock that cannot be taken for another reason (a folder the run may not write, as in an
-    agent's sandboxed shell) is left out; with none, the run goes on without one (``input_binding`` still tells a
-    result of other content)."""
+    live run, or the Engine a killed one left behind (``_run_engine``; POSIX: on Windows that Engine ends with it),
+    holds one. A lock that cannot be taken for another reason (a folder the run may not write, as in an agent's
+    sandboxed shell) is left out; with none, the run goes on without one (``input_binding`` still tells a result of
+    other content)."""
     key = run_dir.as_posix()
     if _ignores_case(run_dir):
         key = key.lower()  # one folder, one lock, whatever the case of the path it was named by
@@ -660,13 +661,16 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
     # twice (a second interrupt could cut the Engine's own cancellation short). Windows: the child stays in the
     # console group and receives Ctrl-C directly; the wrapper only waits.
     # The child also inherits the run directory's lock there: should this wrapper be killed, the Engine it leaves
-    # behind keeps the directory busy until it ends.
+    # behind keeps the directory busy until it ends. Windows has no such inheritance: there the Engine runs in a
+    # kill-on-close job of this process (``_winjob``), so it ends with this wrapper, however the wrapper ends, and
+    # the lock the wrapper held is released with no Engine left writing the directory (kit#148).
     popen_extra: dict[str, Any] = {"start_new_session": True, "pass_fds": tuple(lock)} if os.name != "nt" else {}
     # (the Engine's own monitor provider would feed this run a second time: the child is marked as fed)
     from .provider import FED_ENV
 
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env={**os.environ, FED_ENV: "1"}, **popen_extra)
+    job = _winjob.kill_with_this_process(proc)
     writer = AttemptWriter(channel_dir, case_id, registration.version_id if registration else None)
     beater: _Beater | None = None
     returncode: int | None = None
@@ -735,6 +739,8 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
             except subprocess.TimeoutExpired:
                 proc.kill()
                 returncode = proc.wait()
+        if job is not None:
+            job.close()  # the Engine has ended: this ends what it may have left running in its job
         if drain is not None:
             drain.join(timeout=5)
         if beater is not None:

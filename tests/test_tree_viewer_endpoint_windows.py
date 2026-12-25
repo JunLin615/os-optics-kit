@@ -104,5 +104,43 @@ class SystemProgramOutputTests(unittest.TestCase):
         self.assertIn("denied", str(error))
 
 
+#: A folder on a drive that keeps no access control (exFAT, FAT32), where a test machine has one (the probe runs of
+#: kit#197 item 4 mount an exFAT disk image); the tests that need one skip without it.
+NO_ACL_DRIVE = os.environ.get("OS_OPTICS_KIT_TEST_NO_ACL_DIR")
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows ACL path")
+class DriveWithoutAccessControlTests(unittest.TestCase):
+    """kit#197 item 4: a workspace on a drive that keeps no ACL gets no private descriptor folder there; the refusal
+    says so and names the way round (--endpoint-file in a new folder on NTFS)."""
+
+    def test_an_ntfs_folder_keeps_access_control(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(endpoint._volume_without_acls(Path(tmp)))
+
+    def test_the_refusal_names_the_way_round(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(endpoint, "_volume_without_acls", return_value="exFAT"), \
+                mock.patch.object(endpoint, "_protect_windows", side_effect=AssertionError("no icacls")):
+            with self.assertRaises(endpoint.SnapshotError) as caught:
+                endpoint.protect_dir(endpoint.default_endpoint_file(Path(tmp)).parent, managed=True)
+        self.assertEqual(caught.exception.code, "EMBED_ENDPOINT_UNPROTECTED")
+        self.assertIn("(exFAT) keeps no access control", str(caught.exception))
+        self.assertIn("--endpoint-file", str(caught.exception))
+
+    @unittest.skipUnless(NO_ACL_DRIVE, "no drive without access control on this machine")
+    def test_a_real_drive_without_access_control(self):
+        assert NO_ACL_DRIVE is not None
+        workspace = Path(tempfile.mkdtemp(dir=NO_ACL_DRIVE))
+        self.assertIsNotNone(endpoint._volume_without_acls(workspace))
+        with self.assertRaises(endpoint.SnapshotError) as caught:
+            endpoint.protect_dir(endpoint.default_endpoint_file(workspace).parent, managed=True)
+        self.assertIn("keeps no access control", str(caught.exception))
+        with tempfile.TemporaryDirectory() as tmp:  # the way round: a new folder on NTFS
+            folder = Path(tmp) / "viewer-endpoint"
+            endpoint.protect_dir(folder, managed=False)
+            self.assertIsNone(endpoint._path_acl_problem(folder, protected=True))
+
+
 if __name__ == "__main__":
     unittest.main()

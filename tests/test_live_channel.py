@@ -63,6 +63,10 @@ FAKE_ENGINE = textwrap.dedent('''
     sys.stderr.write("a plain warning line\\n" + json.dumps({"warning": {"code": "W"}}) + "\\n"); sys.stderr.flush()
     if mode == "hold":  # waits until the test's release file exists (bounded), then ends as a cancelled run
         rec("phase_started", "untraced_light")
+        if os.environ.get("FAKE_ENGINE_PID_FILE"):  # this interpreter's own id (a venv's python.exe is a launcher)
+            with open(os.environ["FAKE_ENGINE_PID_FILE"] + ".tmp", "w") as handle:
+                handle.write(str(os.getpid()))
+            os.replace(os.environ["FAKE_ENGINE_PID_FILE"] + ".tmp", os.environ["FAKE_ENGINE_PID_FILE"])
         release, give_up = os.environ["FAKE_ENGINE_RELEASE"], time.monotonic() + 120
         while not os.path.exists(release) and time.monotonic() < give_up:
             time.sleep(0.05)
@@ -1119,6 +1123,59 @@ class RunDirLockTests(unittest.TestCase):
                     break
                 except capture.LiveRunError:
                     self.assertLess(time.monotonic(), deadline, "the directory stayed busy after the Engine ended")
+                    time.sleep(0.05)
+
+    @unittest.skipUnless(os.name == "nt", "the Engine's job object is Windows'")
+    def test_the_engine_ends_with_a_killed_live_run_on_windows(self):
+        """kit#148: TerminateProcess ends the wrapper, and the job it put its Engine in ends the Engine (and the
+        interpreter a venv's python.exe launcher started for it); the directory is then free, with nothing left
+        writing it. Without the job (the control) the Engine outlives its wrapper."""
+        for bound in (True, False):
+            with self.subTest(job=bound):
+                self._kill_wrapper_on_windows(bound)
+
+    def _kill_wrapper_on_windows(self, bound: bool) -> None:
+        from os_optics_kit.study.store import process_state
+
+        with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "hold")):
+            project, channel, run = _project(tmp), tmp / "channel", (tmp / "run").resolve()
+            release, engine_pid, wrapper_pid = tmp / "release", tmp / "engine.pid", tmp / "wrapper.pid"
+            # the wrapper's own interpreter is the one ended (a venv's python.exe launcher holds its child in a job of
+            # its own, which would end the whole tree, fix or not)
+            code = ("import os, sys\nmark = sys.argv.pop(1)\nopen(mark + '.tmp', 'w').write(str(os.getpid()))\n"
+                    "os.replace(mark + '.tmp', mark)\n"
+                    + ("" if bound else "from unittest import mock\nfrom os_optics_kit import _winjob\n"
+                       "mock.patch.object(_winjob, 'kill_with_this_process', return_value=None).start()\n")
+                    + RUN_LIVE_TOOL)
+            wrapper = subprocess.Popen(
+                [sys.executable, "-c", code, str(wrapper_pid), "run", str(project), "--out-dir", str(run),
+                 "--channel", str(channel), "--case", "s"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env={**os.environ, "FAKE_ENGINE_RELEASE": str(release), "FAKE_ENGINE_PID_FILE": str(engine_pid)})
+            engine = None
+            try:
+                deadline = time.monotonic() + 60
+                while not (engine_pid.is_file() and wrapper_pid.is_file()):
+                    self.assertLess(time.monotonic(), deadline, "the run never reached its wait")
+                    self.assertIsNone(wrapper.poll(), "the wrapper ended before its Engine waited")
+                    time.sleep(0.05)
+                engine = int(engine_pid.read_text(encoding="utf-8"))
+                self.assertTrue(process_state(engine)[0])
+                os.kill(int(wrapper_pid.read_text(encoding="utf-8")), signal.SIGTERM)  # TerminateProcess
+                wrapper.wait(timeout=30)
+                deadline = time.monotonic() + 15
+                while process_state(engine)[0] and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(not process_state(engine)[0], bound,
+                                 "the Engine outlived its killed wrapper" if bound else "the control Engine ended")
+                if bound:
+                    capture._release(capture._run_dir_lock(run))  # free, and nothing is writing it
+            finally:
+                release.write_text("go", encoding="utf-8")  # a surviving Engine ends by itself
+                if wrapper.poll() is None:
+                    wrapper.kill()
+                    wrapper.wait(timeout=30)
+                deadline = time.monotonic() + 30
+                while engine is not None and process_state(engine)[0] and time.monotonic() < deadline:
                     time.sleep(0.05)
 
     def test_one_folder_has_one_lock_whatever_the_case_of_its_path(self):
