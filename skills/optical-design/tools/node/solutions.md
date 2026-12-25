@@ -25,7 +25,6 @@ os-optics-kit node solution title asphere "Custom asphere, 2 elements"
 - A `commit --branch NAME` to a name never started also starts that solution, from the current node.
 - `status NAME active|abandoned|chosen [--reason TEXT]`: `abandoned` needs the reason and keeps every node. Only
   one solution is `chosen`: choosing another makes the earlier one `active` again.
-- A tree an earlier kit wrote: its branches read as solutions, every node as a milestone.
 
 ## Milestones and the delivery
 
@@ -37,8 +36,11 @@ os-optics-kit node unmark 3f9a2c milestone
 
 - `milestone`: worth a person's attention (a baseline, an accepted change). `delivery`: what was handed over.
 - A node from `node commit` is a milestone (`--no-mark`: it is not). A node a finished run recorded by itself
-  (`tools/node/runs.md`) is not one until you mark it. People see the milestones first; the other nodes fold away.
+  (`tools/node/runs.md`) is not one until you mark it.
 - Answer: `{"node_id","label","mark","on","marks":["milestone","delivery"]}`.
+- `delivery` also answers `criteria_changes`, against the first evaluation in the requirement: `targets[]` with
+  `change` (`changed`: `changes` before and after; `absent`: the original `criterion`), `nodes` (where; `message` null:
+  no reason recorded) and `original_result`; `conditions` (aperture, sources); `planes` (moved). Studies: not compared.
 
 ## Status
 
@@ -53,5 +55,4 @@ os-optics-kit node unmark 3f9a2c milestone
 - `metrics.items[]`: each target at the solution's newest node with metrics: `id`, `value`, `unit`, `status`.
   `best` (a node and its value) appears only where the target has a bound (`better`: `lower`, `higher` or
   `margin`).
-- `counts`, `unassigned` (nodes of no solution), `truncated`. A solution with `metrics_skipped` true: ask
-  `--solution NAME` for its metrics. `off_line`: a node left off the line by `node ref`; never `last`.
+- `counts`, `unassigned` (nodes of no solution), `truncated`. `metrics_skipped` true: ask with `--solution NAME`. `off_line`: a node left off the line by `node ref`; never `last`.

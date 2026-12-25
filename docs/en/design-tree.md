@@ -277,11 +277,45 @@ os-optics-kit node unmark 3f9a2c milestone
 - `milestone`: worth a person's attention. A node made by `node commit` is a milestone unless `--no-mark` is given.
   A node the kit records by itself for a finished run or study is not one until it is marked. Every node of a tree
   written by an earlier kit is a milestone.
-- `delivery`: what was delivered. `node commit --mark delivery` sets it with the commit.
+- `delivery`: what was delivered. `node commit --mark delivery` sets it with the commit. Both answer
+  `criteria_changes` (next section).
 - `unmark` withdraws a mark. The earlier line stays in the file; the newest line of a mark wins. `gc` keeps every
   milestone, also one whose solution was moved back past it; `node unmark REF milestone` releases it.
 - What a milestone says (its `message` in `node status`, its note in the tree panel) is the words of the newest
   mark it carries that has words, by the mark's time, else the node's commit message.
+
+### What changed in the criteria
+
+Setting the `delivery` mark compares what the delivered node is judged by with what the requirement was first judged by.
+The tree already holds the answer: every node keeps its run's metrics with their bounds, its Project keeps the targets,
+and its message says why it was made. For example, a waist radius within 1 % was missed, and a beam radius within 2 %
+took its place:
+
+```json
+"criteria_changes": {
+  "targets": [{
+    "id": "waist", "change": "absent",
+    "criterion": {"metric": "waist_radius_x_mm", "observation_id": "collimated", "target_value": 1.0,
+                  "tolerance_rel": 0.01, "unit": "mm", "plane": {"...": "..."}},
+    "nodes": [{"node_id": "...", "label": "s1·2", "message": "judge the radius on the plane",
+               "added": [{"id": "expanded_radius", "metric": "beam_radius_mm", "tolerance_rel": 0.02, "...": "..."}]}],
+    "original_result": {"value": 1.5, "unit": "mm", "status": "FAIL", "node_id": "...", "label": "s1·1"}}],
+  "conditions": [], "planes": []}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `targets[].change` | `changed`: the criterion reads otherwise, `changes` lists `path`, `before` and `after` (bounds, metric, plane, the plane's aperture). `absent`: the delivered design does not state it any more, or a metric of a metrics file was not evaluated for it; `criterion` is the original |
+| `targets[].nodes` | the nodes on the delivered node's line where that happened, with their messages. `message` null: only a run recorded the node, so no reason is on record. `added`: the criteria that came in the step that dropped this one |
+| `targets[].original_result` | the result under the original criterion: the delivered value against the original bounds when both measure the same thing, else the newest node that was evaluated under the original. A value that is not exact is `UNKNOWN` |
+| `conditions` | changes of the system aperture and the sources since the first evaluation |
+| `planes` | moved planes of targets that both designs state |
+| `unread` | how many nodes could not be read; only when there are any |
+
+A criterion counts from the first node that evaluated it, in any solution of the requirement, up to the delivered node.
+Tightened criteria are listed like loosened ones. Targets named `assumed_...` that only steered a search, and targets added
+to the ones there were, are not listed. The yield goal, compensation and method of a tolerance study are not compared.
+From Python: `tree.mark(REF, "delivery")["criteria_changes"]`.
 
 ## Finished runs become nodes
 
