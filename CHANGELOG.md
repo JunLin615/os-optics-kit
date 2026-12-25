@@ -109,6 +109,7 @@ that are not in a release yet come first, under "Unreleased".
 - On a `cad export` drawing, the radius leader of a concave surface reaches it from the air side where there is room, instead of through the glass of the rim.
 - The `achromatic-imaging` case says that `studies/sensitivity_imaging.json` runs only through its `workflow.py`, and the refusal of a study parameter without `ops` says when a spec may leave them out.
 - The embedded Live page's `os-optics.ready` names the layout in force when it is sent. A layout the host set while the page still read its example list was reported as the earlier one.
+- Drawing a result plot no longer changes the Matplotlib settings of the Python process, so a later figure in the same process does not depend on an earlier one. (#244)
 
 ## 0.10.0
 
