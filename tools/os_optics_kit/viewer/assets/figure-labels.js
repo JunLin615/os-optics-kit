@@ -14,7 +14,7 @@
 
   function captions(s, mode) {
     const prefix = {thin:'L', glass:'L', prism:'P', stop:'S', mirror:'M', plane:'D',
-      filter:'F', splitter:'BS', waveplate:'WP', polarizer:'POL', emitter:'E'};
+      filter:'F', grating:'G', rotator:'FR', splitter:'BS', waveplate:'WP', polarizer:'POL', emitter:'E'};
     const counts = new Map();
     return s.optics.map(o => {
       const name = o.caption.trim();
@@ -43,8 +43,11 @@
       x += measure(value,size) + fs*(strong ? 1.43 : .98);
     }
     if (panel) item(panel+'  '+s.pl.name, null, true);
+    // An air line stated in vacuum has many digits. Two decimals name it, unless two lines would then read the same.
+    const short = ch.waves.map(w => w == null ? null : +w.toFixed(2));
+    const nm = w => n(new Set(short).size === short.length ? short[ch.waves.indexOf(w)] : w) + ' nm';
     if (ch.waves.length === 1 && ch.waves[0] != null) {
-      item('λ = ' + n(ch.waves[0]) + ' nm', null, false);
+      item('λ = ' + nm(ch.waves[0]), null, false);
     }
     if (ch.angles && ch.rays.length <= 7) {
       ch.rays.forEach((r,i) => item(String(+r.angle.toFixed(2))+'°',ch.styles[i]));
@@ -53,7 +56,7 @@
       item(Math.min(...angles)+'° – '+Math.max(...angles)+'°   (N = '+angles.length+')',null);
     } else if (ch.waves.length > 1 && ch.waves.length <= 10) {
       for (const wave of ch.waves) {
-        if (wave != null) item(n(wave)+' nm',ch.styles[ch.rays.findIndex(r => r.lambda === wave)]);
+        if (wave != null) item(nm(wave),ch.styles[ch.rays.findIndex(r => r.lambda === wave)]);
       }
     }
     return {body:marks.join(''), height:marks.length ? y+fs*.73 : 0};

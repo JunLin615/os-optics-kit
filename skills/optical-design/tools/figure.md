@@ -38,8 +38,9 @@ SVG and PNG require Chromium and the `render` extra. Choose a new or empty direc
 
 ## Outputs
 
-Read `manifest.json` for source digests, relative output files, dimensions, matched labels, overlap warnings
-and the number of displayed ray groups. A paper defaults to 180 mm and 600 dpi. Articles are 1200 or 2400 px
+Read `manifest.json` for source digests, relative output files, dimensions, matched labels, overlap warnings,
+the number of displayed ray groups and `omitted` parts (bare markers, planes no drawn ray reaches).
+A paper defaults to 180 mm and 600 dpi. Articles are 1200 or 2400 px
 wide. Video uses transparent 1920 × 1080 or 3840 × 2160 artwork. `--layers` adds the nonempty optics,
 rays and labels plates in the same frame.
 
@@ -61,7 +62,8 @@ os-optics-kit figure RUN --preset video --layers --lock-frame --out plates
 An oblique coplanar path uses UV. A paired view requires two compatible orthogonal cuts. `waist` follows an intersection of traced marginal
 samples. The crossing sets the crop centre. Use the calculated metrics for performance claims.
 When a section lacks wavelengths or a declared chief ray, preserve its available samples. A nonplanar
-system cannot be shown as one planar cut. Do not invent paths or shift the optics to make it fit.
+system cannot be shown as one planar cut. Do not invent paths or shift the optics to make it fit; use `tools/render.md`.
+An XY bench is seen from +Z. A layout saved from below keeps names and frame, not label positions.
 
 ## Version
 
