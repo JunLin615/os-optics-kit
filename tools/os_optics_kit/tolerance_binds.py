@@ -22,6 +22,8 @@ one place. The rules (``project``: the study's base Project; ``None`` leaves the
   stated in its ``frame``; the frame of the element itself needs no Project, another frame (``design``, another
   component) needs the element's pose from the Project, and a pivot that is not the element's origin, a move that
   mixes axes or a selection of several elements is not bound.
+* ``transform_member``: the same fields for the member of the one component that uses the unit, ``UNIT/MEMBER``; the
+  move is always stated in the member's own axes about its origin.
 * ``set_component_pose`` with the placeholder in one ``position_mm`` component: that design axis mapped to the
   element's own axes, as for a design-frame translation.
 * ``set_source_model {instance_id, changes}`` with the placeholder in one change: the source and that field
@@ -345,6 +347,22 @@ def _transform(op, project):
             "transform rotation about the element's origin")
 
 
+def _transform_member(op, project):
+    model_id, member_id = op.get("model_id"), op.get("member_id")
+    if not isinstance(project, dict):
+        raise _Unbound(f"the component of optical model {model_id!r} needs the Project")
+    users = sorted(name for name, element in _elements(project).items() if element.get("optical_model_id") == model_id)
+    if len(users) != 1:
+        raise _Unbound(f"optical model {model_id!r} is used by {len(users)} components"
+                       + (f" ({', '.join(users)})" if users else "") + ": state binds")
+    element_id = f"{users[0]}/{member_id}"
+    if element_id not in _unit_members(project):
+        raise _Unbound(f"optical model {model_id!r} has no member {member_id!r}")
+    own = {**op, "selector": {"ids": [element_id]}, "frame": {"component": element_id}}
+    binds, _rule = _transform(own, project)
+    return binds, "transform_member (the member's own axes)"
+
+
 def _check_pivot(op, element_id, frame_q, frame_origin, project):
     """Refuse (unbound) a rotation whose pivot is not the element's own origin."""
     pivot = op.get("pivot", "frame_origin")
@@ -393,8 +411,8 @@ def _source_model(op, project):
     return {"element": element_id, "surface": None, "field": _field(marked[0], [])}, "set_source_model change"
 
 
-_RULES = {"set_optical_model_value": _model_value, "transform": _transform, "set_component_pose": _component_pose,
-          "set_source_model": _source_model}
+_RULES = {"set_optical_model_value": _model_value, "transform": _transform, "transform_member": _transform_member,
+          "set_component_pose": _component_pose, "set_source_model": _source_model}
 
 
 def binding(parameter, project=None, *, code="BINDS_INVALID", members=False):
@@ -492,7 +510,8 @@ def check_pose_writes(parameters, members, *, code):
 def _check_physical_ops(parameter, project):
     """A declared field cannot disguise a second edit or an amplified rigid motion."""
     name, ops = parameter.get("name"), parameter.get("ops") or []
-    rigid = [op for op in ops if isinstance(op, dict) and op.get("op") in ("transform", "set_component_pose")]
+    rigid = [op for op in ops if isinstance(op, dict) and op.get("op") in ("transform", "transform_member",
+                                                                              "set_component_pose")]
     inferred = infer(ops, project)
     if parameter.get("binds") and inferred["binds"] and parameter["binds"] != inferred["binds"]:
         raise wc.WorkflowError("SPEC_INVALID", f"parameter {name!r}: binds conflicts with the edited field",

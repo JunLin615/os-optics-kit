@@ -271,7 +271,7 @@ os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --o
 `"binds": {"element": "L2", "surface": null, "field": "axial"}`。否则从无歧义的编辑操作推断绑定：
 `set_optical_model_value` 的路径（例如 `/surfaces/1/radius_mm`）给出第二个面的字段 `R`；对单个元件沿或绕其自身
 某一轴的 `transform` 给出 `axial`、`decentre_x`、`decentre_y`、`tilt_x`、`tilt_y` 或 `roll`。镜头记录中的面绑定到
-包含该面的成员，例如元件 `OBJ/L1`。
+包含该面的成员，例如元件 `OBJ/L1`；倾斜或移动该成员的 `transform_member` 同样绑定到它。
 `TOLERANCE_NOT_SIMULATED` 列出两类效应：
 
 - 引擎无法模拟的效应：面形误差和玻璃均匀性；

@@ -272,6 +272,7 @@ conversion, original-file preservation and a durable retry record. `changes` obj
 | `add_/remove_component`, `add_/remove_observation`, `add_/remove_target` | object or id |
 | model ops | `add_/update_/remove_optical_model`, `add_/update_/remove_model_material`, `add_/remove_model_coating` |
 | `set_optical_model_value` | `model_id`, `path` (JSON pointer into the model), `value` (a quantity converts to the member's unit) |
+| `transform_member` | `model_id` (a compound unit), `member_id`, `translation_mm?`, `rotation? {axis, angle_deg} \| {quaternion_wxyz}`: one member moved or tilted in its own axes, about its own origin |
 | `transform` | `selector {ids \| groups \| instances \| kinds}`, `translation_mm?`, `rotation? {axis, angle_deg} \| {quaternion_wxyz}`, `frame "design" \| {"component": ID}`, `pivot "frame_origin" \| "selection_centroid" \| {"point_mm": [...]} \| {"component": ID}` |
 
 `transform` is a rigid move computed by the Engine; translation and rotation axis are in

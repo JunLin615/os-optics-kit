@@ -28,6 +28,11 @@ vocabulary, applied in order to a copy of BASE; ``changes`` objects are merged a
                           with repr); value in the unit of the member's name suffix or {"value", "unit"}. Applied as
                           the Engine's update_optical_model with the whole model document. The DERIVED envelope of a
                           compound unit grows with a member that the edit moves past it; a stated one stays
+  transform_member       {model_id, member_id, translation_mm?, rotation?: {axis, angle_deg} | {quaternion_wxyz}}
+                          rigid move of one member of a compound unit (model_id: the unit's optical model), in the
+                          member's own axes: the rotation turns it about its own origin, translation_mm is along its
+                          axes as they were before the rotation. Every component using the unit gets the move, every
+                          copy of an arrayed member turns about its own origin; the DERIVED envelope grows as above
   transform              {selector: {ids|groups|instances|kinds}, translation_mm?, rotation?: {axis, angle_deg} |
                           {quaternion_wxyz}, frame?: "design" | {"component": ID}, pivot?: "frame_origin" |
                           "selection_centroid" | {"point_mm": [x, y, z]} | {"component": ID}}
@@ -78,6 +83,7 @@ import copy
 import math
 from pathlib import Path
 
+from . import geometry3d as g3
 from . import pattern_files, project_diff, unit_envelope
 from . import workflow_common as wc
 from .design_scope import guard_delivery
@@ -89,7 +95,9 @@ RECORD_KIND = "opensci-example.project-edit"
 #: without ``schema_version`` hold a changed list whole under its dict path.
 RECORD_SCHEMA_VERSION = 2
 #: Operations of the kit applied as Engine operations (``engine_op``): their record keeps them as given.
-KIT_OPS = ("set_optical_model_value",)
+KIT_OPS = ("set_optical_model_value", "transform_member")
+#: Operations that move an object from where it is: the value that leaves the Project unchanged is 0.
+RELATIVE_OPS = ("transform", "transform_member")
 
 
 class EditError(wc.WorkflowError):
@@ -135,7 +143,7 @@ def normalize_op(op, index, document):
         if name in ("add_optical_model", "update_optical_model", "add_model_material", "update_model_material",
                     "add_model_coating"):
             return copy.deepcopy(op)  # model documents use decimal strings; passed through as given
-        if name == "transform":
+        if name in RELATIVE_OPS:
             out = wc.normalize_quantities({k: v for k, v in op.items() if k != "rotation"})
             if "rotation" in op:
                 rotation = op["rotation"]
@@ -143,6 +151,8 @@ def normalize_op(op, index, document):
                     rotation = {**rotation, "angle_deg": wc.to_unit(rotation["angle_deg"], "deg",
                                                                      path="rotation.angle_deg")}
                 out["rotation"] = wc.normalize_quantities(rotation, path="rotation")
+            if name == "transform_member":
+                _check_member_move(out, index)
             return out
         return wc.normalize_quantities(op)
     except wc.WorkflowError as exc:
@@ -196,6 +206,68 @@ def _normalize_model_value(op, index):
     return {"op": "set_optical_model_value", "model_id": op["model_id"], "path": op["path"], "value": float(value)}
 
 
+def _is_vector(value, size):
+    return (isinstance(value, list) and len(value) == size
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) for c in value))
+
+
+def _check_member_move(op, index):
+    unknown = sorted(set(op) - {"op", "model_id", "member_id", "translation_mm", "rotation"})
+    if unknown:
+        raise _op_error("BAD_ARGUMENT", "transform_member takes model_id, member_id, translation_mm and rotation, "
+                        f"not {', '.join(unknown)}", index)
+    for key in ("model_id", "member_id"):
+        if not isinstance(op.get(key), str) or not op[key]:
+            raise _op_error("BAD_ARGUMENT", f"transform_member needs {key}", index)
+    if "translation_mm" not in op and "rotation" not in op:
+        raise _op_error("BAD_ARGUMENT", "transform_member needs translation_mm, rotation or both", index)
+    if "translation_mm" in op and not _is_vector(op["translation_mm"], 3):
+        raise _op_error("BAD_ARGUMENT", "translation_mm must be three finite lengths", index)
+    if "rotation" not in op:
+        return
+    rotation = op["rotation"] if isinstance(op["rotation"], dict) else {}
+    if set(rotation) == {"axis", "angle_deg"}:
+        valid = (_is_vector(rotation["axis"], 3) and any(rotation["axis"])
+                 and _is_vector([rotation["angle_deg"]], 1))
+    else:
+        valid = (set(rotation) == {"quaternion_wxyz"} and _is_vector(rotation["quaternion_wxyz"], 4)
+                 and any(rotation["quaternion_wxyz"]))
+    if not valid:
+        raise _op_error("BAD_ARGUMENT", "rotation must be {axis: [x, y, z], angle_deg} or {quaternion_wxyz}, with "
+                        "finite numbers that are not all zero", index)
+
+
+def _moved_unit(op, document, index):
+    """The model document of a compound unit with the member of a normalized ``transform_member`` moved. A part of
+    the pose that the move leaves alone keeps its numbers."""
+    entry = next((m for m in document.get("optical_models") or []
+                  if isinstance(m, dict) and m.get("model_id") == op["model_id"]), None)
+    if entry is None or not isinstance(entry.get("model"), dict):
+        raise _op_error("NOT_FOUND", f"optical model {op['model_id']!r} does not exist", index)
+    model = copy.deepcopy(entry["model"])
+    member = next((m for m in model.get("members") or [] if m.get("member_id") == op["member_id"]), None)
+    if member is None:
+        known = [m.get("member_id") for m in model.get("members") or []]
+        raise _op_error("NOT_FOUND", f"optical model {op['model_id']!r} has no member {op['member_id']!r}"
+                        + (f"; members: {', '.join(known)}" if known else " (it is not a compound unit)"), index)
+    pose = member["pose"]
+    q = pose.get("quaternion_wxyz") or [1.0, 0.0, 0.0, 0.0]
+    step = op.get("translation_mm") or [0.0, 0.0, 0.0]
+    if any(step):
+        pose["position_mm"] = [a + b for a, b in zip(pose["position_mm"], g3.rotate(q, step))]
+    rotation = op.get("rotation") or {"axis": [0.0, 0.0, 1.0], "angle_deg": 0.0}
+    if "axis" in rotation:
+        length = g3.norm(rotation["axis"])
+        turn = g3.axis_angle([c / length for c in rotation["axis"]], math.radians(rotation["angle_deg"]))
+    else:
+        turn = rotation["quaternion_wxyz"]
+    if any(turn[1:]):
+        turned = g3.qmul(q, turn)
+        length = math.sqrt(math.fsum(c * c for c in turned))
+        pose["quaternion_wxyz"] = [c / length for c in turned]
+    return model
+
+
 def _model_member(document, model_id, path, index):
     """``(model document copy, parent container, key)`` of the member ``path`` of declared model ``model_id``."""
     entry = next((m for m in document.get("optical_models") or []
@@ -244,8 +316,11 @@ def model_value(document, model_id, path):
 
 def engine_op(op, document, index):
     """The Engine operation of a normalized op on the current ``document``: a ``set_optical_model_value`` becomes
-    ``update_optical_model`` with the model's document and that one member replaced; every other op is returned as
-    is."""
+    ``update_optical_model`` with the model's document and that one member replaced, a ``transform_member`` the same
+    with the unit's member moved; every other op is returned as is."""
+    if op.get("op") == "transform_member":
+        return {"op": "update_optical_model", "model_id": op["model_id"],
+                "changes": {"model": _moved_unit(op, document, index)}}
     if op.get("op") != "set_optical_model_value":
         return op
     model, parent, key = _model_member(document, op["model_id"], op["path"], index)
@@ -563,7 +638,7 @@ def describe(document, ids=None):
                 model = (models.get(c["optical_model_id"]) or {}).get("model") or {}
                 entry["optical_model"] = _describe_model(c["optical_model_id"], model)
                 entry["ops"] += ["set_component_model", "set_component_product", "update_optical_model",
-                                 "set_optical_model_value"]
+                                 "set_optical_model_value", *(["transform_member"] if model.get("members") else [])]
                 entry["applicability"]["model_valid_band_nm"] = model.get("valid_band_nm")
             details.append(entry)
         elif o is not None:
@@ -587,7 +662,8 @@ def describe(document, ids=None):
                             "used_by": [x["instance_id"] for x in comps if x.get("optical_model_id") == ident]
                             + [m["model_id"] for m in models.values() if any(
                                 part.get("model_id") == ident for part in (m.get("model") or {}).get("members") or [])],
-                            "ops": ["set_optical_model_value", "update_optical_model", "remove_optical_model"]})
+                            "ops": ["set_optical_model_value", *(["transform_member"] if model.get("members") else []),
+                                    "update_optical_model", "remove_optical_model"]})
         else:
             missing.append(ident)
     return {"objects": details, "missing": missing, "conventions": CONVENTIONS}

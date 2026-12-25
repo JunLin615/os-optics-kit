@@ -100,7 +100,7 @@ import time
 from . import workflow_common as wc
 from . import sweep_parameters as sweep
 from ._engine import matplotlib_missing_message
-from .edit_project import EditError
+from .edit_project import RELATIVE_OPS, EditError
 from .study import aggregate as agg, execute as ex, keep, options as opts, requests as rq, store
 # Keep the original Python entry points while readers use the same routines without plot dependencies.
 from .study.parameters import (
@@ -290,10 +290,10 @@ def derivative_unit(target_unit, parameter_unit, power=1):
 # --------------------------------------------------------------------------------------------- spec
 
 def _translation_or_rotation(ops):
-    """"translation" / "rotation" when every op is a transform whose placeholder sits only in that part."""
+    """"translation" / "rotation" when every op is a rigid move whose placeholder sits only in that part."""
     kinds = set()
     for op in ops:
-        if op.get("op") != "transform":
+        if op.get("op") not in RELATIVE_OPS:
             return None
         for key in ("translation_mm", "rotation"):
             if key in op and sweep.substitute(op[key], 0.0, None) != sweep.substitute(op[key], 1.0, None):

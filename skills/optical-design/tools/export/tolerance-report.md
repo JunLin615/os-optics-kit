@@ -24,7 +24,8 @@ it from the ops when they are unambiguous:
 - `set_optical_model_value` with `/surfaces/1/radius_mm`: surface 2 of the one component using the model, field `R`; for
   the model of a compound unit's member (a lens record) the element is `UNIT/MEMBER`;
 - `transform` of one element: `axial`, `decentre_x`, `decentre_y` for a translation along one of its own axes, or
-  `tilt_x`, `tilt_y`, `roll` for a rotation about one through its origin;
+  `tilt_x`, `tilt_y`, `roll` for a rotation about one through its origin; `transform_member` gives the same for
+  `UNIT/MEMBER`;
 - `set_source_model`: the source and the changed field.
 
 Anything else is `PARAM_UNBOUND`, with the reason.

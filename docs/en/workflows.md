@@ -71,7 +71,9 @@ The run passes with 1.99607 mm. `--describe` lists every component, observation 
 `--ids` it shows the current pose of L2, its local axes in the design frame, its catalog product with the valid
 wavelength band, and the operations that can change it. For a component with a declared optical model it also lists the
 model's numbers by the `path` that `set_optical_model_value` takes, and for a compound unit its members, whose
-`optical_model_id` works with `--ids` too.
+`optical_model_id` works with `--ids` too. `transform_member` moves or tilts one member of such a unit in its own axes,
+for example `{"op": "transform_member", "model_id": "OBJ", "member_id": "L2", "rotation": {"axis": [1, 0, 0],
+"angle_deg": 0.05}}`.
 
 Look for an alternative second lens of the same diameter near 100 mm focal length:
 

@@ -29,7 +29,9 @@ kind: tool
   other field: `address` such as `environment/pressure_pa`),
   `transform` (`selector`, `translation_mm`, `rotation`, `frame` `"design"` or `{"component": ID}`,
   `pivot`), and `set_optical_model_value` (`model_id`, `path`: a JSON pointer into the model such as
-  `/surfaces/0/radius_mm` or `/surfaces/0/aspheric_coefficients/0`, `value`; a decimal string stays one). Numbers are in the field's unit (name suffix `_mm`, `_nm`, `_w`, `_deg`) or
+  `/surfaces/0/radius_mm` or `/surfaces/0/aspheric_coefficients/0`, `value`; a decimal string stays one).
+  `transform_member` (`model_id` of a compound unit, `member_id`, `translation_mm`, `rotation`) moves or tilts one
+  member in its own axes, about its own origin. Numbers are in the field's unit (name suffix `_mm`, `_nm`, `_w`, `_deg`) or
   `{"value": x, "unit": "um"}`; unknown or incompatible units are refused.
 - `--out NEW.json`; optional `--run RUN_DIR`, `--changes FILE`, `--overwrite`, `--expect-base-hash H`.
 

@@ -310,7 +310,7 @@ spec can state `"binds": {"element": "L2", "surface": null, "field": "axial"}` f
 Otherwise the binding is inferred from unambiguous ops: a `set_optical_model_value` path such as
 `/surfaces/1/radius_mm` gives field `R` of the second surface, and a `transform` of one element along or about one of
 its own axes gives `axial`, `decentre_x`, `decentre_y`, `tilt_x`, `tilt_y` or `roll`. A surface of a lens record is
-bound to the member that holds it, for example element `OBJ/L1`. `TOLERANCE_NOT_SIMULATED` lists
+bound to the member that holds it, for example element `OBJ/L1`, and so is a `transform_member` that tilts or moves it. `TOLERANCE_NOT_SIMULATED` lists
 two kinds of effect:
 
 - effects the Engine cannot simulate: surface form error and glass homogeneity;
