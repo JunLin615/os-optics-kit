@@ -243,6 +243,9 @@
   border-bottom: var(--ws-rule) solid var(--ws-border); font: 500 13px/20px var(--ws-font); color: var(--ws-label);
 }
 :root[data-os-optics-layout="workspace"] .dock-t { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+/* (the result does not fit its column or strip: which way it scrolls, live-panels.js markMore) */
+:root[data-os-optics-layout="workspace"] .dock-more { flex: 0 0 auto; font: 500 11px/14px var(--ws-font); color: var(--ws-label-2); white-space: nowrap; }
+:root[data-os-optics-layout="workspace"] .dock-more[hidden] { display: none; }
 :root[data-os-optics-layout="workspace"] .dock-fold {
   flex: 0 0 auto; width: var(--ws-ctl-h); height: var(--ws-ctl-h); padding: 0; margin: 0; display: inline-flex;
   align-items: center; justify-content: center; cursor: pointer; color: var(--ws-label-2); background: transparent;
@@ -341,6 +344,7 @@
   pointer-events: auto; scrollbar-width: thin;
   --spot-max: 104px; --spot-columns: 2;
 }
+:root[data-os-optics-layout="workspace"] .results:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: -2px; }
 :root[data-os-optics-layout="workspace"] .results > .edge { display: none; }
 :root[data-os-optics-layout="workspace"] .results > section { opacity: 1; }
 :root[data-os-optics-layout="workspace"] .feat { padding: 2px 4px 8px 14px; }
@@ -525,9 +529,8 @@
   /* the result strip: the figures at the left, the spot plots at the right, no list of the other cases (their tabs
      carry their status) */
   :root[data-os-optics-layout="workspace"] .results {
-    padding: 8px 12px 10px 0; overflow: hidden; --spot-max: 64px; --spot-columns: 4;
+    padding: 8px 12px 10px 0; --spot-max: 64px; --spot-columns: 4;
   }
-  :root[data-os-optics-layout="workspace"] .results:has(.f-help) { overflow-y: auto; }
   :root[data-os-optics-layout="workspace"] .recent { display: none; }
   :root[data-os-optics-layout="workspace"] .feat {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start;
@@ -541,6 +544,36 @@
   /* the strip's chevron: down (it folds down), up once folded */
   :root[data-os-optics-layout="workspace"] .dock-results .dock-fold i { transform: translateY(-2px) rotate(-45deg); }
   :root[data-os-optics-layout="workspace"] #live-app.ws-results-folded .dock-results .dock-fold i { transform: translateY(2px) rotate(135deg); }
+}
+/* a result that may be cut by its strip's edge: what the Engine says of the model stands on the count's own line, at
+   its middle, so that one is never read without the other (where the line is short, "met" goes under the count and
+   the note wraps) */
+@media (max-width: 760px), (max-height: 320px) {
+  :root[data-os-optics-layout="workspace"] .f-sum:has(> .f-model) {
+    display: grid; grid-template-columns: minmax(min-content, max-content) minmax(min-content, 1fr); column-gap: 12px; align-items: center;
+    margin-top: 6px;
+  }
+  :root[data-os-optics-layout="workspace"] .f-sum:has(> .f-model) .f-score { flex-wrap: wrap; row-gap: 0; margin-top: 0; }
+  :root[data-os-optics-layout="workspace"] .f-sum > .f-model { grid-column: 2; grid-row: 1; margin-top: 0; }
+  :root[data-os-optics-layout="workspace"] .f-sum:has(> .f-model) .f-ticks { grid-column: 1 / -1; }
+}
+/* a narrow frame that is short too: the toolbar keeps its height with two rows of tabs at most (then they scroll), and
+   the strip room for the count's line, spending less on its header and its edges. An open design tree or drawer
+   takes a little of the stage's height as well */
+@media (max-width: 760px) and (max-height: 420px) {
+  :root[data-os-optics-layout="workspace"] #live-app {
+    grid-template-rows: max-content minmax(var(--ws-stage-min), 1fr) auto auto auto minmax(0, auto);
+  }
+  :root[data-os-optics-layout="workspace"] #live-app:is(.ws-diag, :has(> .dtree:not([hidden]))) { --ws-stage-min: 6em; }
+  :root[data-os-optics-layout="workspace"] .tabs { max-height: calc(2 * var(--ws-row-h) + 10px); }
+  :root[data-os-optics-layout="workspace"] .dtree { min-height: 4em; }
+  :root[data-os-optics-layout="workspace"] #live-app:not(.ws-results-folded) .dock-results { min-height: 64px; }
+  :root[data-os-optics-layout="workspace"] .dock-results .dock-h { min-height: 28px; padding-block: 0; }
+  :root[data-os-optics-layout="workspace"] .results { padding-block: 4px; }
+}
+/* (the narrowest, whose controls take two rows: the stage gives way before the result strip leaves the frame) */
+@media (max-width: 400px) and (max-height: 350px) {
+  :root[data-os-optics-layout="workspace"] #live-app { grid-template-rows: max-content minmax(3.5em, 1fr) auto auto auto minmax(0, auto); }
 }
 /* a drawer of one track: each instrument on its own row */
 @media (max-width: 400px) {
