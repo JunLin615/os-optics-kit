@@ -424,7 +424,9 @@ jobs:
           OPENSCI_CATALOG_CHECK_INTERVAL: "0"
           MPLBACKEND: Agg
           PYTHONNOUSERSITE: "1"
+          PYTHONIOENCODING: utf-8
         run: |
+          unset PYTHONPATH PYTHONHOME
           selected="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES" --part serial)"
           if [[ -z "$selected" ]]; then exit 0; fi
           read -r -a tests <<< "$selected"

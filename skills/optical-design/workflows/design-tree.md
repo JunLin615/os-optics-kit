@@ -47,7 +47,7 @@ In order:
 7. **Check.** `node verify` (`ok` false: the record is damaged); `node reproduce REF` reruns a node and
    compares: `tools/node/check.md`.
 8. **Deliver** once the requested outcome is supported (`workflows/delivery-depth.md`):
-   `node mark REF delivery -m TEXT`. Cite the `label` or 12 hex of the `node_id` by each metric you quote.
+   `node mark REF delivery -m TEXT`; tell the user its `criteria_changes`. Cite the `label` or 12 hex of the `node_id` by each metric you quote.
 
 Long computing: `node layout floating` before, `docked` after.
 
@@ -73,4 +73,4 @@ os-optics-kit node mark asphere delivery
 
 ## Version
 
-0.3.0: delivery depth. 0.2.0: requirements, solutions, run nodes, verify, reproduce. 0.1.0: first version.
+0.3.0: delivery depth. 0.2.0: requirements, solutions, run nodes.

@@ -4,6 +4,9 @@
 STEP solid and one ISO 10110 drawing as PDF (print) and DXF (editable), plus `export.json`. A run directory works as
 `P.json`.
 
+Make these files when the user asked for parts, drawings or production. Otherwise offer them as a next step
+(`workflows/delivery-depth.md`).
+
 ## Select
 
 - `--lens L1` (component), `UNIT/L4` (compound member), `D1` (every glass of a cemented doublet: `D1:G1`, `D1:G2`),

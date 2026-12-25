@@ -832,6 +832,20 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
             page.wait_for_timeout(800)
             assert frame.evaluate("() => window.__live.workspace.state().layout") == "workspace"
+            # a layout set after the proof, while the page still reads its example list, is the one ready names
+            held: list = []
+            page.route("**/api/examples", lambda route: held.append(route))
+            page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
+            page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
+                                   "&& m.data.type === 'os-optics.auth.proof')", timeout=10000)
+            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
+            frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+            assert held and not page.evaluate("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')")
+            for route in held:
+                route.continue_()
+            page.wait_for_function("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')", timeout=10000)
+            assert page.evaluate("() => window.__msgs.find(m => m.data.type === 'os-optics.ready').data.layout"
+                                 ) == "presentation"
             ctx.close()
 
             s = _Session(browser, port, server, instance_id, size=size, theme="dark", locale="en", shots=shots)

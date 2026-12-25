@@ -34,7 +34,8 @@ is unmet and they have not stopped or redirected the task, keep trying new start
 effort. Your own criteria do not hold up delivery (`workflows/delivery-depth.md`). A stopped route is not an
 infeasible one.
 
-**Delegate by mandate.** `team task open NAME --mandate TEXT` (goal, the question it settles, limits, authority), then
+**Delegate by mandate.** `team task open NAME --mandate TEXT` (goal, the question it settles, limits, authority; extras
+are suggested, not made), then
 `team brief tactical-commander --task NAME` and start a fresh helper with only the `prompt`. The commander chooses its
 methods and helpers and leaves `team task handoff` notes. Wait for its completion message rather than polling.
 A task or route whose question your evidence has settled can close.
@@ -57,8 +58,8 @@ Helpers per host: `workflows/design-team/hosts.md`. In autonomous mode nobody an
 ## Outputs
 
 - `.os-optics/team/` by the design tree: requirement, ledger, routes, tasks, reviews, briefs, skills.
-- A delivered design whose report cites node ids, keeps facts, views and open questions apart, and names each
-  review's basis node and what changed since.
+- A delivered design whose report cites node ids, keeps facts, views and open questions apart, and says what each
+  review covered.
 
 ## Minimal example
 
@@ -77,4 +78,4 @@ os-optics-kit team review start optical --focus "is galilean worth more effort?"
 
 ## Version
 
-0.6.0: review coverage. 0.1.0: first version.
+0.6.0: review coverage.

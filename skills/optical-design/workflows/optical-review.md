@@ -1,6 +1,6 @@
 ---
 name: optical-review
-description: An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional diagnosis, fair-evaluation and exploration methods and experiments proposed rather than run.
+description: An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional methods and experiments proposed rather than run.
 version: 0.3.0
 command: os-optics-kit team review
 requires: none
@@ -47,8 +47,9 @@ and parameter-space mapping: `workflows/optical-review/methods.md`. Use one only
 
 - `.os-optics/team/reviews/RN/initial.md` and final.md: the judgement, separating what evidence shows from what
   you infer, with node ids for every number, and what would change your mind.
-- For the delivery: each review's `basis` node and what changed after it (`team status`, `tools/team/record.md`).
-  Say which parts were reviewed, not that the delivery was.
+- For the delivery, a line per review: `basis` node, question, conclusion, later changes it did not see (`team status`,
+  `tools/team/record.md`). "R2 on s1·7, is the wavefront balanced over the field? Yes to 0.7 field, edge open. The later
+  L3 spacing and yield goal were not reviewed."
 
 ## Minimal example
 
@@ -63,9 +64,9 @@ os-optics-kit team review submit R3 final.md --stage final
 ## Limits
 
 - Staff do not edit Projects, optimise or rerun what exists; experiments are requests to the lead.
-- A review advises; the lead decides and keeps earlier criteria on record. Extra work a review proposes is
-  weighed by the question it settles for the user's request (`workflows/delivery-depth.md`).
+- A review advises; the lead decides and keeps earlier criteria on record. Extra work it proposes is weighed by the
+  question it settles for the user; the rest is offered (`workflows/delivery-depth.md`).
 
 ## Version
 
-0.3.0: when to start one, what it covers. 0.2.0: proposed work weighed by delivery depth. 0.1.0: first version.
+0.3.0: when to start one, what it covers.
