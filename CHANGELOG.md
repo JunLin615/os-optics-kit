@@ -66,6 +66,7 @@ that are not in a release yet come first, under "Unreleased".
 - `tolerance` states each target's own status counts. A compensation that ends `NOT_CONVERGED` says about how many evaluations the search needs.
 - `field-points` says on stdout why an MTF is unavailable, and `optimize` reports its start: whether it is feasible, why not, and what to do when it loses pupil rays.
 - `--workers auto` (`study run`, `study candidates`, `sweep`, `sensitivity`, `tolerance`) times the first samples of a new study, which run one at a time, and hands the rest to at most 4 worker processes as soon as that saves time. It used to assume 0.2 s per sample, so 20 samples of about a second each ran in one process: about 23.5 s, now 12 to 14 s on the same busy machine. Fast studies stay serial. `study.json` `execution.workers_choice` records the measured seconds per sample and the number of samples measured (`measured_samples`). The number of workers also respects the peak memory of those samples. When no worker process can start (a Python script without the `__main__` guard, or read from standard input), a new study with `workers="auto"` finishes in the calling process.
+- First-use errors say what is wrong and what to do next: a mistyped command names the one meant, `os-optics-kit help COMMAND` shows that command's help, a path without a run says what it is and how a run is made (a file inside a run names its folder), a file that is not JSON is named, and `edit --describe` refuses a file that is not a Project. `cases verify` adds a `note` when the design is reproduced and only the input hash recorded with the images differs. The Viewer page shows the Engine's message for the first problem of a Project, such as a mistyped key.
 
 ### Fixed
 
@@ -159,6 +160,7 @@ that are not in a release yet come first, under "Unreleased".
 - Two reviewers working in one folder no longer end up with one judgement counted twice: the guidance names judgement files after the review (`R3-initial.md`), and `team review submit` refuses a text that another review already holds (`REVIEW_JUDGEMENT_DUPLICATE`). Submitting the same text to the same review again returns the recorded submission.
 - The `prompt` from `team brief` and `team review start` names the brief by its full path, so a helper working in another folder can open it. `team review history` returns such a prompt too for reviews without `--inputs`.
 - `cad export` no longer refuses a lens whose product name is very long (58 characters or more), and no longer fails on a long name with accented letters.
+- `cases copy` into a folder that cannot be written is refused with `WRITE_DENIED` instead of a traceback, and `skills install` uses the same refusal. `figure`, `render` and `present` report a browser that stops with a short reason instead of its whole log. Plots without a theme draw Chinese folder and parameter names instead of empty boxes.
 
 ## 0.10.0
 

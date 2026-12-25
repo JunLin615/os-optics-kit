@@ -209,6 +209,21 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
     return summary
 
 
+def open_run(directory, **options):
+    """``os_optics.results.load_run``. A path that holds no run is refused (``RUN_NOT_READABLE``) with what it is and
+    how a run is made."""
+    from os_optics.results import ResultsError, load_run
+
+    from .workflow_common import not_a_run
+
+    try:
+        return load_run(directory, **options)
+    except ResultsError as exc:
+        if exc.code != "RUN_NOT_READABLE" or (Path(directory) / "manifest.json").exists():
+            raise
+        raise ResultsError(exc.code, not_a_run(directory)) from None
+
+
 def summarize_run(directory, *, details=False, verify=True, configuration=None):
     """Read a native local run and, with ``verify`` (the default), check its files against their recorded hashes
     (``integrity``); do not modify its files. ``verify=False`` reads the run as stored: ``integrity.checked`` is
@@ -216,14 +231,12 @@ def summarize_run(directory, *, details=False, verify=True, configuration=None):
     from .design_scope import guard_delivery
 
     guard_delivery("summary")
-    from os_optics.results import load_run
-
     directory = Path(directory)
     if configuration is not None:
         from .run_configurations import configuration_directory
 
         directory = configuration_directory(directory, configuration)
-    results = load_run(directory, verify=bool(verify))
+    results = open_run(directory, verify=bool(verify))
     artifacts = {"run_directory": directory, "manifest": directory / "manifest.json"}
     artifacts.update({item["role"]: directory / item["name"]
                       for item in results.describe()["files"]})

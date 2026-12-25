@@ -23,7 +23,8 @@ native exit code and target assessments. A matching baseline can include an inte
 
 For a completed comparison, `baseline_checks.outcome` compares execution, target assessments and the catalog.
 `baseline_checks.image_run` compares the recorded Project and Engine input hashes with the new run.
-For example, a new input schema can change the input hash while every assessment still matches.
+For example, a new input schema can change the input hash while every assessment still matches; `note` then says
+that the design is reproduced.
 A difference in either check keeps the overall result at `MISMATCH` and blocks candidate review.
 Check `differences` and reproduce the recorded environment first. When migrating a case, render new views
 in a separate checkout and verify the case again. Keep the original records for comparison.

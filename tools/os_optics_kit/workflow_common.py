@@ -414,9 +414,40 @@ def sync_directory(directory):
 def read_json(path):
     """The JSON document of a file. UTF-8, with or without a byte-order mark, and UTF-16 or UTF-32 read alike
     (``json.detect_encoding``): Windows PowerShell 5.1 writes UTF-16 with a mark for ``tool > file.json`` and UTF-8
-    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell."""
+    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell. A file that is not JSON
+    raises a ``JSONDecodeError`` that names it."""
     with open(path, "rb") as handle:
-        return json.loads(handle.read())
+        data = handle.read()
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise json.JSONDecodeError(f"{path} is not valid JSON: {exc.msg}", exc.doc, exc.pos) from None
+    except UnicodeDecodeError as exc:  # an image, an archive: no text at all
+        raise json.JSONDecodeError(f"{path} is not valid JSON: it is not a text file ({exc.reason})", "", 0) from None
+
+
+def _schema(path):
+    """The ``schema`` of a JSON file, None for any other file."""
+    try:
+        document = read_json(path)
+    except (OSError, ValueError):
+        return None
+    return document.get("schema") if isinstance(document, dict) else None
+
+
+#: ``schema`` of a run's manifest.json: one design, or several configurations of it
+RUN_SCHEMAS = ("opensci.local_run", "opensci.local_configurations_run")
+
+
+def not_a_run(path, what="a run directory"):
+    """Why ``path`` is not ``what`` and the command that writes a run: the message for a refused path."""
+    path = Path(path)
+    if path.is_file() and _schema(path.parent / "manifest.json") in RUN_SCHEMAS:
+        return f'{path} is not {what}: it is a file of the run "{path.parent}"; give that folder'
+    found = "it does not exist" if not path.exists() else "it is a file" if path.is_file() \
+        else "it holds no manifest.json"
+    project = f'"{path}"' if path.is_file() and _schema(path) == "opensci.project" else "PROJECT.json"
+    return f"{path} is not {what}: {found}; 'os-optics project run {project} --out-dir RUN' writes a run"
 
 
 def run_catalog_identity(rows):

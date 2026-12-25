@@ -79,6 +79,16 @@ class DispatcherTests(unittest.TestCase):
         self.assertIn("unknown command 'no-such-command'", err)
         self.assertIn("commands:", err)
 
+    def test_a_mistyped_command_names_the_one_meant_without_the_whole_list(self):
+        code, out, err = call(["sumary", "run"])
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("unknown command 'sumary'; did you mean summary?", err)
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertEqual(call(["no-such-command"])[2].splitlines()[-1], "os-optics-kit: unknown command 'no-such-command'")
+
+    def test_help_followed_by_a_command_is_that_commands_help(self):
+        self.assertEqual(call(["help", "sweep"]), call(["sweep", "--help"]))
+
     def test_every_tool_main_returns_an_int_for_help(self):
         for name in TOOLS:
             module = importlib.import_module(f"os_optics_kit.{cli.COMMANDS[name][0]}")

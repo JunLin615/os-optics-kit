@@ -53,6 +53,20 @@ def test_only_the_render_command_suggests_its_own_option_without_playwright(monk
     assert caught.value.code == "CAPTURE_NOT_INSTALLED" and "--html-only" not in str(caught.value)
 
 
+def test_a_browser_that_stops_is_reported_with_its_reason_not_its_log():
+    log = ["Browser.new_page: Target page, context or browser has been closed", "Browser logs:", "",
+           "<launching> /opt/chrome " + "--disable-something " * 100, "<launched> pid=7",
+           "[pid=7][err] [7:9:1225/1:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Unknown address type",
+           "[pid=7][err] /opt/chrome: error while loading shared libraries: libnss3.so: cannot open shared object file",
+           *(f"[pid=7][err] #{n} 0x5dcb8ed1341a (/opt/chrome+0x5a21419)" for n in range(50)),
+           "[pid=7][err]   r8: 0000000000000016  r9: 0000ffffffffffff r10: 00005dcb9ca35688",
+           "[pid=7][err] [end of stack trace]"]
+    assert render.browser_failure(RuntimeError("\n".join(log))) == (
+        "Browser.new_page: Target page, context or browser has been closed | "
+        "/opt/chrome: error while loading shared libraries: libnss3.so: cannot open shared object file")
+    assert render.browser_failure(RuntimeError("Page.goto: net::ERR_FAILED")) == "Page.goto: net::ERR_FAILED"
+
+
 def test_the_render_command_offers_html_only_without_playwright(viewer, monkeypatch, tmp_path, capsys):
     def missing():
         raise render.RenderError("CAPTURE_NOT_INSTALLED", "install PNG capture")

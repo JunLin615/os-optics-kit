@@ -551,7 +551,8 @@ def run_stream(
     case = _alias(case, stream_id, "--case", "--stream-id")
     case_title = _alias(case_title, project_name, "--case-title", "--project-name")
     if case is not None and not valid_id(case):
-        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case=case)
+        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}; --case-title takes a "
+                           "display name in any language", case=case)
     for option, value in (("--version", version), ("--parent", parent)):
         if (refusal := registry.version_id_error(option, value)) is not None:
             raise refusal

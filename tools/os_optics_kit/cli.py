@@ -6,6 +6,7 @@ Every subcommand is a module of this package with ``main(argv) -> int``; it is i
 
 from __future__ import annotations
 
+import difflib
 import importlib
 import json
 import os
@@ -144,8 +145,19 @@ def _usage() -> str:
     return "\n".join(lines)
 
 
+def _unknown_command(name: str) -> str:
+    """The refusal of a mistyped command: the commands it resembles, else all of them with the reason last."""
+    refusal = f"os-optics-kit: unknown command {name!r}"
+    near = difflib.get_close_matches(name.lower(), COMMANDS)
+    if not near:
+        return f"{_usage()}\n\n{refusal}"
+    return f"{refusal}; did you mean {' or '.join(near)}? 'os-optics-kit --help' lists the commands"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["help"] and len(args) > 1:  # "help sweep" is "sweep --help"
+        args = [args[1], "--help"]
     if not args or args[0] in ("-h", "--help", "help"):
         print(_usage())
         _command_record("--help", [], 0, 0.0)
@@ -155,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     name, rest = args[0], args[1:]
     if name not in COMMANDS:
-        print(f"os-optics-kit: unknown command {name!r}\n\n{_usage()}", file=sys.stderr)
+        print(_unknown_command(name), file=sys.stderr)
         return 4
     # Check the current delivery before a reviewer can read a path, run an analysis or
     # switch workspaces. Portfolio events also have their own, narrower review rights.

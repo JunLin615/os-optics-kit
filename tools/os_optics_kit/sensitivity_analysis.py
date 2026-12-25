@@ -788,6 +788,7 @@ def _tornado(pr, plt, entries, target_id, unit, out_dir, source, engine, catalog
     ax.set_xlabel(f"change of {target_id} from nominal [{unit}]")
     ax.set_title(f"{target_id}: target change at the largest usable step")
     ax.legend(fontsize=6.5, frameon=False, loc="best")
+    pr.use_chinese_fonts(fig)
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     text = pr.caption(source, out_dir, engine_build=engine, catalog_version=catalog)
     return pr.save(fig, out_dir, f"tornado_{target_id}", text)

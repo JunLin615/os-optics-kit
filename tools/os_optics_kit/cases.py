@@ -1032,6 +1032,11 @@ def compare_images_run(recorded, manifest):
             for key in ("project_hash", "engine_input_hash") if recorded.get(key) != actual[key]]
 
 
+#: A run that reproduces the outcome while the recorded images belong to another Engine request.
+IMAGE_RUN_NOTE = ("the run gives the recorded outcome: the design is reproduced. Only the input hash recorded with the "
+                  "case's images differs, as it does when another Engine build drew them")
+
+
 def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwrite=False, catalog=None, local=None):
     path = case_dir(name, root) if local is None else local
     if update_expected:
@@ -1090,6 +1095,9 @@ def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwri
             manifest = None
         image_differences = compare_images_run(images.get("run"), manifest)
         entry["baseline_checks"]["image_run"] = "MISMATCH" if image_differences else "MATCH"
+        if not entry["differences"] and [(diff["field"], diff["actual"] is None) for diff in image_differences] \
+                == [("images.run.engine_input_hash", False)]:
+            entry["note"] = IMAGE_RUN_NOTE
         entry["differences"] += image_differences
     entry["result"] = "MISMATCH" if entry["differences"] else "MATCH"
     if update_expected:
@@ -1812,6 +1820,13 @@ def main(argv=None):
     except CaseError as exc:
         print(json.dumps({"status": "ERROR", "error": {"code": exc.code, "message": str(exc)}},
                          separators=(",", ":")), file=sys.stderr)
+        return EXIT_USAGE
+    except OSError as exc:
+        from . import workflow_common as wc
+
+        denied = wc.denied_output(exc)
+        error = denied.as_dict() if denied else {"code": "CASE_IO", "message": str(exc)}
+        print(json.dumps({"status": "ERROR", "error": error}, separators=(",", ":")), file=sys.stderr)
         return EXIT_USAGE
     except SystemExit as exc:  # --help
         return int(exc.code or 0)
