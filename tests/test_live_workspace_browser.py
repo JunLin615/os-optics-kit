@@ -1716,14 +1716,15 @@ _START_JS = """() => { const c = document.getElementById('scope-card'), L = wind
   return {why: c.dataset.why, title: c.querySelector('.sc-title').textContent, command: c.querySelector('.sc-sub').textContent,
     x0: b.left, y0: b.top, x1: b.right, y1: b.bottom, W: innerWidth, top: t.bottom, foot: h.height ? h.top : innerHeight,
     shot: L.safeRect().y1 * innerHeight, bench: !!L.stage.model}; }"""
-_START = {"en": "No run yet. Start one with this command and it appears here:", "zh-CN": "还没有运行。用此命令启动后会显示在这里："}
+_START = {"en": "No live run yet. Start one with this command and it appears here:", "zh-CN": "还没有实时运行。用此命令启动后会显示在这里："}
 
 
 @pytest.mark.parametrize("own", [True, False], ids=["workspace-channel", "named-channel"])
 def test_a_page_without_a_run_says_how_to_start_one(tmp_path, own):
     """An empty channel, in both layouts, languages and a narrow and a wide frame: one sentence and the command, at the
     stage's foot, the opened Project's bench framed above it; ``--channel`` only where a run would not find the channel
-    by itself. A conversation's waiting card takes its place, and the first run puts it away."""
+    by itself. A conversation's waiting card takes its place, the whole workspace shows
+    it again, and the first run puts it away."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
@@ -1756,6 +1757,11 @@ def test_a_page_without_a_run_says_how_to_start_one(tmp_path, own):
             s.frame.wait_for_function("() => window.__live.scope().state === 'waiting'", timeout=10000)
             got = s.frame.evaluate(_START_JS)
             assert got["why"] == "waiting" and "conversation" in got["title"] and "live run" not in got["command"], got
+            # the whole workspace holds no run either: choosing it, as that card offers, does not leave the page silent
+            s.frame.evaluate("() => { const e = document.getElementById('scopesel'); e.value = 'workspace'; e.dispatchEvent(new Event('change')); }")
+            s.frame.wait_for_function("() => window.__live.scope().state === 'workspace'", timeout=10000)
+            got = s.frame.evaluate(_START_JS)
+            assert got and (got["why"], got["command"]) == ("start", command), got
             assert not s.errors, s.errors
             s.close()
             s = _Session(browser, port, server, instance_id, size=_PANES[0], theme="dark", locale="en", shots=shots)

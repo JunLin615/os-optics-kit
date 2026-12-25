@@ -1862,9 +1862,9 @@
   }
 
   // ================================================================================================ scope on the stage
-  // the waiting card (no case of this conversation yet), which without a scope says how the channel's first run gets
-  // here, and the reference banner (the user holds another conversation's case): live-example.css styles them. An
-  // example on show has its own bar and hides them
+  // the waiting card (no case of this conversation yet), which for a page without a scope or the whole workspace says how
+  // the channel's first run gets here, and the reference banner (the user holds another conversation's case):
+  // live-example.css styles them. An example on show has its own bar and hides them
   var scopeUI = null, scopeKey = '';
   function scopeElements() {
     if (scopeUI) return scopeUI;
@@ -1903,7 +1903,8 @@
     var origin = C ? caseOrigin(C) : '';
     // its own cases are all narrowed away ("This conversation only"): the card says so instead of an empty stage
     var narrowed = st === 'own' && !show.caseKey && narrowedAway();
-    var start = st === 'off' && live.loaded && !Object.keys(live.atts).length;
+    // (the workspace's requirement cards say where its work stands themselves)
+    var start = (st === 'off' || st === 'workspace') && !overviewOn() && live.loaded && !Object.keys(live.atts).length;
     var key = st + '|' + exOn + '|' + origin + '|' + scope.mode + '|' + narrowed + '|' + start + '|' + LT.lang();
     if (key === scopeKey) return;
     scopeKey = key;
@@ -1915,7 +1916,7 @@
     U.card.hidden = !(st === 'waiting' || narrowed || start) || exOn;
     U.bar.hidden = st !== 'reference' || exOn;
     U.card.setAttribute('data-why', start ? 'start' : narrowed ? 'narrowed' : 'waiting');
-    U.ct.textContent = start ? LT('No run yet. Start one with this command and it appears here:')
+    U.ct.textContent = start ? LT('No live run yet. Start one with this command and it appears here:')
       : narrowed ? LT('This conversation has not run anything for this requirement yet')
       : LT(req ? "Waiting for this requirement's first visualization" : "Waiting for this conversation's first visualization");
     U.cs.textContent = start ? '' : narrowed ? LT('Other conversations have. Turn off "This conversation only" to see their results.')
@@ -2509,6 +2510,7 @@
       reqsOn = on;
       syncFigure();
       $('live-app').classList.toggle('reqs-on', on);
+      renderScope();
       relayout();
       atOnce = true;
     }
