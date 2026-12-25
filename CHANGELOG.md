@@ -120,6 +120,8 @@ that are not in a release yet come first, under "Unreleased".
 - Returning to the Command Center, or reloading the page, shows a result the tab has already shown at once instead of replaying its close-ups. (#187)
 - The banner over another conversation's result stays readable in narrow workbench panes instead of breaking into single letters over the stage. (#189)
 - Live page: Diagnostics no longer shows a scrollbar when its content fits, a seat's name stays clear of the word "thinking", and the assistant's name on command rows follows the language. (#183, #220)
+- Case `aspheric-lens` names the aperture of its figures. The Strehl ratios, spots, MTF and targets are computed with 1.6 mm radius beams, which is f/15.6, not at the lens's f/3.5 stop; the title, both pages, the case sheet and the figures now say so. A new section compares both designs with the stop filled (`studies/full-stop-request.json`): the aspheres keep their advantage off axis, and neither version is a corrected f/3.5 lens. No recorded value changed. (#299)
+- The case sheet of `sonnar-telephoto-lens` says that its two spot targets read the 2 mm waist beams (about f/21), not the filled f/2.4 pupil.
 
 ## 0.10.0
 
