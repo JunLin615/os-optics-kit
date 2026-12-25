@@ -12,7 +12,8 @@
     return context.measureText(value).width * size / 100;
   }
 
-  // In auto mode a short name is shown as it is and a longer one as a number. 'names' also shows the longer names.
+  // In auto mode a short name is shown as it is and a longer one as a number. With more than eight elements only 'names'
+  // shows the names a smaller system has.
   function captions(s, mode) {
     const prefix = {thin:'L', glass:'L', prism:'P', stop:'S', mirror:'M', plane:'D',
       filter:'F', grating:'G', rotator:'FR', splitter:'BS', waveplate:'WP', polarizer:'POL', emitter:'E'};
@@ -91,18 +92,7 @@
     return hi >= lo;
   }
 
-  // More than eight elements often leave no room for their names. Use the names when
-  // every one of them finds a free place next to its element.
   function place(s, a, ch, map, layout, region, first, reserved, prefix) {
-    const put = mode => arrange(s, a, ch, map, {...layout, label_mode: mode}, region, first, reserved, prefix);
-    if (layout.label_mode === 'auto' && s.optics.length > 8) {
-      const named = put('names');
-      if (!named.risk.length && !named.distant) return named;
-    }
-    return put(layout.label_mode);
-  }
-
-  function arrange(s, a, ch, map, layout, region, first, reserved, prefix) {
     const {lw, fs, guide, ink} = a;
     const boxes = s.optics.map(o => [...map(o.box.slice(0,2)),...map(o.box.slice(2))]);
     const rays = [];

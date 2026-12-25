@@ -281,14 +281,17 @@ def _draw(page, args, file, options, folder: Path) -> dict:
     return record
 
 
-def _recovery(kind: str, path: Path, configuration: str | None) -> str:
-    """The 3D view of a system without a section. ``render`` reads a saved run, not a Project or a scene."""
+def _recovery(kind: str, path: Path, configuration: str | None, scene: dict) -> str:
+    """The 3D view of a system without a section. ``render`` reads a saved run, not a Project or a scene, and needs another
+    up direction than +Z for a system along Z."""
+    axis = scene.get("main_axis") or (0, 0, 0)
+    options = "--out DIR --camera 55,22 --beams" + (" --up-axis 0,1,0" if abs(axis[2]) > 0.9 else "")
     if kind == "run":
         run = (path / "configurations" / configuration if configuration else path).as_posix()
         run = f'"{run}"' if " " in run else run
-        return f"draw this system in 3D: os-optics-kit render {run} --out DIR --camera 55,22 --beams"
+        return f"draw this system in 3D: os-optics-kit render {run} {options}"
     first = "run this Project with os-optics project run, then draw the run" if kind == "evaluation" else "draw its run"
-    return f"{first} in 3D: os-optics-kit render RUN --out DIR --camera 55,22 --beams"
+    return f"{first} in 3D: os-optics-kit render RUN {options}"
 
 
 def _source(page, args, path: Path, file, options, folder: Path) -> dict:
@@ -316,7 +319,7 @@ def _source(page, args, path: Path, file, options, folder: Path) -> dict:
                 raise
             reason = str(error).splitlines()[0].removeprefix("Page.evaluate: ").removeprefix("Error: ")
             # The section, not its layout, is missing. A section document has no 3D view behind it.
-            details = {} if cut or kind == "section" else {"recovery": _recovery(kind, path, args.configuration)}
+            details = {} if cut or kind == "section" else {"recovery": _recovery(kind, path, args.configuration, doc)}
             raise wc.WorkflowError("FIGURE_FAILED", f"{path.name}: {reason}", **details) from error
     if args.editor or not page:
         result["editor"] = "figure.html"

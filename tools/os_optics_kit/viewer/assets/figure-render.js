@@ -56,6 +56,18 @@
     return edge && P.dist(center,edge) > half*.72 ? edge : center;
   }
 
+  // More than eight elements often leave no room for their names. Use the names when every one of them finds a free
+  // place next to its element, in both sections of a pair. A label moved or renamed by hand does not change the others.
+  function placeLabels(notes, sides, layout) {
+    if (layout.label_mode === 'auto' && sides.some(s => s.optics.length > 8)) {
+      const free = {...layout, label_mode:'names', labels:layout.labels.map(() => ({at:null,name:null}))};
+      if (notes.map(note => note.place(free)).every(p => !p.risk.length && !p.distant)) {
+        return notes.map(note => note.place({...layout, label_mode:'names'}));
+      }
+    }
+    return notes.map(note => note.place(layout));
+  }
+
   function composition(view, layout, locale = 'en') {
     const a = P.style(layout);
     const {width, fs, lw, ink, guide, narrow, video, article} = a;
@@ -86,7 +98,7 @@
     }
     const height = Math.max(minHeight, (padTop+padBottom+dy*scale)*count);
     const rowHeight = height/count;
-    const positions = [], risk = [], parts = {optics:'', rays:'', labels:''};
+    const positions = [], risk = [], notes = [], parts = {optics:'', rays:'', labels:''};
     let defs = '', first = 0;
 
     for (const [row, panel] of panels.entries()) {
@@ -128,14 +140,16 @@
         marks += text(x,y-fs*1.06,'×'+zoom,fs*.93,ink,'start',600);
         if (layout.scale) marks += L.scaleBar(a,x+size,y+size+2.35*fs,scale*zoom,size*.56).body;
       }
-      if (layout.annotate && layout.label_mode !== 'off') {
-        const placed = L.place(s,a,ch,map,layout,[0,top+header,column,lower,height],first,reserved,prefix);
-        marks += placed.body;
-        positions.push(...placed.positions);
-        risk.push(...placed.risk);
-      }
+      const start = first;
+      notes.push({prefix, marks, place: file => L.place(s,a,ch,map,file,
+        [0,top+header,column,lower,height],start,reserved,prefix)});
       first += s.optics.length;
-      parts.labels += group(prefix+'annotations',marks);
+    }
+    const placed = layout.annotate && layout.label_mode !== 'off' ? placeLabels(notes,sides,layout) : [];
+    for (const [i, {prefix, marks}] of notes.entries()) {
+      parts.labels += group(prefix+'annotations',marks+(placed[i]?.body || ''));
+      positions.push(...placed[i]?.positions || []);
+      risk.push(...placed[i]?.risk || []);
     }
 
     const pixels = video ? (layout.png_dpi === 600 ? 3840 : 1920) :

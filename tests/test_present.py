@@ -373,6 +373,27 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([a["source"] for a in own], [views[0]["source"]])  # the small run, in its own framing
         compared = [assets[p["asset"]] for p in assets["views-compare"]["panels"]]
         self.assertEqual([len(a["framing_sources"]) for a in compared], [2, 2])  # compared at one scale
+        # the shared view is told from the other by its title, and keeps the plain title when it is the only one
+        def titles(spec):
+            pres.save_spec(spec, self.root / "sizes" / "presentation.json")
+
+            def captured(_run, shots, out, *, size, box, **_options):
+                image.new("RGB", tuple(size)).save(Path(out) / f"{shots[0]['name']}.png")
+                return [{"name": shots[0]["name"], "status": "captured", "box_min": box[0], "box_max": box[1]}]
+
+            with mock.patch("os_optics_kit.render_views.render_shots", captured):
+                code, result, err = call(["build", str(self.root / "sizes" / "presentation.json"), "--no-gallery", "--quiet",
+                                          "--out", str(self.root / f"sizes-{len(spec['assets'])}")])
+            self.assertEqual(code, 0, err)
+            return [a["title"] for a in result["assets"]]
+
+        from PIL import Image as image
+        spec = wc.read_json(self.root / "sizes" / "presentation.json")
+        spec["assets"] = views
+        self.assertEqual(titles(spec), ["System view: Lens", "System view at the scale of the comparison: Lens",
+                                        "System view: Expander"])
+        spec["assets"] = [a for a in views if "framing_sources" in a]
+        self.assertEqual(titles(spec), ["System view: Lens", "System view: Expander"])
         # two runs of one size share one framing and one view each
         code, _, err = call(["init", *(str(self.runs[n]) for n in ("nominal", "moved")), "--out", str(self.root / "same")])
         self.assertEqual(code, 0, err)

@@ -410,7 +410,6 @@ class DrawingTests(unittest.TestCase):
             plt.close(fig)
 
 
-@requires_plot
 def many_targets(count, runs=5):
     """``count`` targets of ``runs`` runs: one missing value, one bounded value, one target with bounds per run."""
     names = ["Nominal", "Swapped L2", "Thicker glass", "Refocused", "Final"][:runs]
@@ -429,6 +428,7 @@ def many_targets(count, runs=5):
                      for i, n in enumerate(names)], "targets": [p["target"] for p in panels], "panels": panels}
 
 
+@requires_plot
 class SyntheticComposeTests(unittest.TestCase):
     """build_compose on a build context with hand-made panel entries (no engine, no browser)."""
 

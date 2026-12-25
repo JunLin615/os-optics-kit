@@ -224,8 +224,9 @@ def build_view(asset, ctx):
     label = {lang: pres.localized(source.label, lang, source.id) for lang in pres.LANGUAGES}
     several = len(ctx.spec.get("sources") or {}) > 1
     name = "title.view_of" if several else "title.view"
-    if several and asset.get("framing_sources") and _extent(view.box(asset.get("focus", "optics"))) < \
-            OWN_FRAMING_SHARE * _extent(box):
+    if several and asset.get("framing_sources") and any(
+            other.get("kind") == "view" and other.get("source") == asset["source"] and not other.get("framing_sources")
+            for other in ctx.spec.get("assets") or []):
         name = "title.view_shared"  # tells it from the view of the same run in its own framing
     title = {lang: pres.text(name, lang, source=label[lang]) for lang in pres.LANGUAGES}
     caption = {lang: pres.text("caption.view", lang, subject=label[lang] if several else title[lang],

@@ -228,14 +228,18 @@
           path(r.chief.map(map), color, a.lw*(crowded ? .154 : dense ? .20 : layout.pupils ? .249 : .32), (crowded ? opacity(.74) : '') + dash)));
       }
     }
-    for (const leg of segments.values()) {
+    // A lens parts the chief rays of an oblique field by less than a stroke. They take turns like the ones on one path.
+    const legs = [...segments.values()].map(leg => ({owners:leg.owners, line:[map(leg.p),map(leg.q)],
+      colors:[...new Set(leg.owners.map(i => colors[i]))]}));
+    for (const leg of legs) {
       const waves = new Set(leg.owners.map(i => rays[i].lambda));
-      const pen = styles[leg.owners[0]], shared = [...new Set(leg.owners.map(i => colors[i]))];
-      if (waves.size > 1 && shared.length > 1) {
-        shared.forEach((color, i) => centers.push(path([map(leg.p),map(leg.q)], color, .36*a.lw, turns(a, shared, i))));
+      const pen = styles[leg.owners[0]];
+      const shared = [...new Set(legs.filter(o => o.line.every((p, i) => dist(p,leg.line[i]) < .36*a.lw)).flatMap(o => o.colors))].sort();
+      if (shared.length > 1) {
+        for (const color of leg.colors) centers.push(path(leg.line, color, .36*a.lw, turns(a, shared, shared.indexOf(color))));
         continue;
       }
-      centers.push(path([map(leg.p),map(leg.q)], waves.size > 1 ? a.common : pen.color,
+      centers.push(path(leg.line, waves.size > 1 ? a.common : pen.color,
         a.lw*(waves.size > 1 ? .36 : .25), waves.size > 1 ? '' : pen.dash));
     }
     const markers = layout.arrows && !prefix.endsWith('detail-') ? group(prefix+'direction',arrows(ch,a,map)) : '';
