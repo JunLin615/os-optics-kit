@@ -424,6 +424,12 @@ class TableTests(unittest.TestCase):
         self.assert_printable(tables)
         self.assertEqual(tables, self.tables(biconvex(), spec_document(defaults=defaults)))
 
+    def test_a_datum_the_drawing_does_not_mark_is_noted(self):
+        defaults = {**complete_defaults(), "centering": "4/ 3' A"}
+        notes = self.tables(biconvex(), spec_document(defaults=defaults))["notes"]
+        self.assertIn("4/: datum A is not marked on this drawing.", notes)
+        self.assertFalse([note for note in notes if "axis of the outline" in note])
+
     def test_draft_marks_missing_and_unspecified(self):
         tables = self.tables(biconvex())
         rows = self.rows(tables)

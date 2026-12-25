@@ -148,6 +148,31 @@ class OneLensOfSeveral(ExportCase):
         self.assertIn("OSK-1001", texts)
 
 
+    def test_the_part_id_is_on_the_drawing_and_in_the_step_file(self):
+        code, _, err = self.export("--lens", "L1", "--spec", str(self.spec))
+        self.assertEqual(code, 0, err)
+        out, part_id = self.tmp / "out", self.report()["elements"][0]["part_id"]
+        self.assertRegex(part_id, r"^P-[0-9A-F]{10}$")
+        self.assertIn(f"PRODUCT('OSK-1001','OSK-1001','part {part_id}, element L1'",
+                      (out / "OSK-1001.step").read_text(encoding="ascii"))
+        self.assertIn(part_id, pdf_texts((out / "OSK-1001.pdf").read_bytes()))
+        self.assertIn(part_id, dxf_visible_texts(out / "OSK-1001.dxf"))
+
+    def test_iso_10110_texts_are_stated_in_fixed_units_or_reported_as_not_read(self):
+        document = json.loads(json.dumps(SPEC))
+        document["parts"]["L1"].update(centering="4/ 2", material={"stress_birefringence": "00/ 20"})
+        code, summary, err = self.export("--lens", "L1", "--spec", str(write(self.tmp / "codes.json", document)))
+        self.assertEqual((code, summary["status"]), (0, "EXPORTED"), err)
+        indications = self.report()["elements"][0]["specification"]["indications"]
+        self.assertEqual({path: read["text"] for path, read in indications.items()}["centering"], "4/ 2")
+        self.assertEqual(indications["material.stress_birefringence"]["terms"],
+                         {"path_difference": {"value": "20", "unit": "nm/cm"}})
+        self.assertIn("irregularity", indications["surfaces.S1.form"]["terms"])
+        self.assertEqual([(item["field"], item["text"]) for item in summary["elements"][0]["indications_not_read"]],
+                         [("centering", "4/ 2")])
+        self.assertIn("4/ 2", pdf_texts((self.tmp / "out" / "OSK-1001.pdf").read_bytes()))
+
+
 @requires_engine
 @requires_cad
 class SeveralLensesInOneRun(ExportCase):

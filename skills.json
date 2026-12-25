@@ -750,8 +750,8 @@
     },
     {
       "path": "tools/cad/export.md",
-      "sha256": "7d337f025b4ba0ef1811a8b9c28bcca33fe141e68d552c5037b7d59aea5fc4bf",
-      "tokens": 757
+      "sha256": "eaaeea6d8f72e8b7f76029b2ddf6d4ac8eda74d4f8064294fb2b2b7144402715",
+      "tokens": 856
     },
     {
       "path": "tools/candidates.md",
@@ -800,8 +800,8 @@
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "a354d82c860ffea7112b36ec03b7c7ad3efeb5d0bed4b6a9b8003677dfe5d221",
-      "tokens": 899
+      "sha256": "b70d63734fb99f31488042388ec8f50b48c772cc4566de6588d5014bd91b7e96",
+      "tokens": 900
     },
     {
       "path": "tools/export/pieces.md",
