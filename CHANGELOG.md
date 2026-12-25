@@ -55,6 +55,7 @@ that are not in a release yet come first, under "Unreleased".
 - `figure` shows legend wavelengths to 0.01 nm.
 - The published cases' image records name their inputs in the Engine's Project schema 1.15.0. No image changed. `cases verify` with os-optics 0.19.0 reports a different `engine_input_hash` for them, because that release still writes schema 1.14.
 - `os-optics-kit fans` and `os-optics-kit field` read a saved run once instead of starting the Engine for every path, plane and wavelength: a run with ten fields takes well under a second after start-up instead of about 20-40 s, and one with 80 fields a few seconds instead of minutes. Results, refusals and file formats are unchanged. Both now use the Engine installed with the Kit, as the other commands do; an `os-optics` found on the PATH is used only when none is installed.
+- Live: between calls the page states the time since the last one (`last call 12 s ago`, on its seat `last call`) instead of `thinking`, and later `waiting`. It cannot know whether the assistant is thinking or has finished. In the history strip such a gap reads `no calls for 45 s`.
 
 ### Fixed
 
