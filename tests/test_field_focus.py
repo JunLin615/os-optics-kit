@@ -15,6 +15,7 @@ from os_optics_kit import field_focus as ff
 from os_optics_kit import field_geometry as fg
 from os_optics_kit import field_points as fp
 from os_optics_kit import field_pupil as pupil
+from os_optics_kit import geometry3d as g
 from os_optics_kit import workflow_common as wc
 
 import lens_export_fixtures as fixtures
@@ -33,6 +34,15 @@ def objective(*, cover=False):
     project = f.project(parts, models, [f.observation("sensor", 13, radius=4)])
     project["environment"]["pressure_pa"] = "0"
     project["observations"][0]["absorbing"] = True
+    return project
+
+
+def along_x(project):
+    """``project`` moved rigidly: its axis lies along design +X, at y = 5 and z = 3 mm."""
+    turn = [math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0]
+    for item in [c["nominal_pose"] for c in project["components"]] + [o["pose"] for o in project["observations"]]:
+        item["position_mm"] = [a + b for a, b in zip(g.rotate(turn, item["position_mm"]), (0.0, 5.0, 3.0))]
+        item["quaternion_wxyz"] = g.qmul(turn, item["quaternion_wxyz"])
     return project
 
 
@@ -86,7 +96,8 @@ class NominalGeometryTests(unittest.TestCase):
         expected = {"working_f_number": 2.55}
         file = pupil.OperandFile(Path("rim.csv"), "test", "e" * 64, 1, 1)
         error = pupil.PupilError("EFNO_STATE_MISMATCH", "no sample")
-        with (patch.object(pupil, "prepare", return_value=probe),
+        with (patch.object(pupil, "on_design_z", side_effect=lambda project, _source, *state: (project, *state)),
+              patch.object(pupil, "prepare", return_value=probe),
               patch.object(pupil, "first_order", return_value=first_order),
               patch.object(pupil, "efno_series", side_effect=error),
               patch.object(pupil, "AxialPupil") as aperture):
@@ -159,6 +170,38 @@ class GeometricFocusTests(unittest.TestCase):
                                                                source["spectral_lines"][1 - i]])
                 shifts.append(table["rows"][0]["nominal"]["focus_mm"])
         self.assertAlmostEqual(*shifts, places=10)
+
+    def working_f(self, root, project, *extra):
+        path = root / "objective.json"
+        path.write_text(json.dumps(project), encoding="utf-8")
+        out = root / "out"
+        code, _summary, err = invoke(fp.main, [str(path), "--plane", "sensor", "--out", str(out), "--overwrite",
+                                               "--image-heights-mm", "0,1", "--working-f", *extra])
+        return code, err, (json.loads((out / "field-points.json").read_text(encoding="utf-8")).get("working_f")
+                           if code == 0 else None)
+
+    def test_working_f_of_a_lens_along_another_design_axis(self):
+        # Libraries of lens records lie along design +X. The f-number is a property of the lens, not of its direction.
+        with TempDir() as root:
+            code, err, measured = self.working_f(root, along_x(objective()))
+            self.assertEqual(code, 0, err)
+            self.assertAlmostEqual(measured["paraxial_f_number"], 2.5)
+            self.assertAlmostEqual(measured["marginal"]["working_f_number"], math.hypot(2, 10) / 4)
+            code, err, _ = self.working_f(root, along_x(objective()), "--objective", "IRIS,L",
+                                          "--focus-distances-mm", "1000,inf", "--focus-range-mm=-0.1,2")
+            self.assertEqual(code, 4)
+            self.assertIn("os-optics-kit edit, op transform", err)
+
+    def test_working_f_through_a_glass_that_states_no_bulk_loss(self):
+        # The transmission is unknown; the rays and their angles are not.
+        with TempDir() as root:
+            _code, err, stated = self.working_f(root, objective(cover=True))
+            unstated = objective(cover=True)
+            for material in unstated["model_materials"]:
+                material.pop("absorption_coefficient_per_mm", None)
+            _code, err, measured = self.working_f(root, unstated)
+            self.assertIsNotNone((measured or {}).get("marginal"), (measured, err))
+            self.assertEqual(measured["marginal"]["working_f_number"], stated["marginal"]["working_f_number"])
 
     def test_analytic_single_lens_and_same_focus_for_all_real_heights(self):
         with TempDir() as root:
