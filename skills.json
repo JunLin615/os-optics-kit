@@ -196,8 +196,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/edit.md",
       "pages": [],
-      "tokens": 863,
-      "sha256": "7dd67f39920934ef3d656bf0739dcb5d4ea1599595eb06ae0812e9db5ac013dd"
+      "tokens": 900,
+      "sha256": "16e2985334d76f50f56ade401b28bfe083ad15ee2691d2056e9c2c9f621601e3"
     },
     {
       "name": "export",
@@ -255,8 +255,8 @@
         "tools/field-points/lens.md",
         "tools/field-points/traps.md"
       ],
-      "tokens": 899,
-      "sha256": "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f"
+      "tokens": 898,
+      "sha256": "3d040a848b330ac1c210e3f51792a071943b2b27caf892ed61656c04080ed037"
     },
     {
       "name": "figure",
@@ -783,8 +783,8 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "7dd67f39920934ef3d656bf0739dcb5d4ea1599595eb06ae0812e9db5ac013dd",
-      "tokens": 863
+      "sha256": "16e2985334d76f50f56ade401b28bfe083ad15ee2691d2056e9c2c9f621601e3",
+      "tokens": 900
     },
     {
       "path": "tools/export.md",
@@ -808,8 +808,8 @@
     },
     {
       "path": "tools/export/tolerance-report.md",
-      "sha256": "f946a518e0cf71a257b50d05e87d427a59267b6ecfb2d002fab0b2c34427f184",
-      "tokens": 853
+      "sha256": "9ba3c8b2887c0a78b9c6a9d9b104b193beb21397b97494acf1dbca6efa385b78",
+      "tokens": 899
     },
     {
       "path": "tools/fans.md",
@@ -818,13 +818,13 @@
     },
     {
       "path": "tools/field-points.md",
-      "sha256": "0a0b17dcd4a1525f274b9b8be02fc699cb9436311a030f723387067734265e5f",
-      "tokens": 899
+      "sha256": "3d040a848b330ac1c210e3f51792a071943b2b27caf892ed61656c04080ed037",
+      "tokens": 898
     },
     {
       "path": "tools/field-points/focus.md",
-      "sha256": "01ebcf9618257d5eb0896a5d4f4ca7ef8c435b07d1d85fb46e286666bb74414e",
-      "tokens": 856
+      "sha256": "fe285a65cec103cee49539cec1cb1e1817c410c04be5749e87ddbfb4d5fdfb9c",
+      "tokens": 889
     },
     {
       "path": "tools/field-points/lens.md",
@@ -933,8 +933,8 @@
     },
     {
       "path": "tools/optimize/spec.md",
-      "sha256": "022256f576c24fe55e88427aa2843c5e0e2283ba81a9d9761c151254e4296be0",
-      "tokens": 893
+      "sha256": "4e4b0c77d1f8db50ee35d7cd28f590a2f8a527b9921c526c4d81a31bda2fca56",
+      "tokens": 899
     },
     {
       "path": "tools/plot.md",
@@ -1048,8 +1048,8 @@
     },
     {
       "path": "tools/tolerance/compensation.md",
-      "sha256": "1b0be5969bc7b1fc7e966e0c08f5ee18b7c97aa52b12c178e05744ab2874c447",
-      "tokens": 876
+      "sha256": "7826824babdfd37d796d00c9bbf8cf886eca12092b1459570430f4ba86bfc344",
+      "tokens": 900
     },
     {
       "path": "tools/tolerance/physical-groups.md",
