@@ -93,6 +93,8 @@ that are not in a release yet come first, under "Unreleased".
   install Playwright from a folder of wheels instead of advising a `pip install` that cannot work (#197).
 - An unexpected error (an exception without a code of its own) says where it was raised (`where`: the innermost frame
   and the innermost frame of the Kit), so that a report that shows only the JSON error can be located (#197).
+- The Live feed sees a new attempt whose `stream.json` was written within the same tick of the file clock as the
+  previous one (on Windows often 15.6 ms) at the same size: a replaced record is told by its file identity too (#220).
 - On Windows, an embedded Viewer for a workspace on a drive that keeps no access control (exFAT, FAT32, many network
   shares) is refused with the way round in its message: `--endpoint-file` in a new folder on an NTFS drive (#197).
 - `field`, `fans` and `mtf` compare each chief ray's surfaces with the on-axis field's (`chief_ray_path`). A ray that

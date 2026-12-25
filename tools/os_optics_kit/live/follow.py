@@ -76,12 +76,14 @@ def read_json(path: Path) -> Any:
         return None
 
 
-def _stat_key(path: Path) -> tuple[int, int] | None:
+def _stat_key(path: Path) -> tuple[int, int, int] | None:
+    """What tells a changed file: its identity (a replaced file is a new one, also within the same tick of the file
+    clock, which on Windows is often 15.6 ms), time and size."""
     try:
         st = path.stat()
     except OSError:
         return None
-    return st.st_mtime_ns, st.st_size
+    return st.st_ino, st.st_mtime_ns, st.st_size
 
 
 def _listdir(path: Path) -> list[str]:
@@ -127,10 +129,10 @@ class AttemptTail:
     gaps: int = 0
     malformed: int = 0
     end: dict[str, Any] | None = None
-    end_stat: tuple[int, int] | None = None  # the end record's file as it was when read
+    end_stat: tuple[int, int, int] | None = None  # the end record's file as it was when read
     end_watch_until: float | None = None  # monotonic time before which a changed end record is read again
     beat: dict[str, Any] | None = None
-    beat_stat: tuple[int, int] | None = None
+    beat_stat: tuple[int, int, int] | None = None
 
     def counters(self) -> dict[str, int]:
         return {"events": self.events, "gaps": self.gaps, "malformed": self.malformed, "last_seq": self.last_seq}
@@ -151,7 +153,7 @@ class CaseTail:
     attempts: dict[int, AttemptTail] = field(default_factory=dict)
     latest_mtime: float = 0.0  # newest file time seen at discovery (the hub's retention rule)
     stats: dict[str, Any] = field(default_factory=dict)
-    skipped: dict[str, tuple[int, int] | None] = field(default_factory=dict)  # names that are not version records
+    skipped: dict[str, tuple[int, int, int] | None] = field(default_factory=dict)  # names that are not version records
     versions_listed: float = 0.0
 
     @property
@@ -276,7 +278,7 @@ class ChannelFollower:
 
     # -- one case --------------------------------------------------------------------------------------------------
 
-    def _changed(self, tail: CaseTail, key: str, path: Path) -> tuple[bool, tuple[int, int] | None]:
+    def _changed(self, tail: CaseTail, key: str, path: Path) -> tuple[bool, tuple[int, int, int] | None]:
         stat = _stat_key(path)
         return stat != tail.stats.get(key, ...), stat
 
@@ -407,7 +409,7 @@ class ChannelFollower:
                 if att.end is None or isinstance(att.end.get("node_id"), str):
                     continue
                 if att.end_watch_until is None:  # first look: how long it stays watched, from when it was written
-                    written = att.end_stat[0] / 1e9 if att.end_stat is not None else wall
+                    written = att.end_stat[1] / 1e9 if att.end_stat is not None else wall  # (identity, time, size)
                     att.end_watch_until = now + max(0.0, window_s - max(0.0, wall - written))
                 if now >= att.end_watch_until:
                     continue
