@@ -22,6 +22,7 @@ or missing dependency. Results are compact JSON on stdout; refusals are JSON on 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -36,7 +37,7 @@ from . import workflow_common as wc
 
 PROG = "os-optics-kit render"
 ERROR_EXIT = 4
-UNRESOLVED_ERRORS = {"CAMERA_UNDEFINED", "FOCUS_UNKNOWN", "FRAMING_EMPTY"}
+UNRESOLVED_ERRORS = {"CAMERA_UNDEFINED", "FOCUS_UNKNOWN", "FRAMING_EMPTY", "PART_UNKNOWN"}
 
 #: classes that are not optics: they would dominate a close-up, so the optics framing drops them
 NOT_OPTICS = ("SOURCE", "DETECTOR", "OBSERVATION_PLANE", "TARGET_PLANE", "OTHER_OPTICAL")
@@ -47,6 +48,8 @@ OPTIC_CLASS = "OPTIC"
 NO_OPTIC_MATERIALS = frozenset({"stop_plate", "element_marker"})
 
 DEFAULT_SIZE = "1920x1080"
+#: Label text height as a share of the image height, never below the viewer's own 11 px.
+LABEL_SHARE, LABEL_PX = 0.022, 11
 CHROME_CANDIDATES = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
@@ -199,12 +202,62 @@ def part_points(scene):
     return parts
 
 
-def hidden_parts(parts, focus):
-    """What the page of a shot leaves out: with the ``optics`` framing, everything that framing drops."""
+def hidden_parts(parts, focus, hide=()):
+    """What the page of a shot leaves out: the parts named in ``hide`` and, with the ``optics`` framing, everything that
+    framing drops."""
     if focus != "optics":
-        return {"hide_classes": [], "hide_parts": []}
+        return {"hide_classes": [], "hide_parts": sorted(hide)}
     return {"hide_classes": [name for name in NOT_OPTICS if name != OTHER_CLASS],
-            "hide_parts": sorted(part_id for part_id, (part_class, _points) in parts.items() if part_class == OTHER_CLASS)}
+            "hide_parts": sorted({*hide, *(part_id for part_id, (part_class, _points) in parts.items()
+                                           if part_class == OTHER_CLASS)})}
+
+
+def without(parts, hide):
+    """``parts`` without the ones named in ``hide``."""
+    named_parts(parts, hide)
+    return {part_id: part for part_id, part in parts.items() if part_id not in hide}
+
+
+def named_parts(parts, names):
+    for name in names:
+        if name not in parts:
+            raise RenderError("PART_UNKNOWN", f"no part {name!r} in the view", available=sorted(parts)[:40])
+
+
+def cutaways(scene, parts, cut, axis, direction, up):
+    """The meshes of the parts named in ``cut``, each cut open: a plane through the middle of the part, along the optical
+    axis and facing the viewer, removes the half nearer to the viewer. An axial view, which has no such plane, loses the
+    upper half. The rest of the system stays whole."""
+    named_parts(parts, cut)
+    axis = unit(axis)
+    across = [d - dot(direction, axis) * a for d, a in zip(direction, axis)]
+    if math.hypot(*across) < 0.1:
+        across = [u - dot(up, axis) * a for u, a in zip(up, axis)]
+    normal = [-v for v in unit(across)]
+    out = {}
+    for part in scene.parts:
+        if part.part_id in cut:
+            low, high = framing_box(parts, f"element:{part.part_id}")
+            middle = [(a + b) / 2 for a, b in zip(low, high)]
+            out[part.part_id] = [_cut_mesh(mesh, middle, normal) for mesh in part.meshes]
+    return out
+
+
+def _cut_mesh(mesh, point, normal):
+    from .mesh_cut import cut_mesh
+
+    positions, indices, normals = cut_mesh(mesh.positions, mesh.triangles, mesh.normals, point, normal)
+
+    def packed(rows, kind):
+        return base64.b64encode(rows.astype(kind).tobytes()).decode("ascii")
+
+    return {"positions": packed(positions, "<f4"), "indices": packed(indices, "<u4"),
+            "normals": None if normals is None else packed(normals, "<f4")}
+
+
+def label_size(height, wanted=None):
+    """Label text height in px: ``wanted``, else a fixed share of the image height."""
+    return float(wanted) if wanted else max(LABEL_PX, round(LABEL_SHARE * height))
 
 
 def framing_box(parts, focus):
@@ -325,6 +378,10 @@ STYLE = """
 </style>
 """
 
+#: the viewer's 11 px label, its padding and its leader at another text size
+LABEL_STYLE = """.label { font-size: __PX__px !important; padding: .1em .45em !important; }
+  .label::before { border-top-width: calc(__PX__px / 11) !important; }"""
+
 SCRIPT = """
 <script id="os-optics-kit-render-camera">
 (function () {
@@ -333,6 +390,29 @@ SCRIPT = """
   window.__osOpticsShotState = {status: "waiting"};
   function fail(code, message) {
     window.__osOpticsShotState = {status: "error", error: {code: code, message: message}};
+  }
+  // Draw the named parts with the meshes of this shot's cutaway instead of their own, which come back for a shot without one.
+  // An outline follows the whole part, so a cut part has none.
+  function cutaway(viewer, cuts) {
+    function numbers(text, Type) {
+      return new Type(Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); }).buffer);
+    }
+    viewer.parts.forEach(function (entry) {
+      var cut = cuts[entry.doc.id];
+      entry.meshes.forEach(function (mesh, i) {
+        var whole = mesh.userData.whole = mesh.userData.whole || mesh.geometry;
+        if (mesh.geometry !== whole) mesh.geometry.dispose();
+        mesh.geometry = whole;
+        if (!cut) return;
+        var Attribute = whole.attributes.position.constructor;
+        mesh.geometry = new whole.constructor();
+        mesh.geometry.setAttribute("position", new Attribute(numbers(cut[i].positions, Float32Array), 3));
+        mesh.geometry.setIndex(new Attribute(numbers(cut[i].indices, Uint32Array), 1));
+        if (cut[i].normals) mesh.geometry.setAttribute("normal", new Attribute(numbers(cut[i].normals, Float32Array), 3));
+        else mesh.geometry.computeVertexNormals();
+      });
+      if (cut) entry.edges.forEach(function (line) { line.visible = false; });
+    });
   }
   function apply(viewer, SHOT) {
     var V = viewer.camera.position.constructor;
@@ -346,6 +426,7 @@ SCRIPT = """
     viewer.showEdges = !!SHOT.edges;
     viewer.labelMode = SHOT.labels ? "key" : "off";
     viewer.applyVisibility();
+    cutaway(viewer, SHOT.cut || {});
     viewer.beamObjects.forEach(function (group) { group.visible = !!SHOT.beams; });
     if (SHOT.background !== "studio") {
       viewer.scene.background = null;
@@ -413,7 +494,8 @@ SCRIPT = """
 def inject(page_html, config, background):
     """Put the camera script into the engine's self-contained page (before </body>)."""
     style = STYLE.replace("__BACKGROUND__", "#f2f4f7" if background == "studio" else background)
-    style = style.replace("__LABEL_STYLE__", "" if config.get("labels") else "#labels { display: none !important; }")
+    style = style.replace("__LABEL_STYLE__", LABEL_STYLE.replace("__PX__", f"{config.get('label_px', LABEL_PX):g}")
+                          if config.get("labels") else "#labels { display: none !important; }")
     script = SCRIPT.replace("__CONFIG__", json.dumps({**config, "background": background}, sort_keys=True))
     marker = page_html.lower().rfind("</body>")
     if marker < 0:
@@ -502,6 +584,12 @@ def build_parser():
     parser.add_argument("--axis", help="the optical axis X,Y,Z; default: the view's main axis")
     parser.add_argument("--edges", action="store_true", help="draw part outlines")
     parser.add_argument("--labels", action="store_true", help="draw key labels")
+    parser.add_argument("--label-px", type=float, metavar="N",
+                        help=f"label text height in px, 6 to 200; default: {LABEL_SHARE:.1%} of the image height".replace("%", "%%"))
+    parser.add_argument("--hide", action="append", default=[], metavar="ID",
+                        help="leave out a part, for example a barrel; repeat for several")
+    parser.add_argument("--cut", action="append", default=[], metavar="ID",
+                        help="cut a part open along the optical axis to show what is inside; repeat for several")
     parser.add_argument("--beams", action="store_true", help="keep the beam paths")
     parser.add_argument("--browser", help="browser executable; default: a Chrome/Chromium on this machine")
     parser.add_argument("--html-only", action="store_true", help="write pages with a camera request; no browser verification or PNG")
@@ -537,6 +625,8 @@ def run(args):
         raise RenderError("USAGE", "--timeout-s must be a positive number of seconds")
     if args.background not in ("studio", "transparent") and not re.fullmatch(r"#[0-9a-fA-F]{6}", args.background):
         raise RenderError("BACKGROUND_INVALID", "--background expects studio, transparent or a colour such as '#ff00ff'")
+    if args.label_px is not None and not 6 <= args.label_px <= 200:
+        raise RenderError("USAGE", "--label-px must be between 6 and 200")
     up_axis = unit([float(piece) for piece in args.up_axis.split(",")])
     shots = collect_shots(args)
     out = Path(args.out).resolve()
@@ -556,7 +646,7 @@ def run(args):
     document = view_document(scene)
     axis = optical_axis(document, args.axis)
     parts = part_points(scene)
-    box_min, box_max = framing_box(parts, args.focus)
+    box_min, box_max = framing_box(without(parts, args.hide), args.focus)
     browser = None if args.html_only else find_browser(args.browser)
     if not args.html_only and not browser:
         raise RenderError("BROWSER_NOT_FOUND",
@@ -574,7 +664,9 @@ def run(args):
     for shot in shots:
         direction, up = camera_direction(axis, shot["azimuth_deg"], shot["elevation_deg"], up_axis)
         config = {"direction": direction, "up": up, "box_min": box_min, "box_max": box_max,
-                  "roll_deg": shot["roll_deg"], **hidden_parts(parts, args.focus),
+                  "roll_deg": shot["roll_deg"], **hidden_parts(parts, args.focus, args.hide),
+                  "cut": cutaways(scene, parts, args.cut, axis, direction, up),
+                  "label_px": label_size(height, args.label_px),
                   "edges": bool(args.edges), "labels": bool(args.labels), "beams": bool(args.beams),
                   "timeout_ms": args.timeout_s * 1000}
         page = inject(page_html, config, background)
@@ -610,6 +702,7 @@ def run(args):
 
     manifest = {"status": "FAIL" if failures else "OK", "run_dir": str(Path(args.run_dir).resolve()),
                 "out": str(out.resolve()), "focus": args.focus, "background": args.background,
+                **({"hidden": args.hide} if args.hide else {}), **({"cut": args.cut} if args.cut else {}),
                 "shots": written, "failed": failures}
     (out / "shots.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest
@@ -634,8 +727,8 @@ class ViewScene:
         self.parts = part_points(self.scene)
         self._standalone_html = standalone_html
 
-    def box(self, focus="optics"):
-        return framing_box(self.parts, focus)
+    def box(self, focus="optics", hide=()):
+        return framing_box(without(self.parts, hide), focus)
 
     def page(self, config, background):
         """The engine page with the camera script for ``config`` (see ``SCRIPT``)."""
@@ -713,7 +806,7 @@ class BrowserSession:
 
 def render_shots(run_dir, shots, out_dir, *, size=DEFAULT_SIZE, background="studio", focus="optics", box=None,
                  beams=True, labels=False, edges=False, up_axis=(0.0, 0.0, 1.0), axis=None, browser=None,
-                 timeout_s=30, keep_html=False, view=None, progress=None, session=None):
+                 timeout_s=30, keep_html=False, view=None, progress=None, session=None, hide=(), cut=(), label_px=None):
     """Capture several camera poses of one saved run in one browser session; returns one record per shot.
 
     ``shots``: ``[{"name", "azimuth_deg", "elevation_deg", "roll_deg"}]`` or ``[{"name", "direction", "up",
@@ -721,14 +814,16 @@ def render_shots(run_dir, shots, out_dir, *, size=DEFAULT_SIZE, background="stud
     and a ``distance_mm`` (eye to box centre) that replaces the fitted distance, so several shots keep one scale.
     Writes ``<name>.png`` into ``out_dir`` (and the camera page ``<name>.html`` with ``keep_html``). A failed
     shot is recorded with status ``failed`` and its error; the others are still captured. ``progress(done, total)``
-    is called after each shot. ``session``: an open ``BrowserSession`` to reuse (its page size replaces ``size``)."""
+    is called after each shot. ``hide``: ids of parts to leave out; ``cut``: ids of parts to cut open (``cutaways``);
+    ``label_px``: label text height. ``session``: an open ``BrowserSession`` to reuse (its page size replaces ``size``)."""
     if session is not None:
         width, height = session.width, session.height
     else:
         width, height = parse_size(size) if isinstance(size, str) else size
     view = view or ViewScene(run_dir, axis=axis)
     up_axis = unit(list(up_axis))
-    default_box = box or view.box(focus)
+    named_parts(view.parts, hide)
+    default_box = box or view.box(focus, hide)
     if session is None:
         browser = find_browser(browser)
         if not browser:
@@ -748,7 +843,9 @@ def render_shots(run_dir, shots, out_dir, *, size=DEFAULT_SIZE, background="stud
         prepared.append((shot, {"direction": direction, "up": up, "box_min": list(shot_box[0]),
                                 "box_max": list(shot_box[1]), "roll_deg": float(shot.get("roll_deg", 0.0)),
                                 "distance_mm": float(distance) if distance else None,
-                                **hidden_parts(view.parts, focus),
+                                **hidden_parts(view.parts, focus, hide),
+                                "cut": cutaways(view.scene, view.parts, cut, view.axis, direction, up),
+                                "label_px": label_size(height, label_px),
                                 "edges": bool(edges), "labels": bool(labels), "beams": bool(beams),
                                 "timeout_ms": timeout_s * 1000}))
     if not prepared:

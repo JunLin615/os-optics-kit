@@ -207,3 +207,50 @@ def test_failed_camera_never_reports_a_captured_pose(viewer_run, tmp_path, monke
     if broken == "timeout":
         assert "camera readiness" in shot["error"]["message"]
     assert not list(tmp_path.glob("*.png"))
+
+
+def test_label_text_has_the_requested_height(viewer_run, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    code, manifest = invoke(viewer_run, tmp_path, "--camera", "55,22", "--labels", "--label-px", "30")
+    assert code == 0, manifest
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=viewer_run[1], headless=True)
+        page = browser.new_page(viewport={"width": 640, "height": 480})
+        page.goto((tmp_path / "shot1.html").resolve().as_uri())
+        page.wait_for_function("window.__osOpticsShotState?.status === 'ready'", timeout=20000)
+        assert page.evaluate("getComputedStyle(document.querySelector('#labels .label')).fontSize") == "30px"
+        browser.close()
+
+
+def test_a_barrel_is_cut_open_in_each_view_and_left_whole_in_the_next(tmp_path):
+    """The lenses inside are drawn, and the cut follows the camera."""
+    pytest.importorskip("os_optics")
+    pytest.importorskip("playwright.sync_api")
+    image = pytest.importorskip("PIL.Image")
+    if not render.find_browser(None):
+        pytest.skip("Chrome/Chromium is not installed")
+    from os_optics.local import run_optical_project
+    from tests import test_barrel as tb
+
+    document, _ = tb.house(tb.two_lenses(tb.field("AXIS", 0)))
+    run = tmp_path / "run"
+    run_optical_project(document, output_dir=run)
+    view = render.ViewScene(run)
+    shots = [{"name": name, "azimuth_deg": azimuth, "elevation_deg": 10} for name, azimuth in (("a", 70), ("b", 110))]
+    drawn = {}
+    for name, options in (("whole", {}), ("cut", {"cut": ["BARREL"]}), ("without", {"hide": ["BARREL"]})):
+        records = render.render_shots(run, shots, tmp_path / name, size="320x240", background="#ff00ff", beams=False,
+                                      box=view.box("scene"), focus="scene", up_axis=(0, 1, 0), view=view, **options)
+        assert [r["status"] for r in records] == ["captured"] * 2, records
+        for shot in shots:
+            with image.open(tmp_path / name / f"{shot['name']}.png") as picture:
+                drawn[name, shot["name"]] = picture.convert("RGB").tobytes()
+
+    def differ(first, second, shot):
+        a, b = drawn[first, shot], drawn[second, shot]
+        return sum(a[i:i + 3] != b[i:i + 3] for i in range(0, len(a), 3)) / (320 * 240)
+
+    for shot in ("a", "b"):
+        assert differ("whole", "cut", shot) > .02     # it is open
+        assert differ("without", "cut", shot) > .02   # and still there
