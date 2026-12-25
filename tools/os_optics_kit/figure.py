@@ -51,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
                    type=lambda name: name.upper() if name.lower() in ("xy", "xz", "yz", "uv") else name.lower())
     p.add_argument("--wavelength-nm", metavar="NM|all", help="a traced wavelength in nm, or all")
     p.add_argument("--detail", metavar="MEMBER|waist", help="enlarge an element or a crossing of marginal rays")
+    p.add_argument("--input-mm", type=float, metavar="N",
+                   help="draw only the last N mm of the incoming light before the first part, for a long object space")
     p.add_argument("--magnification", type=int, choices=(2, 4, 8, 16, 32, 64, 128))
     p.add_argument("--width-mm", type=int, choices=(90, 180), help="paper column width")
     p.add_argument("--dpi", type=int, choices=(300, 600), dest="png_dpi",
@@ -84,10 +86,12 @@ def _options(args) -> dict:
         raise wc.WorkflowError("USAGE", "--stroke-percent must be between 60 and 180")
     if args.font_percent is not None and not 80 <= args.font_percent <= 135:
         raise wc.WorkflowError("USAGE", "--font-percent must be between 80 and 135")
+    if args.input_mm is not None and not (math.isfinite(args.input_mm) and args.input_mm > 0):
+        raise wc.WorkflowError("USAGE", "--input-mm takes a positive length")
     if args.detail == "waist" and args.pupils is False:
         raise wc.WorkflowError("USAGE", "a ray crossing needs visible pupil samples")
     keys = ("plane", "detail", "magnification", "width_mm", "png_dpi", "label_mode", "fields", "stroke_percent",
-            "annotate", "mono", "transparent", "scale", "pupils", "lock_frame", "arrows", "font_percent")
+            "annotate", "mono", "transparent", "scale", "pupils", "lock_frame", "arrows", "font_percent", "input_mm")
     values = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
     if args.wavelength_nm == "all":
         values["wavelength_nm"] = "all"
@@ -215,20 +219,25 @@ def portable_page(payload: dict) -> str:
 
 
 def _browser(args, stack):
-    from .render_views import find_browser
+    from .render_views import browser_failure, find_browser
 
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import Error, sync_playwright
     except ImportError:
-        raise wc.WorkflowError("CAPTURE_NOT_INSTALLED",
-                               'install "os-optics-kit[render]" or use --format html') from None
+        raise wc.WorkflowError("CAPTURE_NOT_INSTALLED", "SVG and PNG figures need the render extra: python -m pip "
+                               'install "os-optics-kit[render]"; or use --format html') from None
     pw = stack.enter_context(sync_playwright())
     path = find_browser(args.browser)
     if not path and (args.browser or not Path(pw.chromium.executable_path).is_file()):
-        raise wc.WorkflowError("BROWSER_NOT_FOUND", "provide --browser or use --format html")
-    chrome = stack.enter_context(pw.chromium.launch(executable_path=path, headless=True, timeout=30000))
-    page = chrome.new_page(offline=True, service_workers="block")
-    page.set_content('<!doctype html><html><body></body></html>')
+        raise wc.WorkflowError("BROWSER_NOT_FOUND", "no Chrome/Chromium found; pass its executable with --browser PATH, or "
+                               "use --format html")
+    try:
+        chrome = stack.enter_context(pw.chromium.launch(executable_path=path, headless=True, timeout=30000))
+        page = chrome.new_page(offline=True, service_workers="block")
+        page.set_content('<!doctype html><html><body></body></html>')
+    except Error as error:
+        raise wc.WorkflowError("CAPTURE_FAILED",
+                               f"Chrome/Chromium could not start: {browser_failure(error)}") from None
     for module in (*GEOMETRY, *DRAW):
         page.add_script_tag(content=_asset(module + ".js"))
     return page
@@ -277,6 +286,19 @@ def _draw(page, args, file, options, folder: Path) -> dict:
     return record
 
 
+def _recovery(kind: str, path: Path, configuration: str | None, scene: dict) -> str:
+    """The 3D view of a system without a section. ``render`` reads a saved run, not a Project or a scene, and needs another
+    up direction than +Z for a system along Z."""
+    axis = scene.get("main_axis") or (0, 0, 0)
+    options = "--out DIR --camera 55,22 --beams" + (" --up-axis 0,1,0" if abs(axis[2]) > 0.9 else "")
+    if kind == "run":
+        run = (path / "configurations" / configuration if configuration else path).as_posix()
+        run = f'"{run}"' if " " in run else run
+        return f"draw this system in 3D: os-optics-kit render {run} {options}"
+    first = "run this Project with os-optics project run, then draw the run" if kind == "evaluation" else "draw its run"
+    return f"{first} in 3D: os-optics-kit render RUN {options}"
+
+
 def _source(page, args, path: Path, file, options, folder: Path) -> dict:
     doc, kind = _read_source(path, args)
     encoded = _json(doc)
@@ -285,6 +307,7 @@ def _source(page, args, path: Path, file, options, folder: Path) -> dict:
     if doc.get("schema") == SCENE:
         doc = _cut_only(doc)
         encoded = _json(doc)
+    cut = False
     presets = PRESETS if args.preset == "all" else (args.preset,)
     if page:
         try:
@@ -292,13 +315,17 @@ def _source(page, args, path: Path, file, options, folder: Path) -> dict:
                 window.sheet = null;
                 window.cuts = OSOFigureState.views(JSON.parse(data), language);
             }""", [encoded, args.language])
+            cut = True
             for preset in presets:
                 settings = {**options, "preset": preset}
                 result["outputs"].append(_draw(page, args, file, settings, folder))
         except Exception as error:
             if isinstance(error, (wc.WorkflowError, OSError)):
                 raise
-            raise wc.WorkflowError("FIGURE_FAILED", f"{path.name}: {str(error).splitlines()[0]}") from error
+            reason = str(error).splitlines()[0].removeprefix("Page.evaluate: ").removeprefix("Error: ")
+            # The section, not its layout, is missing. A section document has no 3D view behind it.
+            details = {} if cut or kind == "section" else {"recovery": _recovery(kind, path, args.configuration, doc)}
+            raise wc.WorkflowError("FIGURE_FAILED", f"{path.name}: {reason}", **details) from error
     if args.editor or not page:
         result["editor"] = "figure.html"
         data = {"scene": doc, "name": path.name, "layout": file,
@@ -328,6 +355,10 @@ def run(args) -> dict:
     options = _options(args)
     dest = args.out.resolve()
     wc.check_output(dest, False)
+    for source in args.inputs:  # before a missing browser is reported
+        if not source.exists():
+            raise wc.WorkflowError("INPUT_NOT_FOUND", wc.not_a_run(source, "a run, a scene or a section document"),
+                                   path=source.as_posix())
     file = wc.read_json(args.layout) if args.layout else None
     if args.layout and (not isinstance(file, dict) or file.get("schema") != "os-optics.figure.layout"):
         raise wc.WorkflowError("INVALID_LAYOUT", "expected an os-optics.figure.layout JSON file")

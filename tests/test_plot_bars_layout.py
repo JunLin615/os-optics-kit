@@ -2,6 +2,7 @@
 Engine run)."""
 
 import unittest
+import warnings
 
 from tests.workflow_fixtures import TempDir, quiet_environment, requires_matplotlib
 
@@ -36,6 +37,20 @@ class PlotBarsLayoutTests(unittest.TestCase):
         renderer = canvas.get_renderer()
         for label in fig.axes[0].get_yticklabels():
             self.assertGreaterEqual(label.get_window_extent(renderer).x0, 0.0)
+
+    def test_chinese_names_and_folders_are_drawn(self):
+        """matplotlib drew empty boxes for them and warned about every glyph."""
+        from os_optics_kit import presentation
+
+        if not presentation.cjk_families():
+            self.skipTest("needs an installed Chinese font")
+        with TempDir() as tmp, warnings.catch_warnings():
+            warnings.simplefilter("error")
+            source = tmp / "运行 一" / "data.json"
+            source.parent.mkdir()
+            source.write_text("{}", encoding="utf-8")
+            pr.plot_bars(["透镜位置", "short"], [1.0, -0.5], "mm", tmp / "图表", "bars", title="灵敏度", source=source)
+            self.assertIn("运行 一", (tmp / "图表" / "bars.svg").read_text(encoding="utf-8"))
 
     def test_a_figure_leaves_the_settings_of_the_process(self):
         import matplotlib

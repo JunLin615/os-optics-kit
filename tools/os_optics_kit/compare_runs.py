@@ -112,7 +112,7 @@ def expand_inputs(paths, labels=None, origins=None):
                 if origins is not None:
                     origins.append(path)
         else:
-            raise wc.WorkflowError("RUN_NOT_READABLE", f"{path} is neither a run directory nor a study directory",
+            raise wc.WorkflowError("RUN_NOT_READABLE", wc.not_a_run(path, "a run directory or a study directory"),
                                    path=path.as_posix())
     if labels:
         if len(labels) != len(entries):

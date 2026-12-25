@@ -1322,6 +1322,26 @@ def test_a_revision_that_moves_parts_is_framed_whole_unless_the_reader_moved_the
                     browser.close()
 
 
+def test_a_project_with_a_mistyped_key_names_it_beside_the_result_status(browser_env, tmp_path):
+    """The page only counted the problems; the key was inside the folded snapshot details."""
+    from playwright.sync_api import expect, sync_playwright
+
+    project = tmp_path / "project.json"
+    project.write_text(json.dumps(_fixture_a()).replace('"wavelength_nm"', '"wavelenght_nm"', 1), encoding="utf-8")
+    with ViewerSession(resolve_target(project), poll_interval=0.05) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_env[0], headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
+                    page.goto(f"{server.url}?lang=en", wait_until="domcontentloaded")
+                    expect(page.locator(".inline-alert.err")).to_contain_text("wavelenght_nm", timeout=20000)
+                finally:
+                    browser.close()
+
+
 def test_the_syncing_overlay_follows_the_language(browser_env, tmp_path):
     """Kit #72: switching the language while a revision loads writes the overlay again in the new language."""
     from playwright.sync_api import expect, sync_playwright

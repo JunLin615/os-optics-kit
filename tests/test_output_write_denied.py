@@ -18,8 +18,8 @@ from unittest import mock
 from tests.test_tree_read_only import refusal, unwritable
 from tests.workflow_fixtures import TempDir, invoke, requires_matplotlib
 
-from os_optics_kit import (analyze_measurements, cad_tool, dfx_tool, edit_project, field_aberrations, modulator, node_tool,
-                           plot_results, ray_fans, render_views, sfr, study_tool, team_tool)
+from os_optics_kit import (analyze_measurements, cad_tool, cases, dfx_tool, edit_project, field_aberrations, modulator, node_tool,
+                           plot_results, ray_fans, render_views, sfr, skills, study_tool, team_tool)
 from os_optics_kit import workflow_common as wc
 
 DATA = Path(__file__).resolve().parents[1] / "cases" / "detector-measurements" / "data"
@@ -85,6 +85,14 @@ class DeniedOutputTests(unittest.TestCase):
         with unwritable(self.locked):
             code, _, err = invoke(plot_results.main, ["bars", str(data), "--out", str(out)])
         self.assert_write_denied(code, err, out)
+
+    def test_a_case_copy_and_the_skill(self):
+        for command, arguments, folder in ((cases, ["copy", "ideal-lens-focus"], "ideal-lens-focus"),
+                                           (skills, ["install"], "optical-design")):
+            with self.subTest(folder=folder), unwritable(self.locked):
+                code, stdout, err = invoke(command.main, [*arguments, "--dest", str(self.locked)])
+            self.assertIsNone(stdout)
+            self.assert_write_denied(code, err, self.locked / folder)
 
     def test_sfr(self):
         try:

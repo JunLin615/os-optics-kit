@@ -178,7 +178,7 @@
       "name": "dfx",
       "kind": "tool",
       "description": "Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit dfx",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/dfx.md",
@@ -186,8 +186,8 @@
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
-      "tokens": 900,
-      "sha256": "38f4abfd0218c82c2f0fba733c90538e5a268f3501836d5670216d360f34581d"
+      "tokens": 896,
+      "sha256": "0e8192f0cc3769df69191453af4077eebe5040466bad1ba919011884a8eed1cd"
     },
     {
       "name": "edit",
@@ -269,8 +269,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render] for SVG and PNG",
       "path": "tools/figure.md",
       "pages": [],
-      "tokens": 879,
-      "sha256": "492d32415cffb53eb70e8c2d6edc6f24b0991c6861008eb9a35106e6a955c9af"
+      "tokens": 900,
+      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24"
     },
     {
       "name": "image",
@@ -507,8 +507,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "1b95a7c87f9239b0e90e488ae29d243b15b171eb5cd890e0bbcad0afff33425d"
+      "tokens": 899,
+      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e"
     },
     {
       "name": "report",
@@ -691,8 +691,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "b3d8d6b97310e134d34945665ffa52699c07eceeb658ae4a624174292bf15341",
-      "tokens": 897
+      "sha256": "3e75ae3c1994233919a901b1efee19e21e0f57e749d849e018be58624510597e",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -771,8 +771,8 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "38f4abfd0218c82c2f0fba733c90538e5a268f3501836d5670216d360f34581d",
-      "tokens": 900
+      "sha256": "0e8192f0cc3769df69191453af4077eebe5040466bad1ba919011884a8eed1cd",
+      "tokens": 896
     },
     {
       "path": "tools/dfx/pose.md",
@@ -796,8 +796,8 @@
     },
     {
       "path": "tools/export/compare.md",
-      "sha256": "60a3e469ba38c6a915389931c5aff510dd6a9b8b121a9fa95e1d326948b290b0",
-      "tokens": 745
+      "sha256": "e10307d4dfb7cd4e1c637ea22d2394bc34b4343f93a59e977553a43cfc1f6e71",
+      "tokens": 746
     },
     {
       "path": "tools/export/manufacturing.md",
@@ -851,8 +851,8 @@
     },
     {
       "path": "tools/figure.md",
-      "sha256": "492d32415cffb53eb70e8c2d6edc6f24b0991c6861008eb9a35106e6a955c9af",
-      "tokens": 879
+      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24",
+      "tokens": 900
     },
     {
       "path": "tools/image.md",
@@ -936,8 +936,8 @@
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "ab3f339d8858ddc5214b497a1913d9123c00de45caa4702549c1a07cb3da431e",
-      "tokens": 900
+      "sha256": "c8e1abfb6d71edce02fb5ac376458a9af665d5ed18991f3141f3fa9954365e0c",
+      "tokens": 899
     },
     {
       "path": "tools/optimize/spec.md",
@@ -961,8 +961,8 @@
     },
     {
       "path": "tools/present/compare.md",
-      "sha256": "7c24256f10796fe0354c7287a11dadfac381983f1a0dc517979c861be47dc8f2",
-      "tokens": 708
+      "sha256": "281bfadb6f593315ca4975210491d87e7b1b7820c87eeede7ea12187cc6df06a",
+      "tokens": 792
     },
     {
       "path": "tools/present/handoff.md",
@@ -971,8 +971,8 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "1b95a7c87f9239b0e90e488ae29d243b15b171eb5cd890e0bbcad0afff33425d",
-      "tokens": 900
+      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e",
+      "tokens": 899
     },
     {
       "path": "tools/report.md",
@@ -1021,8 +1021,8 @@
     },
     {
       "path": "tools/study/recipe.md",
-      "sha256": "21e4d15dfd9d39eeedeae4cb1005c536138ef51c6253fff26ae56d4e8bc83bff",
-      "tokens": 899
+      "sha256": "10105cdc3cfca3f8bdbd994694b892021aff869d15c421402842f1788b5d7bb1",
+      "tokens": 897
     },
     {
       "path": "tools/study/session.md",

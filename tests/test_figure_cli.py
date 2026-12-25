@@ -45,6 +45,13 @@ def test_dispatch_and_assets(capsys):
     assert all(figure._asset(name) for name in names)
 
 
+def test_a_missing_source_is_reported_before_a_missing_browser(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(figure, "_browser", lambda *a: pytest.fail("Unexpected browser dependency"))
+    assert figure.main([str(tmp_path / "gone"), "--out", str(tmp_path / "out")]) == 4
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "INPUT_NOT_FOUND" and "gone" in error["message"] and "does not exist" in error["message"]
+
+
 def test_editor_only_escapes_data_and_never_starts_chromium(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(figure, "_browser", lambda *a: pytest.fail("Unexpected browser dependency"))
     document = section()
@@ -87,6 +94,7 @@ def test_batch_names_are_independent_and_never_replace_existing_files(tmp_path, 
     ["--dpi", "150"], ["--width-mm", "12"], ["--plane", "YY"], ["--preset", "all"],
     ["--layers"], ["--stroke-percent", "300"], ["--wavelength-nm", "NaN"],
     ["--section-index", "-1"], ["--detail", "waist", "--no-pupils"],
+    ["--input-mm", "0"], ["--input-mm", "nan"],
 ])
 def test_invalid_request_has_no_outputs(tmp_path, capsys, args):
     path = put(tmp_path / "input.json", section())

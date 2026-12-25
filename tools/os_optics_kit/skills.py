@@ -942,7 +942,11 @@ def main(argv=None):
     except SystemExit as exc:  # --help
         return exc.code if isinstance(exc.code, int) else EXIT_OK if exc.code is None else EXIT_USAGE
     except (SkillsError, OSError, ValueError) as exc:
-        error = exc.as_dict() if isinstance(exc, SkillsError) else {"code": type(exc).__name__, "message": str(exc)}
+        from . import workflow_common as wc
+
+        denied = wc.denied_output(exc) if isinstance(exc, OSError) else None
+        error = (denied or exc).as_dict() if denied or isinstance(exc, SkillsError) \
+            else {"code": type(exc).__name__, "message": str(exc)}
         print(json.dumps({"error": error}, ensure_ascii=False), file=sys.stderr)
         return EXIT_USAGE
 

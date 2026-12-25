@@ -53,6 +53,20 @@ def test_only_the_render_command_suggests_its_own_option_without_playwright(monk
     assert caught.value.code == "CAPTURE_NOT_INSTALLED" and "--html-only" not in str(caught.value)
 
 
+def test_a_browser_that_stops_is_reported_with_its_reason_not_its_log():
+    log = ["Browser.new_page: Target page, context or browser has been closed", "Browser logs:", "",
+           "<launching> /opt/chrome " + "--disable-something " * 100, "<launched> pid=7",
+           "[pid=7][err] [7:9:1225/1:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Unknown address type",
+           "[pid=7][err] /opt/chrome: error while loading shared libraries: libnss3.so: cannot open shared object file",
+           *(f"[pid=7][err] #{n} 0x5dcb8ed1341a (/opt/chrome+0x5a21419)" for n in range(50)),
+           "[pid=7][err]   r8: 0000000000000016  r9: 0000ffffffffffff r10: 00005dcb9ca35688",
+           "[pid=7][err] [end of stack trace]"]
+    assert render.browser_failure(RuntimeError("\n".join(log))) == (
+        "Browser.new_page: Target page, context or browser has been closed | "
+        "/opt/chrome: error while loading shared libraries: libnss3.so: cannot open shared object file")
+    assert render.browser_failure(RuntimeError("Page.goto: net::ERR_FAILED")) == "Page.goto: net::ERR_FAILED"
+
+
 def test_the_render_command_offers_html_only_without_playwright(viewer, monkeypatch, tmp_path, capsys):
     def missing():
         raise render.RenderError("CAPTURE_NOT_INSTALLED", "install PNG capture")
@@ -239,6 +253,11 @@ def test_capture_failure_cannot_claim_applied_camera(viewer, monkeypatch, tmp_pa
     assert not (out / "shot1.png").exists()
 
 
+def request(page):
+    """The camera request in a written page."""
+    return json.JSONDecoder().raw_decode(page[page.index("var SHOT = ") + len("var SHOT = "):])[0]
+
+
 @pytest.mark.parametrize(("focus", "low", "hidden"), [("optics", -2, {"HOUSING", "DUMP"}), ("scene", -50, set())])
 def test_a_prism_is_an_optic_and_its_mount_is_not(viewer, tmp_path, focus, low, hidden):
     """The engine gives prisms, gratings, modulators, imported mechanics and beam dumps one class."""
@@ -258,5 +277,32 @@ def test_a_prism_is_an_optic_and_its_mount_is_not(viewer, tmp_path, focus, low, 
     if focus == "optics":
         assert shot["box_max"] == [61, 30, 2]
     page = next(out.glob("*.html")).read_text(encoding="utf-8")
-    config = json.JSONDecoder().raw_decode(page[page.index("var SHOT = ") + len("var SHOT = "):])[0]
+    config = request(page)
     assert set(config["hide_parts"]) == hidden and "OTHER_OPTICAL" not in config["hide_classes"]
+
+
+def test_a_barrel_is_left_out_of_the_picture_and_of_its_framing(viewer, tmp_path):
+    barrel = SimpleNamespace(material="metal", positions=[(-30, -9, -9), (30, 9, 9)])
+    viewer.parts.append(SimpleNamespace(part_id="BARREL", part_class="LENS", meshes=[barrel]))
+    out = tmp_path / "shots"
+    assert invoke(out, "--hide", "BARREL") == 0
+    manifest = json.loads((out / "shots.json").read_text(encoding="utf-8"))
+    assert manifest["hidden"] == ["BARREL"]
+    assert (manifest["shots"][0]["box_min"], manifest["shots"][0]["box_max"]) == ([0, -2, -2], [1, 2, 2])
+    assert request((out / "shot1.html").read_text(encoding="utf-8"))["hide_parts"] == ["BARREL"]
+
+
+@pytest.mark.parametrize("option", ["--hide", "--cut"])
+def test_an_unknown_part_is_answered_with_the_parts_there_are(viewer, tmp_path, capsys, option):
+    out = tmp_path / "shots"
+    assert invoke(out, option, "BARREL") == 2
+    assert refusal(capsys, "PART_UNKNOWN")["error"]["available"] == ["LENS"]
+    assert not list(tmp_path.glob("**/*.png"))
+
+
+@pytest.mark.parametrize(("options", "px"), [
+    (["--size", "1920x1080"], 24), (["--size", "640x480"], 11), (["--size", "640x480", "--label-px", "18"], 18)])
+def test_labels_grow_with_the_picture(viewer, tmp_path, options, px):
+    out = tmp_path / "shots"
+    assert invoke(out, "--labels", *options) == 0
+    assert request((out / "shot1.html").read_text(encoding="utf-8"))["label_px"] == px

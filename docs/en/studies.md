@@ -56,13 +56,15 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 study is done. The results equal the serial run: `table.csv` and `summary.json` list the samples in plan order with
 the same values and result hashes; only `seconds`, the `timing` of each record, the worker that ran it and the
 execution block of `study.json` differ. `--workers auto` estimates the elapsed time from the number of samples to
-run and their run time: with `--resume`, the median `timing.run_s` of the study's completed samples; otherwise
-0.2 s per sample. It stays serial unless worker processes (about 4 s of start-up each) save at least 10 %, and
-uses at most 4 workers; a new plan of 31 or fewer samples therefore runs serially. The estimate counts every
-worker at the serial per-sample speed, and the start-up (4 s) and memory (150 MiB) per worker are fixed
-estimates, also on `--resume`; the measurements below show slower workers, so `auto` can overrate a larger
-count. With `--scheduler serial`, `--workers auto` runs serially. When a pilot shows heavier samples, give the
-worker count yourself.
+run and their run time. With `--resume` that is the median `timing.run_s` of the study's completed samples. A new
+study runs its first samples one at a time and measures them, usually two: the longest one is left out, because it
+includes the one-time start-up. As soon as worker processes (about 4 s of start-up each) would save at least 10 %
+of the time for the rest, at most 4 of them take over; otherwise the study stays serial, and `auto` looks again
+after every sample. `study.json` `execution.workers_choice` records the figures (`seconds_per_sample`,
+`seconds_per_sample_source`, `measured_samples`, the `samples` left at the choice). The estimate counts every
+worker at the serial per-sample speed, and the start-up (4 s) per worker is a fixed estimate. Each worker counts
+with the peak memory of the measured samples, at least 150 MiB, and together they take at most 80 % of the free memory. The measurements below show slower workers, so `auto` can overrate a larger count. With
+`--scheduler serial`, `--workers auto` runs serially.
 
 Each worker uses one numerical-library thread (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`), so
 workers x threads stay within the logical CPUs; more workers than CPUs are refused. Before the workers start, the
@@ -357,7 +359,8 @@ if __name__ == "__main__":
 ```
 
 With more than one worker the executor starts worker processes that import the calling script: keep the calls
-under `if __name__ == "__main__":`. Give each batch a new study directory: `execute_study` refuses a directory
+under `if __name__ == "__main__":`. Without it no worker process starts: a given count records every sample as
+failed, and `workers="auto"` runs a new study in the calling process. Give each batch a new study directory: `execute_study` refuses a directory
 whose samples already ran (`STUDY_STARTED`) unless it is called with `resume=True`. The evaluator (one Engine
 run per request) and the scheduler are parameters of `execute_study`; a caller may pass its own function
 `f(request, sample_dir, limits) -> record`. A scheduler object that was cancelled (`cancel()`, or Ctrl-C during

@@ -161,11 +161,22 @@ def caption(source, out_dir, *, engine_build=None, catalog_version=None, languag
     return " | ".join(parts)
 
 
+def use_chinese_fonts(fig):
+    """Draw Chinese text (a folder in the caption, a parameter name) with an installed Chinese font: matplotlib's
+    default font has no glyph for it. Text the default font draws is left as it is."""
+    from matplotlib.text import Text
+
+    for artist in fig.findobj(Text):
+        if any(char >= "\u2e80" for char in artist.get_text()):
+            artist.set_fontfamily([*artist.get_fontfamily(), *pres.cjk_families()])
+
+
 def save(fig, out_dir, name, text):
     """Write <name>.png and <name>.svg with the caption; returns the paths."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     fig.text(0.01, 0.01, text, fontsize=6.5, color="#555555", ha="left", va="bottom")
+    use_chinese_fonts(fig)
     fig.subplots_adjust(bottom=0.2)
     png, svg = out_dir / f"{name}.png", out_dir / f"{name}.svg"
     fig.savefig(png, dpi=150, metadata={"Software": None})
@@ -546,6 +557,7 @@ def plot_bars(labels, values, unit, out_dir, name, *, title, ylabel=None, source
         ax.set_xlabel(ylabel or (f"{style.t('axis.value')} [{unit}]" if unit else style.t("axis.value")))
         style.title(ax, title)
         if style.legacy:
+            use_chinese_fonts(fig)
             fig.tight_layout(rect=(0, 0.08, 1, 1))  # room for long bar labels on the left
         text = caption(source, out_dir, engine_build=engine_build, catalog_version=catalog_version,
                        language=style.language)
@@ -579,9 +591,9 @@ def plot_histogram(values, unit, out_dir, name, *, title, xlabel=None, bounds=No
 
 def power_data(run_dir):
     """Monitors, power budget and identity of a saved run (public RunResults API; no simulation)."""
-    from os_optics.results import load_run
+    from .result_summary import open_run
 
-    results = load_run(Path(run_dir))
+    results = open_run(Path(run_dir))
     return results.monitors(), results.power_budget(), results.identity()
 
 
@@ -662,6 +674,7 @@ def plot_power(run_dir, *, out_dir=None, name="power_distribution", theme=None, 
         text = caption(run_dir / "simulation_result.json", out_dir, engine_build=identity.get("engine_build_id"),
                        catalog_version=identity.get("catalog_version"), language=style.language)
         if style.legacy:
+            use_chinese_fonts(fig)
             fig.tight_layout(rect=(0, 0.08, 1, 1))
         return {"out": finish(fig, out_dir, name, style, text, caption_text),
                 "observations": {m["observation_id"]: {key: m.get(key) for key in (

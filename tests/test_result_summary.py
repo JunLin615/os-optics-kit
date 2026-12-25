@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from os_optics_kit import result_summary
 from os_optics_kit.result_summary import emit_cli, summarize_results
 from tests.workflow_fixtures import HAS_ENGINE, requires_engine
 
@@ -44,6 +45,38 @@ def invoke(workflow):
 
 
 class ResultSummaryTests(unittest.TestCase):
+    @requires_engine
+    def test_a_path_without_a_run_is_refused_with_what_it_is_and_how_a_run_is_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project, folder = Path(tmp) / "project.json", Path(tmp) / "case"
+            project.write_text('{"schema": "opensci.project"}', encoding="utf-8")
+            folder.mkdir()
+            for path, found in ((project, "it is a file"), (folder, "it holds no manifest.json"),
+                                (Path(tmp) / "runn", "it does not exist")):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with self.subTest(found=found), redirect_stdout(stdout), redirect_stderr(stderr):
+                    self.assertEqual(result_summary.main([str(path)]), 4)
+                error = json.loads(stderr.getvalue())["error"]
+                self.assertEqual(error["code"], "RUN_NOT_READABLE")
+                self.assertIn(found, error["message"])
+                self.assertIn(f'project run "{path}"' if path == project else "project run PROJECT.json", error["message"])
+
+    def test_a_file_of_a_run_is_answered_with_the_run_folder(self):
+        """It was offered to 'os-optics project run' as if it were a Project."""
+        from os_optics_kit.workflow_common import not_a_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run, configurations, other = (Path(tmp) / name for name in ("run", "configurations", "figures"))
+            for folder, schema in ((run, "opensci.local_run"), (configurations, "opensci.local_configurations_run"),
+                                   (other, "os-optics.figure.manifest")):
+                folder.mkdir()
+                (folder / "manifest.json").write_text(json.dumps({"schema": schema}), encoding="utf-8")
+                (folder / "result.json").write_text("{}", encoding="utf-8")
+            for name in ("manifest.json", "result.json"):
+                for folder in (run, configurations):
+                    self.assertTrue(not_a_run(folder / name).endswith(f'a file of the run "{folder}"; give that folder'))
+                self.assertIn("project run PROJECT.json", not_a_run(other / name))
+
     @requires_engine
     def test_failed_and_cancelled_execution_override_unassessed_requirements(self):
         from os_optics_kit import workflow_common as wc

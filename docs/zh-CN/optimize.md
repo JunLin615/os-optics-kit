@@ -250,8 +250,8 @@ Linux，16 个逻辑 CPU 与其他任务大量共享，1 分钟负载 54 到 105
 ### 壁厚与空气间隙
 
 中心与边缘厚度都正常时，两者之间仍可能有一处两个曲面几乎相碰；两片透镜顶点分开时，边缘也可能已经贴近。
-`best.geometry` 在最佳 Project 上测量这两种情况：每个玻璃元件的最小厚度，以及相邻玻璃实体之间的最小空气间隙，采用
-[`dfx`](dfx.md) 的有证书搜索。使用 `robust` 时，每个直接复核的候选在 `robust.reviews[]` 中也有同样的记录。检查只在
+`best.geometry` 在最佳 Project 上测量这两种情况：每个玻璃元件的最小厚度，以及相邻透镜与反射镜之间的最小间隙，
+倾斜、偏心和折叠的布局也包括在内（[测量方法](dfx.md#壁厚与空气间隙)）。使用 `robust` 时，每个直接复核的候选在 `robust.reviews[]` 中也有同样的记录。检查只在
 入选候选上运行，不在每个搜索步运行，而且**只作报告**：无论发现什么，排序、状态、退出码和 `best-project.json` 都不变。
 要让厚度引导搜索，请使用 `solids` 约束或[策略](constraint-policy.md)规则。
 
@@ -259,16 +259,17 @@ Linux，16 个逻辑 CPU 与其他任务大量共享，1 分钟负载 54 到 105
 
 | 状态 | 含义 |
 | --- | --- |
-| `GEOMETRY_ERROR` | 曲面交叉，或面形没有定义：零件无法存在 |
-| `UNRESOLVED` | 未判定：搜索不支持的面形、倾斜或偏心且过近而界限无法判定的一对、无法判定的限值；检查无法运行时带 `error` |
+| `GEOMETRY_ERROR` | 曲面交叉、两个实体占用同一空间，或面形没有定义：零件无法存在 |
+| `UNRESOLVED` | 未判定：搜索不支持的面形、过近而无法与接触区分的间隙、无法判定的限值；检查无法运行时带 `error` |
 | `LIMIT_NOT_MET` | 几何有效，但未满足所给档案的限值；`limits` 给出规则、限值及其策略 |
 | `WARNING` | 引擎给出警告（`KNIFE_EDGE`），或两个实体接触 |
 | `OK` | 以上都没有；未给档案时，这不说明可制造性 |
 
 - `findings`：所有不是 `OK` 的对象，含 `element_ids`、`surface_ids`、`location` 处的 `minimum_mm`（到轴的半径；
-  `VERTEX`、`INTERIOR` 或 `RIM`）、`bound_mm`（有证书的下界；两者一致时 `tight` 为真）以及 `reasons`；
+  `VERTEX`、`INTERIOR` 或 `RIM`）、间隙两端的 `points_mm`、`bound_mm`（有证书的下界；两者一致时 `tight` 为真）以及 `reasons`；
 - `minimum_wall` 与 `minimum_air_gap`：起限制作用的元件与元件对，没有问题时也给出（标准输出中同样有）；
-- `cemented`：按设计接触的玻璃，不算间隙；`without_body`：薄透镜。
+- `cemented`：按设计接触的玻璃，不算间隙；`without_body`：薄透镜；`not_measured`：没有参与任何间隙测量的其他光学件，
+  如棱镜和光阑。
 
 规格没有给出档案时不施加任何限值。适用的是针对 `min_thickness_mm`、`edge_thickness_mm` 与 `min_air_gap_mm` 的规则。
 内置的 `public-screening` 只限制边缘厚度，其余可在自己的档案中设定。

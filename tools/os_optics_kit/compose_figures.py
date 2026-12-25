@@ -11,7 +11,9 @@ One panel per target (and per unit, when runs report a target in different units
 target's unit (converted to the theme's display unit), the target bounds as a band, the assessment of every run by
 colour, marker and text. A bounded or indeterminate value is drawn hollow and labelled; a target that a run does not
 have is marked "missing" at that run's position, never as a value. Values, units and deltas come from
-``compare_runs.compare``; ``reference`` adds the difference to that run.
+``compare_runs.compare``; ``reference`` adds the difference to that run. ``layout`` "panels" draws these panels and "table"
+the same facts as one row per target and one column per run; "auto" (default) is the panels, or the table when the
+panels are too small for their texts, as with many targets.
 
 Asset kind ``compose``::
 
@@ -58,6 +60,9 @@ MAX_TARGET_COLUMNS = 3
 MAX_LABEL_ROOM = 3.0
 #: states of a run's value on a target panel; only the first three have a position on the value axis
 VALUE_STATES = ("exact", "bounded", "inexact")
+TARGET_LAYOUTS = ("auto", "panels", "table")
+#: below this share of its normal text size a target table counts as too small to read
+MIN_TABLE_SCALE = 0.6
 SCALE_CHOICES = "auto | true | false | [min, max] in display units"
 
 #: text of this module in both languages (keys that are not here come from presentation.TEXT)
@@ -101,6 +106,9 @@ TEXT: dict[str, dict[str, str]] = {
         "legend.bounds_per_run": "target bounds per run",
         "label.reference": "reference",
         "note.inexact": "no exact value",
+        "table.target": "Target",
+        "table.bounds": "Bounds",
+        "table.per_run": "per run",
     },
     "zh-CN": {
         "compose.before": "调整前",
@@ -140,6 +148,9 @@ TEXT: dict[str, dict[str, str]] = {
         "legend.bounds_per_run": "各运行的目标范围",
         "label.reference": "参考",
         "note.inexact": "无精确值",
+        "table.target": "目标",
+        "table.bounds": "范围",
+        "table.per_run": "各运行不同",
     },
 }
 
@@ -178,7 +189,9 @@ def settings():
         "plot": {**prescription_figures.PLOTS, "targets": {
             "sources": "[run source ids]: one point per run, labelled with the source label",
             "targets": "[target ids] (default: every target of the runs, in first-seen order)",
-            "reference": "run source id: show the difference of every run to it (optional)"}},
+            "reference": "run source id: show the difference of every run to it (optional)",
+            "layout": "auto (default: panels, or the table when they are too small for their texts) | panels | table: "
+                      "one row per target, one column per run"}},
         "compose": {
             "layout": {"row": "panels side by side", "column": "panels one above the other",
                        "grid": "columns per row (columns); a panel may span several columns",
@@ -744,7 +757,8 @@ def draw_target_panel(ax, panel, runs, theme, *, y_limits=None, fixed=False):
     marker_area = (0.95 * body) ** 2
     small = theme.font_pt("small")
     shown = {}
-    placed = []
+    placed: list[dict] = []
+    notes = []  # marks without a value, which value labels keep off
     # value labels keep a backing of the figure colour so bound lines and grid never run through their text
     backing = None if colors["face"] == "none" else {"boxstyle": "round,pad=0.12", "facecolor": colors["face"],
                                                      "edgecolor": "none", "alpha": 0.85}
@@ -782,16 +796,16 @@ def draw_target_panel(ax, panel, runs, theme, *, y_limits=None, fixed=False):
             placed.append({"index": index, "value": value, "labels": [upper, lower], "side": "right",
                            "beside_pt": 0.75 * body, "gap_pt": 0.15 * body})
         elif state == "no_value":
-            ax.text(index, free_height(index), f"{text('note.no_value', language)}\n{status_word}", ha="center", va="center",
-                    transform=ax.get_xaxis_transform(), fontsize=small, color=color,
-                    bbox={"boxstyle": "round,pad=0.4", "facecolor": "none", "edgecolor": color,
-                          "linestyle": "--"})
+            notes.append(ax.text(index, free_height(index), f"{text('note.no_value', language)}\n{status_word}",
+                                 ha="center", va="center", transform=ax.get_xaxis_transform(), fontsize=small, color=color,
+                                 bbox={"boxstyle": "round,pad=0.4", "facecolor": "none", "edgecolor": color,
+                                       "linestyle": "--"}))
         else:
             missing_color = theme.status_color("MISSING")
-            ax.text(index, free_height(index), text("note.missing", language), ha="center", va="center",
-                    transform=ax.get_xaxis_transform(), fontsize=small, color=missing_color, fontstyle="italic",
-                    bbox={"boxstyle": "round,pad=0.45", "facecolor": "none", "edgecolor": missing_color,
-                          "linestyle": "--"})
+            notes.append(ax.text(index, free_height(index), text("note.missing", language), ha="center", va="center",
+                                 transform=ax.get_xaxis_transform(), fontsize=small, color=missing_color,
+                                 fontstyle="italic", bbox={"boxstyle": "round,pad=0.45", "facecolor": "none",
+                                                           "edgecolor": missing_color, "linestyle": "--"}))
         shown[entry["source"]] = state
     labels = [_tick_label(runs[e["source"]]["label"], language) for e in entries]
     ax.set_xticks(range(len(entries)), labels)
@@ -807,7 +821,7 @@ def draw_target_panel(ax, panel, runs, theme, *, y_limits=None, fixed=False):
     ax.set_title("\n".join(line for line in title_lines if line), fontsize=theme.font_pt("body"),
                  color=colors["text"])
     return {"target": panel["target"], "unit": unit, "states": shown, "y_limits": [float(v) for v in ax.get_ylim()],
-            "ax": ax, "labels": placed, "marker_pt": math.sqrt(marker_area), "explicit": bool(fixed)}
+            "ax": ax, "labels": placed, "notes": notes, "marker_pt": math.sqrt(marker_area), "explicit": bool(fixed)}
 
 
 def _overlaps(box, other, pad=0.0):
@@ -913,13 +927,17 @@ def settle_target_labels(fig, infos, *, adjust_limits=True):
             radius = info["marker_pt"] * fig.dpi / 72 / 2 + 2
             points = [ax.transData.transform((item["index"], item["value"])) for item in items]
             markers = [Bbox.from_extents(x - radius, y - radius, x + radius, y + radius) for x, y in points]
+            markers += [note.get_window_extent(renderer) for note in info.get("notes", [])]
             sides = _choose_sides(items, markers, ax.get_window_extent(renderer), renderer, fig.dpi)
+            info["labels_overlap"] = False
             taken: list[Any] = []
             for item, side in zip(items, sides):
                 _set_side(item, side, renderer, fig.dpi)
                 if side != item.get("side", "right"):
                     item["side"], changed = side, True
-                taken.append(_label_box(item, renderer))
+                box = _label_box(item, renderer)
+                info["labels_overlap"] |= any(_overlaps(box, other) for other in taken)
+                taken.append(box)
             if not adjust_limits or info.get("explicit"):
                 continue
             frame_box = ax.get_window_extent(renderer)
@@ -980,7 +998,7 @@ def separate_tick_labels(fig, ax):
 
 def crowded(info):
     """A target panel whose value labels or run names do not fit (see settle_target_labels)."""
-    return bool(info.get("cramped") or info.get("names_overlap"))
+    return bool(info.get("cramped") or info.get("names_overlap") or info.get("labels_overlap"))
 
 
 def fit_axis_text(fig, axes):
@@ -1040,6 +1058,126 @@ def draw_targets(container, data, theme, *, y_limits=None, fixed=False):
     for index in range(len(panels), rows * columns):
         axes[index // columns][index % columns].remove()
     return info
+
+
+def _short_bounds(bounds):
+    """``1.47 … 1.53``, ``≥ 3``, ``≤ 0.02`` (no bounds: empty)."""
+    low, high = (bounds or {}).get("minimum"), (bounds or {}).get("maximum")
+    if low is not None and high is not None:
+        return f"{_fmt(low)} … {_fmt(high)}"
+    return f"≥ {_fmt(low)}" if low is not None else f"≤ {_fmt(high)}" if high is not None else ""
+
+
+def _table_cell(entry, scale, own_bounds, language):
+    """The value of one run for one target as the text of a table cell, its difference and its own bounds below it."""
+    if entry["state"] not in VALUE_STATES:
+        return text("note.missing" if entry["state"] == "missing" else "note.no_value", language)
+    parts = [_fmt(entry["display_value"])]
+    if entry["state"] != "exact":
+        parts.append(text("legend.bounded" if entry["state"] == "bounded" else "note.inexact", language))
+    below = []
+    if not entry.get("reference") and _number(entry.get("display_delta")):
+        below.append(f"Δ {_fmt_signed(_denoise(entry['display_delta'], scale))}")
+    if own_bounds and entry.get("display_bounds"):
+        below.append(f"({_short_bounds(entry['display_bounds'])})")
+    return "  ".join(parts) + "".join("\n" + line for line in below)
+
+
+def draw_target_table(fig, data, theme):
+    """One row per target, one column per run: the value, marked and coloured by its assessment. The text shrinks until
+    every row and column fits; returns that share of the normal size."""
+    from . import plot_results as pr
+
+    language, colors = theme.language, theme.colors
+    ax = fig.add_subplot()
+    ax.set_axis_off()
+    fig.canvas.draw()  # the layout leaves room for the title and footer
+    renderer = fig.canvas.get_renderer()
+    box = ax.get_window_extent(renderer)
+    ax.set_xlim(0, box.width)
+    ax.set_ylim(box.height, 0)
+    size = theme.font_pt("body")
+    em = size * fig.dpi / 72
+    runs = {run["source"]: run for run in data["runs"]}
+    columns = {source: number + 2 for number, source in enumerate(runs)}
+
+    def put(value, **style):
+        return ax.text(0, 0, value, va="center", fontsize=size, **{"color": colors["text"], **style})
+
+    header = [put(text("table.target", language), fontweight="bold"), put(text("table.bounds", language), fontweight="bold"),
+              *(put(_tick_label(run["label"], language) + (f"\n({text('label.reference', language)})"
+                                                           if source == data["reference"] else ""),
+                    fontweight="bold", color=theme.series_color(run["color_index"])) for source, run in runs.items())]
+    lines, marks, words = [], [], {}
+    for row, panel in enumerate(data["panels"]):
+        unit, entries = panel.get("display_unit"), panel["entries"]
+        bounds, same = _common_bounds(entries)
+        suffix = f" [{pres.unit_text(unit)}]" if unit and unit not in wc.UNITLESS else ""
+        cells = {0: put(theme.label(f"target:{panel['target']}") + suffix),
+                 1: put(_short_bounds(bounds) if same else text("table.per_run", language), color=colors["muted"])}
+        scale = max((abs(v) for axis in target_axes({"panels": [panel]}) for v in axis.values), default=0.0)
+        for entry in entries:
+            missing = entry["state"] == "missing"
+            color = theme.status_color("MISSING" if missing else entry["outcome"])
+            column = columns[entry["source"]]
+            cells[column] = put(_table_cell(entry, scale, not same, language), color=color,
+                                fontstyle="italic" if missing else "normal")
+            if missing:
+                continue
+            word = "OUT_OF_MODEL" if entry["outcome"] == "OUT_OF_MODEL" else entry.get("assessment") or entry["outcome"]
+            words.setdefault(word, entry["outcome"])
+            marks.append((column, row, entry["outcome"], entry["state"] == "exact"))
+        lines.append(cells)
+    legend = [(code, put(word, color=theme.status_color(code))) for word, code in words.items()]
+
+    def wide(item):
+        return item.get_window_extent(renderer).width
+
+    lead, gap = 1.3 * em, 1.6 * em  # a run's marker before its text; the space between two columns
+    widths = [max(wide(item) for item in [header[n], *(line[n] for line in lines if n in line)]) + (lead if n > 1 else 0)
+              for n in range(len(header))]
+
+    def height(items):
+        return max(item.get_window_extent(renderer).height for item in items) / em
+
+    tall, rows = height(header), [height(line.values()) + 0.7 for line in lines]
+    needed_px = (tall + sum(rows) + 2.4) * em
+    share = min(1.0, box.width / (sum(widths) + gap * len(widths)), box.height / needed_px)
+    em, lead, gap = em * share, lead * share, gap * share
+    spare = min((box.height - (tall + sum(rows) + 2.4) * em) / max(1, len(rows)), 0.8 * em)
+    rows = [row * em + spare for row in rows]
+    gap = min((box.width - share * sum(widths)) / len(widths), 4 * em)
+    left = [share * sum(widths[:n]) + gap * n for n in range(len(widths))]
+    right = left[-1] + share * widths[-1]
+    marker = (0.75 * size * share) ** 2
+
+    def dot(x, y, code, filled=True):
+        color = theme.status_color(code)
+        ax.scatter([x], [y], marker=pr.STATUS_STYLE.get(code, ("o",))[0], s=marker, linewidths=1.4 * share,
+                   facecolors=color if filled else "none", edgecolors=color, clip_on=False)
+
+    def place(item, x, y):
+        item.set_position((x, y))
+        item.set_fontsize(size * share)
+
+    top = (tall + 0.6) * em
+    tops = [top + sum(rows[:n]) for n in range(len(rows) + 1)]
+    middles = [(low + high) / 2 for low, high in zip(tops, tops[1:])]
+    for number, item in enumerate(header):
+        place(item, left[number] + (lead if number > 1 else 0), top / 2)
+    for row, cells in enumerate(lines):
+        ax.plot([0, right], [tops[row]] * 2, color=colors["muted"], linewidth=1.2 if row == 0 else 0.5,
+                alpha=1.0 if row == 0 else 0.35)
+        for number, item in cells.items():
+            place(item, left[number] + (lead if number > 1 else 0), middles[row])
+    for column, row, code, filled in marks:
+        dot(left[column] + 0.4 * em, middles[row], code, filled)
+    x, y = 0.4 * em, tops[-1] + 0.9 * em
+    for code, item in legend:
+        dot(x, y, code)
+        place(item, x + 0.9 * em, y)
+        x += 0.9 * em + wide(item) + 1.6 * em
+    return share
 
 
 def _caption_key(entry):
@@ -1142,6 +1280,10 @@ def _provenance(data_file, out, runs, language):
 def build_targets_plot(asset, ctx, theme, out):
     """Plot type ``targets``: target values of several saved runs with their bounds and assessments."""
 
+    layout = asset.get("layout", "auto")
+    if layout not in TARGET_LAYOUTS:
+        raise _fail("SPEC_INVALID", f"asset {asset['id']}: layout {layout!r}; choose {list(TARGET_LAYOUTS)}",
+                    key=f"assets.{asset['id']}.layout")
     data = targets_data(asset, ctx, theme)
     data_file = wc.write_json(Path(out) / "data.json", data)
     theme_for = _language_theme(ctx, asset)
@@ -1150,20 +1292,31 @@ def build_targets_plot(asset, ctx, theme, out):
     shown_title = pres.title_text(asset, theme, title)
     shown_caption = pres.caption_text(asset, theme, caption)
     with drawing(theme) as plt:
-        fig = new_figure(plt, theme)
-        info = draw_targets(fig, data, theme)
-        frame(fig, theme, shown_title, footer_text(theme, shown_caption, _provenance(data_file, out, data["runs"],
-                                                                                      theme.language)))
-        fit_axis_text(fig, [i["ax"] for i in info])
-        settle_target_labels(fig, info)
-        overflow = text_overflow(fig)
+        footer = footer_text(theme, shown_caption, _provenance(data_file, out, data["runs"], theme.language))
+        info: list[dict] = []
+        if layout != "table":
+            fig = new_figure(plt, theme)
+            info = draw_targets(fig, data, theme)
+            frame(fig, theme, shown_title, footer)
+            fit_axis_text(fig, [i["ax"] for i in info])
+            settle_target_labels(fig, info)
+            overflow = text_overflow(fig)
+            if layout == "auto" and (overflow or any(crowded(i) for i in info)):
+                plt.close(fig)
+                layout = "table"
+        small = False
+        if layout == "table":
+            fig, info = new_figure(plt, theme), []
+            frame(fig, theme, shown_title, footer)
+            small = draw_target_table(fig, data, theme) < MIN_TABLE_SCALE
+            overflow = text_overflow(fig)
         written = save_figure(fig, out, asset["id"], theme)
     files: dict[str, Path] = {"image": written["png"]}
     for kind in ("svg", "pdf"):
         if kind in written:
             files[kind] = written[kind]
     details = {"runs": [r["source"] for r in data["runs"]], "reference": data["reference"],
-               "targets": data["targets"],
+               "targets": data["targets"], "layout": "table" if layout == "table" else "panels",
                "panels": [{"target": p["target"], "unit": p["unit"], "display_unit": p["display_unit"],
                            "values": {e["source"]: e.get("value") for e in p["entries"]},
                            "states": {e["source"]: e["state"] for e in p["entries"]},
@@ -1171,11 +1324,12 @@ def build_targets_plot(asset, ctx, theme, out):
                                            if e["state"] != "missing"},
                            **({"deltas": {e["source"]: e["delta"] for e in p["entries"] if "delta" in e}}
                               if data["reference"] else {}),
-                           "y_limits": i["y_limits"]} for p, i in zip(data["panels"], info)],
+                           **({"y_limits": i["y_limits"]} if i else {})}
+                          for p, i in zip(data["panels"], info or [None] * len(data["panels"]))],
                "missing": [{"target": p["target"], "source": e["source"]} for p in data["panels"]
                            for e in p["entries"] if e["state"] == "missing"],
                "split_by_unit": sorted({p["target"] for p in data["panels"] if p["split_by_unit"]}),
-               "text_fits": not overflow and not any(crowded(i) for i in info),
+               "text_fits": not overflow and not small and not any(crowded(i) for i in info),
                **({"text_outside": [t for t, _b in overflow][:10]} if overflow else {}),
                **({"labels_cramped": [i["target"] for i in info if crowded(i)]}
                   if any(crowded(i) for i in info) else {})}
@@ -1312,7 +1466,8 @@ def resolve_panels(asset, ctx, theme):
                 panel.mode = "heatmap"
                 panel.color_axis = ValueAxis(panel.index, data["y"], unit, values)
             panel.data = data
-        elif data is not None and plot_type == "targets" and data.get("panels"):
+        elif data is not None and plot_type == "targets" and data.get("panels") and (
+                entry.get("details") or {}).get("layout") != "table":  # a table is placed as drawn
             panel.mode = "targets"
             panel.data = add_display_values(data, theme)
             panel.axes = target_axes(panel.data, panel.index)
