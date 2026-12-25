@@ -24,7 +24,7 @@ kind: tool
 `SPEC.json` (quantities: a number in the parameter's unit or `{"value", "unit"}`):
 
 - `base_project` (relative to the spec; `--base` overrides) or `design` `{builder, arguments}` (a builder
-  of `os_optics_kit.optical_designs`).
+  of `os_optics_kit.optical_designs`); `configuration` when the Project has some.
 - `targets` (default: all), `max_evaluations` (optional cap; the study needs 1 + 2 x steps per parameter).
 - `parameters`: `{name, unit, ops, nominal?, steps? (>= 1 size; two enable the step check), scale?}`; `ops` use the `edit`
   vocabulary with `"$value"` = nominal + perturbation. An omitted nominal is the base value of the

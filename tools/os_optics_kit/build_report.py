@@ -33,7 +33,7 @@ from urllib.parse import quote
 
 from . import report_evidence as evidence_tools
 from . import workflow_common as wc
-from .compare_runs import compare, study_freshness
+from .compare_runs import compare, study_freshness, study_project
 
 PROG = "os-optics-kit report"
 MAX_SAMPLE_ROWS = 40
@@ -151,9 +151,10 @@ def study_section(study_dir, out_dir, project=None):
     freshness = None
     if project is not None:  # one Project check for the study; the Engine's run freshness for a current sample
         freshness = study_freshness(study, [(s["sample_id"], s["identity"]) for s in samples], project)
+        studied = study_project(study, project)
         for entry in samples:
             if entry["sample_id"] in freshness["current_samples"]:
-                entry["freshness"] = wc.freshness(project, study_dir / "samples" / entry["sample_id"] / "run") \
+                entry["freshness"] = wc.freshness(studied, study_dir / "samples" / entry["sample_id"] / "run") \
                     if entry["run_dir"] else {"freshness": "HISTORICAL", "reasons": ["RUN_UNVERIFIED"]}
     best = summary["best"]
     if best is not None and freshness is not None and freshness["freshness"] == "HISTORICAL":

@@ -71,6 +71,16 @@ class FacingPoseTests(unittest.TestCase):
         self.assertAlmostEqual(directions["off"]["from_face_normal_deg"], 48.0, places=9)
         self.assertIsNone(mp.mirror_directions(M.PROFILES[LCOS_PROFILE]["model"], pose["quaternion_wxyz"], (0, 0, -1)))
 
+    def test_on_light_reads_along_the_normal_from_every_direction(self):
+        # one rounding step in a cosine of 1 is 8.5e-7 deg, so how a platform rounds must not reach the angle
+        model = M.PROFILES[DMD_PROFILE]["model"]
+        angles = []
+        for i in range(200):
+            incoming = (math.cos(0.7 * i), math.sin(1.3 * i), -1.0 - 0.01 * i)
+            pose = mp.facing_pose(incoming, 24, 45)
+            angles.append(mp.mirror_directions(model, pose["quaternion_wxyz"], incoming)["on"]["from_face_normal_deg"])
+        self.assertLess(max(angles), 1e-9)
+
     def test_refusals(self):
         for incoming, aoi in (((0, 0, 0), 0), ((0, 0, -1), 90), ((0, 0, -1), float("nan"))):
             with self.assertRaises(mp.wc.WorkflowError) as caught:
