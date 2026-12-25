@@ -270,7 +270,9 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
 - **Sensitivity** `S`: the sensitivity study's derivative of the target at nominal. Parameters are matched by name.
   The report never estimates a derivative: a parameter missing from the sensitivity study has a null contribution,
   with the reason.
-- **Contribution** `|S × T|`, with the tolerance converted to the sensitivity parameter's unit.
+- **Contribution** `|S × T|`, with the tolerance converted to the sensitivity parameter's unit. A decentre or tilt of
+  a centred lens has a first derivative near zero, which the sensitivity study flags `NEAR_EXTREMUM`. Its contribution
+  is `|S × T| + |C| T² / 2` with the study's second difference `C`, which the note of the row states.
 - **RSS total** `sqrt(Σ contribution²)`, and each parameter's **RSS share** `contribution² / Σ contribution²`.
 - **Margin** `B`: the distance from the target's nominal value to its nearest bound. Only an exact nominal value
   gives a margin. The kit's exact-value rule is applied to the nominal sample record. A `BOUNDED`,
@@ -278,7 +280,7 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
   tolerance. `nominal_value_kind` names the kind and `NOMINAL_NOT_EXACT` logs it. Without the record the kind is
   read from the `summary.json` copy, which cannot show a value is exact: `UNVERIFIED`, and no margin.
 - **Inverse tolerance** `sqrt(share) × B / |S|`: the tolerance at which the parameter alone uses that share of
-  `B²`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
+  `B²`. With a second difference it is the `T` whose contribution is `sqrt(share) × B`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
 
 A sensitivity study run with `"value_use": "reported"` may difference non-exact values. Such a derivative gives no
 contribution (`SENSITIVITY_NOT_EXACT`).
