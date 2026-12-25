@@ -106,6 +106,60 @@ class Coating:
 
 
 @dataclass(frozen=True)
+class Diffractive:
+    """The diffractive structure the Project's model puts on a surface, as it states it: the phase ``sum C_i (r /
+    r0)^(2 i)`` radians about the axis (``coefficients_text``: C1, C2, ...), the traced ``order`` and the relief: a
+    sawtooth of ``depth_um_text``, or as deep as ``design_wavelength_nm_text`` needs, blazed for ``blaze_order``, in
+    ``levels`` equal steps (``None``: a continuous slope). The part's geometry is the base surface without it."""
+
+    normalization_radius_text: str
+    coefficients_text: tuple[str, ...]
+    order: int
+    depth_um_text: str | None = None
+    design_wavelength_nm_text: str | None = None
+    #: as stated (``None``: the traced order)
+    blaze_order: int | None = None
+    levels: int | None = None
+    ideal_efficiency: bool = False
+
+    @property
+    def states_relief(self) -> bool:
+        return self.depth_um_text is not None or self.design_wavelength_nm_text is not None
+
+    def relief(self) -> dict[str, Any] | None:
+        """The stated relief (``None``: the Project states none)."""
+
+        if not self.states_relief:
+            return None
+        facts = {"depth_um": self.depth_um_text, "design_wavelength_nm": self.design_wavelength_nm_text,
+                 "blaze_order": self.blaze_order, "levels": self.levels}
+        return {k: v for k, v in facts.items() if v is not None}
+
+    def as_dict(self) -> dict[str, Any]:
+        entry: dict[str, Any] = {"normalization_radius_mm": self.normalization_radius_text,
+                                 "coefficients_rad": list(self.coefficients_text), "order": self.order,
+                                 "relief": self.relief()}
+        if self.ideal_efficiency:
+            entry["ideal_efficiency"] = True
+        return entry
+
+
+@dataclass(frozen=True)
+class Omission:
+    """A value the Project states of the element (``where``: a surface, material, model or component id) that the
+    exported files do not hold, and why (``lens_fields``). ``drawn``: it may concern how the part is made, so the
+    drawing says so too."""
+
+    where: str
+    field: str
+    message: str
+    drawn: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"where": self.where, "field": self.field, "message": self.message}
+
+
+@dataclass(frozen=True)
 class LensSurface:
     """One surface of a glass element, in the part frame.
 
@@ -131,6 +185,8 @@ class LensSurface:
     clear_aperture: Outline | None = None
     edge: Outline | None = None
     coating: Coating | None = None
+    #: a relief on the surface: no sag, solid or view holds it
+    diffractive: Diffractive | None = None
 
     @property
     def radius_mm(self) -> float | None:
@@ -280,7 +336,8 @@ class LensPart:
     order; ``()`` for a free-standing element. ``model_vertex_z_mm``: the front vertex's z in the model's own frame
     (the part frame is the model frame shifted by it). ``glass_index``: ``None`` for a sequence with one glass gap, else
 the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at the outline
-    (smallest over the outline for a non-rotational part), computed from the surfaces."""
+    (smallest over the outline for a non-rotational part), computed from the surfaces. ``omissions``: what the Project
+    states of the element and the exported files do not hold."""
 
     element_id: str
     source: PartSource
@@ -293,6 +350,7 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
     glass_index: int | None = None
     group: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    omissions: tuple[Omission, ...] = ()
 
     @property
     def centre_thickness_mm(self) -> float:
@@ -460,8 +518,8 @@ class Chamfer:
 @dataclass(frozen=True)
 class SurfaceSpec:
     """The manufacturing values of one surface: radius tolerance, ISO 10110 codes 3/ (surface form), 5/ (surface
-    imperfections), 6/ (laser damage threshold), the coating (ISO 10110-9 text or a designation) and the protective
-    chamfer. ``None``: not specified. ISO texts are kept as given (``"3/ 2(0.5)"``)."""
+    imperfections), 6/ (laser damage threshold), the coating (ISO 10110-9 text or a designation), the protective
+    chamfer and the tolerances of a diffractive structure (a text). ``None``: not specified. ISO texts are kept as given (``"3/ 2(0.5)"``)."""
 
     radius_tolerance: Tolerance | None = None
     form: str | None = None
@@ -470,6 +528,7 @@ class SurfaceSpec:
     coating: str | None = None
     chamfer: Chamfer | None = None
     roughness: str | None = None
+    diffractive_tolerance: str | None = None
 
 
 @dataclass(frozen=True)

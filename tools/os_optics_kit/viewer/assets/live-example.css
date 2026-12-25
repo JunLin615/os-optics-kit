@@ -86,6 +86,19 @@
 }
 .scope-bar .sb-back:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 #live-app.example-on .scope-card, #live-app.example-on .scope-bar { display: none; }
+/* a frame too narrow to hold the banner between the columns: they start under it (--banner-b: its foot, live.js) */
+#live-app.banner-over :is(.seats, .results) { top: calc(var(--banner-b) + 10px); }
+#live-app.banner-over .results { overflow: hidden auto; scrollbar-width: none; pointer-events: auto; }
+#live-app.banner-over .results::-webkit-scrollbar { display: none; }
+@media (max-width: 400px) {
+  /* its badge, its title and its words run on as one paragraph, the button under it */
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar:not([hidden]) { display: block; font-size: 11px; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-badge { display: inline-block; margin-right: 8px; padding-block: 3px; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-text { display: inline; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-title { font-size: 12px; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-title::after { content: " "; }
+  :root:not([data-os-optics-layout="workspace"]) .scope-bar .sb-back { display: block; margin: 6px 0 0 auto; }
+}
 /* the stage note's place is the banner's while it is shown */
 #live-app[data-scope="reference"] .stage-note { visibility: hidden; }
 /* tags: another conversation's tab, seat, featured result and version */

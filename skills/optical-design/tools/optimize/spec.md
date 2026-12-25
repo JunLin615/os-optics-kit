@@ -33,8 +33,8 @@ Rules worth knowing before writing one:
 - `paraxial` quantities: `efl_mm`, `bfl_mm`, `ffd_mm`, `front_principal_plane_mm`,
   `rear_principal_plane_mm`. `solids` quantities: `min_thickness_mm`, `edge_thickness_mm`,
   `centre_thickness_mm`, `clear_aperture_min_thickness_mm` (smallest over the selected gaps).
-- Spot RMS counts arriving pupil rays only: a search can shrink a spot by vignetting it. Bound the
-  loss with a `{"rays": {"target": ID}}` constraint (arrived / launched, e.g. `minimum` at the start's
+- Spot RMS counts arriving Gaussian rays only (MTF fills the stop): a search can shrink a spot by
+  vignetting it. Bound the loss with a `{"rays": {"target": ID}}` constraint (arrived / launched, e.g. `minimum` at the start's
   share), and set `ray_loss: "report"` when the start already loses rays (the default `infeasible`
   rejects any loss).
 - MTF constraints use the spec's `imaging` request (default `launch_grid` 24 undersamples fast

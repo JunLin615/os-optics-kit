@@ -22,7 +22,7 @@ kind: tool
 
 `SPEC.json`:
 
-- `base_project` or `design` (as in `sensitivity`); `--base` overrides.
+- `base_project` or `design`, `configuration` (as in `sensitivity`); `--base` overrides.
 - `targets` (all must PASS), `samples`, `seed` (integer >= 0), optional `max_evaluations` (at least samples + 1).
 - `parameters`: `{name, unit, ops, nominal? (as in sensitivity), distribution, binds?}` with distribution
   `{"kind": "uniform", "low", "high"}` or `{"kind": "normal", "sigma", "mean_offset"?, "truncate_sigma" | "bounds"}`

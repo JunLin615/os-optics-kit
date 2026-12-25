@@ -169,6 +169,7 @@ Project 中没有的 ID 会使请求被拒绝（`ELEMENT_NOT_FOUND`，并列出�
 | `SURFACE_NOT_TRANSMITTING` | 反射面（曼金镜） |
 | `MATERIAL_UNSUPPORTED` | 梯度折射率或双折射介质 |
 | `OWN_EDGE_UNSUPPORTED`、`EDGE_SHAPE_UNSUPPORTED` | 旋转对称曲面上的矩形自身边缘、柱面上的圆形自身边缘 |
+| `FIELD_UNSUPPORTED` | 本工具包不认识的曲面或元件字段（来自更新的 Engine）：它可能改变零件 |
 | `GLASS_BODY_INVALID`、`SURFACES_INTERSECT`、`PROFILE_UNDEFINED_INSIDE_OUTLINE` | 不是有效实体的玻璃体 |
 | `SURFACE_APPROXIMATION_EXCEEDS_LIMIT` | STEP 的 B 样条无法在 `--max-deviation` 内表示的非球面 |
 | `STEP_CHECK_FAILED` | 回读结果与 Project 不一致的 STEP 文件（不应出现；请报告） |
@@ -180,6 +181,23 @@ DXF。STEP 文件不含公差，因此无论规格内容如何，它都不是该
 | --- | --- |
 | `DRAWING_DOES_NOT_FIT` | 文字（过长的注释或数值）无法在一张 A3 图纸上清晰排版；`details.layout` 列出放不下的内容 |
 | `DIMENSION_NOT_EXACT` | 名义值不是模型精确值的带公差标注（不应出现；请报告） |
+
+### 衍射面，以及文件未包含的内容
+
+带衍射结构的透镜按“基面加结构数据”导出。图纸为每个衍射面列出一张表，使用 Project 的精确数值：归一化半径、以弧度表示的
+相位系数、级次、浮雕深度或设计波长、闪耀级次和台阶数。`export.json` 的 `geometry.surfaces[].diffractive` 中有相同内容。
+STEP 实体、截面视图和尺寸只表示基面；STEP 文件头和图纸注释都注明这一点，摘要中列出 `not_in_solid: ["S2.diffractive"]`。
+Project 没有说明浮雕刻在曲面的哪一侧，需要与加工厂商定。生产图纸还需要规格中的 `diffractive_tolerance`，以及 Project 中
+给出的浮雕：只有相位或只有 `ideal_efficiency` 时，得到的是报价草图。这些文件只传递设计所给出的内容，不表明加工厂能够制造
+该结构。
+
+Project 对该透镜给出、但这些文件没有包含的其他内容，列在 `export.json` 中该元件的 `omitted` 里。其中三项可能关系到零件
+如何制造，还会写入图纸注释和摘要的 `omitted`：曲面的 `scatter`、模型自带的外形体（`design_geometry`，仅重复镜片自身外形时除外）
+和 `power_ratings`。
+
+其他命令读取同一个基面。`dfx check` 测量基面，并在 `notices` 中注明：不检查环带、台阶和浮雕深度。`export manufacturing`
+按曲面列出该结构（CSV 中为末尾的附加列），并在损失日志中记一条 `DIFFRACTIVE_BASE_SURFACE`。`export compare` 逐项比较
+相位、级次和浮雕。
 
 ### 制造规格
 
@@ -217,7 +235,7 @@ Project 给出名义几何、玻璃、通光孔径和膜层的光学性能，但
 | `material` | 牌号文本，或 `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`、`centre_thickness_tolerance` | 一个数（± mm）或 `{"plus": , "minus": }`（mm）；矩形的公差适用于两个宽度 |
 | `centering` | ISO 10110-6 的 `4/` 文本 |
-| `surfaces.S1` …… | 每个曲面（Project 的曲面 ID）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness` |
+| `surfaces.S1` …… | 每个曲面（Project 的曲面 ID）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness`、`diffractive_tolerance`（文本，如 `depth ±5 %, zone radii ±2 µm`，仅用于衍射面） |
 | `notes` | 打印在注释中的文本 |
 
 ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）。文本只能使用图纸能打印的字符：Windows-1252、希腊字母
@@ -226,7 +244,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
 或指向整个胶合组的键为 `SPEC_PART_UNKNOWN`。
 
 生产图纸需要：外形和中心厚度公差、`4/` 定心，以及每个曲面的 `3/` 面形、`5/` 表面疵病、曲面的半径公差，和 Project
-镀膜的曲面上的膜层。其他内容在规定时打印，未规定时打印为 `-`；不隐含任何一般公差。缺少必需值的零件是**报价草图**：
+镀膜的曲面上的膜层，以及衍射结构的浮雕和公差。其他内容在规定时打印，未规定时打印为 `-`；不隐含任何一般公差。缺少必需值的零件是**报价草图**：
 状态为 `QUOTATION_DRAFT`，图纸带水印、标题栏状态 `QUOTATION DRAFT - NOT FOR PRODUCTION` 和列出缺失字段的
 “Missing production data”框，`export.json` 中的 `specification.missing` 列出这些字段。不给 `--spec` 时每个零件都
 是草图，这正是索取初步报价的方式。
@@ -268,7 +286,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
   一个有效的封闭实体，其中心厚度、外形、体积和曲面与 Project 比对（`geometry.step_check`）。
 - `<零件号>.pdf` 和 `.dxf`：同一张按 ISO 比例绘制的 A3 图纸：截面（XZ，柱面或矩形零件另加 YZ），带光轴和剖面线；外形
   直径或宽度和中心厚度及其公差，各通光孔径 `Øe`，作为参考尺寸的自身边缘直径和边缘厚度，半径标注（`R 50 ±0.2% CX`），
-  倒角标注；ISO 10110 表（左曲面、材料、右曲面），每个非球面一张 ISO 10110-12 表，注释和标题栏（零件号、元件、材料、
+  倒角标注；ISO 10110 表（左曲面、材料、右曲面），每个非球面一张 ISO 10110-12 表，每个衍射结构一张表，注释和标题栏（零件号、元件、材料、
   零件 ID、比例、单位、状态、Project 及其 SHA-256、版本）。Project 给出的每个尺寸都打印其精确值，从不舍入：中心厚度、外形直径
   或宽度（恰为给定半宽的两倍）、半径、通光孔径和自身边缘。因此带公差尺寸的极限就是围绕 STEP 实体名义值的规定极限：
   5.000049 mm 厚、公差 `±0.00001` 打印为 `5.000049 ±0.00001`，绝不会是 `5 ±0.00001`。只有计算得到的参考尺寸边缘厚度
@@ -281,7 +299,7 @@ ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）�
   缩放。
 - `export.json`：每个元件的 `status`、`files`（文件名、SHA-256、大小）、`missing_files`、`geometry`、`drawing.callouts`（特征、文本、
   数值、模型的精确 `nominal`（计算得到的边缘厚度为 null）、公差及其给出的 `limits_mm`）、`specification`（缺失字段、
-  每个值的来源和每条 ISO 10110 文本的含义）和 `problems`。
+  每个值的来源和每条 ISO 10110 文本的含义）、`omitted` 和 `problems`。
 
 | 状态 | 退出码 |
 | --- | --- |
@@ -307,8 +325,9 @@ os-optics-kit export manufacturing design.json --out table --spec spec.json --re
 原文以及换算成固定单位的数值（JSON 中的 `reading`，CSV 中的 `*_converted` 列）。以条纹间隔表示的面形会注明换算所用的波长。要求
 文件中的倒角会替换规格文件的倒角。每个字段都注明来源；没有任何输入给出的字段在 `loss-log.json` 中记为 `SPEC_FIELD_MISSING`。只有当玻璃声明的有效波段（真空波长）包含
 d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波段外推得到的数值不写出，其损失日志条目写明该波段和不在其中的
-谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返、偏心或含反射镜的系统只写出损失日志并
-以退出码 1 结束：Engine 的面表只包含同一轴线上的透射面。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它，零件 ID 则不变。加 `--xlsx` 会把这些表和
+谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返、偏心或光轴不沿 +Z 的系统
+只写出损失日志并以退出码 1 结束（`NON_COAXIAL_POSE`）；含反射镜的系统（`REFLECTION_UNSUPPORTED`，Engine 的面表只包含透射面）和
+[镜头记录](lens-starts.md)（一个复合单元，`COMPOUND_UNSUPPORTED`）同样如此：离轴系统和镜头记录中的元件可用 `cad export` 绘制。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它，零件 ID 则不变。加 `--xlsx` 会把这些表和
 损失日志另存为 `manufacturing.xlsx`。不写出 PDF。
 
 加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的
@@ -339,8 +358,8 @@ os-optics-kit export zmx design.json --out handoff
 os-optics-kit export compare design.json handoff/system.zmx --out handoff-check
 ```
 
-`handoff-check/comparison.md` 列出差异。每个面：面形、通光直径、曲面终止处的直径和机械直径；面与面之间：中心厚度或空气
-间隔、玻璃的最小厚度和边缘厚度、最小空气间隙；此外还有玻璃、镀膜、顺序和系统数据。只有一侧给出的量列为未比较。相交的面
+`handoff-check/comparison.md` 列出差异。每个面：面形、通光直径、曲面终止处的直径和机械直径，以及衍射结构的
+相位、级次和浮雕；面与面之间：中心厚度或空气间隔、玻璃的最小厚度和边缘厚度、最小空气间隙；此外还有玻璃、镀膜、顺序和系统数据。只有一侧给出的量列为未比较。相交的面
 即使两侧一致也会列出；面表不包含的内容（例如目标、探测器数据和机械件）同样会列出。退出码 0 为
 `MATCH`，1 为 `DIFFERENT`（折返或偏心系统为 `REFUSED`），2 为 `INCOMPLETE`：没有差异，但有的量无法比较。对只含一个透镜的
 STEP 文件，先用 `cad import` 导入，再用 `--lens ID` 比较得到的 Project。两侧都由同一个引擎读取，因此结果不能说明其他程序

@@ -54,18 +54,24 @@ MAX_RUNS_SHOWN = 8
 MAX_DIFFERENCES_SHOWN = 10
 
 
+def study_project(study, project):
+    """The current Project (document or path) as the study's samples see it: in the configuration it studied."""
+    return wc.in_configuration(project if isinstance(project, dict) else wc.read_json(project),
+                               ((study or {}).get("base_project") or {}).get("configuration"))
+
+
 def study_freshness(study, samples, project):
     """One freshness record of a study against the current Project (``project``: document or path).
 
     One Project check, no run read: ``CURRENT`` when the study's base Project (``study.json``
     ``base_project.project_hash``) or a sample (``samples``: ``[(sample_id, identity)]``) has the current Project
     hash, ``HISTORICAL`` when neither has, ``UNDETERMINED`` without a base Project and a matching sample, or when the
-    current Project is refused. ``current_samples`` lists the samples that are the current Project; a reader gives
-    those the Engine's own run freshness."""
-    document = project if isinstance(project, dict) else wc.read_json(project)
+    current Project is refused. ``current_samples`` lists the samples that are the current Project (``study_project``);
+    a reader gives those the Engine's own run freshness."""
+    base = (study or {}).get("base_project") or {}
+    document = study_project(study, project)
     checked = wc.check(document, None if isinstance(project, dict) else Path(project).parent)
     current = checked.get("project_hash")
-    base = (study or {}).get("base_project") or {}
     base_is_current = current is not None and base.get("project_hash") == current
     current_samples = [sample_id for sample_id, identity in samples
                        if current is not None and (identity or {}).get("project_hash") == current]
@@ -315,11 +321,12 @@ def compare(paths, *, labels=None, reference=None, project=None, targets=None, v
     if ref not in names:
         raise wc.WorkflowError("BAD_ARGUMENT", f"reference {ref!r} is not one of the runs {names}")
     ref_entry = entries[names.index(ref)]
-    studies = {}
+    studies, studied = {}, {}
     if project is not None:
         for origin in dict.fromkeys(o for o in origins if o is not None):
             members = [(e["label"], e["identity"]) for e, o in zip(entries, origins) if o == origin]
-            studies[origin] = study_freshness(wc.read_json(origin / "study.json"), members, project)
+            study = wc.read_json(origin / "study.json")
+            studies[origin], studied[origin] = study_freshness(study, members, project), study_project(study, project)
         for entry, origin in zip(entries, origins):
             if origin is not None and entry["label"] not in studies[origin]["current_samples"]:
                 # a study sample is a perturbed design: the study has one freshness, its samples no label of their own
@@ -329,7 +336,7 @@ def compare(paths, *, labels=None, reference=None, project=None, targets=None, v
             if entry["run_dir"] is None:
                 entry["freshness"] = {"freshness": "HISTORICAL", "reasons": ["RUN_UNVERIFIED"]}
             else:
-                entry["freshness"] = wc.freshness(project, entry["run_dir"])
+                entry["freshness"] = wc.freshness(studied.get(origin, project), entry["run_dir"])
             entry["outcome_label"] = entry["outcome"] if entry["freshness"]["freshness"] == "CURRENT" else \
                 f"{entry['freshness']['freshness']} {entry['outcome']}"
     target_rows = []

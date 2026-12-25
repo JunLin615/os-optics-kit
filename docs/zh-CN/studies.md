@@ -26,6 +26,17 @@
 - 用[分组干预](sensitivity-interventions.md)追查哪些偏差造成失效。用[温度研究](thermal-study.md)检查材料适用范围、结构变化和焦点漂移。
 - [约束策略](constraint-policy.md)指定哪些工艺检查只供诊断，哪些要进入搜索或逐件验收。
 
+### 研究带配置的 Project
+
+一次扫描、灵敏度或公差研究只评估一个配置。在规格中用 `"configuration": "wide"` 指定它；每个样本都是该配置下的
+Project 加上该样本的改动。不指定时，规格在任何运行之前就被拒绝（`CONFIGURATION_REQUIRED`；Project 未声明的 id 为
+`CONFIGURATION_UNKNOWN`；两者都列出可用的 id）。要比较各配置，用同一规格对每个配置各运行一次。
+`os-optics project run` 得到的两个配置的运行可以直接比较：
+
+```bash
+os-optics-kit compare run/configurations/wide run/configurations/tele --project zoom.json --out cmp
+```
+
 ## 用多个工作进程运行研究
 
 ```bash
@@ -236,13 +247,15 @@ os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --o
   正态分布为 `k` sigma。
 - **灵敏度** `S`：灵敏度研究在标称值处给出的目标导数，按参数名匹配。报告从不估算导数：灵敏度研究中没有的参数，其贡献为
   null 并附原因。
-- **贡献** `|S × T|`，公差先换算为灵敏度参数的单位。
+- **贡献** `|S × T|`，公差先换算为灵敏度参数的单位。共轴透镜的偏心或倾斜一阶导数接近零，灵敏度研究以
+  `NEAR_EXTREMUM` 标出；此时贡献为 `|S × T| + |C| T² / 2`，`C` 是该研究的二阶差分，写在该行的备注中。
 - **RSS 总量** `sqrt(Σ 贡献²)`，以及每个参数的 **RSS 占比** `贡献² / Σ 贡献²`。
 - **余量** `B`：目标标称值到最近边界的距离。只有精确的标称值才给出余量，判定规则是 kit 的精确值规则，作用于标称样本
   记录。`BOUNDED`、`QUANTITY_UNKNOWN`、`OUTSIDE_MODEL`、`UNDECIDED` 或 `NO_VALUE` 的值不给出余量、RSS / 余量和反向
   公差；`nominal_value_kind` 给出值的类别，`NOMINAL_NOT_EXACT` 记入损失日志。缺少该记录时，类别取自 `summary.json`
   中的副本，它无法证明值是精确的：类别为 `UNVERIFIED`，不给出余量。
-- **反向公差** `sqrt(share) × B / |S|`：该参数单独占用 `B²` 的这一份额时的公差。份额默认为 1/N（N 为有贡献的参数
+- **反向公差** `sqrt(share) × B / |S|`：该参数单独占用 `B²` 的这一份额时的公差。有二阶差分时，它是贡献等于
+  `sqrt(share) × B` 的 `T`。份额默认为 1/N（N 为有贡献的参数
   个数），可用 `--share` 指定。
 
 以 `"value_use": "reported"` 运行的灵敏度研究可能对非精确值做差分。这样的导数不给出贡献（`SENSITIVITY_NOT_EXACT`）。

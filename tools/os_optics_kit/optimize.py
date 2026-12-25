@@ -961,8 +961,21 @@ def run(spec: Any, out_dir: str | Path, *, spec_dir: str | Path | None = None, m
     return result
 
 
+def _start_facts(start: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the search began from, beside ``best``: an infeasible start may have a lower objective than the best."""
+    if start is None:
+        return None
+    lost = [f"{r['target']} {r['pupil_rays_lost']} of {r['pupil_rays_launched']}" for r in start["ray_loss"]
+            if r.get("pupil_rays_lost")]
+    return {"feasible": start["feasible"], "objective": start["objective"],
+            "infeasible": start["infeasible"] if start["valid"] else [(start["reason"] or {}).get("code") or "INVALID"],
+            **({"next": f"the start already loses pupil rays ({'; '.join(lost)}): narrow the beam to the aperture, or set "
+                        "\"ray_loss\": \"report\" and bound the loss with rays constraints"}
+               if "RAYS_LOST" in start["infeasible"] else {})}
+
+
 def summary(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
-    """The compact stdout document of the CLI: status, why it stopped, counts, the best candidate's key facts."""
+    """The compact stdout document of the CLI: status, why it stopped, counts, the key facts of the start and best."""
     best = result.get("best")
     verification = result.get("verification") or {}
     reproduction = verification.get("reproduction") or {}
@@ -975,7 +988,7 @@ def summary(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
         "solver_message": result["termination"]["solver_message"],
         "evaluations": result["counts"]["evaluations"], "cache_hits": result["counts"]["cache_hits"],
         "seconds": result["counts"]["seconds"], "feasible_count": result["feasible_count"],
-        "infeasible_reasons": result["infeasible_reasons"],
+        "infeasible_reasons": result["infeasible_reasons"], "start": _start_facts(result.get("start")),
         "best": None if best is None else {
             "candidate": best["candidate"], "objective": best["objective"],
             "active_constraints": best["active_constraints"],

@@ -1,9 +1,10 @@
 # Nominal focus and working f-number
 
-Use a centred, rotationally symmetric Project along design +Z, with one physical circular
+Use a centred, rotationally symmetric Project, with one physical circular
 iris, one axial Gaussian source and a fixed image observation plane. Select the source by
 `--source` when there are several. A `FINITE` system aperture with zero beam waist offset
-places the object at the source origin.
+places the object at the source origin. `--working-f` takes any straight design axis; the focus
+table needs the source on design +Z (turn the Project with an `edit` `transform` first).
 
 ## One nominal shift per distance
 

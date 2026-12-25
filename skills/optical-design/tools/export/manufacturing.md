@@ -20,7 +20,8 @@ coaxial Project, in sequence. Not requested: offer it.
   radius (ISO text `R CX`/`CC`/`PL`), conic, asphere, clear and mechanical diameter, sags, form, slope error, `5/`, `6/`,
   roughness, coating, chamfer. Aperture plates apart.
 - Every field is `{value, unit, iso10110, source}`. `source` names the surface table entry
-  (`surface_table:surfaces[2].radius_mm`), the kit's part or the input entry (`spec:defaults.centering`). Table numbers are exact decimal texts; edge thickness and sags hold to 1e-6 mm.
+  (`surface_table:...`), the kit's part or the input entry (`spec:defaults.centering`). Table
+  numbers are exact decimal texts; edge thickness and sags hold to 1e-6 mm.
 - An ISO 10110 text also has `reading`: `terms` in fixed units (form in nm with `reference_wavelength_nm`), or a
   `message` why it is not read (`INDICATION_NOT_READ` in the loss log). CSV: `*_converted`; workbook: `Indications`.
 - A field no input states is `null` and in `missing`; `missing_required`: those a production drawing needs.
@@ -32,14 +33,14 @@ coaxial Project, in sequence. Not requested: offer it.
 - With `--xlsx`, `DIR/manufacturing.xlsx`.
 - `DIR/loss-log.json`: the `export zmx` loss log shape with `export: "manufacturing"`. Kit entries
   (`source: "kit"`): `SPEC_FIELD_MISSING` (one per element and field), `INDICATION_NOT_READ`,
-  `COATING_PERFORMANCE_ONLY`.
+  `COATING_PERFORMANCE_ONLY`, `DIFFRACTIVE_BASE_SURFACE` (sags without the relief).
 
 ## Exit codes
 
 - 0 `EXPORTED`.
-- 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a folded, decentred or
-  tilted system (`NON_COAXIAL_POSE`, ...), a mirror (`REFLECTION_UNSUPPORTED`) or a lens the kit cannot build
-  (`GLASS_BODY_INVALID`, ...).
+- 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a system off the +Z
+  axis (`NON_COAXIAL_POSE`) or a lens record (`COMPOUND_UNSUPPORTED`; `cad export` takes both), a mirror
+  (`REFLECTION_UNSUPPORTED`) or an unbuildable lens.
 - 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
   quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
 - 4: input error: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),
@@ -48,5 +49,5 @@ coaxial Project, in sequence. Not requested: offer it.
 
 ## Limits
 
-Renumbering components renames rows; `part_id` stays. No mirrors: the Engine's table holds transmitting surfaces only. A
-reading claims no conformity with ISO 10110. No PDF.
+Rows are keyed by component id: renumbering renames rows; `part_id` stays. A reading claims no conformity with
+ISO 10110. No PDF.

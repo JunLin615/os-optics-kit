@@ -97,6 +97,9 @@ geometric working f-number, 1/(2 image-space NA). Trace both Y semi-diameters at
 the chief wavelength to twice the projected stop radius. Refine the first clear-to-
 blocked boundary and verify the surface sequence against the axial ray. A missing
 bracket, sampled hole or asymmetric result leaves the rim unresolved.
+The lens may lie along any straight design axis, such as the +X of a lens record. A
+glass that states no bulk loss does not matter: no power is read. The focus table still
+needs the axis on design +Z.
 `field_domain.samples` pairs the actual angle, image height and CRA. The `sampled_max_*`
 values include hits measured on a widened plane. The `in_aperture_max_*` values use only
 the samples within the original active area. Neither estimates a continuous limit. At infinity
@@ -204,8 +207,10 @@ paths under `--out` that open from the working directory. File names inside
   `HEIGHT_NOT_REACHED`, `TRACE_BUDGET_EXHAUSTED`), `field` (angle, object height), `pose`, `chief_ray`
   (`image_point_uv_mm`, `image_height_mm`, `image_azimuth_deg`, `angle_deg` to the
   plane normal, `stop_offset_mm`, `aim`, `iterations`, `within_declared_aperture`),
-  `first_order`, `spot` (pupil rays launched and arrived), `lines` (the same per
-  spectral line) and `mtf[]`.
+  `first_order`, `spot` (pupil rays launched and arrived, and their RMS radius), `lines`
+  (the same per spectral line) and `mtf[]`. The spot takes the equal-power rays of the
+  declared Gaussian source, as a spot target does; the MTF fills the stop evenly. A beam
+  narrower than the stop therefore gives a smaller spot than the MTF shows.
 - `minima[]` per frequency: `per_line` (each wavelength) and `all_lines`, with
   `field_grid`, `directions`, `value`, `status` and `limiting_sample`. `CONFIRMED`
   needs every sample to be `EXACT`; otherwise `UNCONFIRMED`, `value` is the minimum
@@ -216,7 +221,9 @@ paths under `--out` that open from the working directory. File names inside
   is supported.
 
 Exit codes: 0 `COMPLETED` (every point evaluated, every MTF sample exact), 2
-`INCOMPLETE` (everything is still written), 4 refused, with a JSON error on stderr.
+`INCOMPLETE` (everything is still written; stdout `mtf_unavailable` counts the MTF
+samples without a value by reason, with the Engine's advice), 4 refused, with a JSON
+error on stderr.
 
 A CHIEF_RAY_PATH_DIFFERS point meets other surfaces than the on-axis chief ray (it
 misses an element, or is reflected): it lies beyond the system's field.
