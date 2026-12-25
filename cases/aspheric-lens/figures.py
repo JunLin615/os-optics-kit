@@ -7,7 +7,8 @@ analysis of the README's ``os-optics results imaging RUN --monitor image_plane -
 in-process (``--imaging FILE`` reads that command's saved JSON output for the same run instead), reads it through
 ``os_optics_kit.imaging_results`` (only curves and values the engine states as known) and writes
 mtf.png, strehl.png and spot.png. Only the even-asphere version is drawn: the spherical control has no Project in
-this case, so its numbers stay in the README table and in data/engine-aspheric.json.
+this case, so its numbers stay in the README table and in data/engine-aspheric.json. The titles name the f-number the
+request evaluates, 1 / (2 NA) of the on-axis image-space NA.
 """
 from __future__ import annotations
 
@@ -82,6 +83,7 @@ def draw(result, beams, out):
     by = {(field, wave): sid for sid, (field, wave) in beams.items()}
     theme = pr.resolve_theme({"preset": "report", "font_scale": 1.2})
     color = {wave: theme.series_color(i) for i, wave in enumerate(waves)}
+    aperture = f"f/{1 / (2 * value(by[(fields[0], waves[1])], 'image_space_na')):.1f}"
     written = []
     with plt.rc_context(theme.rc()):
         # MTF at the middle field, every wavelength, with the 588 nm diffraction limit.
@@ -96,7 +98,7 @@ def draw(result, beams, out):
             ax.set(title=direction.capitalize(), xlabel="spatial frequency (cycles/mm)", xlim=(0, 110), ylim=(0, 1.02))
         axes[0].set_ylabel("MTF")
         axes[1].legend(loc="upper right")
-        fig.suptitle(f"Diffraction MTF of the even-asphere version at {field:g} deg half field")
+        fig.suptitle(f"Diffraction MTF of the even-asphere version at {field:g} deg half field, {aperture}")
         written.append(save(fig, out / "mtf.png"))
 
         # Strehl ratio against half field, every wavelength.
@@ -111,7 +113,7 @@ def draw(result, beams, out):
         ax.set(xlabel="half field (deg)", ylabel="Strehl ratio", ylim=(0, 1.05))
         ax.set_xticks(fields, [f"{f:g}" for f in fields])
         ax.legend(loc="upper right")
-        ax.set_title("Strehl ratio of the scalar diffraction model, even-asphere version")
+        ax.set_title(f"Strehl ratio of the scalar diffraction model, even-asphere version, {aperture}")
         written.append(save(fig, out / "strehl.png"))
 
         # Geometric ray spot RMS radius, grouped by field, one bar per wavelength.
@@ -128,7 +130,7 @@ def draw(result, beams, out):
         ax.grid(axis="x", visible=False)
         ax.set_axisbelow(True)
         ax.legend(loc="upper left")
-        ax.set_title("Ray spot at the image plane, even-asphere version")
+        ax.set_title(f"Ray spot at the image plane, even-asphere version, {aperture}")
         written.append(save(fig, out / "spot.png"))
     return written
 
