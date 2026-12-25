@@ -5,8 +5,8 @@ The metric is the request itself (``0.05`` mm for a centre thickness tolerance o
 profile decides with a comparator (a request tighter than a published typical capability is a warning). A part without
 the requirement gets a ``NOT_APPLICABLE`` / ``NO_REQUIREMENT`` measurement (nothing is requested, so there is nothing to
 screen: never a PASS), a requirement stated only as a text (fringes, waves) ``MISSING_INPUT`` /
-``UNINTERPRETED_DECLARATION``. An ISO 10110-5 ``3/`` indication is converted (``requirements.read_indication``); the
-row shows how.
+``UNINTERPRETED_DECLARATION``. An ISO 10110-5 ``3/`` indication is converted (``requirements.read_indication``), and so
+are the ``4/`` and ``5/`` texts of the lens spec (``iso10110.reading``); the row shows how.
 
 Also home of the context helpers the DFT module shares (``surface_shape``, ``part_context``, ``surface_context``,
 ``problem_measurements``).
@@ -18,6 +18,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Mapping, Sequence
 
+from .. import iso10110
 from ..cad import lens_model as lm
 from . import requirements as rq, surface_metrics
 from .model import (
@@ -40,6 +41,9 @@ SURFACE_CONTEXT = ("process", "surface_shape", "material", "element_shape", "out
 _SOURCE = ("source", "the requirements file (--requirements) over the lens spec (--spec); details.source names it")
 _BAND = ("tolerance", "half the tolerance band, (plus + minus) / 2: the ± value of a symmetric tolerance, half the "
          "band of an asymmetric one (+0/-0.1 -> 0.05)")
+
+_ISO_TEXT = ("source", "an ISO 10110 text of the lens spec (--spec), converted by iso10110.reading; a text that is not read "
+             "gives no value (UNINTERPRETED_DECLARATION)")
 
 METRICS: tuple[MetricDef, ...] = (
     MetricDef(
@@ -91,6 +95,19 @@ METRICS: tuple[MetricDef, ...] = (
         (_SOURCE, ("window", "slope_window_mm and details.window_mm; absent (null) when the requirement states "
                              "none")),
         defining_scope=("slope_window_mm",)),
+    MetricDef(
+        "centring_tilt_arcsec", FAMILY, LENS_ELEMENT, "arcsec", "Requested centring tolerance",
+        "The surface tilt that the ISO 10110-6 text 4/s of the lens spec (centering) allows each surface, in seconds of arc. "
+        "A lateral displacement stated with it is in details.reading. It is the tilt of a surface against the datum axis, "
+        "not a beam deviation or an edge thickness difference: a limit row must state a tilt.",
+        ELEMENT_CONTEXT, (_ISO_TEXT,)),
+    MetricDef(
+        "imperfection_size_mm", FAMILY, SURFACE, "mm", "Requested surface imperfection size",
+        "The size A of the ISO 10110-7 text 5/N x A of the lens spec (imperfections), in mm: the square root of the area of "
+        "the largest allowed imperfection. The number N, the total area and the terms for coatings, scratches and edge "
+        "chips are in details.reading. It is no scratch-dig number. A visibility class (5/T3) states no size "
+        "(NO_IMPERFECTION_SIZE).",
+        SURFACE_CONTEXT, (_ISO_TEXT,)),
 )
 
 
@@ -316,6 +333,31 @@ def _slope_error(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequ
         context=context, details=details)
 
 
+def _spec_text(metric_id: str, subject: Subject, context: dict[str, Any], what: str, term: str,
+               stated: rq.Declaration | None, no_term: str = "UNINTERPRETED_DECLARATION") -> Measurement:
+    """The ``term`` of an ISO 10110 text of the lens spec (``no_term``: the reason when the text states none)."""
+
+    if stated is None:
+        return _not_requested(metric_id, subject, f"No {what} is stated for {subject.subject_id} (lens spec).", context)
+    reading = stated.reading or iso10110.unread("NO_CODE", "it has no code")
+    details = {"text": stated.text, "reading": reading, "source": stated.source}
+    if reading["indication"] is None:
+        return _missing(metric_id, subject, "UNINTERPRETED_DECLARATION", f"{subject.subject_id}: {stated.text!r} is not "
+                        f"interpreted: {reading['message']}.", context, details)
+    conversion = f"{stated.text!r} states {iso10110.reading_text(reading)}"
+    if term not in reading["terms"]:
+        return _missing(metric_id, subject, no_term, f"{subject.subject_id}: {conversion}, which gives no {what}.", context,
+                        details)
+    value = reading["terms"][term]
+    return Measurement(metric_id, subject, EXACT, value=Decimal(value["value"]), context=context, details=details,
+                       message=f"{subject.subject_id} requests a {what} of {value['value']} {value['unit']}.",
+                       conversion=conversion)
+
+
+def _declared(declarations: Sequence[rq.Declaration], field: str) -> rq.Declaration | None:
+    return next((d for d in declarations if d.field == field), None)
+
+
 def measure(parts: Sequence[lm.LensPart], part_requirements: Mapping[str, rq.PartRequirements] | None,
             problems: Sequence[lm.ElementProblem] = ()) -> list[Measurement]:
     """Every screening measurement of ``parts`` (one per metric and subject) from their requirements
@@ -330,10 +372,17 @@ def measure(parts: Sequence[lm.LensPart], part_requirements: Mapping[str, rq.Par
         hx, hy = (Decimal(t) for t in part.outline.half_widths_text)
         out.append(_element_tolerance("outline_tolerance_mm", "outline", part, req.outline_tolerance,
                                       2 * min(hx, hy)))
+        out.append(_spec_text("centring_tilt_arcsec", Subject(LENS_ELEMENT, part.element_id, element_id=part.element_id),
+                              part_context(part), "centring tilt", "tilt",
+                              _declared(req.declarations, "centering")))
         for surface in part.surfaces:
             surface_req = req.surface(surface.surface_id)
             out.append(_radius_tolerance(part, surface, surface_req))
             out.append(_form_pv(part, surface, surface_req))
             out.append(_slope_error(part, surface, surface_req))
+            out.append(_spec_text("imperfection_size_mm", surface_subject(part.element_id, surface.surface_id),
+                                  surface_context(part, surface), "surface imperfection size", "size",
+                                  _declared(surface_req.declarations, f"surfaces.{surface.surface_id}.imperfections"),
+                                  "NO_IMPERFECTION_SIZE"))
     out += problem_measurements(problems, METRICS, "tolerance screening")
     return out

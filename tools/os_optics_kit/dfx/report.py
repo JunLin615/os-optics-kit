@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from .. import workflow_common as wc
+from .. import iso10110, workflow_common as wc
 from . import profile as pf
 from .model import FAMILIES
 
@@ -39,7 +39,8 @@ def build_report(body: Mapping[str, Any], inputs: Mapping[str, Any], tool: Mappi
 
     return {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "tool": dict(tool), "inputs": dict(inputs),
             "profile": body["profile"], "selection": body["selection"], "summary": body["summary"],
-            "coverage": body["coverage"], "rows": body["rows"], "sources": body["sources"],
+            "coverage": body["coverage"], "rows": body["rows"], "spec_texts": list(body.get("spec_texts") or []),
+            "sources": body["sources"],
             "notices": body["notices"]}
 
 
@@ -197,6 +198,14 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         if skipped:
             lines += [f"Not applicable ({len(skipped)} rows):", ""]
             lines += _not_applicable(skipped)
+    texts = report.get("spec_texts") or []
+    if texts:
+        lines += ["## Texts of the lens spec", "", "Converted to fixed units. A text is compared with a limit only where a rule "
+                  "of the profile uses centring_tilt_arcsec (4/) or imperfection_size_mm (5/).", ""]
+        lines += _table(("element", "field", "text", "states"),
+                        [(text["element_id"], text["field"], text["text"],
+                          iso10110.reading_text(text["reading"]) if "reading" in text else "not converted: no ISO 10110 code")
+                         for text in texts])
     lines += ["## Coverage", ""]
     unselected = [f["family"] for f in families if not f["selected"]]
     lines += [f"Families not selected: {', '.join(unselected) if unselected else 'none'}.", ""]

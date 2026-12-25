@@ -32,7 +32,8 @@ class Inputs:
     lens ``selection`` (``lens_source.Selection``), the run freshness record (``None`` unless the source is a run)
     and the run's recorded ``rays`` (``incidence.RunRays``),
     the plan facts (``dfa.PlanFacts`` or ``None``), the requirements document and the lens spec (``None`` when not
-    given), with the names and hashes of the files they came from."""
+    given), with the names and hashes of the files they came from. ``notices``: entries of either file that were written
+    for another lens (``cad.part_ids``)."""
 
     source: dict
     document: dict
@@ -44,6 +45,7 @@ class Inputs:
     requirements_file: dict | None = None
     spec: Any = None
     spec_file: dict | None = None
+    notices: tuple[str, ...] = ()
 
     def record(self) -> dict[str, Any]:
         """The report's ``inputs`` block (JSON-safe; file names, never absolute paths)."""
@@ -162,7 +164,7 @@ def load(args: Any, *, families: Sequence[str] = ("DFM", "DFA", "DFT")) -> Input
     """Read every input named by the ``dfx check`` arguments (module docstring). ``families``: the selected families
     (the requirements and the lens spec are read whatever they are, so a bad file is refused alike)."""
 
-    from ..cad import lens_source, lens_spec
+    from ..cad import lens_source, lens_spec, part_ids
 
     source = Path(args.source)
     kind = source_kind(source)
@@ -223,10 +225,12 @@ def load(args: Any, *, families: Sequence[str] = ("DFM", "DFA", "DFT")) -> Input
 
         plan = dfa.load_plan(Path(plan_arg), revision, project=document)
 
+    notices: list[str] = []
     spec = spec_file = None
     if getattr(args, "spec", None) is not None:
         spec_path = Path(args.spec)
         spec = lens_spec.load_spec(spec_path)
+        notices += part_ids.notices(spec, selection, selection.element_ids)
         lens_spec.check_part_keys(spec, selection.lens_ids)
         spec_file = _file_record(spec_path, spec)
     requirements = requirements_file = None
@@ -235,12 +239,12 @@ def load(args: Any, *, families: Sequence[str] = ("DFM", "DFA", "DFT")) -> Input
 
         req_path = Path(args.requirements)
         requirements = req.load_requirements(req_path)
-        check = getattr(req, "check_part_keys", None)
-        if check is not None:
-            check(requirements, selection.lens_ids)
+        notices += part_ids.notices(requirements, selection, selection.element_ids)
+        req.check_part_keys(requirements, selection.lens_ids)
         requirements_file = _file_record(req_path, requirements)
     return Inputs(source=source_record, document=document, selection=selection, run=run, rays=rays, plan=plan,
-                  requirements=requirements, requirements_file=requirements_file, spec=spec, spec_file=spec_file)
+                  requirements=requirements, requirements_file=requirements_file, spec=spec, spec_file=spec_file,
+                  notices=tuple(notices))
 
 
 def _run_rays(run_dir: Path, document: dict, record: dict, configuration: str | None) -> incidence.RunRays:

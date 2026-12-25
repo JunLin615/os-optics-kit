@@ -52,8 +52,8 @@
       "pages": [
         "tools/cad/export.md"
       ],
-      "tokens": 896,
-      "sha256": "c8f2146a19ac215bd0638815140bfc864bde3fb254d4fae1a303ca9fef51f48e"
+      "tokens": 899,
+      "sha256": "509c24dbe1f98d21d6065a7142a0b04b461a01a03d1d7314379b485d8238fc73"
     },
     {
       "name": "candidates",
@@ -186,8 +186,8 @@
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
-      "tokens": 896,
-      "sha256": "0e8192f0cc3769df69191453af4077eebe5040466bad1ba919011884a8eed1cd"
+      "tokens": 899,
+      "sha256": "1b701c241abcc320dc7c6fc97a7e5898be340c1de0bb35a385a40f689615c171"
     },
     {
       "name": "edit",
@@ -746,13 +746,13 @@
     },
     {
       "path": "tools/cad.md",
-      "sha256": "c8f2146a19ac215bd0638815140bfc864bde3fb254d4fae1a303ca9fef51f48e",
-      "tokens": 896
+      "sha256": "509c24dbe1f98d21d6065a7142a0b04b461a01a03d1d7314379b485d8238fc73",
+      "tokens": 899
     },
     {
       "path": "tools/cad/export.md",
-      "sha256": "af8d553d4c779aded9e93fbce1994e92bac785291c9f223b4928c8478fd2bafd",
-      "tokens": 899
+      "sha256": "5996f960e669190227c85df001e73f0b92b346856719531c2861baeee63db2a1",
+      "tokens": 881
     },
     {
       "path": "tools/candidates.md",
@@ -771,8 +771,8 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "0e8192f0cc3769df69191453af4077eebe5040466bad1ba919011884a8eed1cd",
-      "tokens": 896
+      "sha256": "1b701c241abcc320dc7c6fc97a7e5898be340c1de0bb35a385a40f689615c171",
+      "tokens": 899
     },
     {
       "path": "tools/dfx/pose.md",
@@ -801,7 +801,7 @@
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "b6f2bb9733436cbb9b0ee7121c7d92d68d9e9da13cc4abef793e8149050ddda3",
+      "sha256": "0e80d488315f1c54fa2aaacae92f0792926e68f0d722127336f6a7cdb8c5fc3b",
       "tokens": 899
     },
     {

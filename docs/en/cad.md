@@ -258,6 +258,7 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 
 | Field | Meaning |
 | --- | --- |
+| `part_id` (in `parts` only) | the lens the entry was [written for](#the-lens-an-entry-was-written-for) |
 | `part_number`, `revision`, `title` | title block; the part number also names the files (default: the element id with `/` and `:` as `-`) |
 | `material` | a designation text, or `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`, `centre_thickness_tolerance` | a number (± mm) or `{"plus": , "minus": }` (mm); a rectangle's applies to both widths |
@@ -279,6 +280,39 @@ is a **quotation draft**: its status is `QUOTATION_DRAFT`, its drawing carries a
 `QUOTATION DRAFT - NOT FOR PRODUCTION` and a "Missing production data" box naming the fields, and
 `specification.missing` in `export.json` lists them. Without `--spec` every part is a draft, which is how to ask for
 a first quotation.
+
+### The lens an entry was written for
+
+The keys of `parts` are element ids, and after an edit the same id can name another lens. State the
+[part ID](#what-is-written) each entry was written for, and the kit notices:
+
+```json
+"parts": {"L1": {"part_id": "P-1A2B3C4D5E", "centre_thickness_tolerance": 0.05}}
+```
+
+`cad spec` writes the part IDs. Without `--from` it starts a spec with one entry per lens. With `--from` it takes your spec, or
+a requirements file of `dfx check`, and puts each entry at the lens it was written for:
+
+```bash
+os-optics-kit cad spec design.json --out spec.json
+os-optics-kit cad spec edited.json --from spec.json --out spec-new.json
+```
+
+It prints what it did with each entry: `KEPT`, `MOVED`, `RECORDED` (the entry stated no part ID: it is taken as written for the lens
+that has its id now), `ADDED` (a lens without an entry), or the two that need you and make the status `INCOMPLETE` (exit 2):
+`CHECK`, the lens itself has changed, and `LEFT_OUT`, the entry's lens is no longer in the design. A `MOVED` entry
+needs you too when it names surfaces and its glass is now at another place in a cemented lens, or has left it: S2 can then be the
+other face. The file given with `--from` is not modified.
+
+| Command | An entry states another part ID than the lens has |
+| --- | --- |
+| `cad export` | refused (`SPEC_PART_MISMATCH`, exit 4, nothing written) when a lens you selected is concerned |
+| `export manufacturing` | refused in the same way, for the spec and the requirements file |
+| `dfx check` | a report with a notice; the entry is used at its element id all the same |
+
+The message says which lens the entry was written for, where that lens is now, and the next step. If the lens has moved, run
+`cad spec --from`. If the lens itself has changed, check the entry's values for it and then set the entry's `part_id` to the new
+one. `part_id` is optional, and an entry without it is used by its element id alone.
 
 ### ISO 10110 texts
 
@@ -308,9 +342,13 @@ read does not make a part or a drawing conform to the standard.
 
 ### What is written
 
-Each part has a **part ID**, such as `P-6A158449F2`. It is made from the nominal part itself: glass, thickness, outline, surfaces
-and coatings. It is the same in `export.json`, on the drawing, in the STEP product's description and in the table of
+Each part has a **part ID**, such as `P-E681D9B5F9`. It is made from the nominal part itself: glass, thickness, outline, surfaces
+with their diffractive structure, and coating ids. The glass counts with its id and its refractive index data, so two Project
+glasses of one name with different data give different part IDs. How a number is written (`1.50` or `1.5`) makes no difference. The
+names, valid band, absorption and thermal data of the glass are not part of it. The part ID is the same in `export.json`, on the drawing, in the STEP product's description and in the table of
 `export manufacturing`. It stays when an edit renumbers the elements. A changed part gets a new one, and equal parts share one.
+Files written by a development version of the kit before the index data and the diffractive structure counted state other IDs for the
+same parts: export them again before you compare.
 
 - `<part number>.step`: the nominal solid in millimetres, in the part frame (+Z along the element's model axis from
   S1, S1's vertex at the origin; the Project may mount it reversed), with the part number as its product and the glass as its material. Planes, spheres, circular cylinders,
@@ -348,7 +386,7 @@ and coatings. It is the same in `export.json`, on the drawing, in the STEP produ
 | `QUOTATION_DRAFT`: all exported, some as drafts | 2 |
 | `INCOMPLETE`: some elements `UNSUPPORTED`, or without their drawing (`INCOMPLETE`) | 2 |
 | `NOTHING_EXPORTED`: no element could be exported | 2 |
-| refused (unknown id, invalid spec, `PART_FILE_CONFLICT` for two parts with one file name, `OUTPUT_EXISTS`) | 4 |
+| refused (unknown id, invalid spec, `SPEC_PART_MISMATCH`, `PART_FILE_CONFLICT` for two parts with one file name, `OUTPUT_EXISTS`) | 4 |
 
 The same Project and spec give byte-identical files. `--overwrite` replaces an earlier export's `.step`, `.pdf`,
 `.dxf` and `export.json` in `--out` and never an input.
@@ -366,7 +404,7 @@ It writes `manufacturing.json`, `manufacturing.csv` and `manufacturing.md`: one 
 surface table values (radii, centre thickness, clear and mechanical diameters, glass, n_d, V_d), the edge thickness and
 sags of the part (before chamfering), and the spec's tolerances and [ISO 10110 texts](#iso-10110-texts), as written and in
 fixed units (`reading` in the JSON, the `*_converted` columns of the CSV). A form in fringe spacings names the wavelength it was
-converted with. A chamfer in the requirements file
+converted with, and a test diameter that the requirements file states beside a form text stands with it. A chamfer in the requirements file
 replaces the spec's. Each field states its source; a field no input states
 is listed in `loss-log.json` as `SPEC_FIELD_MISSING`. n_d is written only when the glass's declared validity band holds
 the d line, and V_d only when it holds the d, F and C lines (vacuum wavelengths): a value extrapolated beyond the band

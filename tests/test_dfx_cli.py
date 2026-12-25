@@ -494,6 +494,29 @@ class EngineChamferAndOverrun(unittest.TestCase):
 
 
 @requires_engine
+class EngineSpecTexts(unittest.TestCase):
+    """The ISO 10110 texts of the lens spec are in the report in fixed units, whatever the profile compares."""
+
+    def test_report(self) -> None:
+        with TempDir() as tmp:
+            spec = fx.write_json(tmp / "spec.json", {
+                "schema": "os-optics-kit.lens-spec", "schema_version": 1,
+                "defaults": {"centering": "4/ 2'", "material": {"stress_birefringence": "0/ 20"},
+                             "surfaces": {"*": {"imperfections": "5/ 60-40", "roughness": "Rq 2 nm"}}}})
+            code, _, err = invoke(dfx_tool.main, ["check", str(ROOT / "docs/examples/dfx/project.json"), "--family", "dfm",
+                                                  "--spec", str(spec), "--out", str(tmp / "out")])
+            self.assertEqual(code, 0, err)
+            report = json.loads((tmp / "out" / "dfx.json").read_text(encoding="utf-8"))
+            markdown = (tmp / "out" / "dfx.md").read_text(encoding="utf-8")
+        found = {text["field"]: text for text in report["spec_texts"] if "S2" not in text["field"]}
+        self.assertEqual(found["centering"]["reading"]["terms"], {"tilt": {"value": "120", "unit": "arcsec"}})
+        self.assertEqual(found["material.stress_birefringence"]["reading"]["terms"]["path_difference"]["unit"], "nm/cm")
+        self.assertIsNone(found["surfaces.S1.imperfections"]["reading"]["indication"])
+        self.assertNotIn("reading", found["surfaces.S1.roughness"])
+        self.assertIn("| A1 | centering | 4/ 2' | tilt 120 arcsec |", markdown)
+
+
+@requires_engine
 class EngineNarrowInflections(unittest.TestCase):
     """The PR #117 review case through the CLI: the example Project with S1 a paraboloid-based asphere whose
     tangential curvature is negative only on (12.511, 12.517) mm. Its two inflections are counted, so the inflection
