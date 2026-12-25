@@ -350,9 +350,9 @@ def warning_codes(imported: Imported, k: int = 0) -> list:
 def check_rays(test, imported: Imported, path: Path, *, waist_mm, inside, classes):
     """Engine pupil rays of the element alone against lines through the read-back B-Rep: every ray launched more than
     ``RIM_BAND_MM`` from the rim meets the glass in the Engine (an event on one of the element's surfaces; a ray that
-    meets no surface ends ``NOT_FOLLOWED``) exactly when its line meets the B-Rep and ``inside(x, y)`` (element frame)
-    says it should; the rays the Engine follows agree with the OCCT trace event by event (``trace_and_compare``) and
-    reach the plane. ``classes`` maps a name to a test ``(x, y) -> bool``; each class must hold at least one ray.
+    meets no surface ends ``NOT_FOLLOWED``, and goes on in the branch beside the lens where the Engine traces that light)
+    exactly when its line meets the B-Rep and ``inside(x, y)`` (element frame) says it should; the rays the Engine
+    follows agree with the OCCT trace event by event (``trace_and_compare``) and reach the plane. ``classes`` maps a name to a test ``(x, y) -> bool``; each class must hold at least one ray.
     Returns the counts."""
     instance = imported.element()["instance_id"]
     rays, plane_at, z = engine_rays(test, imported, waist_mm=waist_mm, lead_mm=10.0, plane_z_mm=40.0)
@@ -366,7 +366,9 @@ def check_rays(test, imported: Imported, path: Path, *, waist_mm, inside, classe
         verdict = inside(x, y)
         if verdict is None:
             continue
-        in_engine = any(sid and sid.startswith(f"{instance}/") for sid in ray["surface_ids"])
+        # step 0 is the source, or the surface a branch starts at -- the light beside the lens is a branch born at its
+        # first face (os-optics d1a2aeb) -- not an event on it
+        in_engine = any(sid and sid.startswith(f"{instance}/") for sid in ray["surface_ids"][1:])
         in_brep = bool(brep.hits(launch, tuple(ray["directions"][0])))
         test.assertEqual(in_engine, in_brep, f"ray from local ({x:.4f}, {y:.4f}): Engine glass {in_engine}, CAD {in_brep}")
         test.assertEqual(in_brep, verdict, f"ray from local ({x:.4f}, {y:.4f}): CAD glass {in_brep}")
