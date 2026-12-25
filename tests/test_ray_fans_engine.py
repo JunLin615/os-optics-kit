@@ -69,6 +69,18 @@ def _run(project: dict, base: Path) -> Path:
     return run_dir
 
 
+def _in_process(argv: list[str], **_options) -> subprocess.CompletedProcess:
+    """A runner for ray_fans: the same engine command with the same output, in this process. Every command in a process
+    of its own starts Python and imports the engine again, ten times what reading a run takes. The ideal lens's first
+    plane and its command line are read that way, as the kit does."""
+    from os_optics import cli
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(argv[argv.index("results"):])
+    return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
+
+
 def _ideal_project() -> dict:
     """The ideal lens with fields at several azimuths and rolls, three planes before focus and one after it."""
     project = json.loads((ROOT / "cases/ideal-lens-focus/project.json").read_text(encoding="utf-8"))
@@ -193,7 +205,7 @@ class RayFansOfAnIdealLens(unittest.TestCase):
 
     def test_a_plane_facing_the_source_keeps_the_sign_and_a_decentred_plane_keeps_the_fans(self):
         for monitor in ("flipped", "decentred"):
-            document = ray_fans.build(self.run_dir, monitor, paths=["AX#0"])
+            document = ray_fans.build(self.run_dir, monitor, paths=["AX#0"], runner=_in_process)
             path = document["paths"][0]
             with self.subTest(monitor=monitor):
                 self.assertEqual(path["light_along_normal"], monitor != "flipped")
@@ -202,7 +214,8 @@ class RayFansOfAnIdealLens(unittest.TestCase):
 
     def test_a_plane_after_focus_gives_a_negative_longitudinal_aberration(self):
         # the rays have crossed the chief ray 2 mm before the plane: longitudinal -2 mm, transverse sign reversed
-        paths = {p["source_id"]: p for p in ray_fans.build(self.run_dir, "after")["paths"]}
+        document = ray_fans.build(self.run_dir, "after", runner=_in_process)
+        paths = {p["source_id"]: p for p in document["paths"]}
         for name, theta in (("AX", 0.0), ("F0", FIELD_DEG), ("F20", FIELD_DEG), ("F90", FIELD_DEG)):
             path = paths[name]
             with self.subTest(field=name):
@@ -275,8 +288,8 @@ class RayFansWithVignettingAndFolds(unittest.TestCase):
         clipped = copy.deepcopy(project)
         clipped["optical_models"][0]["model"]["clear_radius_mm"] = "0.8"
         clipped_run = _run(clipped, base / "clipped")
-        cls.open = ray_fans.build(open_run, "before")["paths"][0]
-        cls.clipped = ray_fans.build(clipped_run, "before")["paths"][0]
+        cls.open = ray_fans.build(open_run, "before", runner=_in_process)["paths"][0]
+        cls.clipped = ray_fans.build(clipped_run, "before", runner=_in_process)["paths"][0]
         mirror = json.loads((ROOT / "cases/mirror-alignment/project.json").read_text(encoding="utf-8"))
         mirror["targets"] = []
         cls.mirror_run = _run(mirror, base / "mirror")
@@ -298,11 +311,11 @@ class RayFansWithVignettingAndFolds(unittest.TestCase):
 
     def test_a_reflected_path_is_refused_with_the_reason(self):
         with self.assertRaises(ray_fans.FanError) as caught:
-            ray_fans.build(self.mirror_run, "near", paths=["SRC#0"])
+            ray_fans.build(self.mirror_run, "near", paths=["SRC#0"], runner=_in_process)
         self.assertEqual(caught.exception.code, "PUPIL_FRAME_UNRESOLVED")
         self.assertIn("reflected", str(caught.exception))
         with self.assertRaises(ray_fans.FanError) as caught:
-            ray_fans.build(self.mirror_run, "near")
+            ray_fans.build(self.mirror_run, "near", runner=_in_process)
         self.assertEqual(caught.exception.code, "NO_FANS")
         self.assertIn("PUPIL_FRAME_UNRESOLVED", str(caught.exception))
 
@@ -339,7 +352,7 @@ class RayFansWhenEveryRingIsVignetted(unittest.TestCase):
         plane["aperture"]["radius_mm"] = 20.0
         plane["pose"]["position_mm"][0] = FOCUS_X - 5.0
         cls.run_dir = _run(project, Path(cls.tmp.name) / "vignetted")
-        cls.collected = ray_fans.collect(cls.run_dir, "before")
+        cls.collected = ray_fans.collect(cls.run_dir, "before", runner=_in_process)
         cls.document = ray_fans.assemble(cls.collected)
 
     @classmethod
@@ -357,7 +370,7 @@ class RayFansWhenEveryRingIsVignetted(unittest.TestCase):
         self.assertEqual(details["rings"]["rays_per_ring"], 12)
         self.assertGreater(min(details["nearest_ray_deg"].values()), 1.0)
         with self.assertRaises(ray_fans.FanError) as caught:
-            ray_fans.build(self.run_dir, "before", paths=["A20#0"])
+            ray_fans.build(self.run_dir, "before", paths=["A20#0"], runner=_in_process)
         self.assertEqual(caught.exception.code, "FAN_AXIS_NOT_SAMPLED")
         with self.assertRaises(ray_fans.FanError) as caught:
             ray_fans.assemble(dict(self.collected, selected=["A20#0"]))
@@ -398,7 +411,8 @@ class RayFansOfARealLensTurnedAboutItsAxis(unittest.TestCase):
         turned["nominal_pose"]["position_mm"] = [x, y * math.cos(a) - z * math.sin(a), y * math.sin(a) + z * math.cos(a)]
         project["components"] = [c for c in project["components"] if c["optical_role"] != "source"] + [field, turned]
         run_dir = _run(project, Path(cls.tmp.name) / "turned")
-        cls.paths = {p["source_id"]: p for p in ray_fans.build(run_dir, "image_plane")["paths"]}
+        document = ray_fans.build(run_dir, "image_plane", runner=_in_process)
+        cls.paths = {p["source_id"]: p for p in document["paths"]}
 
     @classmethod
     def tearDownClass(cls):
@@ -434,9 +448,9 @@ def _native(project_file: Path, class_id: str, instance_id: str, position: str, 
         raise AssertionError(f"native build {class_id} failed: {done.stdout[-400:]} {done.stderr[-400:]}")
 
 
-def _imaging(run_dir: Path, base: Path, request: dict) -> dict:
+def _imaging(run_dir: Path, base: Path, request: dict, monitor: str = "image") -> dict:
     (base / "imaging-request.json").write_text(json.dumps(request), encoding="utf-8")
-    done = subprocess.run([sys.executable, "-m", "os_optics", "results", "imaging", str(run_dir), "--monitor", "image",
+    done = subprocess.run([sys.executable, "-m", "os_optics", "results", "imaging", str(run_dir), "--monitor", monitor,
                            "--request", str(base / "imaging-request.json")], capture_output=True, text=True)
     if done.returncode != 0:
         raise AssertionError(f"results imaging failed: {done.stderr[-800:]}")
@@ -504,9 +518,9 @@ class EngineSpotOfTheSameLight(unittest.TestCase):
         cls.fold_first = _imaging(cls.fold_run, base / "fold", {"crossing_index": 0})
         cls.split_imaging = _imaging(cls.split_run, base / "split", {})
         # the engine data of each run once, as build() collects it with an imaging document that states its run
-        cls.fold = dict(ray_fans.collect(cls.fold_run, "image"), run_identity=ray_fans.load_run_identity(cls.fold_run))
-        cls.split = dict(ray_fans.collect(cls.split_run, "image"),
-                         run_identity=ray_fans.load_run_identity(cls.split_run))
+        cls.fold, cls.split = (dict(ray_fans.collect(run, "image", runner=_in_process),
+                                    run_identity=ray_fans.load_run_identity(run, _in_process))
+                               for run in (cls.fold_run, cls.split_run))
 
     @classmethod
     def tearDownClass(cls):
@@ -590,10 +604,10 @@ class RayFansOnARealLens(unittest.TestCase):
                                "--out-dir", str(cls.run_dir)], capture_output=True, text=True)
         if not (cls.run_dir / "manifest.json").exists():
             raise unittest.SkipTest(f"aspheric-lens did not run (catalog?): {done.stderr[-300:]}")
-        imaging = subprocess.run([sys.executable, "-m", "os_optics", "results", "imaging", str(cls.run_dir),
-                                  "--monitor", "image_plane", "--request", str(case / "imaging-request.json")],
-                                 capture_output=True, text=True)
-        cls.document = ray_fans.build(cls.run_dir, "image_plane", imaging=json.loads(imaging.stdout))
+        # the case's request without its point spread functions and MTF: the engine's spots are the same numbers
+        request = json.loads((case / "imaging-request.json").read_text(encoding="utf-8")) | {"diffraction": False}
+        imaging = _imaging(cls.run_dir, base, request, monitor="image_plane")
+        cls.document = ray_fans.build(cls.run_dir, "image_plane", imaging=imaging, runner=_in_process)
 
     @classmethod
     def tearDownClass(cls):
