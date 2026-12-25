@@ -473,9 +473,18 @@ def _position_indices(op, member):
     return [str(i) for i, component in enumerate(direction) if abs(component) > AXIS_TOLERANCE]
 
 
+def _writes_member_pose(op):
+    """Whether an absolute write replaces the pose of a member of the unit ``model_id``."""
+    if op.get("op") == "set_optical_model_value":
+        parts = str(op.get("path")).split("/")
+        return parts[1:2] == ["members"] and parts[3:4] in ([], ["pose"])
+    return op.get("op") == "update_optical_model" and "model" in (op.get("changes") or {})
+
+
 def check_pose_writes(parameters, members, *, code):
     """Track sampled vectors in edit order. A later absolute write replaces even axes without a placeholder."""
     sampled = {}
+    moved_units = {}  # unit's optical model -> the parameter whose transform_member moves one of its members
     for parameter in parameters:
         name = parameter["name"]
         for op in parameter["ops"]:
@@ -492,6 +501,12 @@ def check_pose_writes(parameters, members, *, code):
                 if has_placeholder(op.get("rotation")):
                     sampled[element, "quaternion_wxyz"] = {None: name}
                 continue
+            if op.get("op") == "transform_member":
+                moved_units[op.get("model_id")] = name
+            elif _writes_member_pose(op) and op.get("model_id") in moved_units:
+                raise wc.WorkflowError(code, f"parameter {name!r}: {op['op']} overwrites the member pose of "
+                                       f"{op['model_id']!r} sampled by {moved_units[op['model_id']]!r}; "
+                                       "use transform_member")
             for element, key, index, value in _pose_assignments(op):
                 if not isinstance(element, str):
                     continue
