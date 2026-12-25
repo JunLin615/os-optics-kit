@@ -331,8 +331,9 @@ class EditFileTests(unittest.TestCase):
     def test_describe_refuses_a_file_that_is_no_project(self):
         """``os-optics project example > p.json`` without a catalog leaves the Engine's error document in the file."""
         other = self.base.with_name("not-a-project.json")
-        for text, code in (('{"status": "ERROR", "problems": []}', "PROJECT_INVALID"), ("{,}", "JSONDecodeError")):
-            other.write_text(text, encoding="utf-8")
+        for data, code in ((b'{"status": "ERROR", "problems": []}', "PROJECT_INVALID"), (b"{,}", "JSONDecodeError"),
+                           (b"\x89PNG\r\n\x1a\n", "JSONDecodeError")):
+            other.write_bytes(data)
             exit_code, out, err = invoke(ep.main, [str(other), "--describe"])
             self.assertEqual((exit_code, out), (4, None))
             error = json.loads(err)["error"]

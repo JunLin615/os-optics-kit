@@ -1095,7 +1095,8 @@ def verify_case(name, out_dir, env, *, root=None, update_expected=False, overwri
             manifest = None
         image_differences = compare_images_run(images.get("run"), manifest)
         entry["baseline_checks"]["image_run"] = "MISMATCH" if image_differences else "MATCH"
-        if image_differences and not entry["differences"]:
+        if not entry["differences"] and [(diff["field"], diff["actual"] is None) for diff in image_differences] \
+                == [("images.run.engine_input_hash", False)]:
             entry["note"] = IMAGE_RUN_NOTE
         entry["differences"] += image_differences
     entry["result"] = "MISMATCH" if entry["differences"] else "MATCH"
