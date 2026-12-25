@@ -96,6 +96,29 @@ def test_solve_not_converged_when_budget_runs_out():
     assert out["evaluations"] == 4
 
 
+def test_the_budget_a_failed_solve_asks_for_is_enough():
+    """Two compensators, a bowl: the message says how many evaluations a sweep takes, and twice that solves it."""
+    import re
+
+    pair = [{**COMP, "name": name, "bounds": [-400.0, 400.0], "tolerance": 2.0} for name in ("steer_x", "steer_y")]
+
+    def bowl(o):
+        return ((o["steer_x"] - 22.0) / 10) ** 2 + ((o["steer_y"] + 67.0) / 10) ** 2
+
+    short = cm.solve(bowl, pair, max_evaluations=40, max_sweeps=4, cost_tolerance=1e-6)
+    message = short["reason"]["message"]
+    assert short["state"] == cm.FAILED and "raise compensation.max_evaluations" in message
+    sweep = int(re.search(r"takes about (\d+)", message)[1])
+    assert cm.solve(bowl, pair, max_evaluations=2 * sweep, max_sweeps=4, cost_tolerance=1e-6)["state"] == cm.SOLVED
+    one = cm.solve(lambda o: (o["steer_x"] - 22.0) ** 2, pair[:1], max_evaluations=5, max_sweeps=4, cost_tolerance=1e-6)
+    alone = one["reason"]["message"]  # one compensator settles in one search: it is not asked for two
+    search = int(re.search(r"the search takes about (\d+)", alone)[1])
+    assert cm.solve(lambda o: (o["steer_x"] - 22.0) ** 2, pair[:1], max_evaluations=search + 1, max_sweeps=4,
+                    cost_tolerance=1e-6)["state"] == cm.SOLVED
+    capped = cm.solve(bowl, pair, max_evaluations=200, max_sweeps=1, cost_tolerance=0.0)
+    assert "raise compensation.max_sweeps" in capped["reason"]["message"]
+
+
 # --------------------------------------------------------------------------------------------- compensate
 
 def test_compensate_records_three_stages(monkeypatch, tmp_path):

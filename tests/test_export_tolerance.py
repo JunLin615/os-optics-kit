@@ -199,6 +199,37 @@ class SmallStudyTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertAlmostEqual(rows["R2"]["inverse_tolerance"], 0.06, places=12)
 
+    def test_a_parameter_near_an_extremum_is_budgeted_to_second_order(self):
+        # A decentre of a centred lens: the first derivative is round-off, the spot grows with the square.
+        def near_extremum(document):
+            document["sensitivities"][1].update(
+                derivative=-5e-14, flags=["NEAR_EXTREMUM"], second_difference=20.0,
+                second_difference_unit="mm/mm^2")
+
+        edit_json(self.sens / "summary.json", near_extremum)
+        code, *_ = self.export()
+        self.assertEqual(code, 0)
+        budget = report(self.out)["budgets"][0]
+        row = {r["parameter"]: r for r in budget["rows"]}["L1_decentre_x"]
+        self.assertAlmostEqual(row["contribution"], 20.0 * 0.04 ** 2 / 2, places=12)  # 0.016 mm at 40 um
+        self.assertAlmostEqual(budget["rss_total"], math.hypot(0.03, 0.016), places=12)
+        inverse_mm = row["inverse_tolerance"] * 1e-3
+        self.assertAlmostEqual(20.0 * inverse_mm ** 2 / 2, math.sqrt(0.5) * 0.03, places=12)
+        self.assertEqual((row["second_difference"], row["second_difference_unit"]), (20.0, "mm/mm^2"))
+        self.assertIn("second difference 20 mm/mm^2", (self.out / "tolerance-report.md").read_text(encoding="utf-8"))
+        flagged = [e for e in entries(self.out) if e["code"] == "SENSITIVITY_FLAGGED"]
+        self.assertIn("second-order contribution is approximate", flagged[-1]["detail"])
+
+    def test_a_round_off_derivative_gives_no_inverse_tolerance(self):
+        # A tilt that does not steer the beam: its derivative is round-off and has no NEAR_EXTREMUM flag.
+        edit_json(self.sens / "summary.json", lambda document: document["sensitivities"][1].update(
+            derivative=-4e-16, flags=["STEP_DEPENDENT"]))
+        self.assertEqual(self.export()[0], 0)
+        row = {r["parameter"]: r for r in report(self.out)["budgets"][0]["rows"]}["L1_decentre_x"]
+        self.assertAlmostEqual(row["contribution"], 0.0, places=15)
+        self.assertIsNone(row["inverse_tolerance"])
+        self.assertIn("less than 1e-9 of the margin", row["inverse_tolerance_reason"])
+
     def nominal_target(self, change, *, summary=None):
         """Edit the nominal ``spot`` row of samples/s0000/sample.json (and of summary.json with ``summary``)."""
         edit_json(self.tol / "samples" / "s0000" / "sample.json", lambda r: change(r["targets"][0]))
@@ -593,10 +624,12 @@ def _expected_budget(tol, sens, target):
     """``{parameter: contribution}`` from the two summaries, by hand (units: um -> um, mm -> mm, mrad -> mrad)."""
     tolerance = {p["name"]: max(abs(b) for b in p["distribution"]["bounds"])
                  for p in json.loads((tol / "summary.json").read_text(encoding="utf-8"))["parameters"]}
-    derivatives = {p["parameter"]: p["derivative"]
-                   for p in json.loads((sens / "summary.json").read_text(encoding="utf-8"))["sensitivities"]
-                   if p["target"] == target}
-    return {name: abs(derivatives[name] * t) for name, t in tolerance.items() if name in derivatives}
+    pairs = {p["parameter"]: p
+             for p in json.loads((sens / "summary.json").read_text(encoding="utf-8"))["sensitivities"]
+             if p["target"] == target}
+    return {name: abs(pairs[name]["derivative"] * t)
+            + (abs(pairs[name]["second_difference"]) * t * t / 2 if "NEAR_EXTREMUM" in pairs[name]["flags"] else 0.0)
+            for name, t in tolerance.items() if name in pairs}
 
 
 @requires_engine

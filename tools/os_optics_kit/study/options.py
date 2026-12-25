@@ -1,7 +1,7 @@
 """The execution options every study tool shares, and the documents a tool prints when it plans or is cancelled.
 
 CLI (``add_execution_options``): ``--workers N|auto`` (default 1: serial in this process; ``auto`` picks a count from
-the samples to run and their measured or assumed run time, see ``resources.suggest_workers``), ``--resume``
+the samples to run and their measured run time, see ``resources.suggest_workers``), ``--resume``
 (continue a planned or interrupted study in --out),
 ``--plan-only`` (write the plan and stop; ``os-optics-kit study run`` executes it), ``--time-limit-s S`` and
 ``--max-memory-mib M`` (per evaluation, enforced at Engine checkpoints), ``--ray-data full|summary`` (requested
@@ -29,7 +29,8 @@ EXIT_CODES = {"PLANNED": 0, "CANCELLED": CANCELLED_EXIT}
 
 #: What ``--workers auto`` does, for help texts.
 AUTO_HELP = ("auto: from the number of samples to run and their run time (the median of the study's completed "
-             "samples on --resume, else 0.2 s assumed), serial unless workers save time, at most 4")
+             "samples on --resume, else measured on the first samples, which run one at a time), serial unless "
+             "workers save time, at most 4")
 
 
 def workers_value(text):

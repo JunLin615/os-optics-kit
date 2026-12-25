@@ -414,9 +414,40 @@ def sync_directory(directory):
 def read_json(path):
     """The JSON document of a file. UTF-8, with or without a byte-order mark, and UTF-16 or UTF-32 read alike
     (``json.detect_encoding``): Windows PowerShell 5.1 writes UTF-16 with a mark for ``tool > file.json`` and UTF-8
-    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell."""
+    with a mark for ``-Encoding utf8``, and an agent's shell on Windows is that PowerShell. A file that is not JSON
+    raises a ``JSONDecodeError`` that names it."""
     with open(path, "rb") as handle:
-        return json.loads(handle.read())
+        data = handle.read()
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise json.JSONDecodeError(f"{path} is not valid JSON: {exc.msg}", exc.doc, exc.pos) from None
+    except UnicodeDecodeError as exc:  # an image, an archive: no text at all
+        raise json.JSONDecodeError(f"{path} is not valid JSON: it is not a text file ({exc.reason})", "", 0) from None
+
+
+def _schema(path):
+    """The ``schema`` of a JSON file, None for any other file."""
+    try:
+        document = read_json(path)
+    except (OSError, ValueError):
+        return None
+    return document.get("schema") if isinstance(document, dict) else None
+
+
+#: ``schema`` of a run's manifest.json: one design, or several configurations of it
+RUN_SCHEMAS = ("opensci.local_run", "opensci.local_configurations_run")
+
+
+def not_a_run(path, what="a run directory"):
+    """Why ``path`` is not ``what`` and the command that writes a run: the message for a refused path."""
+    path = Path(path)
+    if path.is_file() and _schema(path.parent / "manifest.json") in RUN_SCHEMAS:
+        return f'{path} is not {what}: it is a file of the run "{path.parent}"; give that folder'
+    found = "it does not exist" if not path.exists() else "it is a file" if path.is_file() \
+        else "it holds no manifest.json"
+    project = f'"{path}"' if path.is_file() and _schema(path) == "opensci.project" else "PROJECT.json"
+    return f"{path} is not {what}: {found}; 'os-optics project run {project} --out-dir RUN' writes a run"
 
 
 def run_catalog_identity(rows):
@@ -640,6 +671,21 @@ def configured(document, configuration_id, **naming):
     from os_optics.local.configurations import configured_project
 
     return configured_project(document, configuration_id).payload()
+
+
+def study_base(spec, document):
+    """``(base Project, {"configuration": id} or {})`` of a study: ``document`` in the ``configuration`` of its spec.
+    A Project with configurations needs one (``check_configuration``), else every sample would be refused."""
+    configuration = spec.get("configuration") if isinstance(spec, dict) else None
+    base = configured(document, configuration, option='"configuration" in the spec', path="configuration")
+    return base, {} if configuration is None else {"configuration": configuration}
+
+
+def in_configuration(document, configuration_id):
+    """``document`` as a saved result of its configuration ``configuration_id`` saw it (``configured``); ``document``
+    itself when no id is given or it no longer declares that configuration."""
+    declared = [c.get("configuration_id") for c in document.get("configurations") or [] if isinstance(c, dict)]
+    return configured(document, configuration_id) if configuration_id in declared else document
 
 
 def _problems(exc):
@@ -1112,12 +1158,20 @@ def freshness(project, run_dir, *, verify=True, catalog=None):
     ``problems``, whatever its hashes say: its stored outcome is not the one the run wrote, so no reader may take
     it as the current result of ``project``. That includes a run whose edited record the Engine can no longer read.
 
+    A run directory in a run of a Project with configurations (``RUN/configurations/<id>``) is compared with that
+    configuration of ``project``.
+
     ``run_dir`` may also be the run's files already read (``{file name: bytes}``; ``run_dir`` is then null in the
     result): the answer is about exactly those bytes."""
     from os_optics.local.freshness import RunNotReadable, run_freshness
 
     document = read_json(project) if isinstance(project, (str, Path)) else project
-    where = Path(run_dir).as_posix() if isinstance(run_dir, (str, os.PathLike)) else None
+    where = None
+    if isinstance(run_dir, (str, os.PathLike)):
+        from .run_configurations import configuration_of
+
+        where = Path(run_dir).as_posix()
+        document = in_configuration(document, configuration_of(run_dir))
     try:
         result = {"run_dir": where, **run_freshness(document, run_dir, verify=bool(verify), catalog=catalog)}
     except RunNotReadable:

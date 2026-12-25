@@ -63,7 +63,7 @@ def fake_evaluator(request, sample_dir, limits=None):
         "identity": {"engine_version": None, "engine_build_id": None, "catalog_version": None,
                      "project_hash": wc.canonical_digest(request["project"]), "input_hash": None,
                      "result_hash": hashlib.sha256(repr(value).encode()).hexdigest()},
-        "seconds": float(fake.get("seconds") or 0.001)})
+        "seconds": float(fake.get("seconds") or 0.001), "peak_memory_bytes": fake.get("peak_memory_bytes")})
     return record
 
 
@@ -217,6 +217,13 @@ class ResourceTests(unittest.TestCase):
         self.assertLess(why["expected_s"], why["expected_serial_s"])
         workers, _why = resources.suggest_workers(400, 2.0, 4.0, 1500, cpus=12, available_mib=3000)
         self.assertEqual(workers, 1)  # memory allows one worker only
+
+    def test_the_cost_of_further_samples_leaves_out_the_start_up(self):
+        seconds = resources.further_sample_seconds
+        self.assertEqual(seconds([1.5]), 0.0)  # may be start-up alone
+        self.assertEqual(seconds([resources.DEFAULT_STARTUP_S + 30.0]), 30.0)
+        self.assertEqual(seconds([3.0, 1.2]), 1.2)
+        self.assertEqual(seconds([0.01, 3.0, 1.2, 1.2]), 1.2)  # a refusal first: the second paid the start-up
 
 
 class StoreTests(unittest.TestCase):
@@ -964,8 +971,125 @@ class WorkerChoiceTests(unittest.TestCase):
             store.plan_study(fresh, header(), fake_requests([1.0, 2.0, 3.0]))
             summary = execute.execute_study(fresh, evaluator=FAKE, workers="auto")
             choice = store.read_study(fresh)["execution"]["workers_choice"]
-            self.assertEqual((summary.scheduler, choice["seconds_per_sample"], choice["seconds_per_sample_source"]),
-                             ("serial", resources.DEFAULT_SECONDS_PER_SAMPLE, "assumed"))
+            self.assertEqual((summary.scheduler, choice["workers"], choice["seconds_per_sample_source"]),
+                             ("serial", 1, "measured"))
+            self.assertLess(choice["seconds_per_sample"], resources.DEFAULT_SECONDS_PER_SAMPLE)
+            single = tmp / "single"  # nothing left to choose workers for
+            store.plan_study(single, header(), fake_requests([1.0]))
+            execute.execute_study(single, evaluator=FAKE, workers="auto")
+            choice = store.read_study(single)["execution"]["workers_choice"]
+            self.assertEqual((choice["seconds_per_sample"], choice["seconds_per_sample_source"]),
+                             (resources.DEFAULT_SECONDS_PER_SAMPLE, "assumed"))
+
+    def quick_start(self):
+        """Workers that count 0.4 s of start-up, at most two: worth it for eight samples of 0.3 s, not for quick ones."""
+        def suggest(samples, seconds=resources.DEFAULT_SECONDS_PER_SAMPLE, *, memory_mib=150.0, cpus=None,
+                    max_workers=2):
+            return resources.suggest_workers(samples, seconds, 0.4, memory_mib, cpus=4, available_mib=6000,
+                                             max_workers=max_workers)
+
+        return mock.patch.object(execute, "suggest_workers", suggest)
+
+    def test_auto_starts_no_more_workers_than_the_measured_memory_allows(self):
+        with TempDir() as tmp, self.quick_start():  # (6000 MiB available: one process of 4000 MiB fits)
+            needs = {f"s{k:04d}": {"peak_memory_bytes": 4000 * resources.MIB} for k in range(1, 9)}
+            store.plan_study(tmp / "s", header(), fake_requests([float(v) for v in range(1, 9)], sleep=0.3, extra=needs))
+            summary = execute.execute_study(tmp / "s", evaluator=FAKE, workers="auto")
+            self.assertEqual((summary.state, summary.scheduler, summary.ran), ("COMPLETED", "serial", 8))
+            choice = store.read_study(tmp / "s")["execution"]["workers_choice"]
+            self.assertEqual((choice["memory_mib"], choice["bounds"]["memory"]), (4000.0, 1))
+
+    def test_auto_measures_the_first_samples_and_hands_the_rest_to_workers(self):
+        values = [float(v) for v in range(1, 9)]
+        with TempDir() as tmp:
+            store.plan_study(tmp / "one", header(), fake_requests(values))
+            execute.execute_study(tmp / "one", evaluator=FAKE)
+            for scheduler in (None, "process"):
+                with self.subTest(scheduler=scheduler), self.quick_start():
+                    study_dir = tmp / f"auto-{scheduler}"
+                    store.plan_study(study_dir, header(), fake_requests(values, sleep=0.3))
+                    progress = []
+                    summary = execute.execute_study(study_dir, evaluator=FAKE, workers="auto", scheduler=scheduler,
+                                                    on_progress=lambda event: progress.append(event["done"]))
+                    self.assertEqual((summary.state, summary.scheduler, summary.workers, summary.ran),
+                                     ("COMPLETED", "process", 2, 8))
+                    self.assertEqual(basis(study_dir), basis(tmp / "one"))
+                    ids = [entry["sample_id"] for entry in store.read_plan(study_dir)]
+                    self.assertEqual((events(study_dir, "started"), progress), (ids, list(range(1, 9))))
+                    execution = store.read_study(study_dir)["execution"]
+                    choice = execution["workers_choice"]
+                    self.assertEqual((execution["scheduler"], execution["workers"], execution["blas_threads"]),
+                                     ("process", 2, 1))
+                    self.assertEqual((choice["workers"], choice["seconds_per_sample_source"],
+                                      choice["measured_samples"], choice["samples"]), (2, "measured", 2, 6))
+                    self.assertGreaterEqual(choice["seconds_per_sample"], 0.3)
+                    ran_by = [store.read_record(study_dir, sample_id)["worker"] for sample_id in ids]
+                    self.assertEqual(ran_by[0] == execute.worker_name(), scheduler is None)
+                    self.assertEqual(len(set(ran_by[:2])), 1)
+                    self.assertNotIn(execute.worker_name(), ran_by[2:])
+
+    def test_auto_does_not_take_the_start_up_for_the_cost_of_every_sample(self):
+        with TempDir() as tmp, self.quick_start():
+            requests = fake_requests([float(v) for v in range(1, 9)], extra={"s0001": {"sleep": 0.5}})
+            store.plan_study(tmp / "study", header(), requests)
+            summary = execute.execute_study(tmp / "study", evaluator=FAKE, workers="auto")
+            self.assertEqual((summary.scheduler, summary.workers, summary.ran), ("serial", 1, 8))
+
+    def test_auto_stays_in_this_process_after_a_stop_or_with_an_evaluator_workers_cannot_import(self):
+        with TempDir() as tmp, self.quick_start():
+            requests = fake_requests([float(v) for v in range(1, 9)], sleep=0.3, outcomes={"s0002": "FAIL"})
+            store.plan_study(tmp / "stop", header(), requests)
+            summary = execute.execute_study(tmp / "stop", evaluator=FAKE, workers="auto", stop_on=["FAIL"])
+            self.assertEqual((summary.scheduler, summary.ran, summary.stopped_by), ("serial", 2, "s0002"))
+            store.plan_study(tmp / "closure", header(), requests[:4])
+            summary = execute.execute_study(tmp / "closure", evaluator=closure_evaluator(1.0), workers="auto")
+            self.assertEqual((summary.scheduler, summary.states), ("serial", {"COMPLETED": 4}))
+
+    def test_a_study_interrupted_when_the_workers_take_over_resumes_without_loss_or_repetition(self):
+        with TempDir() as tmp, self.quick_start():
+            study_dir = tmp / "study"
+            store.plan_study(study_dir, header(), fake_requests([float(v) for v in range(1, 9)], sleep=0.3))
+            with mock.patch.object(execute, "resolve_catalog", side_effect=[[], KeyboardInterrupt]):
+                summary = execute.execute_study(study_dir, evaluator=FAKE, workers="auto")
+            self.assertEqual((summary.state, summary.ran, summary.states),
+                             ("CANCELLED", 2, {"COMPLETED": 2, "NOT_RUN": 6}))
+            self.assertFalse(evaluators.cancel_requested())
+            summary = execute.execute_study(study_dir, evaluator=FAKE, workers="auto", resume=True)
+            self.assertEqual((summary.state, summary.reused, summary.ran), ("COMPLETED", 2, 6))
+            ids = [entry["sample_id"] for entry in store.read_plan(study_dir)]
+            self.assertEqual(events(study_dir, "started"), ids)
+
+    def test_auto_finishes_in_this_process_when_no_worker_starts(self):
+        """A script read from standard input: worker processes cannot import it, so none becomes ready."""
+        script = """
+from tests.test_study import FAKE, fake_requests, header
+from os_optics_kit.study import execute, resources, store
+import sys
+suggest = resources.suggest_workers
+execute.suggest_workers = lambda n, s=0.2, **kw: suggest(n, s, 0.1, cpus=4, available_mib=6000,
+                                                         max_workers=kw.get("max_workers", 2))
+store.plan_study(sys.argv[1], header(), fake_requests([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], sleep=0.2))
+execute.execute_study(sys.argv[1], evaluator=FAKE, workers="auto")
+"""
+        with TempDir() as tmp:
+            study_dir = tmp / "study"
+            environment = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), str(REPO / "tools")])}
+            done = subprocess.run([sys.executable, "-", str(study_dir)], input=script, capture_output=True, text=True,
+                                  cwd=tmp, env=environment, timeout=120)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            execution = store.read_study(study_dir)["execution"]
+            self.assertEqual((execution["state"], execution["scheduler"], execution["counts"]["states"]),
+                             ("COMPLETED", "serial", {"COMPLETED": 6}))
+            self.assertEqual((execution["workers"], execution["workers_choice"]["workers"]), (1, 1))
+            self.assertEqual(len(events(study_dir, "started")), 6)
+            self.assertIn("workers_not_started", [event["event"] for event in store.read_journal(study_dir)])
+
+    def test_auto_keeps_a_function_of_an_interactive_session_in_this_process(self):
+        with mock.patch.dict(sys.modules, {"__main__": SimpleNamespace()}):
+            self.assertFalse(execute.workers_can_import("__main__:evaluate"))
+            self.assertTrue(execute.workers_can_import(FAKE))
+        with mock.patch.dict(sys.modules, {"__main__": SimpleNamespace(__file__="script.py")}):
+            self.assertTrue(execute.workers_can_import("__main__:evaluate"))
 
     def test_benchmark_counts_stop_at_the_cpus(self):
         self.assertEqual(bench.worker_counts(None, cpus=2),

@@ -1,7 +1,7 @@
 ---
 name: optical-review
 description: An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional methods and experiments proposed rather than run.
-version: 0.3.0
+version: 0.3.1
 command: os-optics-kit team review
 requires: none
 kind: workflow
@@ -34,14 +34,14 @@ unreviewed. Questions go in `--focus`; a draft report beside the prompt would st
 node with its metrics and the facts on record; it leaves out the team's views and strategies. Read raw material as you need it
 (`node show REF`, `summary RUN`, `edit P.json --describe`) and judge: the physical limits of the problem, each
 route and its design intent, new starting points or structures, experiments that would settle open questions.
-Submit: `team review submit ID FILE --stage initial`.
+Submit: `team review submit R3 R3-initial.md --stage initial`.
 
 **Reviewer, stage two.** `team review history ID` writes the team's records (criteria versions, strategies, views,
 route notes, earlier reviews). Compare them with your judgement: where do they differ, and which is better founded?
 Submit `--stage final`.
 
 **Methods are optional.** Per-surface diagnosis, fair evaluation of new structures, structure mutation, grafting
-and parameter-space mapping: `workflows/optical-review/methods.md`. Use one only when it helps you understand.
+and parameter-space mapping: `workflows/optical-review/methods.md`. Use one only when it helps.
 
 ## Outputs
 
@@ -56,9 +56,9 @@ and parameter-space mapping: `workflows/optical-review/methods.md`. Use one only
 ```sh
 os-optics-kit team review start optical --focus "is the cemented doublet route worth more effort?"
 # reviewer:
-os-optics-kit team review submit R3 initial.md --stage initial
+os-optics-kit team review submit R3 R3-initial.md --stage initial
 os-optics-kit team review history R3
-os-optics-kit team review submit R3 final.md --stage final
+os-optics-kit team review submit R3 R3-final.md --stage final
 ```
 
 ## Limits
@@ -69,4 +69,4 @@ os-optics-kit team review submit R3 final.md --stage final
 
 ## Version
 
-0.3.0: when to start one, what it covers.
+0.3.1: files carry the review ID.

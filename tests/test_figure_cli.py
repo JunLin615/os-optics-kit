@@ -45,6 +45,13 @@ def test_dispatch_and_assets(capsys):
     assert all(figure._asset(name) for name in names)
 
 
+def test_a_missing_source_is_reported_before_a_missing_browser(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(figure, "_browser", lambda *a: pytest.fail("Unexpected browser dependency"))
+    assert figure.main([str(tmp_path / "gone"), "--out", str(tmp_path / "out")]) == 4
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "INPUT_NOT_FOUND" and "gone" in error["message"] and "does not exist" in error["message"]
+
+
 def test_editor_only_escapes_data_and_never_starts_chromium(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(figure, "_browser", lambda *a: pytest.fail("Unexpected browser dependency"))
     document = section()

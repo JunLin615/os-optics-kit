@@ -170,7 +170,8 @@ def _inspect_run_manifest(run_dir: Path) -> _RunManifestInfo:
     except FileNotFoundError:
         raise SnapshotTransientError(
             "RUN_INCOMPLETE",
-            f"run manifest.json is not present yet (write in progress?): {run_dir.as_posix()}",
+            f"no run manifest.json in {run_dir.as_posix()}: the run is still being written, or this is not a run "
+            "directory; 'os-optics-kit view PROJECT.json' shows a design without a run",
             run_dir=run_dir.as_posix(),
         ) from None
     except OSError as exc:

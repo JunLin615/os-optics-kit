@@ -7,7 +7,9 @@ For every selected glass element the command writes, into a new output directory
   Project's geometry; approximated surfaces re-measured);
 * ``<stem>.pdf`` and ``<stem>.dxf``: the same dimensioned, toleranced drawing (printable and editable);
 * ``export.json``: per element its status, files and hashes, geometry facts, approximations, the read-back check, the
-  callouts drawn, missing production data and problems.
+  callouts drawn, missing production data, what each ISO 10110 text states in fixed units (or why it is not read),
+  what the Project states and the files leave out (``omitted``, by ``lens_fields``) and problems. A diffractive
+  structure is data on the drawing and in the report, never in the solid.
 
 ``<stem>`` is the part number (the spec's ``part_number``, else a safe form of the element id). Manufacturing values
 come only from ``--spec``: the Engine's Project states geometry, material, clear apertures and coatings' optical
@@ -112,6 +114,8 @@ def _surface_facts(surface: lm.LensSurface, written: str | None) -> dict[str, An
         entry["model_coating"] = {k: v for k, v in (("coating_id", surface.coating.coating_id),
                                                      ("kind", surface.coating.kind),
                                                      ("display_name", surface.coating.display_name)) if v is not None}
+    if surface.diffractive is not None:
+        entry["diffractive"] = {**surface.diffractive.as_dict(), "in_solid": False}
     if written is not None:
         entry["step_surface"] = written
     return entry
@@ -145,6 +149,14 @@ def _geometry(part: lm.LensPart, step: Any) -> dict[str, Any]:
     if part.group:
         facts["cemented_with"] = list(part.group)
     return facts
+
+
+def _unread(entry: dict[str, Any]) -> list[dict[str, str]]:
+    """The ISO 10110 texts of an element's specification that are not read, with the reason."""
+
+    indications = entry.get("specification", {}).get("indications", {})
+    return [{"field": path, "text": read["text"], "message": read["message"]} for path, read in indications.items()
+            if read["indication"] is None]
 
 
 def export_lenses(args: Any) -> dict[str, Any]:
@@ -192,8 +204,8 @@ def export_lenses(args: Any) -> dict[str, Any]:
     for part in selection.parts:
         pspec = specs[part.element_id]
         stem = stems[part.element_id]
-        entry: dict[str, Any] = {"element_id": part.element_id, "part_number": pspec.part_number,
-                                 "source": _source_facts(part)}
+        entry: dict[str, Any] = {"element_id": part.element_id, "part_id": part.part_id,
+                                 "part_number": pspec.part_number, "source": _source_facts(part)}
         try:
             step = lens_step.build_step(part, product_name=pspec.part_number, file_name=f"{stem}.step",
                                         max_deviation_mm=max_deviation)
@@ -213,7 +225,8 @@ def export_lenses(args: Any) -> dict[str, Any]:
             continue
         names = {"step": f"{stem}.step", "pdf": f"{stem}.pdf", "dxf": f"{stem}.dxf"}
         datas = {"step": step.data}
-        specification = {"missing": list(pspec.missing), "sources": dict(sorted(pspec.sources.items()))}
+        specification = {"missing": list(pspec.missing), "sources": dict(sorted(pspec.sources.items())),
+                         "indications": lens_spec.indications(part, pspec)}
         tables = lens_spec.drawing_tables(part, pspec)
         try:
             drawing = lens_drawing.build_drawing(part, pspec, tables, context)
@@ -232,6 +245,7 @@ def export_lenses(args: Any) -> dict[str, Any]:
         files.update((names[kind], data) for kind, data in datas.items())
         if part.notes:
             entry["notes"] = list(part.notes)
+        entry["omitted"] = [o.as_dict() for o in part.omissions]
         entries[part.element_id] = entry
     for problem in selection.problems:
         entry = entries.setdefault(problem.element_id, {"element_id": problem.element_id, "status": lm.UNSUPPORTED,
@@ -275,6 +289,7 @@ def export_lenses(args: Any) -> dict[str, Any]:
     for name, data in files.items():
         (out_dir / name).write_bytes(data)
     wc.write_text_atomic(out_dir / REPORT, wc.json_text(report))
+    omitted = {part.element_id: part.omissions for part in selection.parts}
     return {"status": status, "out": out_dir.as_posix(), "report": REPORT,
             "elements": [{"element_id": e["element_id"], "status": e["status"],
                           **({"part_number": e["part_number"]} if "part_number" in e else {}),
@@ -282,5 +297,11 @@ def export_lenses(args: Any) -> dict[str, Any]:
                           **({"missing_files": e["missing_files"]} if "missing_files" in e else {}),
                           **({"missing": e["specification"]["missing"]} if e.get("specification", {}).get("missing")
                              else {}),
+                          **({"indications_not_read": unread} if (unread := _unread(e)) else {}),
+                          **({"not_in_solid": hidden} if (hidden := [
+                              f"{s['surface_id']}.diffractive" for s in e.get("geometry", {}).get("surfaces", [])
+                              if "diffractive" in s]) else {}),
+                          **({"omitted": drawn} if (drawn := [
+                              f"{o.where}.{o.field}" for o in omitted.get(e["element_id"], ()) if o.drawn]) else {}),
                           **({"problems": [p["code"] for p in e["problems"]]} if e.get("problems") else {})}
                          for e in ordered]}

@@ -52,7 +52,14 @@ append cut short) is truncated to its last newline, so readers never see a parti
 last line themselves until then); a remaining intent is then finished: its event already journaled -> nothing to
 do; the ref holds ``new`` -> the event is appended (rolled forward); the ref holds ``old`` -> rolled back (no event,
 the seq stays free); anything else (changed from outside) -> dropped. So the journal is gap-free and holds exactly
-the visible ref changes.
+the visible ref changes. An unfinished intent whose ref file is damaged is evidence of what the ref held: it is kept,
+and the writer is refused, until the ref is repaired. So is an unfinished last line without an intent while any ref is
+damaged (only a power loss leaves that: the lost event may have moved the damaged ref).
+
+Damage: a power loss can leave ``VERSION`` or a ref file empty or full of NUL bytes on a disk that does not honour a
+flush (they are written durably, as nodes are). A reader refuses such a file, and ``node verify --repair``
+(``repair`` module) restores it where the records leave one possible content. The damaged bytes stay beside it as
+``<name>~damaged`` (``set_aside``; no branch can have that name).
 
 Rotation: before an append that would grow a non-empty ``events.jsonl`` past ``ROTATE_BYTES`` (the environment
 variable ``OS_OPTICS_KIT_TREE_ROTATE_BYTES``, read at each append, overrides it: a testing aid), the file is renamed
@@ -90,6 +97,7 @@ from __future__ import annotations
 
 import calendar
 import contextlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -107,6 +115,8 @@ from .._version import __version__
 STORE_DIR = ".os-optics"
 SCHEMA_VERSION = 1
 TREE_SCHEMA = "os-optics-kit.tree"
+#: The one content of ``VERSION``.
+VERSION_TEXT = wc.canonical_json({"schema": TREE_SCHEMA, "schema_version": SCHEMA_VERSION}) + "\n"
 NODE_SCHEMA = "os-optics-kit.tree.node"
 EVENT_SCHEMA = "os-optics-kit.tree.event"
 EVENT_VERSION = 1
@@ -259,6 +269,16 @@ def corrupt(kind: str, path: str, expected: Any, actual: Any, message: str | Non
                             kind=kind, path=path, expected=expected, actual=actual)
 
 
+def shown(data: bytes) -> str:
+    """The bytes of a damaged file for a message: short, and nothing unprintable."""
+    if not data:
+        return "an empty file"
+    if not data.strip(b"\0"):
+        return f"{len(data)} NUL bytes" if len(data) > 1 else "a NUL byte"
+    text = ascii(data[:40].decode("utf-8", errors="replace"))
+    return text if len(data) <= 40 else f"{text}... ({len(data)} bytes)"
+
+
 def missing(kind: str, path: str) -> wc.WorkflowError:
     return wc.WorkflowError("TREE_OBJECT_MISSING", f"{path} is missing from the design tree", kind=kind, path=path)
 
@@ -285,6 +305,21 @@ def node_problem(data: bytes, node_id: str) -> tuple[str, str] | None:
     if digest != node_id:
         return f"identity digest {node_id}", f"identity digest {digest}"
     return None
+
+
+def version_damaged(data: bytes) -> bool:
+    """Whether the bytes of a VERSION file are damage: no JSON document, and nothing in them states another schema or
+    schema version. (The file of a newer kit is not damage, not even when it was cut short.)"""
+    try:
+        json.loads(data)
+        return False
+    except (ValueError, RecursionError):
+        text = data.replace(b"\0", b"")
+    if VERSION_TEXT.encode().startswith(text):
+        return True
+    stated = {"schema": TREE_SCHEMA, "schema_version": str(SCHEMA_VERSION)}
+    return all(value.decode("ascii", errors="replace") == stated[key.decode()] for key, value in
+               re.findall(rb'"(schema|schema_version)"\s*:\s*"?([^\s",}]+)', text))
 
 
 def ref_value_problem(text: str, head: bool) -> bool:
@@ -652,6 +687,20 @@ class TreeStore:
             return self.heads / ref[len("refs/heads/"):]
         raise ValueError(f"not a ref name: {ref!r}")
 
+    def command(self, words: str) -> str:
+        """``os-optics-kit node <words>`` with the options that make it use this tree from the current directory (none
+        inside a host, whose binding chooses it)."""
+        here = None
+        with contextlib.suppress(wc.WorkflowError, OSError):  # an unreadable binding, a deleted current directory
+            if design_scope.current() is not None:
+                return f"os-optics-kit node {words}"
+            here = design_scope.unbound_workspace().resolve()
+        where, workspace = "", self.workspace.resolve()
+        if here != workspace:
+            text = workspace.as_posix()
+            where = f" --workspace {text}" if re.fullmatch(r"[\w./:-]+", text) else f' --workspace "{text}"'
+        return f"os-optics-kit node {words}{where} --requirement {self.design or 'none'}"
+
     # ----------------------------------------------------------------------------------------- init / version
 
     def make_dirs(self) -> None:
@@ -663,9 +712,8 @@ class TreeStore:
         an existing one is validated). No ``refs/HEAD`` is written: the first commit writes it, naming its solution
         (``settle_head``; module docstring). An existing HEAD is kept."""
         self.make_dirs()
-        version = (wc.canonical_json({"schema": TREE_SCHEMA, "schema_version": SCHEMA_VERSION}) + "\n").encode()
         if not self.version_path.is_file():
-            self.publish(self.version_path, version, lambda data: True)
+            self.publish(self.version_path, VERSION_TEXT.encode(), lambda data: True)
         self.check_version()
 
     def settle_head(self, branch: str, node_id: str, *, move: bool = True) -> int | None:
@@ -710,11 +758,15 @@ class TreeStore:
 
     def check_version(self) -> None:
         path = self.rel(self.version_path)
+        data = self._read(self.version_path) or b""
         try:
-            doc = json.loads(self._read(self.version_path) or b"")
+            doc = json.loads(data)
         except (UnicodeDecodeError, ValueError):
-            raise corrupt("version", path, f"{{schema: {TREE_SCHEMA}, schema_version: {SCHEMA_VERSION}}}",
-                          "unparseable bytes") from None
+            way_out = (f"'{self.command('verify --repair')}' writes it again (it has one possible content) and keeps the "
+                       "damaged file beside it" if version_damaged(data) else
+                       "it states another schema or version, so nothing replaces it: use the kit that wrote it")
+            raise corrupt("version", path, VERSION_TEXT.strip(), shown(data), f"{path} is corrupt: it holds "
+                          f"{shown(data)}; {way_out}") from None
         if not isinstance(doc, dict) or doc.get("schema") != TREE_SCHEMA:
             raise corrupt("version", path, f"schema {TREE_SCHEMA}",
                           doc.get("schema") if isinstance(doc, dict) else type(doc).__name__)
@@ -861,28 +913,54 @@ class TreeStore:
 
     # ----------------------------------------------------------------------------------------- refs
 
-    def _read_ref_text(self, path: Path) -> str | None:
+    def _read_ref_text(self, path: Path, expected: str | None = None) -> str | None:
+        """The text of a ref file, None when there is none. ``expected``: refuse a damaged one, saying so."""
         data = self._read(path)
-        return None if data is None else data.decode("ascii", errors="replace")
+        if data is None:
+            return None
+        text = data.decode("ascii", errors="replace")
+        if expected and ref_value_problem(text, head=path == self.head_path):
+            found = shown(data)
+            raise corrupt("ref", self.rel(path), expected, found, f"{self.rel(path)} is corrupt: it holds {found} "
+                          f"instead of {expected}; '{self.command('verify --repair')}' restores it from the stored "
+                          "nodes and events where they leave one possible content, and keeps the damaged file beside it")
+        return text
 
     def read_ref(self, branch: str) -> str | None:
         """The node id a branch points to, or None when the branch does not exist."""
-        path = self.heads / check_branch(branch)
-        text = self._read_ref_text(path)
-        if text is None:
-            return None
-        if ref_value_problem(text, head=False):
-            raise corrupt("ref", self.rel(path), "64 lowercase hex characters and LF", text[:80])
-        return text[:-1]
+        text = self._read_ref_text(self.heads / check_branch(branch), "64 lowercase hex characters and LF")
+        return None if text is None else text[:-1]
 
     def read_head(self) -> str | None:
         """Raw HEAD value without its newline (``ref: refs/heads/<branch>`` or a node id), None when absent."""
-        text = self._read_ref_text(self.head_path)
-        if text is None:
-            return None
-        if ref_value_problem(text, head=True):
-            raise corrupt("ref", self.rel(self.head_path), "'ref: refs/heads/<branch>' or a node id, and LF", text[:80])
-        return text[:-1]
+        text = self._read_ref_text(self.head_path, "'ref: refs/heads/<branch>' or a node id, and LF")
+        return None if text is None else text[:-1]
+
+    def ref_damaged(self, ref: str) -> bool:
+        """Whether the file of ``ref`` is there and holds no value a ref can have."""
+        text = self._read_ref_text(self.ref_path(ref))
+        return text is not None and ref_value_problem(text, head=ref == HEAD_REF)
+
+    def ref_names(self) -> list[str]:
+        """``refs/heads/<branch>`` of every branch file, readable or not (sorted), then ``refs/HEAD``."""
+        try:
+            names = os.listdir(self.heads)
+        except (FileNotFoundError, NotADirectoryError):
+            names = []
+        return [*(f"refs/heads/{name}" for name in sorted(names) if branch_problem(name) is None), HEAD_REF]
+
+    def set_aside(self, path: Path) -> str:
+        """Keep the bytes of the damaged file ``path`` beside it as ``<name>~damaged`` (``~damaged-2``, ... when that
+        holds other bytes); under the lock, before ``path`` is replaced. Returns the workspace-relative path."""
+        data = self._read(path) or b""
+        for number in itertools.count(1):
+            kept = path.with_name(f"{path.name}~damaged" + (f"-{number}" if number > 1 else ""))
+            there = self._read(kept)
+            if there is None:
+                self.publish(kept, data, lambda _data: True)
+            if there is None or there == data:
+                break
+        return self.rel(kept)
 
     def head(self) -> tuple[str | None, str | None]:
         """``(branch, node_id)`` of HEAD: symbolic -> (branch, its head or None when unborn); detached -> (None,
@@ -925,8 +1003,9 @@ class TreeStore:
     # ----------------------------------------------------------------------------------------- lock
 
     @contextlib.contextmanager
-    def locked(self, wait_s: float | None = None) -> Iterator[dict]:
-        """Hold the workspace lock; runs ``recover`` first and yields what it did (``{}`` when nothing)."""
+    def locked(self, wait_s: float | None = None, *, recover: bool = True) -> Iterator[dict]:
+        """Hold the workspace lock; runs ``recover`` first and yields what it did (``{}`` when nothing). ``recover``
+        false: a repair, which looks at what a stopped writer left and calls ``recover`` itself."""
         lock_file = self.rel(self.lock_path)
 
         def unavailable(exc: OSError) -> wc.WorkflowError:
@@ -959,7 +1038,7 @@ class TreeStore:
                 except OSError as exc:  # ENOLCK, ENOSYS, ENOTSUP, ...: the file system cannot lock
                     raise unavailable(exc) from None
             try:
-                yield self.recover()
+                yield self.recover() if recover else {}
             finally:
                 with contextlib.suppress(OSError):
                     unlock(fd)
@@ -1114,46 +1193,66 @@ class TreeStore:
         sharing_retry(lambda: self.intent_path.unlink(missing_ok=True))
         return seq
 
-    def _truncate_partial(self) -> None:
+    def partial_line(self) -> bool:
+        """Whether ``events.jsonl`` ends in an unfinished line."""
         try:
-            size = self.events_path.stat().st_size
+            with sharing_retry(lambda: open(self.events_path, "rb")) as handle:
+                if handle.seek(0, os.SEEK_END) == 0:
+                    return False
+                handle.seek(-1, os.SEEK_END)
+                return handle.read(1) != b"\n"
         except FileNotFoundError:
-            return
-        if size == 0:
+            return False
+
+    def _truncate_partial(self) -> None:
+        if not self.partial_line():
             return
         with sharing_retry(lambda: open(self.events_path, "r+b")) as handle:
-            handle.seek(size - 1)
-            if handle.read(1) == b"\n":
-                return
             tail = self._tail(self.events_path)
             handle.truncate(0 if tail is None else tail[1])
             handle.flush()
             os.fsync(handle.fileno())
 
-    def recover(self) -> dict:
-        """Finish what a stopped writer left (module docstring); under the lock. Returns ``{"rolled_forward":
-        seq}``, ``{"rolled_back": seq}`` or ``{}``."""
-        self._truncate_partial()
+    def pending(self) -> dict | None:
+        """The ref transaction a stopped writer left unfinished: its intent record, None when there is none (no
+        record, or one whose event is journaled) and ``{}`` when the record cannot be read."""
         data = self._read(self.intent_path)
         if data is None:
-            return {}
-        done: dict = {}
+            return None
         try:
             intent = json.loads(data.decode("utf-8"))
             seq, ref, event = intent["seq"], intent["ref"], intent["event"]
             self.ref_path(ref)
-            valid = isinstance(seq, int) and isinstance(event, dict) and event.get("seq") == seq
+            if not (isinstance(seq, int) and isinstance(event, dict) and event.get("seq") == seq):
+                return {}
         except (UnicodeDecodeError, ValueError, TypeError, KeyError):
-            valid = False
+            return {}
         # every append happens under the lock after recovery, so a journal at or past the intent's seq already
         # holds its event; only a journal exactly one short of it can lack it
-        if valid and self.last_seq() == seq - 1:
-            current = self.raw_ref(ref)
+        return intent if self.last_seq() == seq - 1 else None
+
+    def recover(self) -> dict:
+        """Finish what a stopped writer left (module docstring); under the lock. Returns ``{"rolled_forward":
+        seq}``, ``{"rolled_back": seq}`` or ``{}``. Refused while a ref the unfinished transaction may have changed is
+        damaged."""
+        recorded = self._read(self.intent_path) is not None
+        intent, partial = self.pending(), self.partial_line()
+        if intent is not None or partial:
+            for ref in [intent["ref"]] if intent else self.ref_names():
+                # refused when damaged: the intent, or the event that was lost, tells that the ref may have moved, so
+                # this evidence is kept for the repair
+                self.read_head() if ref == HEAD_REF else self.read_ref(ref[len("refs/heads/"):])
+        self._truncate_partial()
+        if not recorded:
+            return {}
+        done: dict = {}
+        if intent:
+            current = self.raw_ref(intent["ref"])
             if current == intent.get("new"):
-                self._append(event)
-                done = {"rolled_forward": seq}
+                self._append(intent["event"])
+                done = {"rolled_forward": intent["seq"]}
             elif current == intent.get("old"):
-                done = {"rolled_back": seq}
+                done = {"rolled_back": intent["seq"]}
         sharing_retry(lambda: self.intent_path.unlink(missing_ok=True))
         wc.sync_directory(self.tmp)
         return done

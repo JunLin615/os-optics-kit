@@ -26,7 +26,7 @@
     'running': '进行中', 'in progress': '进行中', 'runs done': '已完成运行', 'targets met': '已达标目标', 'met': '达标',
     'Computation finished': '计算完成', 'Computation partly finished': '计算部分完成', 'no acceptance target set': '未设验收目标',
     'Earlier run finished': '此前计算完成', 'Earlier run partly finished': '此前计算部分完成',
-    "Outside the model's scope": '超出模型适用范围', 'Engine status: undetermined': '引擎状态：待定',
+    "Outside the model's scope": '超出模型适用范围', 'Engine status: undetermined': '引擎状态：待定', 'More': '更多',
     'Part of this result is outside what the optical model covers. The light paths are still shown.':
       '这一结果的部分内容超出光学模型的适用范围，光路仍照常显示。',
     'The Engine left some quantities undetermined. Targets are judged separately.': '引擎未能确定部分物理量，目标达标情况另行判定。',
@@ -163,14 +163,15 @@
     '{n} node': '{n} 个节点', '{n} nodes': '{n} 个节点', 'run {state}': '运行{state}', 'Audit attempt {key} ({status})': '审核尝试 {key}（{status}）',
     // command verbs and short marks
     'run': '运行', 'edit': '编辑', 'result': '结果', 'fail': '失败', 'stop': '停止', 'sup': '取代', 'late': '延迟',
-    // an agent's commands and scripts (live.provider), the thinking pulse (D7) and the 04 history strip
-    'cmd': '命令', 'script': '脚本', 'assistant': '助手', 'thinking': '思考中', 'waiting': '等待中',
-    'thinking, {s} s': '思考中 {s} s', '{n} evaluation': '{n} 次评估', '{n} evaluations': '{n} 次评估',
+    // an agent's commands and scripts (live.provider), the pulse between calls (D7) and the 04 history strip
+    'cmd': '命令', 'script': '脚本', 'assistant': '助手', 'last call': '上次调用',
+    'last call {n} s ago': '上次调用 {n} 秒前', 'last call {n} min ago': '上次调用 {n} 分钟前', 'last call {n} h ago': '上次调用 {n} 小时前',
+    '{n} evaluation': '{n} 次评估', '{n} evaluations': '{n} 次评估',
     'best {met}/{total}': '最佳 {met}/{total}', 'best merit {m}': '最佳评价值 {m}', 'targets not assessed': '目标未评估',
     'Session history': '会话历史', '0 – {d}': '0 – {d}', '0 – {d} · idle {i}': '0 – {d} · 空闲 {i}', 'Session history: {n} events over {d}': '会话历史：{d} 内 {n} 个事件',
     '{met}/{total} targets met': '{met}/{total} 个目标达标', 'run {v}': '运行 {v}', 'node of {v}': '{v} 的节点',
     'milestone': '里程碑', 'delivery': '交付', 'solution {s} started': '方案 {s} 开始', 'requirement chosen': '选定需求',
-    'best so far: {p}% of targets met': '目前最佳：{p}% 目标达标', 'waiting, {d}': '等待中，{d}', 'thinking, {d}': '思考中，{d}',
+    'best so far: {p}% of targets met': '目前最佳：{p}% 目标达标', 'no calls for {d}': '{d} 无调用',
     '{n} events': '{n} 个事件',
     'Switch to Chinese': '切换到中文', 'Switch to English': '切换到英文',
     'Appearance': '外观', 'System': '跟随系统', 'Light': '浅色', 'Dark': '深色',

@@ -1322,6 +1322,26 @@ def test_a_revision_that_moves_parts_is_framed_whole_unless_the_reader_moved_the
                     browser.close()
 
 
+def test_a_project_with_a_mistyped_key_names_it_beside_the_result_status(browser_env, tmp_path):
+    """The page only counted the problems; the key was inside the folded snapshot details."""
+    from playwright.sync_api import expect, sync_playwright
+
+    project = tmp_path / "project.json"
+    project.write_text(json.dumps(_fixture_a()).replace('"wavelength_nm"', '"wavelenght_nm"', 1), encoding="utf-8")
+    with ViewerSession(resolve_target(project), poll_interval=0.05) as session:
+        session.load_initial()
+        session.start()
+        with LocalViewerServer(session, host="127.0.0.1", port=0, heartbeat_interval=2.0) as server:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=browser_env[0], headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 840}, locale="en-US")
+                    page.goto(f"{server.url}?lang=en", wait_until="domcontentloaded")
+                    expect(page.locator(".inline-alert.err")).to_contain_text("wavelenght_nm", timeout=20000)
+                finally:
+                    browser.close()
+
+
 def test_the_syncing_overlay_follows_the_language(browser_env, tmp_path):
     """Kit #72: switching the language while a revision loads writes the overlay again in the new language."""
     from playwright.sync_api import expect, sync_playwright
@@ -1399,6 +1419,7 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     monkeypatch.setattr(rvc, "setup_product", this_environment)
     monkeypatch.setattr(rvc, "setup_harness", this_harness)
+    monkeypatch.setenv("OPENSCI_CATALOG_URL", "http://127.0.0.1:9/api/v1/catalog")  # no catalog service is needed
     # The script refuses an evidence or work directory inside the checkout, and CI puts pytest's basetemp there
     # (--basetemp=run-alignment/viewer-proof): then the run goes to a new temporary directory outside the checkout.
     area = tmp_path
@@ -1415,7 +1436,7 @@ def test_released_viewer_check_writes_its_evidence_into_a_fresh_directory(browse
 
     status = rvc.main([str(out), "--work-dir", str(area / "work"), "--browser", browser_path,
                        "--engine-version", os_optics.__version__, "--kit-version", os_optics_kit.__version__,
-                       "--input", "example:focus", "--no-known-defects"])
+                       "--no-known-defects"])
 
     printed = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     record = json.loads((out / "released-viewer-check.json").read_text(encoding="utf-8"))
@@ -1490,10 +1511,11 @@ def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     import io
 
     from os_optics_kit.live.capture import run_stream
-    from tests.workflow_fixtures import catalog_available
+    from tests.workflow_fixtures import catalog_available, pinned_catalog
 
-    if re.search(r'"catalog_version":\s*"', project.read_text(encoding="utf-8")) and not catalog_available():
-        pytest.skip("no catalog release is installed")
+    release = pinned_catalog(project)
+    if release is not None and not catalog_available(release):
+        pytest.skip(f"catalog release {release}, which {project.name} pins, is not stored here")
     err = io.StringIO()
     code = run_stream(project, out_dir, channel=channel, stdout=io.StringIO(), stderr=err, **options)
     assert code in (0, 1, 2, 3), (code, err.getvalue())

@@ -60,10 +60,10 @@
   var RECENT_FINISHED_S = 50; // an ended attempt stays as a row on its seat this long
   var NEUTRAL = '#a9c3d6';    // the accent of what has no seat (an archived case's attempt)
   // Between two calls of the agent's (nothing runs, nothing reported) the activity panel shows a quiet pulse with the
-  // seconds since the last one, and the seat of that call says so: "thinking, 12 s"; after WAIT_S, "waiting". It
-  // claims no more than it knows: no text of the agent's, no progress, only the time since the last call (D7).
+  // time since the last one, "last call 12 s ago", and the seat of that call says "last call"; after WAIT_S the pulse
+  // rests. It claims no more than it knows: the agent may be thinking or done, which no record says (D7).
   var THINK_S = 3;            // the pulse shows from this many seconds after the last event
-  var WAIT_S = 180;           // and reads "waiting" from this many on
+  var WAIT_S = 180;           // and rests from this many on
   var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
   var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
   var WORD_ROOM = 28;         // a name shortened before the seat's word keeps this much (px), else it steps aside
@@ -326,6 +326,7 @@
     this.U = ctx.U;
     this.seatsEl = document.getElementById('seats');
     this.resultsEl = document.getElementById('results');
+    this.moreEl = document.getElementById('results-more');
     this.statusEl = document.getElementById('status');
     this.traceCv = document.getElementById('trace');
     this.numsEl = document.getElementById('nums');
@@ -385,6 +386,21 @@
     r.appendChild(el('i', 'edge'));
     r.appendChild(this.featEl);
     r.appendChild(this.recentEl);
+    var self = this, more = function () { self.markMore(); };
+    r.addEventListener('scroll', more, { passive: true });
+    if (window.ResizeObserver) {
+      var seen = new ResizeObserver(more);
+      [r, this.featEl, this.recentEl].forEach(function (e) { seen.observe(e); });
+    }
+  };
+  // the workspace's result in a frame too short for it: its header says which way there is more, and the keyboard
+  // reaches it to scroll
+  Panels.prototype.markMore = function () {
+    var r = this.resultsEl, sign = this.moreEl, most = r.scrollHeight - r.clientHeight;
+    var over = document.documentElement.getAttribute('data-os-optics-layout') === 'workspace' && r.clientHeight > 0 && most > 1;
+    if (over) r.tabIndex = 0; else r.removeAttribute('tabindex');
+    sign.hidden = !over;
+    if (over) sign.textContent = LT('More') + ' ' + (r.scrollTop > 1 ? '↑' : '') + (most - r.scrollTop > 1 ? '↓' : '');
   };
   Panels.prototype.buildNums = function () {
     var n = this.numsEl;
@@ -427,7 +443,7 @@
     var av = el('span', 'v'), at = el('span', 't');
     act.appendChild(av); act.appendChild(at);
     head.appendChild(act);
-    var think = el('span', 'seat-think');   // "thinking" / "waiting" (renderThink)
+    var think = el('span', 'seat-think');   // "last call" (renderThink)
     head.appendChild(think);
     var n = el('span', 'seat-n');
     head.appendChild(n);
@@ -725,6 +741,8 @@
     if (key === this.feat.key) return;
     var wasMode = this.feat.mode, wasSid = this.feat.sid;
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
+    if (this.feat.id !== (s ? s.id : '')) this.resultsEl.scrollTop = 0;   // another attempt reads from its top
+    this.feat.id = s ? s.id : '';
     var f = this.featEl;
     f.innerHTML = '';
     // an archived case's attempt (pinned from the Earlier picker) has no seat: its case's title, in the neutral accent
@@ -772,19 +790,22 @@
       why.title = help || LT(resultWhy(word));
       row.appendChild(why);
     }
-    f.appendChild(row);
+    // the count, and what the Engine says of the model behind it: one block, so that a layout can keep them on one line
+    var sum = el('div', 'f-sum');
+    sum.appendChild(row);
+    f.appendChild(sum);
     if (sc && sc.total) {
       var ticks = el('div', 'f-ticks');
       st.targets.forEach(function (x) {
         ticks.appendChild(el('i', x.assessment === 'MET' ? 'm' : x.assessment === 'UNMET' ? 'u' : 'o'));
       });
-      f.appendChild(ticks);
+      sum.appendChild(ticks);
     }
     var model = st.att ? modelNote(st.att.snapshot) : null;
     if (model) {
       var mn = el('div', 'f-model ' + model.cls, model.text);
       mn.title = model.why;
-      f.appendChild(mn);
+      sum.appendChild(mn);
     }
     if (help) f.appendChild(this.helpBox(help, action, rerun));
     // spot plots: fields side by side
@@ -1512,12 +1533,13 @@
     this.logEl.classList.toggle('whole', this.logIn.offsetHeight <= this.logEl.clientHeight);
   };
 
-  // ---- the thinking pulse (THINK_S, WAIT_S): beside the activity heading, and the word on the seat of the last call
+  // ---- the pulse between calls (THINK_S, WAIT_S): beside the activity heading, and the word on the last call's seat
   Panels.prototype.renderThink = function () {
     var A = this.ctx.lastActivity ? this.ctx.lastActivity() : null, self = this;
     var gap = A && A.t !== null && A.now !== null ? A.now - A.t : null;
     var on = gap !== null && !A.busy && gap >= THINK_S, waiting = on && gap >= WAIT_S;
-    var text = !on ? '' : waiting ? LT('waiting') : LT('thinking, {s} s', { s: Math.floor(gap) });
+    var text = !on ? '' : gap < 120 ? LT('last call {n} s ago', { n: Math.floor(gap) })
+      : gap < 5400 ? LT('last call {n} min ago', { n: Math.round(gap / 60) }) : LT('last call {n} h ago', { n: Math.round(gap / 3600) });
     if (!this.thinkEl && this.traceCv && this.traceCv.parentNode) {
       this.thinkEl = el('div', 'think');
       this.thinkEl.setAttribute('aria-live', 'off');
@@ -1532,9 +1554,10 @@
       this.thinkEl.classList.toggle('on', on);
       this.thinkEl.classList.toggle('waiting', waiting);
     }
-    var seatKey = on ? A.seatKey : null, word = !on ? '' : waiting ? LT.word('waiting') : LT.word('thinking');
+    var seatKey = on ? A.seatKey : null, word = on ? LT('last call') : '';
     Object.keys(this.seatEls).forEach(function (k) {
       var S = self.seatEls[k], w = k === seatKey ? word : '';
+      S.think.classList.toggle('rest', waiting);
       if (S.thinkW === w) return;
       S.thinkW = w;
       S.think.textContent = w;

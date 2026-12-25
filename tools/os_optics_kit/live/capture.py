@@ -37,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import locale
 import math
 import os
 from pathlib import Path
@@ -139,14 +140,18 @@ def _private_copy(project: str, data: bytes) -> str:
 
 def _path_map(copy: str, project: str) -> list[tuple[bytes, bytes]]:
     """Byte replacements that turn the private copy's file name back into the Project's wherever the Engine prints
-    it: as is (any folder form around it then reads as the Project's path as given) and JSON-escaped."""
-    copy_name, name = os.path.basename(copy), os.path.basename(project)
-    pairs: list[tuple[bytes, bytes]] = []
-    for pair in ((os.fsencode(copy_name), os.fsencode(name)),
-                 (json.dumps(copy_name)[1:-1].encode("ascii"), json.dumps(name)[1:-1].encode("ascii"))):
-        if pair not in pairs:
-            pairs.append(pair)
-    return pairs
+    it: as is (any folder form around it then reads as the Project's path as given), JSON-escaped, and in the
+    encoding its output has: ``PYTHONIOENCODING``, else the locale's code page (GBK on a Chinese Windows, where
+    file names are UTF-8), with the escapes stderr writes for a character that encoding does not hold, or what the
+    error handler ``PYTHONIOENCODING`` names writes on stdout."""
+    names = os.path.basename(copy), os.path.basename(project)
+    forms = [[os.fsencode(name) for name in names], [json.dumps(name)[1:-1].encode("ascii") for name in names]]
+    named, _, errors = os.environ.get("PYTHONIOENCODING", "").partition(":")
+    for encoding, handler in ((named, "backslashreplace"), (named, errors or "strict"),
+                              (locale.getencoding(), "backslashreplace")):
+        with contextlib.suppress(LookupError, UnicodeError):  # none named, no such one, or one that cannot write it
+            forms.append([name.encode(encoding, handler) for name in names])
+    return list(dict.fromkeys((old, new) for old, new in forms))
 
 
 def _mapped(data: bytes, pairs: list[tuple[bytes, bytes]]) -> bytes:
@@ -340,8 +345,14 @@ def _inside(path: Path, other: Path) -> bool:
     return path == other or other in path.parents
 
 
+#: What Windows reports of a process that Ctrl-C or Ctrl-Break ended before it could stop by itself.
+STATUS_CONTROL_C_EXIT = 0xC000013A
+
+
 def _exit_code(returncode: int) -> int:
     # A child killed by a signal reports -N; a shell reports 128 + N, which is also what sys.exit can carry.
+    if returncode == STATUS_CONTROL_C_EXIT:
+        return 130  # a cancelled run, as after Ctrl-C (and sys.exit cannot carry the number)
     return 128 - returncode if returncode < 0 else returncode
 
 
@@ -540,7 +551,8 @@ def run_stream(
     case = _alias(case, stream_id, "--case", "--stream-id")
     case_title = _alias(case_title, project_name, "--case-title", "--project-name")
     if case is not None and not valid_id(case):
-        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}", case=case)
+        raise LiveRunError("CASE_ID_INVALID", "--case must match [a-z0-9][a-z0-9._-]{0,63}; --case-title takes a "
+                           "display name in any language", case=case)
     for option, value in (("--version", version), ("--parent", parent)):
         if (refusal := registry.version_id_error(option, value)) is not None:
             raise refusal
@@ -789,11 +801,13 @@ def _interrupt(proc: subprocess.Popen[bytes]) -> None:
 def _forward_signals(proc: subprocess.Popen[bytes]) -> dict[int, Any]:
     """Pass SIGINT, SIGTERM and SIGHUP on to the child unchanged, so it stops as a plain run would: Ctrl-C makes
     the Engine record CANCELLED and exit 130, SIGTERM ends it as it ends `os-optics project run`. A signal this
-    process ignores (SIGINT of a background job) stays ignored, as it is for the child."""
+    process ignores (SIGINT of a background job) stays ignored, as it is for the child. On Windows the child is sent
+    Ctrl-C and Ctrl-Break (SIGBREAK) by the console itself; this process outlives them, to end the attempt and remove
+    the private copy."""
 
     def forward(signum: int, _frame: Any) -> None:
         if os.name == "nt":
-            return  # the console delivered Ctrl-C to the child too; keep reading its output
+            return  # the console delivered Ctrl-C or Ctrl-Break to the child too; keep reading its output
         if proc.poll() is None:
             try:
                 proc.send_signal(signum)
@@ -801,7 +815,7 @@ def _forward_signals(proc: subprocess.Popen[bytes]) -> dict[int, Any]:
                 pass
 
     previous: dict[int, Any] = {}
-    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+    for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
         signum = getattr(signal, name, None)
         if signum is not None and signal.getsignal(signum) is not signal.SIG_IGN:
             previous[signum] = signal.signal(signum, forward)

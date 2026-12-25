@@ -32,7 +32,7 @@ import time
 
 import pytest
 
-from os_optics_kit.live.capture import SESSION_ENVS, run_stream
+from os_optics_kit.live.capture import NAME_MAX, SESSION_ENVS, run_stream
 from tests import test_viewer_browser as vb
 
 DESIGN_ENVS = ("DSH_OSO_DESIGN_ID", "DSH_OSO_DESIGN_WORKSPACE", "DSH_OSO_DESIGN_VARIANT", "DSH_OSO_DESIGN_BASE",
@@ -884,6 +884,85 @@ def test_scope_control_solution_tabs_and_cards_in_the_workbench_pane_and_wide(tm
         f"{name}-{w}-{t}.png" for name in ("scope-and-solution-tabs", "this-conversation-only", "solution-files",
                                             "requirement-cards", "requirement-opened")
         for (w, _h), pairs in _SCOPE_GRID for t, _locale in pairs}
+
+
+#: the tabs' small lines as drawn against their marks, and the line of the folded seats against the seats (CSS px)
+_NARROW_JS = """() => {
+  const box = e => { const b = e.getBoundingClientRect(); return {x0: b.left, y0: b.top, x1: b.right, y1: b.bottom}; };
+  const at = e => e && e.getClientRects().length ? box(e) : null;
+  const all = (s, n) => [...(n || document).querySelectorAll(s)].filter(e => at(e) && e.textContent.trim());
+  const drawn = e => { const w = box(e); for (let n = e; !n.classList.contains('tab'); n = n.parentElement)
+    if (getComputedStyle(n).overflowX !== 'visible') w.x1 = Math.min(w.x1, box(n).x1); return w; };
+  return {strip: at(document.querySelector('.tabs')), banner: at(document.getElementById('scope-bar')),
+    idle: at(document.querySelector('.seat-idle')), seats: all('#seats .seat').map(e => [e.textContent, box(e)]),
+    tabs: all('.tab').map(t => ({box: box(t), name: t.querySelector('.label').textContent,
+      whole: t.querySelector('.label').scrollHeight <= t.querySelector('.label').clientHeight + 1, mark: at(t.querySelector('.st')),
+      words: all('.sub > *, .label', t).map(e => [e.className, e.textContent, drawn(e)])}))};
+}"""
+
+
+def test_solution_tabs_and_folded_seats_stay_apart_in_the_narrow_presentation(tmp_path):
+    """The presentation in the workbench's 298 px pane, in English and Chinese: a tab's small line (its tags, its files,
+    its agent, what it does) ends before the tab's mark and is not pushed out of the bar by a name of the most
+    characters a name may have, also in the short strip beside an opened requirement's name; and the line that stands
+    for the folded seats lies on none of the seats, also under the reference banner."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from tests import test_live_workspace_browser as wb
+
+    ws, channel = _workspace(tmp_path)
+
+    def look(s, where: str) -> dict:
+        s.frame.wait_for_timeout(400)
+        s.shot(f"narrow-{where}")
+        got = s.frame.evaluate(_NARROW_JS)
+        assert got["tabs"] and got["seats"], (where, got)
+        for t in got["tabs"]:
+            assert t["whole"] or len(t["name"]) == NAME_MAX, (where, "a usual name takes two lines at most", t)
+            for name, text, w in t["words"]:
+                assert w["x1"] <= t["box"]["x1"] + 1, (where, name, text, w, t)
+                assert w["y0"] >= got["strip"]["y0"] and w["y1"] <= got["strip"]["y1"], (where, "cut", name, text, w)
+                assert not t["mark"] or wb._overlap(w, t["mark"]) <= 1, (where, name, text, w, t["mark"])
+        return got
+
+    with _runs() as runs:
+        for i, (case, session) in enumerate((("a1", "conversation-a"), ("a2", "conversation-a"), ("b2", "conversation-b"),
+                                             ("g1", "conversation-b"), ("k1", "conversation-b"))):
+            runs.append(_Run(channel, case, ws, title=f"Expander draft {i}", session=session, design=A, variant=case,
+                             agent=f"optics-{i}", power_w=0.001 * (i + 1)))
+        runs.append(_Run(channel, "beta", ws, title=("五十毫米可见光中继镜头第一版布局" * 4)[:NAME_MAX], session="conversation-c",
+                         design=B, agent="optics-9", power_w=0.009))
+        runs.append(_Run(channel, "beta2", ws, title="Relay, second layout", session="conversation-c", design=B,
+                         agent="optics-9", power_w=0.010))
+        with wb._viewer(channel, tree=ws, home=ws / "a1" / "project.json") as (server, instance_id), \
+                wb._workbench(server.url) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+            try:
+                s = wb._Session(browser, port, server, instance_id, size=wb._PANES[2], theme="dark", locale="en",
+                                shots=_shots(tmp_path))
+                s.send({"type": "os-optics.layout", "layout": "presentation"})
+                s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+                vb._wait_atts(s.frame, "Object.keys(A).length === 7")
+                for locale in ("en", "zh-CN"):
+                    s.host("dark", locale)
+                    s.send({"type": "os-optics.select", "session": "conversation-a", "design": A, "scope": "design"})
+                    _seen(s.frame, "S.scope.mode === 'design' && S.tabs.length === 5")
+                    s.frame.evaluate("() => window.__live.hold('beta')")
+                    s.frame.wait_for_function("() => window.__live.scope().state === 'reference'", timeout=10000)
+                    got = look(s, f"reference-{locale}")
+                    assert got["banner"] and got["idle"], (locale, got)
+                    for text, seat in got["seats"]:
+                        assert wb._overlap(got["idle"], seat) <= 1, (locale, "over a seat", text, seat, got["idle"])
+                    s.send({"type": "os-optics.select", "session": "conversation-a", "design": A, "scope": "workspace"})
+                    _seen(s.frame, "S.cards && S.cards.length === 2")
+                    s.frame.click(f"#reqs .rq-card[data-id='{B}']")
+                    _seen(s.frame, "S.crumb && S.tabs.length === 2")
+                    look(s, f"opened-{locale}")
+                assert not s.errors, s.errors
+                s.close()
+            finally:
+                browser.close()
 
 
 # ------------------------------------------------------------------------------------------------ on real data

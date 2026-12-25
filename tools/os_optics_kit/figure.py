@@ -219,20 +219,25 @@ def portable_page(payload: dict) -> str:
 
 
 def _browser(args, stack):
-    from .render_views import find_browser
+    from .render_views import browser_failure, find_browser
 
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import Error, sync_playwright
     except ImportError:
-        raise wc.WorkflowError("CAPTURE_NOT_INSTALLED",
-                               'install "os-optics-kit[render]" or use --format html') from None
+        raise wc.WorkflowError("CAPTURE_NOT_INSTALLED", "SVG and PNG figures need the render extra: python -m pip "
+                               'install "os-optics-kit[render]"; or use --format html') from None
     pw = stack.enter_context(sync_playwright())
     path = find_browser(args.browser)
     if not path and (args.browser or not Path(pw.chromium.executable_path).is_file()):
-        raise wc.WorkflowError("BROWSER_NOT_FOUND", "provide --browser or use --format html")
-    chrome = stack.enter_context(pw.chromium.launch(executable_path=path, headless=True, timeout=30000))
-    page = chrome.new_page(offline=True, service_workers="block")
-    page.set_content('<!doctype html><html><body></body></html>')
+        raise wc.WorkflowError("BROWSER_NOT_FOUND", "no Chrome/Chromium found; pass its executable with --browser PATH, or "
+                               "use --format html")
+    try:
+        chrome = stack.enter_context(pw.chromium.launch(executable_path=path, headless=True, timeout=30000))
+        page = chrome.new_page(offline=True, service_workers="block")
+        page.set_content('<!doctype html><html><body></body></html>')
+    except Error as error:
+        raise wc.WorkflowError("CAPTURE_FAILED",
+                               f"Chrome/Chromium could not start: {browser_failure(error)}") from None
     for module in (*GEOMETRY, *DRAW):
         page.add_script_tag(content=_asset(module + ".js"))
     return page
@@ -350,6 +355,10 @@ def run(args) -> dict:
     options = _options(args)
     dest = args.out.resolve()
     wc.check_output(dest, False)
+    for source in args.inputs:  # before a missing browser is reported
+        if not source.exists():
+            raise wc.WorkflowError("INPUT_NOT_FOUND", wc.not_a_run(source, "a run, a scene or a section document"),
+                                   path=source.as_posix())
     file = wc.read_json(args.layout) if args.layout else None
     if args.layout and (not isinstance(file, dict) or file.get("schema") != "os-optics.figure.layout"):
         raise wc.WorkflowError("INVALID_LAYOUT", "expected an os-optics.figure.layout JSON file")

@@ -1,7 +1,7 @@
 /* Live broadcast: 04, the history strip. A long, narrow strip above the instrument deck whose horizontal axis is always
    the whole session, scaled to fit (no scrolling): the overview beside 02 (the last two minutes per seat, the detail).
      - density: every listed seat's events (a dispatch, an Engine progress record, an end; a command) summed into one
-       area, binned to the strip's pixel width, so the shape of the session shows: bursts, quiet thinking, long runs;
+       area, binned to the strip's pixel width, so the shape of the session shows: bursts, quiet stretches, long runs;
      - markers: each finished run (coloured as 01 colours its result: all targets met, some, none), a node a run became,
        milestones and deliveries of the design tree, a solution's first attempt, the requirement's start;
      - the best targets met so far (else the best merit of a script's evaluations) as a step line;
@@ -22,7 +22,7 @@
   var SESSION_GAP_S = 3600;   // a pause this long ends the session before it
   var MIN_SPAN_S = 60;        // the strip spans a minute at least
   var THINK_SHADE_S = 10;     // a gap between calls this long is shaded
-  var WAIT_S = 180;           // and longer than this it reads as waiting, not thinking (D7)
+  var WAIT_S = 180;           // and longer than this it is shaded fainter: likely idle (D7)
   var REDRAW_S = 1;           // the strip redraws about once a second (sooner after an event, at most 4 a second)
   var HIT_PX = 6;             // a marker answers the pointer this close
 
@@ -85,16 +85,16 @@
       while (i > 0 && keys[i] - keys[i - 1] <= SESSION_GAP_S) i--;
       t0 = keys[i];
     } else t0 = t1 - MIN_SPAN_S;
-    // the axis ends now while the agent works or thinks; once nothing runs and its last event is older than WAIT_S
-    // (the pulse says waiting), it ends WAIT_S after that event and stops rescaling: the session keeps its width and
-    // the idle time is a label (the next event carries the axis on, the pause shaded as waiting)
+    // the axis ends now while calls keep coming; once nothing runs and its last event is older than WAIT_S
+    // (the pulse rests), it ends WAIT_S after that event and stops rescaling: the session keeps its width and
+    // the idle time is a label (the next event carries the axis on, the pause shaded as idle)
     var running = atts.some(function (a) { return a.status === 'running'; });
     var last = keys.length ? keys[keys.length - 1] : null;
     var tEnd = t1, idle = 0;
     if (!running && last !== null && t1 - last > WAIT_S) { tEnd = last + WAIT_S; idle = t1 - last; }
     if (tEnd - t0 < MIN_SPAN_S) t0 = tEnd - MIN_SPAN_S;
     keys = keys.filter(function (k) { return k >= t0; });
-    // what ran when (no gap of thought while something runs)
+    // what ran when (no gap while something runs)
     var busy = [];
     atts.forEach(function (a) {
       var s = num(a.startedT);
@@ -214,7 +214,7 @@
     var top = thin ? 0 : h < 20 ? 1 : 3, base = h - (thin ? 0 : h < 20 ? 1 : 2);
     var ctop = top + (lane ? lane + 2 : 0), ph = Math.max(1, base - ctop);
     function X(t) { return (t - M.t0) / span * w; }
-    // thinking gaps: faint shading
+    // the gaps between calls: faint shading
     if (!thin) {
       M.gaps.forEach(function (gp) {
         var x0 = X(gp[0]), x1 = X(gp[1]);
@@ -375,7 +375,7 @@
     M.gaps.forEach(function (gp) { if (gp[0] <= t && t <= gp[1]) gap = gp; });
     if (gap) {
       var len = gap[1] - gap[0];
-      return clock(gap[0]) + ' · ' + (len >= WAIT_S ? LT('waiting, {d}', { d: duration(len) }) : LT('thinking, {d}', { d: duration(len) }));
+      return clock(gap[0]) + ' · ' + LT('no calls for {d}', { d: duration(len) });
     }
     // the events of this pixel column's time
     var per = span / Math.max(1, Math.floor(p.w)), from = t - per / 2, to = t + per / 2, count = 0;

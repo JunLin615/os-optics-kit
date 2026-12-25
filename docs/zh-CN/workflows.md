@@ -63,7 +63,9 @@ os-optics-kit edit project.json --describe --ids L2
 
 运行结果为 1.99607 mm，判定 PASS。`--describe` 按标识列出所有元件、观测平面和目标；加上 `--ids` 后，
 还会显示 L2 当前的位姿、其局部坐标轴在设计坐标系中的方向、所用目录产品及其有效波段，以及可用于修改
-它的操作。
+它的操作。元件带有声明的
+光学模型时，还会按 `set_optical_model_value` 所用的 `path` 列出模型中的数值；组合单元则列出其成员，成员的
+`optical_model_id` 同样可用于 `--ids`。
 
 查找直径相同、焦距接近 100 mm 的另一片透镜作为第二片透镜：
 

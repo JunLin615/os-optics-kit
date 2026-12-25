@@ -30,6 +30,18 @@ node per sample: the command's output names it under `node`
   [thermal study](thermal-study.md) to check material ranges, expansion and focus drift.
 - A [constraint policy](constraint-policy.md) assigns manufacturing checks to diagnosis, search or final acceptance.
 
+### Study a Project with configurations
+
+A sweep, sensitivity or tolerance study evaluates one configuration. Name it in the spec with
+`"configuration": "wide"`; every sample is the Project in that configuration with the sample's change. Without it the
+spec is refused before any run (`CONFIGURATION_REQUIRED`, or `CONFIGURATION_UNKNOWN` for an id the Project does not
+declare; both list the ids). To compare configurations, run the same spec once for each. The runs of
+`os-optics project run` in two configurations compare directly:
+
+```bash
+os-optics-kit compare run/configurations/wide run/configurations/tele --project zoom.json --out cmp
+```
+
 ## Run a study with several workers
 
 ```bash
@@ -44,13 +56,15 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 study is done. The results equal the serial run: `table.csv` and `summary.json` list the samples in plan order with
 the same values and result hashes; only `seconds`, the `timing` of each record, the worker that ran it and the
 execution block of `study.json` differ. `--workers auto` estimates the elapsed time from the number of samples to
-run and their run time: with `--resume`, the median `timing.run_s` of the study's completed samples; otherwise
-0.2 s per sample. It stays serial unless worker processes (about 4 s of start-up each) save at least 10 %, and
-uses at most 4 workers; a new plan of 31 or fewer samples therefore runs serially. The estimate counts every
-worker at the serial per-sample speed, and the start-up (4 s) and memory (150 MiB) per worker are fixed
-estimates, also on `--resume`; the measurements below show slower workers, so `auto` can overrate a larger
-count. With `--scheduler serial`, `--workers auto` runs serially. When a pilot shows heavier samples, give the
-worker count yourself.
+run and their run time. With `--resume` that is the median `timing.run_s` of the study's completed samples. A new
+study runs its first samples one at a time and measures them, usually two: the longest one is left out, because it
+includes the one-time start-up. As soon as worker processes (about 4 s of start-up each) would save at least 10 %
+of the time for the rest, at most 4 of them take over; otherwise the study stays serial, and `auto` looks again
+after every sample. `study.json` `execution.workers_choice` records the figures (`seconds_per_sample`,
+`seconds_per_sample_source`, `measured_samples`, the `samples` left at the choice). The estimate counts every
+worker at the serial per-sample speed, and the start-up (4 s) per worker is a fixed estimate. Each worker counts
+with the peak memory of the measured samples, at least 150 MiB, and together they take at most 80 % of the free memory. The measurements below show slower workers, so `auto` can overrate a larger count. With
+`--scheduler serial`, `--workers auto` runs serially.
 
 Each worker uses one numerical-library thread (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`), so
 workers x threads stay within the logical CPUs; more workers than CPUs are refused. Before the workers start, the
@@ -270,7 +284,9 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
 - **Sensitivity** `S`: the sensitivity study's derivative of the target at nominal. Parameters are matched by name.
   The report never estimates a derivative: a parameter missing from the sensitivity study has a null contribution,
   with the reason.
-- **Contribution** `|S × T|`, with the tolerance converted to the sensitivity parameter's unit.
+- **Contribution** `|S × T|`, with the tolerance converted to the sensitivity parameter's unit. A decentre or tilt of
+  a centred lens has a first derivative near zero, which the sensitivity study flags `NEAR_EXTREMUM`. Its contribution
+  is `|S × T| + |C| T² / 2` with the study's second difference `C`, which the note of the row states.
 - **RSS total** `sqrt(Σ contribution²)`, and each parameter's **RSS share** `contribution² / Σ contribution²`.
 - **Margin** `B`: the distance from the target's nominal value to its nearest bound. Only an exact nominal value
   gives a margin. The kit's exact-value rule is applied to the nominal sample record. A `BOUNDED`,
@@ -278,7 +294,7 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
   tolerance. `nominal_value_kind` names the kind and `NOMINAL_NOT_EXACT` logs it. Without the record the kind is
   read from the `summary.json` copy, which cannot show a value is exact: `UNVERIFIED`, and no margin.
 - **Inverse tolerance** `sqrt(share) × B / |S|`: the tolerance at which the parameter alone uses that share of
-  `B²`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
+  `B²`. With a second difference it is the `T` whose contribution is `sqrt(share) × B`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
 
 A sensitivity study run with `"value_use": "reported"` may difference non-exact values. Such a derivative gives no
 contribution (`SENSITIVITY_NOT_EXACT`).
@@ -337,7 +353,8 @@ if __name__ == "__main__":
 ```
 
 With more than one worker the executor starts worker processes that import the calling script: keep the calls
-under `if __name__ == "__main__":`. Give each batch a new study directory: `execute_study` refuses a directory
+under `if __name__ == "__main__":`. Without it no worker process starts: a given count records every sample as
+failed, and `workers="auto"` runs a new study in the calling process. Give each batch a new study directory: `execute_study` refuses a directory
 whose samples already ran (`STUDY_STARTED`) unless it is called with `resume=True`. The evaluator (one Engine
 run per request) and the scheduler are parameters of `execute_study`; a caller may pass its own function
 `f(request, sample_dir, limits) -> record`. A scheduler object that was cancelled (`cancel()`, or Ctrl-C during

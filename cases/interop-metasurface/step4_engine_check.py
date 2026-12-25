@@ -177,6 +177,7 @@ def field_entry(outcome, row, max_angle):
     if beam.get("waist_axial_um") is not None:
         entry["engine_vs_external"] = {
             "z_abs_err_um": beam["waist_axial_um"] - row["z_focus_um"],
+            "z_rel_err": beam["waist_axial_um"] / row["z_focus_um"] - 1,
             "lateral_abs_err_um": beam["waist_lateral_um"] - row["focus_xy_um"][0],
             "w_rel_err": beam["waist_radius_um"] / row["w_focus_um"] - 1,
             "power_rel_err": beam["power_W"] / (0.001 * row["focusing_efficiency"]) - 1}
@@ -286,9 +287,10 @@ def run_example(directory, mode):
               "field_angles": field, "counterexamples": counter, "multi_line": multi_line}
     write_json(directory / f"step4_report_{mode}.json", report)
     keys = ("z_abs_err_um", "z_rel_err", "w_rel_err", "power_rel_err")
+    test_errors = [c["engine_vs_external"] for c in test_cases + test_field if c.get("engine_vs_external")]
     return {"example": report["example"], "outcome": outcome, "model_mode": mode, "checks": checks,
             "stated_errors": bounds, "calibration_envelope": envelope,
-            "test_max_abs": {k: max(abs(c["engine_vs_external"][k]) for c in test_cases) for k in keys},
+            "test_max_abs": {k: max(abs(errors[k]) for errors in test_errors) for k in keys},
             "test_field_angles": [{"tilt_deg": f["tilt_deg"], "wavelength_nm": f["wavelength_nm"], "status": f["status"],
                                    **(f.get("engine_vs_external") or {})} for f in test_field],
             "counterexamples": {k: {"status": v["status"], "expected": v["expected"], "as_expected": v["as_expected"],

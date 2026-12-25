@@ -14,7 +14,8 @@ names may change) and compared:
   pair, by the certified search of ``dfx.thickness``: the numbers that show a lost flat rim as a different solid;
 * **media** (the index at the source's wavelengths, and at the F and C lines when it has only one; absorption,
   scattering and thermal data),
-  **coatings**, and the **system**: stop, aperture, wavelengths, fields, object, image and environment.
+  **coatings**, **diffractive structures** (the phase per term, the order and the relief), and the
+  **system**: stop, aperture, wavelengths, fields, object, image and environment.
 
 A length agrees within ``--tolerance-mm``; any number agrees within 1e-9 of itself (what a file's decimal conversion can
 move). Everything else is ``DIFFERENT``. A quantity only one side states, or one no search decides, is ``NOT_COMPARED``
@@ -280,6 +281,38 @@ def _surface(log: _Log, a: dict, b: dict, where: str) -> None:
         wall = ["none" if row.get("open_side_wall") else "opaque" for row in (a, b)]
         log.text("extent", "side_wall", where, *wall)
     log.text("coating", "coating", where, a["coating_id"], b["coating_id"])
+    _diffractive(log, a.get("diffractive"), b.get("diffractive"), where)
+
+
+def _diffractive(log: _Log, a: dict | None, b: dict | None, where: str) -> None:
+    """The phase of a diffractive surface term by term, and the relief. Heights and walls are the base surface's."""
+    if a is None or b is None:
+        if a is not b:
+            log.text("diffractive", "diffractive", where, *("none" if phase is None else "stated" for phase in (a, b)))
+        return
+    # The same phase can be stated about another normalization radius: compare C_i / r0^(2 i).
+    terms = []
+    with localcontext() as context:
+        context.prec = 60
+        for phase in (a, b):
+            radius = Decimal(phase["normalization_radius_mm"])
+            terms.append([Decimal(c) / radius ** (2 * i) for i, c in enumerate(phase["coefficients_rad"], start=1)])
+    for i in range(max(map(len, terms))):
+        first, second = (f"{row[i]:.15g}" if i < len(row) else "0" for row in terms)
+        log.number("diffractive", f"phase_r{2 * i + 2}", where, first, second)
+    log.number("diffractive", "diffraction_order", where, a["order"], b["order"])
+    reliefs = [phase.get("relief") or {} for phase in (a, b)]
+    for name in ("depth_um", "design_wavelength_nm", "blaze_order", "levels"):
+        values = [relief.get(name) for relief in reliefs]
+        if None not in values:
+            log.number("diffractive", f"relief_{name}", where, values[0], values[1])
+        elif values != [None, None]:
+            log.add(NOT_COMPARED, "diffractive", f"relief_{name}", where, values[0], values[1],
+                    _one_side(values[1]))
+    ideal = [bool(phase.get("ideal_efficiency")) for phase in (a, b)]
+    if ideal[0] != ideal[1]:
+        log.add(NOT_COMPARED, "diffractive", "ideal_efficiency", where, ideal[0] or None, ideal[1] or None,
+                _one_side(ideal[1] or None))
 
 
 def _medium(log: _Log, source: _Side, reopened: _Side, a: dict, b: dict, where: str) -> None:
@@ -563,7 +596,8 @@ def markdown_text(report: dict) -> str:
 
 
 SCOPE = ("Both sides are readings by the same Engine. This does not show how another program reads the file, and it "
-         "compares nominal data only: no tolerances, image quality or manufacturing specification.")
+         "compares nominal data only: no tolerances, image quality or manufacturing specification. Shapes, walls and gaps are "
+         "those of the base surfaces, without a diffractive relief.")
 
 
 def export_compare(args: Any) -> dict:

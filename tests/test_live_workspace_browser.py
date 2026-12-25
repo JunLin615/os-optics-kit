@@ -250,7 +250,7 @@ _WS_JS = """() => {
     return null;
   };
   const labels = [];
-  // (a seat that says "thinking" ends its name before the word: test_live_history_browser.py)
+  // (a seat that says "last call" ends its name before the word: test_live_history_browser.py)
   document.querySelectorAll('.tab .label, .tab .who, .seat:not(.thinking) .seat-name, .seat:not(.thinking) .seat-who, '
                             + '.dock-t, .f-label, .f-proj, .f-seat, '
                             + '.top-end > *, .run .rl, .earlier, .hist-n, .hist-span').forEach(e => {
@@ -1334,6 +1334,104 @@ def test_workspace_and_presentation_read_at_the_workbench_panes(tmp_path):
             browser.close()
 
 
+#: the presentation in the panes and in a wide frame too short for more than one row of controls
+_CROWDED = (_PANES[0], _PANES[1], _PANES[2], ("short-1000x450", 1000, 500, 0, 1), _PANES[3])
+#: where the tabs' words, the columns, the reference banner and the origin tags are drawn (a word outside its own box
+#: counts where it is drawn; null: not shown)
+_CROWDED_JS = """() => {
+  const q = s => document.querySelector(s), L = window.__live;
+  const box = b => ({x0: b.left, y0: b.top, x1: b.right, y1: b.bottom});
+  const at = e => e && e.getClientRects().length ? box(e.getBoundingClientRect()) : null;
+  const words = e => { const r = document.createRange(); r.selectNodeContents(e); return box(r.getBoundingClientRect()); };
+  const shown = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length && e.textContent.trim());
+  // (what an ellipsis hides is not drawn)
+  const drawn = e => { const w = words(e), b = at(e); return getComputedStyle(e).overflowX === 'visible' ? w
+    : {...w, x0: Math.max(w.x0, b.x0), x1: Math.min(w.x1, b.x1)}; };
+  return {W: innerWidth, scope: L.scope().state, strip: at(q('.tabs')), seats: at(q('#seats')), results: at(q('#results')),
+    top: at(q('#top')), controls: at(q('.top-end')), hist: at(q('#hist')), bar: at(q('#scope-bar')),
+    stage: L.safeRect().y0 * innerHeight, resultsClip: getComputedStyle(q('#results')).overflowY !== 'visible',
+    resultsFit: q('#results').scrollHeight <= q('#results').clientHeight + 1,
+    tabs: [...document.querySelectorAll('.tabw')].filter(at).map(w => ({box: at(w), tab: at(w.querySelector('.tab')),
+      mark: at(w.querySelector('.st')), words: [...w.querySelectorAll('.org, .who, .act, .label')]
+        .filter(e => at(e) && e.textContent).map(e => [e.className, e.textContent, drawn(e)])})),
+    tags: shown('.seat-org, .f-org').map(e => [e.className, words(e), at(e), at(e.closest('#seats, #results'))])};
+}"""
+
+
+def test_presentation_keeps_its_tabs_banner_and_tags_apart_in_a_crowded_frame(tmp_path):
+    """The presentation at the workbench's panes and in a short wide frame (``_CROWDED``), with three cases, one named as
+    long as a name may be, in Chinese and English; first every case as it is, then one held as a reference by a
+    conversation that has none:
+      - a tab's words stay inside it, clear of its mark, whole in the strip's height, and no tab lies over the next;
+      - the reference banner covers neither the seats nor the result: where it is wider than the room between them they
+        start under it, the stage too, and the result scrolls rather than running over the history below;
+      - where it fits between them they stay where they were;
+      - a tag that says whose a seat or a result is stays in its column."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("dark", "zh-CN"), ("light", "en")):
+                s = _Session(browser, port, server, instance_id, size=_CROWDED[0], theme=theme, locale=locale, shots=shots)
+                s.send({"type": "os-optics.layout", "layout": "presentation"})
+                s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+                s.frame.evaluate("() => window.__live.setCamera('wide')")
+                tops: dict = {}
+                under = set()
+                for state in ("off", "reference"):
+                    if state == "reference":
+                        s.send({"type": "os-optics.select", "session": "conversation-b", "case": "lens"})
+                        s.frame.wait_for_function("() => window.__live.scope().state === 'reference'", timeout=10000)
+                    for size in _CROWDED:
+                        where = f"{size[0]} {locale} {state}"
+                        s.resize(size)
+                        s.settle("lens")
+                        s.frame.wait_for_function(_HOME_JS, timeout=10000)
+                        s.shot(f"crowded-{size[0]}-{state}-{locale}-{theme}")
+                        got = s.frame.evaluate(_CROWDED_JS)
+                        assert got["scope"] == state and got["tabs"], (where, got)
+                        for a, b in zip(got["tabs"], got["tabs"][1:]):
+                            assert a["box"]["x1"] <= b["box"]["x0"] + 1, (where, "tabs overlap", a, b)
+                        for t in got["tabs"]:
+                            assert t["tab"]["y0"] >= got["strip"]["y0"] - 1, (where, "tab above the strip", t)
+                            for name, text, w in t["words"]:
+                                assert t["tab"]["x0"] <= w["x0"] and w["x1"] <= t["tab"]["x1"] + 1, (where, name, text, w, t)
+                                assert w["y0"] >= got["strip"]["y0"] - 1, (where, "cut at the top", name, text, w)
+                                assert not t["mark"] or _overlap(w, t["mark"]) <= 1, (where, name, text, w, t["mark"])
+                        columns = (got["seats"], got["results"])
+                        if state == "off":
+                            tops[size[0]] = [c["y0"] for c in columns]
+                            assert got["bar"] is None and not got["tags"], (where, got)
+                            continue
+                        bar = got["bar"]
+                        assert bar and bar["x0"] >= 0 and bar["x1"] <= got["W"], (where, got)
+                        assert _overlap(bar, got["controls"]) <= 1, (where, bar, got["controls"])
+                        for c in columns:
+                            assert _overlap(bar, c) <= 1, (where, "the banner covers a column", bar, c)
+                            assert c["y1"] - c["y0"] >= 60, (where, "no room left for a column", c)
+                        if bar["x0"] < got["seats"]["x1"] or bar["x1"] > got["results"]["x0"]:
+                            under.add(size[0])
+                            assert got["stage"] >= bar["y1"], (where, got["stage"], bar)
+                            assert got["resultsClip"] or got["resultsFit"], (where, got)
+                            assert got["results"]["y1"] <= got["hist"]["y0"] + 1, (where, got["results"], got["hist"])
+                        elif size[0] == "pane-1920x1080":
+                            assert [c["y0"] for c in columns] == tops[size[0]], (where, columns, tops[size[0]])
+                        assert {t[0].split()[0] for t in got["tags"]} == {"seat-org", "f-org"}, (where, got["tags"])
+                        for name, w, b, col in got["tags"]:
+                            for r in (w, b):
+                                assert col["x0"] <= r["x0"] and r["x1"] <= col["x1"] + 0.5, (where, name, r, col)
+                assert under == {"pane-1280x792", "pane-1024x700"}, under
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
 #: the presentation's two side columns (frame CSS px): each column's box, the bottom of its entries (the seats; the
 #: results' featured result and rows) and what its ::before pseudo-element draws (a panel behind the column, or none)
 _SIDES_JS = """() => {
@@ -1479,3 +1577,127 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
         finally:
             browser.close()
     assert not problems, problems
+
+
+#: frames too short for the whole result strip, and (the last two) as tall as it needs, narrow and wide
+_SHORT = (("short-555x400", 900, 450, 555, 1), ("short-555x360", 900, 410, 555, 1), ("short-555x320", 900, 370, 555, 1),
+          ("short-298x400", 1024, 450, 298, 1), ("short-298x320", 1024, 370, 298, 1),
+          ("short-674x360", 1400, 410, 674, 1))
+_TALL = (_PANES[0], _PANES[3])
+#: the Results panel at each place it scrolls to: how much of each reading is in view (0 to 1), and whether the count
+#: ever shows without what the Engine says of the model behind it
+_STRIP_JS = """() => {
+  const q = s => document.querySelector(s), r = q('#results'), was = r.scrollTop, most = r.scrollHeight - r.clientHeight;
+  const seen = e => { const b = e.getBoundingClientRect(), v = r.getBoundingClientRect();
+    return Math.max(0, Math.min(b.bottom, v.bottom, innerHeight) - Math.max(b.top, v.top)) / b.height; };
+  const readings = {}, alone = [];
+  const parts = {project: '.f-proj', version: '.f-label', count: '.f-score b', status: '.f-model', field: '.lab span',
+                 rms: '.lab .rms', scale: '.lab .ring'};
+  for (let y = 0; y <= most; y += 2) {
+    r.scrollTop = y;
+    const now = {};
+    for (const [k, s] of Object.entries(parts)) if (q('.feat ' + s)) {
+      now[k] = seen(q('.feat ' + s)); readings[k] = Math.max(readings[k] || 0, now[k]);
+    }
+    if ('status' in now && now.count > 0.5 && now.status < 0.5) alone.push([y, now.count, now.status]);
+  }
+  r.scrollTop = was;
+  const b = r.getBoundingClientRect(), sign = q('#results-more'), top = q('#top').getBoundingClientRect();
+  return {most, at: was, readings, alone, x: b.left + 60, y: (b.top + b.bottom) / 2, sign: sign && !sign.hidden ? sign.textContent : '',
+    focusable: r.tabIndex === 0, tree: q('#dtree').clientHeight, treeTitle: q('#dtree .vt-h') ? q('#dtree .vt-h').offsetHeight : 0,
+    // the toolbar's controls stay on it
+    spill: Math.max(...[...document.querySelectorAll('.top-end > *')].map(e => e.getBoundingClientRect().bottom)) - top.bottom};
+}"""
+
+
+def test_a_short_frame_keeps_the_results_readings_in_reach(tmp_path):
+    """The result strip in frames too short for it (``_SHORT``), with the lens (5/5) and the beam expander (1/1, and an
+    Engine status that is undetermined), the design tree closed and open: every reading can be scrolled into view whole
+    (by wheel, touch and keyboard), the strip's header says that there is more and which way, the count is never in view
+    without the Engine's status, another case's result starts from its top, and the toolbar's controls stay on it.
+    Where the result fits there is no sign, and nothing to focus."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale, more, sizes in (("dark", "en", "More", _SHORT), ("light", "zh-CN", "更多", _SHORT[2:4])):
+                s = _Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale, shots=shots)
+                for size in sizes:
+                    s.resize(size)
+                    for tree in (False, True):
+                        if tree:
+                            s.frame.click("#treebtn")
+                        for case in ("beam",) if tree else ("lens", "beam"):
+                            where = f"{size[0]} {case} {locale}{' tree' if tree else ''}"
+                            s.settle(case)
+                            s.shot(where.replace(" ", "-"))
+                            got = s.frame.evaluate(_STRIP_JS)
+                            assert got["at"] == 0 and got["spill"] <= 1, (where, got)
+                            assert ("status" in got["readings"]) == (case == "beam"), (where, got)
+                            assert len(got["readings"]) >= 6 and min(got["readings"].values()) > 0.98, (where, got)
+                            assert not got["alone"], (where, got)
+                            assert got["sign"] == (f"{more} ↓" if got["most"] > 1 else ""), (where, got)
+                            assert got["focusable"] == (got["most"] > 1), (where, got)
+                            assert not tree or got["tree"] >= got["treeTitle"], (where, got)
+                            if tree:
+                                _scroll_the_strip(s, got, more, where)
+                            if case == "lens":   # (left at its end, for the next case to start from its top)
+                                s.frame.evaluate("m => { document.getElementById('results').scrollTop = m; }", got["most"])
+                        if tree:
+                            s.frame.click("#treebtn")
+                # the sign follows the page's language
+                s.resize(_SHORT[2])
+                s.settle("beam")
+                assert s.frame.inner_text("#results-more") == f"{more} ↓"
+                for lang, word in (("en", "More"), ("zh-CN", "更多"), ("en", "More")):
+                    s.host(theme, lang)
+                    assert s.frame.inner_text("#results-more") == f"{word} ↓", lang
+                for size in _TALL:
+                    s.resize(size)
+                    s.settle("beam")
+                    got = s.frame.evaluate(_STRIP_JS)
+                    assert got["most"] <= 1 and got["sign"] == "" and not got["focusable"], (size[0], got)
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
+def _scroll_the_strip(s: "_Session", got: dict, more: str, where: str) -> None:
+    """To the strip's end and back by the wheel, a finger and the keyboard, as a user would."""
+    off = s.page.evaluate("() => { const b = document.getElementById('viewer').getBoundingClientRect(); return [b.left, b.top]; }")
+    x, y = off[0] + got["x"], off[1] + got["y"]
+
+    def rests(at: float, sign: str) -> None:
+        try:
+            s.frame.wait_for_function("([m, t]) => Math.abs(document.getElementById('results').scrollTop - m) <= 1 && "
+                                      "document.getElementById('results-more').textContent === t",
+                                      arg=[at, f"{more} {sign}"], timeout=5000)
+        except Exception as e:
+            raise AssertionError((where, at, sign, s.frame.evaluate(_STRIP_JS))) from e
+
+    cdp = s.ctx.new_cdp_session(s.page)
+
+    def drag(by: float) -> None:
+        for step in range(9):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove" if step else "touchStart",
+                                                  "touchPoints": [{"x": x, "y": y + step * by / 8}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    def key(name: str) -> None:
+        s.frame.focus("#results")
+        s.page.keyboard.press(name)
+
+    s.page.mouse.move(x, y)
+    for forth, back in ((lambda: s.page.mouse.wheel(0, 400), lambda: s.page.mouse.wheel(0, -400)),
+                        (lambda: drag(-200), lambda: drag(200)), (lambda: key("End"), lambda: key("Home"))):
+        forth()
+        rests(got["most"], "↑")
+        back()
+        rests(0, "↓")
+    cdp.detach()

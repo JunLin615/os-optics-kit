@@ -34,8 +34,8 @@ A worker process pays about 4 s and 150 MiB once (Engine import), then runs samp
 pilot's speed (measured on a 12-CPU desktop: about 90 % with 2 workers, about two thirds with 4).
 Parallel runs pay when samples x seconds per sample is well above that start-up: e.g. 20 samples of
 0.2 s stay serial; 400 samples or samples of several seconds gain from 4 workers. `--workers auto`
-assumes 0.2 s per sample of a new plan (serial up to 31 samples, at most 4 workers) and uses the
-measured `timing.run_s` on `--resume`; when the pilot shows heavier samples, give N yourself.
+runs the first samples of a new plan one at a time, measures them, and hands the rest to at most 4
+workers when that saves time; on `--resume` it uses the measured `timing.run_s`.
 `os-optics-kit study bench` measures this machine. Keep workers x numerical threads within the CPUs
 (workers use one thread each) and leave room for other jobs. Do not start one agent per sample: one
 study runs the whole batch.

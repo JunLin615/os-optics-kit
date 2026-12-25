@@ -419,6 +419,18 @@ class HelpTests(unittest.TestCase):
 
 @requires_numpy
 class ToleranceSamplingTests(unittest.TestCase):
+    def test_a_target_without_a_value_keeps_its_own_status_in_a_failed_sample(self):
+        # The pointing missed its bound, so the sample FAILs; the beam radius was never decided.
+        rows = [{"outcome": "FAIL", "target:radius": None, "target:radius:status": "OUT_OF_MODEL_SCOPE",
+                 "target:radius:value_kind": "NO_VALUE", "target:pointing": 2e-4, "target:pointing:status": "FAIL",
+                 "target:pointing:value_kind": "EXACT"},
+                {"outcome": "OUT_OF_MODEL", "target:radius": 2.5, "target:radius:status": "PASS",
+                 "target:radius:value_kind": "OUTSIDE_MODEL", "target:pointing": 0.0, "target:pointing:status": "PASS",
+                 "target:pointing:value_kind": "EXACT"}]
+        found = ts.target_distributions(rows, ["radius", "pointing"], {})
+        self.assertEqual(found["radius"]["status_counts"], {"OUT_OF_MODEL_SCOPE": 1, "OUT_OF_MODEL": 1})
+        self.assertEqual(found["pointing"]["status_counts"], {"FAIL": 1, "PASS": 1})
+
     def test_distribution_value_use(self):
         rows = [{"outcome": "PASS", "target:t": 1.0, "target:t:exact": True, "target:t:value_kind": "EXACT",
                  "target:t:status": "PASS"},
