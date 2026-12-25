@@ -78,8 +78,8 @@
       "pages": [
         "tools/compare/paired.md"
       ],
-      "tokens": 774,
-      "sha256": "009423ee80d7e5f6c5b0375faca9a08fe36b61b9d8d221136e75f338d2f0fe38"
+      "tokens": 795,
+      "sha256": "227d25a6e07b2ae1340e6217847e6eddcbf15ae76926ad7fc8e1c774508333ce"
     },
     {
       "name": "context-budget",
@@ -192,14 +192,14 @@
     {
       "name": "edit",
       "kind": "tool",
-      "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design reproducibly.",
+      "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design.",
       "version": "0.4.0",
       "command": "os-optics-kit edit",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/edit.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "16e2985334d76f50f56ade401b28bfe083ad15ee2691d2056e9c2c9f621601e3"
+      "tokens": 898,
+      "sha256": "40f29e778d4feb2c4207f793724042a59d02237349384b73de193580ebca3038"
     },
     {
       "name": "export",
@@ -215,8 +215,8 @@
         "tools/export/pieces.md",
         "tools/export/tolerance-report.md"
       ],
-      "tokens": 894,
-      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb"
+      "tokens": 898,
+      "sha256": "6f5c8055e41df9225fb3376ca6c3ec787565100214382dcee98c997d83b00080"
     },
     {
       "name": "fans",
@@ -562,8 +562,8 @@
       "pages": [
         "tools/sensitivity/interventions.md"
       ],
-      "tokens": 893,
-      "sha256": "2c037cd854bc0c9c84cabce9dba380eff515b447c66fa1d9acb31884b21ed201"
+      "tokens": 899,
+      "sha256": "0c10a9c27c0e688acd05f5acc9e554d5081adf47f7a3176d0683023444ca734b"
     },
     {
       "name": "sfr",
@@ -761,8 +761,8 @@
     },
     {
       "path": "tools/compare.md",
-      "sha256": "009423ee80d7e5f6c5b0375faca9a08fe36b61b9d8d221136e75f338d2f0fe38",
-      "tokens": 774
+      "sha256": "227d25a6e07b2ae1340e6217847e6eddcbf15ae76926ad7fc8e1c774508333ce",
+      "tokens": 795
     },
     {
       "path": "tools/compare/paired.md",
@@ -786,13 +786,13 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "16e2985334d76f50f56ade401b28bfe083ad15ee2691d2056e9c2c9f621601e3",
-      "tokens": 900
+      "sha256": "40f29e778d4feb2c4207f793724042a59d02237349384b73de193580ebca3038",
+      "tokens": 898
     },
     {
       "path": "tools/export.md",
-      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb",
-      "tokens": 894
+      "sha256": "6f5c8055e41df9225fb3376ca6c3ec787565100214382dcee98c997d83b00080",
+      "tokens": 898
     },
     {
       "path": "tools/export/compare.md",
@@ -801,8 +801,8 @@
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "52b0f5b4f00a448fbb0c1f44e4214410f9d79908462d4000652c8dcb41ecf7ce",
-      "tokens": 900
+      "sha256": "b6f2bb9733436cbb9b0ee7121c7d92d68d9e9da13cc4abef793e8149050ddda3",
+      "tokens": 899
     },
     {
       "path": "tools/export/pieces.md",
@@ -811,7 +811,7 @@
     },
     {
       "path": "tools/export/tolerance-report.md",
-      "sha256": "9ba3c8b2887c0a78b9c6a9d9b104b193beb21397b97494acf1dbca6efa385b78",
+      "sha256": "cf6500fea795c331059ce5cd46562b6db3756e215bbba02e4f722d630e064b65",
       "tokens": 899
     },
     {
@@ -941,8 +941,8 @@
     },
     {
       "path": "tools/optimize/spec.md",
-      "sha256": "4e4b0c77d1f8db50ee35d7cd28f590a2f8a527b9921c526c4d81a31bda2fca56",
-      "tokens": 899
+      "sha256": "aaacfe2fffd1d728a790b92ae523dac5c9f04f2e5b1921dacf7c94d00fe1855e",
+      "tokens": 890
     },
     {
       "path": "tools/plot.md",
@@ -996,8 +996,8 @@
     },
     {
       "path": "tools/sensitivity.md",
-      "sha256": "2c037cd854bc0c9c84cabce9dba380eff515b447c66fa1d9acb31884b21ed201",
-      "tokens": 893
+      "sha256": "0c10a9c27c0e688acd05f5acc9e554d5081adf47f7a3176d0683023444ca734b",
+      "tokens": 899
     },
     {
       "path": "tools/sensitivity/interventions.md",
@@ -1056,8 +1056,8 @@
     },
     {
       "path": "tools/tolerance/compensation.md",
-      "sha256": "7826824babdfd37d796d00c9bbf8cf886eca12092b1459570430f4ba86bfc344",
-      "tokens": 900
+      "sha256": "30ef58b9438ba741a8ec8bd1225d47f47a04f05c861de5a69dcd0657d0eaaf92",
+      "tokens": 899
     },
     {
       "path": "tools/tolerance/physical-groups.md",

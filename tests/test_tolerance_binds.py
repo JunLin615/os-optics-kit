@@ -73,6 +73,44 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "BINDS_INVALID")
 
 
+def compound_project(*, second="glass-2"):
+    """A unit ``OBJ`` of two lenses ``M1`` (``glass-1``) and ``M2`` (``second``) beside the elements of ``PROJECT``."""
+    def lens(model_id):
+        return {"model_id": model_id, "model": {"model_kind": "SURFACE_SEQUENCE", "surfaces": [
+            {"surface_id": "F", "radius_mm": "40"}, {"surface_id": "B", "radius_mm": "-30"}]}}
+
+    project = copy.deepcopy(PROJECT)
+    project["components"].append({"instance_id": "OBJ", "optical_role": "lens", "optical_model_id": "unit"})
+    project["optical_models"] += [{"model_id": "unit", "model": {"model_kind": "COMPOUND", "members": [
+        {"member_id": "M1", "model_id": "glass-1"}, {"member_id": "M2", "model_id": second}]}}, lens("glass-1"),
+        lens("glass-2")]
+    return project
+
+
+class MemberTests(unittest.TestCase):
+    """The surfaces of a lens record: its one component is a compound unit whose members hold them."""
+
+    PARAMETER = {"name": "R", "ops": [model_value("glass-1", "/surfaces/1/radius_mm")]}
+    BINDS = {"element": "OBJ/M1", "surface": "B", "field": "R"}
+
+    def test_a_surface_of_a_member_is_bound_to_the_member_for_a_report(self):
+        result = tb.binding(self.PARAMETER, compound_project(), members=True)
+        self.assertEqual((result["binds"], result["source"]), (self.BINDS, "inferred"))
+        self.assertIsNone(tb.binding(self.PARAMETER, compound_project())["binds"])  # what a study records is unchanged
+
+    def test_a_model_of_two_members_needs_a_stated_binding(self):
+        result = tb.binding(self.PARAMETER, compound_project(second="glass-1"), members=True)
+        self.assertIsNone(result["binds"])
+        self.assertIn("(OBJ/M1, OBJ/M2)", result["reason"])
+
+    def test_a_member_and_its_surface_can_be_stated(self):
+        stated = {**self.PARAMETER, "binds": self.BINDS}
+        self.assertEqual(tb.binding(stated, compound_project())["binds"], self.BINDS)
+        for binds in ({**self.BINDS, "element": "OBJ/M9"}, {**self.BINDS, "surface": "X"}):
+            with self.subTest(binds=binds), self.assertRaises(wc.WorkflowError):
+                tb.binding({**stated, "binds": binds}, compound_project())
+
+
 class StudySpecTests(unittest.TestCase):
     PARAMETER = {"name": "L1_axial", "unit": "mm", "nominal": 0,
                  "ops": [move(["L1"], translation=[0, 0, "$value"], frame={"component": "L1"})],

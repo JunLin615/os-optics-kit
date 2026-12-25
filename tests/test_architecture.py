@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import math
 
 import pytest
 
@@ -366,6 +367,30 @@ def test_compound_split_preserves_stop_and_external_vertices(tmp_path):
     assert members[1]["pose"]["position_mm"] == [0, 0, 2.25]
     assert members[2] == project["optical_models"][0]["model"]["members"][1]
     assert result["trace"]["arrivals"][0]["on_path"]
+
+
+@engine
+def test_a_derived_envelope_follows_a_bent_member_and_a_stated_one_refuses_it():
+    project = fx.compound_project()
+    del project["optical_models"][0]["model"]["members"][1:]
+    del project["optical_models"][2:]
+    entry, member = project["optical_models"]
+    envelope = entry["model"]["envelope"]
+    rear = member["model"]["surfaces"][-1]
+    # The envelope ends at the rear vertex. Bent until its rim lies behind the vertex, that surface needs more.
+    envelope.update(z_max_mm=rear["vertex_z_mm"], status="DERIVED")
+    bend = {"op": "bend", "model_id": member["model_id"], "delta_curvature_per_mm": 0.03 - 1 / float(rear["radius_mm"])}
+    changed, _, record = lens_mutations.mutate(project, ["OBJ"], [bend])
+    unit = changed["optical_models"][0]["model"]
+    edge = float(member["model"]["edge_radius_mm"])
+    sag = 0.03 * edge ** 2 / (1 + math.sqrt(1 - (0.03 * edge) ** 2))
+    assert float(unit["envelope"]["z_max_mm"]) == pytest.approx(float(rear["vertex_z_mm"]) + sag, abs=2e-6)
+    assert unit["envelope"]["z_min_mm"] == envelope["z_min_mm"]
+    assert edit_project.apply_edits(project, record["ops"])["project"] == changed  # the record holds the whole edit
+    envelope["status"] = "NOMINAL"
+    with pytest.raises(wc.WorkflowError) as refused:
+        lens_mutations.mutate(project, ["OBJ"], [bend])
+    assert "MEMBER_OUTSIDE_ENVELOPE" in json.dumps(refused.value.as_dict())
 
 
 @engine

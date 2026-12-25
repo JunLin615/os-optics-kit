@@ -223,6 +223,9 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 0 和两个边界处应用一次；未通过的规格被拒绝（`SPEC_INVALID`、`NOMINAL_MISMATCH`、`COMPENSATOR_OVERLAP`），不写出
 研究。`--no-compensation` 只按装配后的状态运行同样的样本。
 
+每次一维搜索在区间内取抛物线步，抛物线步无效时改取黄金分割步。研究会记录所用方法；在 `compensation` 中写
+`"line_search": "golden"` 则使用早期版本的黄金分割搜索，运行次数约为三倍。`--resume` 沿用研究所记录的方法。
+
 求解在评估器 `os_optics_kit.study.compensation:run_compensated` 中进行，`study.json` 记录了它。
 `study run` 和 `tolerance SPEC --resume` 都使用所记录的评估器，`--plan-only` 给出的 `next` 命令包含它；指定其他评估器会在
 写入任何内容之前被拒绝（`EVALUATOR_MISMATCH`）。使用 `--evaluator session` 时，求解在 `os_optics_kit.study.compensation:run_compensated_session` 中进行，它用[会话评估器](#会话评估器与保留的运行)评估每个装配后、求解过程中和补偿后的 Project。由其他评估器写出的样本记录
@@ -263,12 +266,14 @@ os-optics-kit export tolerance-report --tolerance refocus --sensitivity sens --o
 以 `"value_use": "reported"` 运行的灵敏度研究可能对非精确值做差分。这样的导数不给出贡献（`SENSITIVITY_NOT_EXACT`）。
 
 良率为 PASS 样本数 / 样本数，给出装配后的良率，带补偿时还给出补偿后的良率。每个良率附 Wilson 95 % 得分区间
-`(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)`，z = 1.959963984540054。
+`(p + z²/2n ± z sqrt(p(1 − p)/n + z²/4n²)) / (1 + z²/n)`，z = 1.959963984540054。预算不计入
+补偿器，报告在数值旁注明这一点：应与装配后的良率比较。
 
 每个参数要么绑定到一个元件、一个面和一个制造字段，要么列为 `PARAM_UNBOUND`。规格可以为参数或补偿器声明
 `"binds": {"element": "L2", "surface": null, "field": "axial"}`。否则从无歧义的编辑操作推断绑定：
 `set_optical_model_value` 的路径（例如 `/surfaces/1/radius_mm`）给出第二个面的字段 `R`；对单个元件沿或绕其自身
-某一轴的 `transform` 给出 `axial`、`decentre_x`、`decentre_y`、`tilt_x`、`tilt_y` 或 `roll`。
+某一轴的 `transform` 给出 `axial`、`decentre_x`、`decentre_y`、`tilt_x`、`tilt_y` 或 `roll`。镜头记录中的面绑定到
+包含该面的成员，例如元件 `OBJ/L1`；倾斜或移动该成员的 `transform_member` 同样绑定到它。
 `TOLERANCE_NOT_SIMULATED` 列出两类效应：
 
 - 引擎无法模拟的效应：面形误差和玻璃均匀性；

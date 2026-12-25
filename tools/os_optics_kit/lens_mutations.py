@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from . import edit_project, workflow_common as wc
+from . import edit_project, unit_envelope, workflow_common as wc
 
 
 def _refuse(message: str) -> wc.WorkflowError:
@@ -205,12 +205,15 @@ def mutate(document: dict, components: list[str], mutations: list[dict], *,
         if op.get("op") == "substitute":
             raise _refuse("apply substitutions before geometry edits")
         batch = _expand(current, op, path)
-        current = edit_project.apply_edits(current, batch, validate=False)["project"]
-        ops.extend(batch)
+        changed = edit_project.apply_edits(current, batch, validate=False)["project"]
+        if grown := unit_envelope.follow(current, changed, op["model_id"]):  # as an edit of that member does
+            changed = edit_project.apply_edits(changed, grown, validate=False)["project"]
+        current = changed
+        ops.extend([*batch, *grown])
     for name in dict.fromkeys(varying):
-        changed = _sequence(current, name, path)
-        if changed != _model(current, name):
-            ops.append(_change(changed))
+        entry = _sequence(current, name, path)
+        if entry != _model(current, name):
+            ops.append(_change(entry))
     if not ops:
         return document, path, None
     edited = edit_project.apply_edits(document, ops, pattern_dir=pattern_dir)

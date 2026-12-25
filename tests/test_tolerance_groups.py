@@ -411,6 +411,24 @@ def test_different_groups_cannot_drive_one_physical_field_twice():
         ts.normalize_spec(spec)
 
 
+@requires_engine
+def test_an_absolute_member_pose_cannot_discard_a_sampled_member_move():
+    from tests import lens_export_fixtures as fx
+
+    move = {"name": "move", "unit": "mm", "ops": [{"op": "transform_member", "model_id": "OBJ", "member_id": "D2",
+                                                    "translation_mm": ["$value", 0, 0]}]}
+    write = {"name": "write", "unit": "mm", "ops": [{"op": "set_optical_model_value", "model_id": "OBJ",
+                                                      "path": "/members/2/pose/position_mm/0", "value": "$value"}]}
+
+    def normalize(*parameters):
+        return ts.normalize_spec({"seed": 1, "samples": 2, "parameters": deepcopy(list(parameters)), "physical_groups": [
+            _group(p["name"], "shared", 0.05, {"value": [p["name"]]}) for p in parameters]}, base=fx.compound_project())
+
+    normalize(write, move)  # the relative move adds to the written position
+    with pytest.raises(wc.WorkflowError, match="overwrites the member pose of 'OBJ' sampled by 'move'"):
+        normalize(move, write)
+
+
 def test_one_channel_can_drive_two_distinct_elements():
     spec = _duplicate_x()
     second_x = spec["parameters"][-1]

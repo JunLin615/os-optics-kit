@@ -9,7 +9,8 @@ Usage:
 
 Each argument is a run directory (it holds manifest.json) or a study directory written by os-optics-kit sweep (its
 samples become the compared runs, labelled by sample id; a sample that was refused or not run stays in the
-comparison as an ERROR entry with missing data). A run directory named "run" is labelled by its parent directory.
+comparison as an ERROR entry with missing data). The run of a Project with configurations holds one run directory per
+configuration: compare RUN/configurations/A RUN/configurations/B. A run directory named "run" is labelled by its parent directory.
 
 What is compared, by ID:
 * targets: value, unit, status and value_kind per run, the difference to the reference run (first run, or
@@ -44,6 +45,7 @@ differences in full; the files hold everything). Exit 0 compared, 4 invalid inpu
 from __future__ import annotations
 
 import argparse
+import shlex
 from pathlib import Path
 
 from . import project_diff
@@ -218,6 +220,13 @@ def load_entry(label, run_dir, record, selected=None):
         summary, fields = wc.read_saved_run(run_dir, selected)
         results = load_run(run_dir, verify=False)
     except ResultsError as exc:
+        if exc.code == "CONFIGURATIONS_RUN":
+            from .run_configurations import configuration_runs
+
+            runs = [directory.as_posix() for _, directory in configuration_runs(run_dir) if directory is not None]
+            raise wc.WorkflowError(exc.code, f"{Path(run_dir).as_posix()} holds one run per configuration: compare those "
+                                   f"run directories, {PROG} {shlex.join(runs) or 'RUN/configurations/ID ...'}",
+                                   run_dirs=runs) from None
         if exc.code != "RUN_NOT_READABLE":
             raise
         entry.update({"run_dir": None, "outcome": "ERROR", "status": None, "targets": [], "observations": {},
