@@ -291,8 +291,8 @@ wall or gap that is not sound. With `--profile` or `--overlay` it also applies t
 `edge_thickness_mm` and `min_air_gap_mm`.
 
 The neighbours of a lens or mirror are the nearest ones its faces look at, on either side, and the nearest one beside
-it when that is closer still, such as a lens in the other arm of a folded path. Two ways of measuring, stated as
-`measured`:
+it when that is closer still, such as a lens in the other arm of a folded path or one whose rim comes close around a
+smaller lens between them. Two ways of measuring, stated as `measured`:
 
 - `ALONG_AXIS`: faces on one axis, over the outline both share, with the certified search of the glass thickness. A
   negative value means the faces cross.
@@ -313,8 +313,8 @@ up the search before that; `tight` is then `false` and the uncertainty larger.
 | a surface of a shape the search does not know, such as a Zernike sag or a mirror with a hole | `UNRESOLVED` with its code for a lens; a mirror is listed in `not_measured` |
 | glass cemented within one element | listed in `cemented`: contact by design, no gap |
 
-A mirror is measured with the substrate its Project states; without one only the reflecting surface counts. Prisms, stops,
-plates without surfaces and mounts are not measured: `not_measured` lists those optics. `os-optics project check` tests
+A mirror is measured with the substrate its Project states; without one only the reflecting surface counts, and
+two such mirrors that cross are reported as `CONTACT`. Prisms, stops, plates without surfaces and mounts are not measured: `not_measured` lists those optics. `os-optics project check` tests
 them for overlaps.
 
 | Question | Command |

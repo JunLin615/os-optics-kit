@@ -8,7 +8,7 @@ one compound unit and of different components are treated alike. Prisms, stops a
 **Neighbours.** On either side of a body: the nearest other body ahead along its axis that its outline faces. Besides, for
 each body, the body nearest to it wherever it stands (beside it, in the other arm of a folded path), when that one is
 closer than the vertices of the neighbours it faces. The closest two optics of a Project are therefore always among the
-pairs. Two bodies on one axis are never a pair across a third.
+pairs: two lenses on one axis whose rims meet around a smaller third are one, too.
 
 **Coaxial faces** (axes parallel and aligned to the Engine's tolerances): the air between them is described as a part of
 its own, front face the first body's and back face the second's, and measured along the axis by ``thickness.minimum`` over
@@ -52,7 +52,7 @@ Vector = tuple[float, float, float]
 @dataclass(frozen=True)
 class AirGap:
     """The gap between two optics, each one body or every cell of an array. ``ends``: (element id, surface id) of the
-    faces that face each other (no surface: the bodies stand near each other without facing). ``space``: the air as a
+    faces that face each other (no surface: two elements stand near each other without facing). ``space``: the air as a
     part along ``axis``, the first body's, when the faces are coaxial; else ``reason`` says why there is none.
     ``measured``: a distance found already."""
 
@@ -154,13 +154,6 @@ def _source(body: GlassBody) -> tuple[str, str]:
     return body.element_id, body.front.surface_id
 
 
-def _coaxial(first: GlassBody, second: GlassBody) -> bool:
-    axis = _axes(first)[1]
-    delta: Vector = tuple(b - a for a, b in zip(first.position_mm, second.position_mm))  # type: ignore[assignment]
-    return (_sine(axis, _axes(second)[1]) <= PARALLEL_TOLERANCE
-            and math.dist(delta, tuple(_dot(delta, axis) * c for c in axis)) <= COAXIAL_TOLERANCE_MM)
-
-
 def _beside(optics: list[tuple[GlassBody, ...]], facing: list[AirGap]) -> list[AirGap]:
     """For each optic, the nearest one it does not face when that is closer than the vertices of those it faces."""
 
@@ -175,18 +168,25 @@ def _beside(optics: list[tuple[GlassBody, ...]], facing: list[AirGap]) -> list[A
         limit, nearest = reach.get(_source(first[0]), math.inf), None
         for second in optics:
             pair = frozenset((_source(first[0]), _source(second[0])))
-            if first is second or pair in paired or limit <= 0 or _coaxial(first[0], second[0]):
+            if first is second or pair in paired or limit <= 0:
                 continue
             from . import distance as ds
 
-            if any(ds.undescribed(b) for b in (first[0], second[0])) or \
-                    len(first) == len(second) == 1 and ds.apart(first[0], second[0]) >= limit:
+            if any(ds.undescribed(b) for b in (first[0], second[0])) or ds.apart(first, second) >= limit:
                 continue
-            measured = ds.distance(first, second, limit=limit)
+            ends: Any = (first[0].element_id, None), (second[0].element_id, None)
+            if first[0].element_id == second[0].element_id:  # two glasses of one sequence: named by their surfaces
+                a, b = first[0], second[0]
+                faces = (a.back, b.front) if a.front.vertex_z_mm < b.front.vertex_z_mm else (a.front, b.back)
+                ends = tuple((a.element_id, face.surface_id) for face in faces)
+            try:
+                measured = ds.distance(first, second, limit=limit)
+            except sm.Unsupported as exc:  # ``measure`` says so
+                found.setdefault(pair, AirGap(ends, (first, second), reason=exc.code))
+                continue
             if measured.value < limit:
                 limit = measured.value
-                nearest = AirGap(((first[0].element_id, None), (second[0].element_id, None)), (first, second),
-                                 reason="NOT_FACING", measured=measured)
+                nearest = AirGap(ends, (first, second), reason="NOT_FACING", measured=measured)
         if nearest is not None:
             found.setdefault(frozenset(_source(cells[0]) for cells in nearest.optics), nearest)
     return list(found.values())

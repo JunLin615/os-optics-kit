@@ -420,10 +420,13 @@ def _cylinder(body: GlassBody) -> tuple[Vector, Vector, float, float]:
     return (x + middle * u, y + middle * v, z + middle * w), (u, v, w), reach, radius
 
 
-def apart(first: GlassBody, second: GlassBody) -> float:
-    """A quick lower bound on the distance of two bodies, from the cylinders that hold them."""
+def apart(first: Sequence[GlassBody], second: Sequence[GlassBody]) -> float:
+    """A quick lower bound on the distance of two optics, from the cylinders that hold two bodies or the balls that hold
+    the cells of arrays."""
 
-    (p, a, *_), (q, b, *_) = cylinders = _cylinder(first), _cylinder(second)
+    if len(first) > 1 or len(second) > 1:
+        return float(_middles(_Placed(first), _Placed(second))[1].min()) - 1e-9
+    (p, a, *_), (q, b, *_) = cylinders = _cylinder(first[0]), _cylinder(second[0])
     delta = [t - s for s, t in zip(p, q)]
     size, best = math.hypot(*delta), -math.inf
     for n in (a, b, [d / size for d in delta] if size else a):
@@ -433,6 +436,14 @@ def apart(first: GlassBody, second: GlassBody) -> float:
             gap -= half * along + radius * math.sqrt(1.0 - along * along)
         best = max(best, gap)
     return best - 1e-9
+
+
+def _middles(a: _Placed, b: _Placed) -> tuple[Array, Array]:
+    """For every body of one with every body of the other: the distance of their middles, and a lower bound on that of the
+    bodies, from the balls that hold them."""
+
+    apart = np.sqrt(((a.middle[:, None] - b.middle[None]) ** 2).sum(axis=2))
+    return apart, apart - a.radius[:, None] - b.radius[None]
 
 
 # --------------------------------------------------------------------------------------------- the search
@@ -487,8 +498,8 @@ class _Search:
         """Every patch of one with every patch of the other, for the bodies near enough to matter."""
 
         a, b = self.sides
-        apart = np.sqrt(((a.middle[:, None] - b.middle[None]) ** 2).sum(axis=2))
-        i, j = np.nonzero(apart - a.radius[:, None] - b.radius[None] <= apart.min())
+        apart, least = _middles(a, b)
+        i, j = np.nonzero(least <= min(float(apart.min()), max(self.limit, float(least.min()))))
         pairs = a.count[i] * b.count[j]
         if pairs.sum() > HELD:
             raise Unsupported("TOO_MANY_CELLS", f"{len(i)} pairs of array cells are near each other")
@@ -519,7 +530,7 @@ class _Search:
         self.points = points[0][k], points[1][k]
 
     def run(self) -> Distance:
-        rows, bound, seen, tight = self._start(), math.inf, 0, True
+        rows, bound, seen, tight = self._start(), self.limit, 0, True
         while len(rows[0].patch) and not self.overlap:
             seen += len(rows[0].patch)
             a, b = (side.enclose(r) for side, r in zip(self.sides, rows))

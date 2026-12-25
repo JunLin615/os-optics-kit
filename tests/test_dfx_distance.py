@@ -11,7 +11,8 @@ from os_optics_kit.cad.lens_model import BACK, CIRCLE, FRONT, RECTANGLE, BodyFac
 
 np = pytest.importorskip("numpy")
 
-from os_optics_kit.dfx import distance as ds  # noqa: E402
+from os_optics_kit.dfx import air_gaps, distance as ds  # noqa: E402
+from os_optics_kit.dfx.surface_metrics import Unsupported  # noqa: E402
 
 TILT = (1.0, 0.3, 0.0)
 
@@ -179,7 +180,31 @@ def test_the_cells_of_an_array_are_one_optic():
     cells = [plate((x, 0, 10), turned((0, 1, 0), 5), round_(2)) for x in (-10, 0, 10)]
     found = ds.distance([plate(outline=round_(20))], cells)
     assert found.value == pytest.approx(10 - 3 - 2 * math.sin(math.radians(5)), abs=1e-6)
-    assert found.points[1][0] > -9 or found.points[1][0] < 9
+
+
+def cells(name: str, z: float, pitch: float, degrees: float = 0.0, count: int = 16) -> list[GlassBody]:
+    """An array on the axis at ``z``, turned about X."""
+
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    places = [(i - (count - 1) / 2) * pitch for i in range(count)]
+    return [body(name, {}, {}, 1, round_(0.5), (x, y * c, z + y * s), turned((1, 0, 0), degrees))
+            for x in places for y in places]
+
+
+def test_large_arrays_apart_from_each_other_do_not_stop_the_search_for_neighbours():
+    # a lens between two 16 x 16 arrays of unlike pitch: the arrays are farther from each other than from the lens
+    middle = body("L", {}, {}, 3, round_(20), (0, 0, 10))
+    gaps = air_gaps.between([*cells("P", 0, 1), middle, *cells("Q", 20, 1.1)])
+    assert sorted(tuple(sorted(gap.subjects)) for gap in gaps) == [("L/S1", "P/S2"), ("L/S2", "Q/S1")]
+    assert sorted(air_gaps.measure(gap).value for gap in gaps) == pytest.approx([7, 9], abs=1e-6)
+
+
+def test_arrays_with_too_many_cell_pairs_are_a_gap_that_is_not_measured(monkeypatch):
+    monkeypatch.setattr(ds, "HELD", 1000)
+    (gap,) = air_gaps.between([*cells("P", 0, 1), *cells("Q", 100, 1, 90)])
+    with pytest.raises(Unsupported) as refused:
+        air_gaps.measure(gap)
+    assert gap.subjects == ("P", "Q") and refused.value.code == "TOO_MANY_CELLS"
 
 
 def test_a_surface_outside_its_domain_is_named():

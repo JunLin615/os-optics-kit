@@ -127,8 +127,8 @@ AIR_GAP_DEF = MetricDef(
     "annuli beyond own edges included; negative where the surfaces cross. Certified as the glass thickness is: EXACT "
     "when the certified lower bound meets the attained value to rounding level, else BOUNDED (NOT_TIGHT). Other "
     "placements (tilted, decentred, side by side, unlike outlines, differing arrays): the shortest distance between the "
-    "whole bodies in space, BOUNDED between a lower bound and an attained distance (about 1e-6 mm apart); 0 when they "
-    "share volume.", (), (("location", "r_mm, or x_mm/y_mm, from the first body's axis; else the surface at each end"),))
+    "whole bodies in space, BOUNDED between a lower bound and an attained distance (about 1e-6 mm apart); at most 0 "
+    "when they share volume.", (), (("location", "r_mm, or x_mm/y_mm, from the first body's axis; else the surface at each end"),))
 
 # --------------------------------------------------------------------------------------------- the plan's findings
 
@@ -790,7 +790,9 @@ def gap_measurement(gap: air_gaps.AirGap, found: Any) -> Measurement:
     location: dict[str, Any] = {"on": "+".join(found.on)}
     details = {"points_mm": [list(point) for point in found.points]}
     if found.overlap:
-        return Measurement(AIR_GAP, subject, EXACT, value=Decimal(0), location=location, details=details,
+        # no lower bound: how deep is not measured, and a limit of 0 must not pass
+        return Measurement(AIR_GAP, subject, BOUNDED, value=Decimal(0), upper=Decimal(0), reason="BODIES_OVERLAP",
+                           location=location, details=details,
                            message=f"No air gap {gap.name}: the two bodies share volume.")
     lower, upper = Decimal(repr(found.bound)), Decimal(repr(found.value))
     return Measurement(AIR_GAP, subject, BOUNDED, value=upper, lower=lower, upper=upper, reason=gap.reason,

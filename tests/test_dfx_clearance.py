@@ -281,6 +281,27 @@ def test_bodies_on_one_axis_are_no_pair_across_a_third():
     assert report["checked"]["air_gaps"] == 2
 
 
+def test_rims_that_come_close_around_a_smaller_lens_are_found():
+    # A and C curve toward each other (R 12, sag s at their rims), B stands between them and reaches to r = 2 only
+    s = 12 - math.sqrt(12 ** 2 - 10 ** 2)
+    small = lens("B", None, None, thickness="1", edge="2")
+    for face in small["model"]["surfaces"]:
+        face["clear_radius_mm"] = "1.5"
+    report = check([placed("A", (0, 0, 0)), placed("B", (0, 0, 4)), placed("C", (0, 0, 3 + 2 * s + 0.01))],
+                   [lens("A", None, "12", edge="10"), small, lens("C", "-12", None, edge="10")],
+                   profile=effective("0.05", "0.05"))
+    gap = report["minimum_air_gap"]
+    assert gap["subject"] == "A+C" and gap["minimum_mm"] == pytest.approx(0.01, abs=1e-6)
+    assert gap["status"] == "LIMIT_NOT_MET" and report["checked"]["air_gaps"] == 3
+
+
+def test_an_overlap_does_not_meet_a_limit_of_zero():
+    report = check([placed("A", (0, 0, 0)), placed("B", (0, 0, 3.05), degrees=1.0)],
+                   [lens("A", None, None), lens("B", None, None)], profile=effective("0.05", "0"))
+    (finding,) = report["findings"]
+    assert [r["outcome"] for r in finding["limits"]] == ["NOT_EVALUATED"] and finding["status"] == "GEOMETRY_ERROR"
+
+
 def test_an_optic_without_a_measured_gap_is_named():
     report = check([placed("A", (0, 0, 0)), placed("STOP", (0, 0, 10), role="aperture")],
                    [lens("A", None, None), fx.stop_model("STOP", "3", "8")])

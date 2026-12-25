@@ -239,7 +239,8 @@ os-optics-kit dfx geometry docs/examples/dfx/project.json
 `minimum_air_gap`，以及 `findings` 中每一处不正常的壁厚或间隙。给出 `--profile` 或 `--overlay` 时，还会应用其中对
 `min_thickness_mm`、`edge_thickness_mm` 与 `min_air_gap_mm` 的限值。
 
-透镜或反射镜的邻件是它两侧曲面所朝向的最近光学件；如果旁边另有更近的一件（例如折叠光路另一臂上的透镜），也算邻件。
+透镜或反射镜的邻件是它两侧曲面所朝向的最近光学件；如果旁边另有更近的一件（例如折叠光路另一臂上的透镜，
+或边缘绕过中间较小透镜而靠近的透镜），也算邻件。
 测量方式有两种，由 `measured` 说明：
 
 - `ALONG_AXIS`：两面同轴，在共同外形上沿轴测量，采用与玻璃厚度相同的有证书搜索。负值表示两面交叉。
@@ -259,8 +260,9 @@ os-optics-kit dfx geometry docs/examples/dfx/project.json
 | 搜索不支持的面形，如 Zernike 面形或带孔的反射镜 | 透镜为 `UNRESOLVED` 并带相应代码；反射镜列入 `not_measured` |
 | 同一元件内胶合的玻璃 | 列入 `cemented`：按设计接触，不算间隙 |
 
-反射镜连同 Project 给出的基底一起测量；没有给出基底时只计反射面。棱镜、光阑、没有曲面数据的平板和镜座不作测量，其中的光学件
-列在 `not_measured` 中，它们是否重叠由 `os-optics project check` 检查。
+反射镜连同 Project 给出的基底一起测量；没有给出基底时只计反射面，两个这样的反射镜交叉时报告为 `CONTACT`。
+棱镜、光阑、没有曲面数据的平板和镜座不作测量，其中的光学件列在 `not_measured` 中，它们是否重叠由
+`os-optics project check` 检查。
 
 | 问题 | 命令 |
 | --- | --- |
