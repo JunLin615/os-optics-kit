@@ -30,6 +30,18 @@ node per sample: the command's output names it under `node`
   [thermal study](thermal-study.md) to check material ranges, expansion and focus drift.
 - A [constraint policy](constraint-policy.md) assigns manufacturing checks to diagnosis, search or final acceptance.
 
+### Study a Project with configurations
+
+A sweep, sensitivity or tolerance study evaluates one configuration. Name it in the spec with
+`"configuration": "wide"`; every sample is the Project in that configuration with the sample's change. Without it the
+spec is refused before any run (`CONFIGURATION_REQUIRED`, or `CONFIGURATION_UNKNOWN` for an id the Project does not
+declare; both list the ids). To compare configurations, run the same spec once for each. The runs of
+`os-optics project run` in two configurations compare directly:
+
+```bash
+os-optics-kit compare run/configurations/wide run/configurations/tele --project zoom.json --out cmp
+```
+
 ## Run a study with several workers
 
 ```bash

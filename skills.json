@@ -559,8 +559,8 @@
       "pages": [
         "tools/sensitivity/interventions.md"
       ],
-      "tokens": 883,
-      "sha256": "e23cbfa6a31bd42cf3d7d3f2be575d1da55a5e45dd55e54fa58322f5fb928b04"
+      "tokens": 893,
+      "sha256": "2c037cd854bc0c9c84cabce9dba380eff515b447c66fa1d9acb31884b21ed201"
     },
     {
       "name": "sfr",
@@ -611,8 +611,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/sweep.md",
       "pages": [],
-      "tokens": 831,
-      "sha256": "01c765b983002edce78b0758fd2ea10c92b0f2ed0e2e88cbaca96e5c7c5172f5"
+      "tokens": 851,
+      "sha256": "50ff6b5617635dbcc3bc3daa1e6f39e5b5608d05ef9588fc91a1595fc7233ab2"
     },
     {
       "name": "team",
@@ -640,8 +640,8 @@
         "tools/tolerance/compensation.md",
         "tools/tolerance/physical-groups.md"
       ],
-      "tokens": 882,
-      "sha256": "403288214a7d9bd185e00039a86df01fea7a0da189b7a999c6d40dc457fc3480"
+      "tokens": 886,
+      "sha256": "d63270c679004440d4a93b9e0357888e140228ae787103ba89d2db5b30039c69"
     },
     {
       "name": "view",
@@ -988,8 +988,8 @@
     },
     {
       "path": "tools/sensitivity.md",
-      "sha256": "e23cbfa6a31bd42cf3d7d3f2be575d1da55a5e45dd55e54fa58322f5fb928b04",
-      "tokens": 883
+      "sha256": "2c037cd854bc0c9c84cabce9dba380eff515b447c66fa1d9acb31884b21ed201",
+      "tokens": 893
     },
     {
       "path": "tools/sensitivity/interventions.md",
@@ -1028,8 +1028,8 @@
     },
     {
       "path": "tools/sweep.md",
-      "sha256": "01c765b983002edce78b0758fd2ea10c92b0f2ed0e2e88cbaca96e5c7c5172f5",
-      "tokens": 831
+      "sha256": "50ff6b5617635dbcc3bc3daa1e6f39e5b5608d05ef9588fc91a1595fc7233ab2",
+      "tokens": 851
     },
     {
       "path": "tools/team.md",
@@ -1043,8 +1043,8 @@
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "403288214a7d9bd185e00039a86df01fea7a0da189b7a999c6d40dc457fc3480",
-      "tokens": 882
+      "sha256": "d63270c679004440d4a93b9e0357888e140228ae787103ba89d2db5b30039c69",
+      "tokens": 886
     },
     {
       "path": "tools/tolerance/compensation.md",

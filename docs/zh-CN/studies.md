@@ -26,6 +26,17 @@
 - 用[分组干预](sensitivity-interventions.md)追查哪些偏差造成失效。用[温度研究](thermal-study.md)检查材料适用范围、结构变化和焦点漂移。
 - [约束策略](constraint-policy.md)指定哪些工艺检查只供诊断，哪些要进入搜索或逐件验收。
 
+### 研究带配置的 Project
+
+一次扫描、灵敏度或公差研究只评估一个配置。在规格中用 `"configuration": "wide"` 指定它；每个样本都是该配置下的
+Project 加上该样本的改动。不指定时，规格在任何运行之前就被拒绝（`CONFIGURATION_REQUIRED`；Project 未声明的 id 为
+`CONFIGURATION_UNKNOWN`；两者都列出可用的 id）。要比较各配置，用同一规格对每个配置各运行一次。
+`os-optics project run` 得到的两个配置的运行可以直接比较：
+
+```bash
+os-optics-kit compare run/configurations/wide run/configurations/tele --project zoom.json --out cmp
+```
+
 ## 用多个工作进程运行研究
 
 ```bash

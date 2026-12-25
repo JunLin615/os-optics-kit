@@ -11,6 +11,8 @@ SPEC.json (keys; quantities are a bare number in the parameter's unit or {"value
   {
     "base_project": "base.json",                 # or "design": {"builder": ..., "arguments": {...}} as in
                                                  # os-optics-kit sensitivity; --base overrides
+    "configuration": "wide",                     # needed when the base Project declares configurations, as in
+                                                 # os-optics-kit sensitivity
     "targets": ["spot_radius"],                  # targets that must all PASS for a sample to PASS (default: all)
     "samples": 200,                              # number of sampled designs (the nominal run is extra)
     "seed": 20261018,                            # integer >= 0; --seed overrides
