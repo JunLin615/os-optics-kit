@@ -132,6 +132,7 @@ that are not in a release yet come first, under "Unreleased".
 - `figure` handles very large lenses: a 1 m objective takes seconds where the browser ran out of memory.
 - The power plot keeps the scale of the source when a plane receives nothing, has only an upper bound or has no value, and shows the bound.
 - The metasurface example's step 4 counts the 1.5 degree test case in `test_max_abs`, and its field-angle rows state the relative focus error.
+- `modulator place`: light that leaves a DMD along the face normal reads 0 degrees off it. Depending on how the platform rounds, it could read about 1e-6 degrees, which also failed a test on some computers.
 
 ## 0.10.0
 

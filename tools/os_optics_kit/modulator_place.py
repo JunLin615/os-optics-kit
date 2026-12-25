@@ -83,6 +83,13 @@ def _dot(a, b) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
+def _angle_deg(a, b) -> float:
+    """The angle between two unit vectors. The arccosine of the dot product alone loses half the digits near 0 and 180
+    degrees, so that parallel directions can read 1e-6 degrees apart."""
+    c = _cross(a, b)
+    return math.degrees(math.atan2(math.sqrt(_dot(c, c)), _dot(a, b)))
+
+
 def _rotate(v, axis, angle_rad):
     """``v`` turned by ``angle_rad`` about the unit ``axis`` (right-hand rule, Rodrigues)."""
     c, s = math.cos(angle_rad), math.sin(angle_rad)
@@ -136,7 +143,7 @@ def facing_pose(incoming, aoi_deg: float = 0.0, tilt_axis_deg: float = 0.0) -> d
     turn = -math.radians(float(aoi_deg))  # the frame turns by -aoi so that the light comes from R(axis, aoi) +Z
     x, y, n = (_rotate(v, axis, turn) for v in (x0, y0, n0))
     return {"quaternion_wxyz": quaternion_of(x, y, n), "x_axis": list(x), "y_axis": list(y), "normal": list(n),
-            "incoming": list(d), "aoi_deg": math.degrees(math.acos(max(-1.0, min(1.0, -_dot(d, n))))),
+            "incoming": list(d), "aoi_deg": _angle_deg(n0, n),
             "specular_direction": list(reflect(d, n))}
 
 
@@ -163,7 +170,7 @@ def mirror_directions(model: dict, quaternion, incoming) -> dict | None:
         normal = _rotate(n, axis, math.radians(float(model[key])))
         leaving = reflect(d, normal)
         out[state] = {"direction": list(leaving),
-                      "from_face_normal_deg": math.degrees(math.acos(max(-1.0, min(1.0, _dot(leaving, n)))))}
+                      "from_face_normal_deg": _angle_deg(leaving, n)}
     return out
 
 
