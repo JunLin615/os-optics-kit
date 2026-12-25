@@ -19,7 +19,7 @@ bound, which can break a limit but never meet it.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -47,7 +47,8 @@ _RAYS = ("Rays: the chief ray and the pupil rays of every path in the saved run'
          "wavelengths; a ray stopped at the surface or reflected inside the glass is not counted. The value holds for "
          "these rays only (details: their number, the largest ray height and the clear radius). BOUNDED from below "
          "when the run did not record every ray, or did not follow a ray that parts from its chief ray on to the "
-         "surface. NOT_EVALUATED without a saved run that is CURRENT for the Project, "
+         "surface (a ray a branch of its path records again from there, such as the light beside a lens smaller than "
+         "the beam, is followed). NOT_EVALUATED without a saved run that is CURRENT for the Project, "
          "and where no recorded ray crosses the surface. Air-to-glass surfaces only. ")
 _KIND = ("Context: coating_kind is the kind of the coating record the Project puts on the surface (NONE: no coating "
          "stated).")
@@ -202,9 +203,22 @@ def air_faces(bodies: Sequence[GlassBody]) -> set[tuple[str, str]]:
     return {(b.element_id, face.surface_id) for b in bodies for face in (b.front, b.back)}
 
 
-def _unfollowed(path: Mapping[str, Any], faces: Mapping[str, _Face], parent: set[str]) -> set[str]:
+def _continued(branches: Sequence[Mapping[str, Any]]) -> set[tuple[Any, str]]:
+    """``(ray index, surface)`` of the pupil rays the ``branches`` of a path record from the surface they meet first after
+    the branch point (step 0 of a branch is that point, its parent's). A ray its path does not follow because it parts
+    from the chief ray -- the light beside a lens smaller than the beam -- goes on in such a branch when the Engine
+    traces that light as a beam of its own: the same pupil sample (``ray_index``), meeting the surface the parent named
+    as the one it would reach next."""
+
+    return {(ray.get("ray_index"), ray["surface_ids"][1]) for branch in branches
+            for ray in (branch.get("pupil") or {}).get("rays") or () if len(ray.get("surface_ids") or ()) > 1}
+
+
+def _unfollowed(path: Mapping[str, Any], faces: Mapping[str, _Face], parent: set[str],
+                continued: Collection[tuple[Any, str]] = ()) -> set[str]:
     """The surfaces that rays of ``path`` reach without a recorded point. A pupil ray that parts from the chief ray ends
-    before the lens body it would meet next; from there it may go on to every later surface of the chief ray. A branch
+    before the lens body it would meet next; from there it may go on to every later surface of the chief ray, unless a
+    branch of the path records it from that body on (``continued``: ``_continued`` of the path's branches). A branch
     lacks the rays its ``parent`` path (its set of these surfaces) lost before the branch."""
 
     ids = [i for i in path["chief"]["surface_ids"] if i]
@@ -213,7 +227,7 @@ def _unfollowed(path: Mapping[str, Any], faces: Mapping[str, _Face], parent: set
     out: set[str] = set()
     for ray in (path.get("pupil") or {}).get("rays") or ():
         met = ray.get("next_surface_id")
-        if ray.get("end") != _PARTED or met not in faces:
+        if ray.get("end") != _PARTED or met not in faces or (ray.get("ray_index"), met) in continued:
             continue
         out |= {i for i, at in faces.items() if at.body is faces[met].body}
         known = met if met in ids else ray.get("end_surface_id")
@@ -227,6 +241,10 @@ def _collect(bodies: Sequence[GlassBody], document: Mapping[str, Any]) -> dict[t
     faces = _faces(bodies)
     tallies: dict[tuple[str, str], _Tally] = {}
     parents = {path["path_id"]: path.get("parent_path_id") for path in document.get("paths") or ()}
+    branches: dict[str, list[Mapping[str, Any]]] = {}
+    for path in document.get("paths") or ():
+        if path.get("parent_path_id") is not None:
+            branches.setdefault(path["parent_path_id"], []).append(path)
     lost: dict[str, set[str]] = {}
 
     def depth(path_id: str | None) -> int:
@@ -236,7 +254,8 @@ def _collect(bodies: Sequence[GlassBody], document: Mapping[str, Any]) -> dict[t
         return steps
 
     for path in sorted(document.get("paths") or (), key=lambda p: depth(p["path_id"])):  # a parent before its branches
-        lost[path["path_id"]] = _unfollowed(path, faces, lost.get(parents[path["path_id"]] or "", set()))
+        lost[path["path_id"]] = _unfollowed(path, faces, lost.get(parents[path["path_id"]] or "", set()),
+                                            _continued(branches.get(path["path_id"], ())))
         for surface_id in lost[path["path_id"]]:
             at = faces.get(surface_id)
             if at is not None:

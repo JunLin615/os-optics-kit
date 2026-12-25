@@ -26,6 +26,28 @@ FIXTURE = tf.ROOT / "docs" / "design-tree" / "fixture"
 INDEX = tf.ROOT / "docs" / "design-tree" / "fixture-index.json"
 
 
+#: The characters that set a host or user name apart where a file records it: a path separator, a ``user@host``
+#: address, a quoted or assigned value.
+_NAME_DELIMITERS = "/\\@\"'=:"
+
+
+def names_machine(text: str, name: str) -> bool:
+    """Whether ``text`` records ``name`` as a host or user name: as a whole token (no letter, digit or ``_`` beside
+    it) next to a path separator, an ``@``, a quote, ``=`` or ``:``, or at either end of the text, or before a dot
+    and a domain label (``host.local``). The same letters as a word of prose -- the user ``root`` and the Engine's
+    "square root of" -- are no record of this machine."""
+
+    for match in re.finditer(re.escape(name), text):
+        before = text[match.start() - 1] if match.start() else ""
+        after = text[match.end():match.end() + 2]
+        if (before and (before.isalnum() or before == "_")) or (after[:1] and (after[0].isalnum() or after[0] == "_")):
+            continue
+        if not before or not after or before in _NAME_DELIMITERS or after[0] in _NAME_DELIMITERS \
+                or (after[0] == "." and after[1:].isalnum()):
+            return True
+    return False
+
+
 def schemas() -> dict:
     """The published snapshots when they exist, else the API's schemas."""
     out = {}
@@ -162,10 +184,24 @@ class FixtureFilesTests(unittest.TestCase):
             for needle in needles:
                 self.assertIsNone(needle.search(text), f"{path.relative_to(tf.ROOT)}: {needle.pattern}")
             for name in names:
-                self.assertNotIn(name, text, f"{path.relative_to(tf.ROOT)} names this machine or user")
+                self.assertFalse(names_machine(text, name), f"{path.relative_to(tf.ROOT)} names this machine or user "
+                                                            f"{name!r}")
         for node_id, document in self.nodes.items():
             self.assertEqual((document["recorded"]["host"], document["recorded"]["pid"]), (None, None), node_id)
         self.assertFalse((FIXTURE / tf.STORE / "tmp" / "intent.json").exists())
+
+
+class MachineNameTests(unittest.TestCase):
+    def test_a_name_recorded_as_a_path_address_or_value_is_found(self):
+        for text in ("/home/root/ws", "C:\\Users\\root\\ws", "root@lab-box", '{"user": "root"}', "user=root",
+                     "host: lab-box.local", "root"):
+            name = "lab-box" if "lab-box" in text and "root" not in text else "root"
+            self.assertTrue(names_machine(text, name), text)
+
+    def test_the_same_letters_as_a_word_or_part_of_one_are_not(self):
+        for text in ("the square root of their number", "the square roots", "tree_root", "rooted", '"root_cause"',
+                     "the root.", "uproot"):
+            self.assertFalse(names_machine(text, "root"), text)
 
 
 @requires_engine

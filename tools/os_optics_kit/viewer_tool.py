@@ -146,26 +146,37 @@ def _warn_wildcard_parents(launch: Any) -> None:
 STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGBREAK")
 
 
-def _wait_until_stopped(stop_event: threading.Event) -> None:
+@contextlib.contextmanager
+def _stop_signals(stop_event: threading.Event) -> Any:
+    """While open, the ``STOP_SIGNALS`` set ``stop_event`` (main thread only; the handlers before are restored on
+    exit). Opened before the startup line is printed: a host may stop the Viewer the moment it reads that line, and a
+    SIGTERM with its default action then would end the process without retracting its endpoint descriptor."""
+
     previous: dict[int, Any] = {}
 
     def _handle_signal(_signum: int, _frame: Any) -> None:
         stop_event.set()
 
-    if threading.current_thread() is threading.main_thread():
-        for name in STOP_SIGNALS:
-            signum = getattr(signal, name, None)
-            if signum is not None:
-                previous[signum] = signal.signal(signum, _handle_signal)
     try:
-        while not stop_event.wait(0.25):
-            continue
-    except KeyboardInterrupt:
-        stop_event.set()
+        if threading.current_thread() is threading.main_thread():
+            for name in STOP_SIGNALS:
+                signum = getattr(signal, name, None)
+                if signum is not None:
+                    previous[signum] = signal.signal(signum, _handle_signal)
+        yield
     finally:
         for signum, handler in previous.items():
             if handler is not None:
                 signal.signal(signum, handler)
+
+
+def _wait_until_stopped(stop_event: threading.Event) -> None:
+    with _stop_signals(stop_event):
+        try:
+            while not stop_event.wait(0.25):
+                continue
+        except KeyboardInterrupt:
+            stop_event.set()
 
 
 def _open_channel(channel: Path, spec: Any, *, default: bool) -> None:
@@ -327,13 +338,15 @@ def main(argv: list[str] | None = None) -> int:
         _output.print_json(json_safe(payload), allow_nan=False)
         return 0
 
+    stopped = threading.Event()
     try:
-        if launch is not None:
-            _warn_wildcard_parents(launch)
-        _output.print_json(json_safe(payload), allow_nan=False)
-        if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
-            server.open_browser()
-        _wait_until_stopped(threading.Event())
+        with _stop_signals(stopped):  # before the startup line: a stop that follows it at once is a clean stop
+            if launch is not None:
+                _warn_wildcard_parents(launch)
+            _output.print_json(json_safe(payload), allow_nan=False)
+            if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
+                server.open_browser()
+            _wait_until_stopped(stopped)
     finally:
         if launch is not None:
             launch.retract()
