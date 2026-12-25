@@ -1,7 +1,7 @@
 """Agent guidance shipped as data: the skill pages route case images and system views to the browser-free engine
 snapshot and name the presentation tools that need Chrome, the study reference names the evaluation adapter, the
-case README templates come in both languages with one placeholder set, AGENT_GUIDE.md keeps its budget, and
-Markdown links to a heading resolve."""
+case README templates come in both languages with one placeholder set, AGENT_GUIDE.md keeps its budget, the study
+guides keep their wrap width, and Markdown links to a heading resolve."""
 
 import math
 from pathlib import Path
@@ -123,6 +123,36 @@ class DocumentLinkTests(unittest.TestCase):
     def test_heading_anchor_rule(self):
         self.assertEqual(heading_anchors("## 2. Sweep the lens spacing\n## 带补偿的公差研究\n```\n# not a heading\n```"),
                          {"2-sweep-the-lens-spacing", "带补偿的公差研究"})
+
+
+#: guides whose prose is wrapped; a table row or a code block keeps its own width
+WRAPPED_GUIDES = ("docs/en/studies.md", "docs/en/evaluation-adapter.md")
+WRAP_WIDTH = 120
+
+
+def overlong_prose_lines(text: str, width: int = WRAP_WIDTH) -> list[int]:
+    """Line numbers of prose lines longer than ``width`` characters, outside code blocks and tables."""
+    found, code = [], False
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.lstrip().startswith("```"):
+            code = not code
+            continue
+        if not code and not line.lstrip().startswith("|") and len(line) > width:
+            found.append(number)
+    return found
+
+
+class GuideWrapTests(unittest.TestCase):
+    """Prose added to the study guides keeps their wrap width (#45)."""
+
+    def test_study_guides_keep_their_wrap_width(self):
+        for rel in WRAPPED_GUIDES:
+            with self.subTest(page=rel):
+                self.assertEqual(overlong_prose_lines(read(rel)), [])
+
+    def test_tables_and_code_blocks_keep_their_own_width(self):
+        long = "x" * (WRAP_WIDTH + 1)
+        self.assertEqual(overlong_prose_lines(f"short\n| {long} |\n```\n{long}\n```\n{long}\n"), [6])
 
 
 class CaseReadmeTemplateTests(unittest.TestCase):

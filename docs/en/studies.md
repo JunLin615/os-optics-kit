@@ -63,8 +63,9 @@ of the time for the rest, at most 4 of them take over; otherwise the study stays
 after every sample. `study.json` `execution.workers_choice` records the figures (`seconds_per_sample`,
 `seconds_per_sample_source`, `measured_samples`, the `samples` left at the choice). The estimate counts every
 worker at the serial per-sample speed, and the start-up (4 s) per worker is a fixed estimate. Each worker counts
-with the peak memory of the measured samples, at least 150 MiB, and together they take at most 80 % of the free memory. The measurements below show slower workers, so `auto` can overrate a larger count. With
-`--scheduler serial`, `--workers auto` runs serially.
+with the peak memory of the measured samples, at least 150 MiB, and together they take at most 80 % of the free
+memory. The measurements below show slower workers, so `auto` can overrate a larger count. With `--scheduler serial`,
+`--workers auto` runs serially.
 
 Each worker uses one numerical-library thread (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`), so
 workers x threads stay within the logical CPUs; more workers than CPUs are refused. Before the workers start, the
@@ -72,8 +73,9 @@ command obtains the catalog release each Project pins, so a study that runs seri
 `--time-limit-s` and `--max-memory-mib` bound every evaluation: the Engine's run monitor reads them at its
 checkpoints (each phase change and inside long phases) and stops the run there; a worker still busy five seconds
 after its time limit is terminated (for a compensated tolerance sample, which makes up to
-`compensation.max_evaluations + 2` Engine runs, after that many time limits). Either way the sample is recorded `CANCELLED` with error code `RUN_STOPPED` and
-the cause (`TIME_LIMIT`, `MEMORY_LIMIT`) as problem code. The serial scheduler has no other preemption.
+`compensation.max_evaluations + 2` Engine runs, after that many time limits). Either way the sample is recorded
+`CANCELLED` with error code `RUN_STOPPED` and the cause (`TIME_LIMIT`, `MEMORY_LIMIT`) as problem code. The serial
+scheduler has no other preemption.
 
 ## Read command and sample results
 
@@ -153,10 +155,10 @@ repeat the planning command with `--resume`.
 
 A resume checks the on-disk request against the plan even when a result exists. Built-in evaluators also
 check the sample's `project.json` against the request and any surviving record's file digest. For a saved
-`run_project` result, the reader verifies the Engine manifest, matches the Project and Engine build, and compares the result
-identity, outcome and targets with the sample record. A solved compensation also needs a verified compensated
-run. Missing or corrupt evidence reruns that sample. Session records, explicit `run_directory: false`, refusals
-and custom evaluators retain their own reuse rules. Session attachments are verified separately by `--keep-runs`.
+`run_project` result, the reader verifies the Engine manifest, matches the Project and Engine build, and compares the
+result identity, outcome and targets with the sample record. A solved compensation also needs a verified compensated
+run. Missing or corrupt evidence reruns that sample. Session records, explicit `run_directory: false`, refusals and
+custom evaluators retain their own reuse rules. Session attachments are verified separately by `--keep-runs`.
 
 ## Account for study and external work
 
@@ -258,8 +260,8 @@ which takes about three times as many runs. `--resume` keeps the method a study 
 
 The solves run in the evaluator `os_optics_kit.study.compensation:run_compensated`, which `study.json` records.
 `study run` and `tolerance SPEC --resume` use the recorded one, the `next` command that `--plan-only` prints names it,
-and another one is refused before anything is written (`EVALUATOR_MISMATCH`). With `--evaluator session` the solves run in
-`os_optics_kit.study.compensation:run_compensated_session`, which evaluates every as-built, solver and
+and another one is refused before anything is written (`EVALUATOR_MISMATCH`). With `--evaluator session` the solves
+run in `os_optics_kit.study.compensation:run_compensated_session`, which evaluates every as-built, solver and
 compensated Project with the [session evaluator](#session-evaluator-and-kept-runs). A sample record that another
 evaluator wrote, for example one from before studies recorded theirs, is reported `NOT_EVALUATED`
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
@@ -298,7 +300,8 @@ schema as `export zmx`. For each target of the tolerance study the report gives:
   tolerance. `nominal_value_kind` names the kind and `NOMINAL_NOT_EXACT` logs it. Without the record the kind is
   read from the `summary.json` copy, which cannot show a value is exact: `UNVERIFIED`, and no margin.
 - **Inverse tolerance** `sqrt(share) × B / |S|`: the tolerance at which the parameter alone uses that share of
-  `B²`. With a second difference it is the `T` whose contribution is `sqrt(share) × B`. The share defaults to 1/N for the N parameters that have a contribution; `--share` sets it.
+  `B²`. With a second difference it is the `T` whose contribution is `sqrt(share) × B`. The share defaults to 1/N for
+  the N parameters that have a contribution; `--share` sets it.
 
 A sensitivity study run with `"value_use": "reported"` may difference non-exact values. Such a derivative gives no
 contribution (`SENSITIVITY_NOT_EXACT`).
@@ -312,8 +315,8 @@ spec can state `"binds": {"element": "L2", "surface": null, "field": "axial"}` f
 Otherwise the binding is inferred from unambiguous ops: a `set_optical_model_value` path such as
 `/surfaces/1/radius_mm` gives field `R` of the second surface, and a `transform` of one element along or about one of
 its own axes gives `axial`, `decentre_x`, `decentre_y`, `tilt_x`, `tilt_y` or `roll`. A surface of a lens record is
-bound to the member that holds it, for example element `OBJ/L1`, and so is a `transform_member` that tilts or moves it. `TOLERANCE_NOT_SIMULATED` lists
-two kinds of effect:
+bound to the member that holds it, for example element `OBJ/L1`, and so is a `transform_member` that tilts or moves
+it. `TOLERANCE_NOT_SIMULATED` lists two kinds of effect:
 
 - effects the Engine cannot simulate: surface form error and glass homogeneity;
 - fields of the Project's elements that no parameter perturbed: radii, vertex positions, decentres, tilts, axial
@@ -360,11 +363,12 @@ if __name__ == "__main__":
 
 With more than one worker the executor starts worker processes that import the calling script: keep the calls
 under `if __name__ == "__main__":`. Without it no worker process starts: a given count records every sample as
-failed, and `workers="auto"` runs a new study in the calling process. Give each batch a new study directory: `execute_study` refuses a directory
-whose samples already ran (`STUDY_STARTED`) unless it is called with `resume=True`. The evaluator (one Engine
-run per request) and the scheduler are parameters of `execute_study`; a caller may pass its own function
-`f(request, sample_dir, limits) -> record`. A scheduler object that was cancelled (`cancel()`, or Ctrl-C during
-its run) runs nothing until its `reset()`: resume with a new scheduler, or with the same one after `reset()`.
+failed, and `workers="auto"` runs a new study in the calling process. Give each batch a new study directory:
+`execute_study` refuses a directory whose samples already ran (`STUDY_STARTED`) unless it is called with
+`resume=True`. The evaluator (one Engine run per request) and the scheduler are parameters of `execute_study`; a
+caller may pass its own function `f(request, sample_dir, limits) -> record`. A scheduler object that was cancelled
+(`cancel()`, or Ctrl-C during its run) runs nothing until its `reset()`: resume with a new scheduler, or with the same
+one after `reset()`.
 
 An optimiser whose next step depends on the last result (a Newton or least-squares iteration, a line search)
 evaluates one design per call instead: the [evaluation adapter](evaluation-adapter.md)
