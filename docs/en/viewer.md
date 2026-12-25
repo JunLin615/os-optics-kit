@@ -80,7 +80,9 @@ engineering *workspace*, which is also what a frame shows when its host names no
   and rules;
 - the design cases (left) and the result (right) as docked columns beside the bench, never over it, each folding to
   a rail; in a narrow frame (a chat docked beside it) the cases start as a rail (their tabs name them) and the result
-  becomes a strip under the bench;
+  becomes a strip under the bench. Where that frame is too short for the whole strip, the result scrolls (wheel, touch,
+  or `Tab` to it and the arrow keys) and **More** beside its title points to the rest. The Engine's status stands on
+  the target count's own line, so the two are seen together;
 - the design tree docked as a column (a strip in a narrow frame) that stays open while you orbit the bench or pick a
   tab, until TREE or `Esc` closes it;
 - **Diagnostics** opens session history (04), commands, activity, rate and counts under the bench.

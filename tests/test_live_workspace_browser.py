@@ -1577,3 +1577,127 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
         finally:
             browser.close()
     assert not problems, problems
+
+
+#: frames too short for the whole result strip, and (the last two) as tall as it needs, narrow and wide
+_SHORT = (("short-555x400", 900, 450, 555, 1), ("short-555x360", 900, 410, 555, 1), ("short-555x320", 900, 370, 555, 1),
+          ("short-298x400", 1024, 450, 298, 1), ("short-298x320", 1024, 370, 298, 1),
+          ("short-674x360", 1400, 410, 674, 1))
+_TALL = (_PANES[0], _PANES[3])
+#: the Results panel at each place it scrolls to: how much of each reading is in view (0 to 1), and whether the count
+#: ever shows without what the Engine says of the model behind it
+_STRIP_JS = """() => {
+  const q = s => document.querySelector(s), r = q('#results'), was = r.scrollTop, most = r.scrollHeight - r.clientHeight;
+  const seen = e => { const b = e.getBoundingClientRect(), v = r.getBoundingClientRect();
+    return Math.max(0, Math.min(b.bottom, v.bottom, innerHeight) - Math.max(b.top, v.top)) / b.height; };
+  const readings = {}, alone = [];
+  const parts = {project: '.f-proj', version: '.f-label', count: '.f-score b', status: '.f-model', field: '.lab span',
+                 rms: '.lab .rms', scale: '.lab .ring'};
+  for (let y = 0; y <= most; y += 2) {
+    r.scrollTop = y;
+    const now = {};
+    for (const [k, s] of Object.entries(parts)) if (q('.feat ' + s)) {
+      now[k] = seen(q('.feat ' + s)); readings[k] = Math.max(readings[k] || 0, now[k]);
+    }
+    if ('status' in now && now.count > 0.5 && now.status < 0.5) alone.push([y, now.count, now.status]);
+  }
+  r.scrollTop = was;
+  const b = r.getBoundingClientRect(), sign = q('#results-more'), top = q('#top').getBoundingClientRect();
+  return {most, at: was, readings, alone, x: b.left + 60, y: (b.top + b.bottom) / 2, sign: sign && !sign.hidden ? sign.textContent : '',
+    focusable: r.tabIndex === 0, tree: q('#dtree').clientHeight, treeTitle: q('#dtree .vt-h') ? q('#dtree .vt-h').offsetHeight : 0,
+    // the toolbar's controls stay on it
+    spill: Math.max(...[...document.querySelectorAll('.top-end > *')].map(e => e.getBoundingClientRect().bottom)) - top.bottom};
+}"""
+
+
+def test_a_short_frame_keeps_the_results_readings_in_reach(tmp_path):
+    """The result strip in frames too short for it (``_SHORT``), with the lens (5/5) and the beam expander (1/1, and an
+    Engine status that is undetermined), the design tree closed and open: every reading can be scrolled into view whole
+    (by wheel, touch and keyboard), the strip's header says that there is more and which way, the count is never in view
+    without the Engine's status, another case's result starts from its top, and the toolbar's controls stay on it.
+    Where the result fits there is no sign, and nothing to focus."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale, more, sizes in (("dark", "en", "More", _SHORT), ("light", "zh-CN", "更多", _SHORT[2:4])):
+                s = _Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale, shots=shots)
+                for size in sizes:
+                    s.resize(size)
+                    for tree in (False, True):
+                        if tree:
+                            s.frame.click("#treebtn")
+                        for case in ("beam",) if tree else ("lens", "beam"):
+                            where = f"{size[0]} {case} {locale}{' tree' if tree else ''}"
+                            s.settle(case)
+                            s.shot(where.replace(" ", "-"))
+                            got = s.frame.evaluate(_STRIP_JS)
+                            assert got["at"] == 0 and got["spill"] <= 1, (where, got)
+                            assert ("status" in got["readings"]) == (case == "beam"), (where, got)
+                            assert len(got["readings"]) >= 6 and min(got["readings"].values()) > 0.98, (where, got)
+                            assert not got["alone"], (where, got)
+                            assert got["sign"] == (f"{more} ↓" if got["most"] > 1 else ""), (where, got)
+                            assert got["focusable"] == (got["most"] > 1), (where, got)
+                            assert not tree or got["tree"] >= got["treeTitle"], (where, got)
+                            if tree:
+                                _scroll_the_strip(s, got, more, where)
+                            if case == "lens":   # (left at its end, for the next case to start from its top)
+                                s.frame.evaluate("m => { document.getElementById('results').scrollTop = m; }", got["most"])
+                        if tree:
+                            s.frame.click("#treebtn")
+                # the sign follows the page's language
+                s.resize(_SHORT[2])
+                s.settle("beam")
+                assert s.frame.inner_text("#results-more") == f"{more} ↓"
+                for lang, word in (("en", "More"), ("zh-CN", "更多"), ("en", "More")):
+                    s.host(theme, lang)
+                    assert s.frame.inner_text("#results-more") == f"{word} ↓", lang
+                for size in _TALL:
+                    s.resize(size)
+                    s.settle("beam")
+                    got = s.frame.evaluate(_STRIP_JS)
+                    assert got["most"] <= 1 and got["sign"] == "" and not got["focusable"], (size[0], got)
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
+def _scroll_the_strip(s: "_Session", got: dict, more: str, where: str) -> None:
+    """To the strip's end and back by the wheel, a finger and the keyboard, as a user would."""
+    off = s.page.evaluate("() => { const b = document.getElementById('viewer').getBoundingClientRect(); return [b.left, b.top]; }")
+    x, y = off[0] + got["x"], off[1] + got["y"]
+
+    def rests(at: float, sign: str) -> None:
+        try:
+            s.frame.wait_for_function("([m, t]) => Math.abs(document.getElementById('results').scrollTop - m) <= 1 && "
+                                      "document.getElementById('results-more').textContent === t",
+                                      arg=[at, f"{more} {sign}"], timeout=5000)
+        except Exception as e:
+            raise AssertionError((where, at, sign, s.frame.evaluate(_STRIP_JS))) from e
+
+    cdp = s.ctx.new_cdp_session(s.page)
+
+    def drag(by: float) -> None:
+        for step in range(9):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove" if step else "touchStart",
+                                                  "touchPoints": [{"x": x, "y": y + step * by / 8}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    def key(name: str) -> None:
+        s.frame.focus("#results")
+        s.page.keyboard.press(name)
+
+    s.page.mouse.move(x, y)
+    for forth, back in ((lambda: s.page.mouse.wheel(0, 400), lambda: s.page.mouse.wheel(0, -400)),
+                        (lambda: drag(-200), lambda: drag(200)), (lambda: key("End"), lambda: key("Home"))):
+        forth()
+        rests(got["most"], "↑")
+        back()
+        rests(0, "↓")
+    cdp.detach()

@@ -326,6 +326,7 @@
     this.U = ctx.U;
     this.seatsEl = document.getElementById('seats');
     this.resultsEl = document.getElementById('results');
+    this.moreEl = document.getElementById('results-more');
     this.statusEl = document.getElementById('status');
     this.traceCv = document.getElementById('trace');
     this.numsEl = document.getElementById('nums');
@@ -385,6 +386,21 @@
     r.appendChild(el('i', 'edge'));
     r.appendChild(this.featEl);
     r.appendChild(this.recentEl);
+    var self = this, more = function () { self.markMore(); };
+    r.addEventListener('scroll', more, { passive: true });
+    if (window.ResizeObserver) {
+      var seen = new ResizeObserver(more);
+      [r, this.featEl, this.recentEl].forEach(function (e) { seen.observe(e); });
+    }
+  };
+  // the workspace's result in a frame too short for it: its header says which way there is more, and the keyboard
+  // reaches it to scroll
+  Panels.prototype.markMore = function () {
+    var r = this.resultsEl, sign = this.moreEl, most = r.scrollHeight - r.clientHeight;
+    var over = document.documentElement.getAttribute('data-os-optics-layout') === 'workspace' && r.clientHeight > 0 && most > 1;
+    if (over) r.tabIndex = 0; else r.removeAttribute('tabindex');
+    sign.hidden = !over;
+    if (over) sign.textContent = LT('More') + ' ' + (r.scrollTop > 1 ? '↑' : '') + (most - r.scrollTop > 1 ? '↓' : '');
   };
   Panels.prototype.buildNums = function () {
     var n = this.numsEl;
@@ -725,6 +741,8 @@
     if (key === this.feat.key) return;
     var wasMode = this.feat.mode, wasSid = this.feat.sid;
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
+    if (this.feat.id !== (s ? s.id : '')) this.resultsEl.scrollTop = 0;   // another attempt reads from its top
+    this.feat.id = s ? s.id : '';
     var f = this.featEl;
     f.innerHTML = '';
     // an archived case's attempt (pinned from the Earlier picker) has no seat: its case's title, in the neutral accent
@@ -772,19 +790,22 @@
       why.title = help || LT(resultWhy(word));
       row.appendChild(why);
     }
-    f.appendChild(row);
+    // the count, and what the Engine says of the model behind it: one block, so that a layout can keep them on one line
+    var sum = el('div', 'f-sum');
+    sum.appendChild(row);
+    f.appendChild(sum);
     if (sc && sc.total) {
       var ticks = el('div', 'f-ticks');
       st.targets.forEach(function (x) {
         ticks.appendChild(el('i', x.assessment === 'MET' ? 'm' : x.assessment === 'UNMET' ? 'u' : 'o'));
       });
-      f.appendChild(ticks);
+      sum.appendChild(ticks);
     }
     var model = st.att ? modelNote(st.att.snapshot) : null;
     if (model) {
       var mn = el('div', 'f-model ' + model.cls, model.text);
       mn.title = model.why;
-      f.appendChild(mn);
+      sum.appendChild(mn);
     }
     if (help) f.appendChild(this.helpBox(help, action, rerun));
     // spot plots: fields side by side

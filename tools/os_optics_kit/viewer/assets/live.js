@@ -3056,6 +3056,7 @@
   function labelWorkspace() {
     if (seatsTitle) seatsTitle.textContent = LT(stripWord);
     if (resultsTitle) resultsTitle.textContent = LT('Results');
+    panels.markMore();
     if (diagBtn) {
       diagBtn.textContent = WT('Diagnostics');
       diagBtn.title = WT('Diagnostics: commands, activity, rate and session history');
