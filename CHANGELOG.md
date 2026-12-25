@@ -53,6 +53,7 @@ that are not in a release yet come first, under "Unreleased".
 - In the workbench, the Command Center's deck is as tall as its content, and its command rows and activity lanes say when a run belongs to another conversation or to none. (#183, #189)
 - `dfx check --spec` uses the `3/` form text of the lens spec, which it used to carry without reading. A spec whose form rows were `NOT_EVALUATED` can now get a decision, so a `--fail-on` result can change. (#121)
 - `figure` shows legend wavelengths to 0.01 nm.
+- The published cases' image records name their inputs in the Engine's Project schema 1.15.0. No image changed. `cases verify` with os-optics 0.19.0 reports a different `engine_input_hash` for them, because that release still writes schema 1.14.
 
 ### Fixed
 
