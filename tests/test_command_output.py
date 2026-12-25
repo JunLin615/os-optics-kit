@@ -111,6 +111,19 @@ class UsageCodeTests(unittest.TestCase):
                 self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "BAD_ARGUMENT"))
                 self.assertNotEqual(error["message"], "invalid arguments")
 
+    def test_a_missing_or_impossible_option_has_the_same_code(self):
+        """What a command checks after its parser: it needs an option for this use, or cannot take the value."""
+        measure = ["measurements", "x.csv", "--out", "o", "--x", "a", "--signal", "b", "--background", "c", "--x-unit",
+                   "mW", "--signal-unit", "V"]
+        for argv, named in ((["plot", "sweep", "x"], "--y"), (["edit", "x.json"], "--edits"),
+                            ([*measure, "--maximum-rmse", "-1"], "maximum-rmse"),
+                            ([*measure, "--reference", "r"], "reference-unit")):
+            with self.subTest(argv[0], option=named):
+                code, _, err = invoke(cli.main, argv)
+                error = json.loads(err.strip().splitlines()[-1])["error"]
+                self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "BAD_ARGUMENT"))
+                self.assertIn(named, error["message"])
+
     def test_a_usage_error_is_still_a_value_error(self):
         """Python callers of a command's parser caught ``ValueError``."""
         with self.assertRaises(ValueError) as caught:
