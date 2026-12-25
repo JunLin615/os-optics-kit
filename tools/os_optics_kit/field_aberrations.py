@@ -52,7 +52,7 @@ import subprocess
 import sys
 from typing import Any, Callable
 
-from . import geometry3d, ray_fans
+from . import _output, geometry3d, ray_fans
 from . import workflow_common as wc
 
 # How far the chief ray nearest the plane origin may be from it and still count as the on-axis field; a caller may only
@@ -724,8 +724,8 @@ def build(run_dir: Path, monitor: str, efl_mm: float | None = None,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="os-optics-kit field", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.ArgumentParser(prog="os-optics-kit field", description=__doc__,
+                               formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run", type=Path)
     parser.add_argument("--monitor", required=True)
     parser.add_argument("--efl", type=float, help="effective focal length (mm, > 0) for the distortion reference; "
@@ -739,23 +739,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path)
     try:
         args = parser.parse_args(argv)
-    except SystemExit as exc:
-        if exc.code in (0, None):
-            return 0
-        print(json.dumps({"error": {"code": "BAD_ARGUMENT", "message": "invalid arguments"}}), file=sys.stderr)
+    except SystemExit as exc:  # --help
+        return wc.exit_status(exc)
+    except ValueError as exc:  # a usage error
+        _output.print_json({"error": wc.error_document(exc)}, sys.stderr, separators=None)
         return 4
     try:
         wc.refuse_directory(args.out)
         document = build(args.run, args.monitor, args.efl, stop_tolerance_mm=args.stop_tolerance_mm,
                          allow_other_paths=args.allow_other_paths)
     except wc.WorkflowError as exc:
-        print(json.dumps({"error": exc.as_dict()}), file=sys.stderr)
+        _output.print_json({"error": exc.as_dict()}, sys.stderr, separators=None)
         return 4
     except (FieldError, ray_fans.FanError) as exc:
         error: dict = {"code": exc.code, "message": str(exc)}
         if exc.details is not None:
             error["details"] = exc.details
-        print(json.dumps({"error": error}), file=sys.stderr)
+        _output.print_json({"error": error}, sys.stderr, separators=None)
         return 4
     text = json.dumps(document, indent=2, allow_nan=False)
     if args.out:
@@ -765,7 +765,7 @@ def main(argv: list[str] | None = None) -> int:
             denied = wc.denied_output(exc)
             if denied is None:
                 raise
-            print(json.dumps({"error": denied.as_dict()}), file=sys.stderr)
+            _output.print_json({"error": denied.as_dict()}, sys.stderr, separators=None)
             return 4
         written = {"status": "WRITTEN", "path": str(args.out), "fields": len(document["fields"]),
                    "unreached_fields": len(document["unreached_fields"])}
@@ -773,9 +773,9 @@ def main(argv: list[str] | None = None) -> int:
                      if row["chief_ray_path"]["status"] == ray_fans.ROUTE_DIFFERS]
         if differing:
             written["path_differs"] = differing
-        print(json.dumps(written))
+        _output.print_json(written, separators=None)
     else:
-        print(text)
+        print(_output.readable(text, sys.stdout))
     return 0
 
 

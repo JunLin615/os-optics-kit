@@ -659,7 +659,7 @@ def analyse(out_dir: str | Path, *, run: str | Path | None = None, monitor: str 
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = wc.UsageParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = wc.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run", nargs="?", type=Path, help="run directory (os-optics project run --out-dir RUN)")
     parser.add_argument("--monitor", help="observation plane of the analysis (RUN mode)")
     parser.add_argument("--out", type=Path, required=True, help="output directory (new or empty)")

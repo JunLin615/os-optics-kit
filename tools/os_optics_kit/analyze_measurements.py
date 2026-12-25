@@ -369,7 +369,12 @@ def main(argv=None):
         parser.add_argument("--maximum-rmse", type=float, help="Optional maximum fit RMSE in response units; unmet bound exits 1")
         args = vars(parser.parse_args(argv))
         input_path, output_dir, overwrite = args.pop("input"), args.pop("out"), args.pop("overwrite")
-        return analyze_measurements(input_path, output_dir, MeasurementConfig(**args), overwrite=overwrite)
+        config = MeasurementConfig(**args)
+        try:
+            config.validate()
+        except ValueError as exc:
+            parser.error(str(exc))
+        return analyze_measurements(input_path, output_dir, config, overwrite=overwrite)
 
     return emit_cli(lambda: refuse_denied_output(workflow), exit_status_key="status")
 

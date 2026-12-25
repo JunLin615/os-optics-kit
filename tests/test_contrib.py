@@ -576,7 +576,7 @@ class CliArgumentTests(unittest.TestCase):
             (["missing-file.json", "--name", "ok-name", "--out", "unused", "--class", "lens", "--domain",
               "imaging", "--tags", "mtf"], "PROJECT_MISSING"),
             (["--refresh", "nowhere"], "BUNDLE_INVALID"),
-            (["--bogus"], "USAGE"),
+            (["--bogus"], "BAD_ARGUMENT"),
         ]
         for argv, code_name in cases:
             with self.subTest(argv=argv):

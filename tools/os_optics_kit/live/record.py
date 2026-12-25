@@ -44,7 +44,7 @@ import os
 from pathlib import Path
 from typing import IO, Any, Mapping
 
-from .. import design_scope
+from .. import _output, design_scope
 from ..workflow_common import WorkflowError
 from .registry import design_fields
 
@@ -304,6 +304,6 @@ def node_line(node: Mapping[str, Any], stream: IO[str] | None) -> None:
     if stream is None:
         return
     try:
-        print(json.dumps({"node": dict(node)}), file=stream, flush=True)
+        _output.print_json({"node": dict(node)}, stream, separators=None)
     except (OSError, ValueError):
         pass

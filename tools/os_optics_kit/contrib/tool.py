@@ -61,7 +61,7 @@ HISTORY = f"tools/os_optics_kit/{kit_skills.HISTORY_FILE}"
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise C.ContribError("USAGE", message, hint="os-optics-kit contrib tool --help")
+        raise C.ContribError("BAD_ARGUMENT", message, hint="os-optics-kit contrib tool --help")
 
 
 def build_parser() -> argparse.ArgumentParser:
