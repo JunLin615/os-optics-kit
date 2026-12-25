@@ -16,7 +16,7 @@ from tests.workflow_fixtures import TempDir, invoke, requires_engine
 from os_optics_kit import dfx_tool
 from os_optics_kit import workflow_common as wc
 from os_optics_kit.cad import lens_model as lm
-from os_optics_kit.dfx import evaluate as ev, metrics, model, profile as pf, requirements as rq, screening
+from os_optics_kit.dfx import evaluate as ev, metrics, model, profile as pf, report, requirements as rq, screening
 
 
 def measure(parts, requirements_doc=None, spec=None, problems=()):
@@ -107,11 +107,61 @@ class ScreeningTests(unittest.TestCase):
         self.assertEqual(s2.context["test_diameter_mm"], Decimal("18"), "the clear aperture by default")
         self.assertEqual(s2.details["test_domain"], {"kind": "CLEAR_APERTURE", "source": "default"})
 
+    def form_row(self, form, spec=None):
+        doc = None if form is None else parse(fx.requirements({"L1": {"surfaces": {"S1": {"form": form}}}}))
+        return by_key(measure([fx.part()], doc, spec))[("form_pv_tolerance_nm", "L1/S1")]
+
+    def test_indication_is_converted_and_shown(self):
+        for form, spec in ((None, spec_document(SPEC)), ({"indication": "3/ 2(0.5)"}, None)):
+            with self.subTest(form=form):
+                row = self.form_row(form, spec)
+                self.assertEqual((row.state, row.value), ("EXACT", Decimal("136.5175")))
+                self.assertEqual(row.context["form_definition"], "IRREGULARITY")
+                self.assertIn("B = 0.5 fringe spacings of 546.07 nm / 2 = 136.5175 nm PV (wavelength not stated",
+                              row.conversion)
+                reading = row.details["requirement"]["reading"]
+                self.assertEqual((reading["in_nanometres"], reading["wavelength_nm"], reading["wavelength_stated"]),
+                                 ("3/546.07 nm (136.5175 nm)", "546.07", False), "the power stays apart")
+        stated = self.form_row({"indication": "3/—(0,5); λ = 632,8 nm"})
+        self.assertEqual(stated.value, Decimal("158.2"))
+        self.assertIn("(wavelength stated)", stated.conversion)
+        height = self.form_row({"indication": "3/ 600 nm (300 nm/150 nm)"})
+        self.assertEqual(height.value, Decimal("300"))
+        self.assertEqual(height.conversion, "'3/ 600 nm (300 nm/150 nm)' states B = 300 nm")
+        no_power = self.form_row({"indication": "3/0(1)"})
+        self.assertEqual((no_power.value, no_power.context["form_definition"]), (Decimal("273.035"), "TOTAL"))
+
+    def test_report_row_shows_the_conversion_beside_the_limit(self):
+        body = ev.evaluate(measure([fx.part()], None, spec_document(SPEC)), pf.load(),
+                           ev.Selection(rules=("SCR.FORM_PV.PRECISION",)))
+        row = next(r for r in body["rows"] if r["subject"]["id"] == "L1/S1")
+        self.assertEqual((row["outcome"], row["metric"]["value"]), ("ADVISORY", "136.5175"))
+        self.assertIn("136.5175 nm does not meet >= 158.2 nm", row["message"])
+        self.assertIn("'3/ 2(0.5)' states B = 0.5 fringe spacings of 546.07 nm / 2", row["message"])
+        markdown = report.render_markdown(report.build_report(body, {}, {}))
+        line = next(text for text in markdown.splitlines() if "| L1/S1 |" in text)
+        self.assertIn("| 136.518 nm; '3/ 2(0.5)' states B = 0.5 fringe spacings of 546.07 nm / 2 = 136.5175 nm PV "
+                      "(wavelength not stated: the ISO 10110-5 default) |", line)
+
+    def test_indication_without_a_usable_pv(self):
+        for text, reason, why in (
+                ("3/5(—) RMSi < 0.05", "NO_PV_TOLERANCE", "no irregularity (B)"),
+                ("3/3(1) (all Ø 20)", "NO_PV_TOLERANCE", "every Ø20 mm field"),
+                ("3/1(0)", "NO_PV_TOLERANCE", "zero irregularity"),
+                ("3/600 nm (300)", "UNINTERPRETED_DECLARATION", "some have none"),
+                ("3/2;1(0.5)", "UNINTERPRETED_DECLARATION", "not a part of")):
+            with self.subTest(text=text):
+                row = self.form_row({"indication": text})
+                self.assertEqual((row.state, row.reason, row.value), ("MISSING_INPUT", reason, None))
+                self.assertIn(why, row.message)
+
+    def test_text_of_a_saved_file_is_never_interpreted(self):
+        row = self.form_row({"text": "3/ 2(0.5)"})
+        self.assertEqual((row.state, row.reason), ("MISSING_INPUT", "UNINTERPRETED_DECLARATION"))
+        self.assertIn("form.indication", row.message)
+        self.assertNotIn("reading", row.details["requirement"])
+
     def test_uninterpreted_texts(self):
-        found = by_key(measure([fx.part()], None, spec_document(SPEC)))
-        form = found[("form_pv_tolerance_nm", "L1/S1")]
-        self.assertEqual((form.state, form.reason), ("MISSING_INPUT", "UNINTERPRETED_DECLARATION"))
-        self.assertIn("'3/ 2(0.5)'", form.message)
         doc = parse(fx.requirements({"L1": {"surfaces": {"S1": {"form": {"text": "λ/10 PV @ 633 nm"},
                                                                 "slope_error": {"text": "1 arcsec"}}}}}))
         found = by_key(measure([fx.part()], doc))
