@@ -358,6 +358,41 @@ class BuildTests(unittest.TestCase):
             if path.suffix in (".json", ".txt", ".svg"):
                 self.assertIsNone(ABSOLUTE.search(path.read_text(encoding="utf-8")), path.name)
 
+    def test_a_much_smaller_run_also_gets_a_view_in_its_own_framing(self):
+        from os_optics_kit import workflow_common as wc
+
+        large = wc.read_json(ROOT / "cases" / "expansion-focus" / "project.json")
+        big = Path(wc.run_sample(large, self.root / "large")["run_dir"])
+        paths = [self.runs["nominal"], big]
+        code, _, err = call(["init", *map(str, paths), "--out", str(self.root / "sizes"), "--labels", "Lens,Expander"])
+        self.assertEqual(code, 0, err)
+        assets = {a["id"]: a for a in wc.read_json(self.root / "sizes" / "presentation.json")["assets"]}
+        views = [a for a in assets.values() if a["kind"] == "view"]
+        self.assertEqual(len(views), 3)
+        own = [a for a in views if "framing_sources" not in a]
+        self.assertEqual([a["source"] for a in own], [views[0]["source"]])  # the small run, in its own framing
+        compared = [assets[p["asset"]] for p in assets["views-compare"]["panels"]]
+        self.assertEqual([len(a["framing_sources"]) for a in compared], [2, 2])  # compared at one scale
+        # two runs of one size share one framing and one view each
+        code, _, err = call(["init", *(str(self.runs[n]) for n in ("nominal", "moved")), "--out", str(self.root / "same")])
+        self.assertEqual(code, 0, err)
+        views = [a for a in wc.read_json(self.root / "same" / "presentation.json")["assets"] if a["kind"] == "view"]
+        self.assertEqual([len(a["framing_sources"]) for a in views], [2, 2])
+
+    def test_an_unknown_part_to_hide_is_a_missing_input(self):
+        from os_optics_kit import workflow_common as wc
+
+        out = self.root / "hide"
+        code, _, err = call(["init", str(self.runs["nominal"]), "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        spec = wc.read_json(out / "presentation.json")
+        spec["assets"] = [{**a, "hide": ["BARREL"]} for a in spec["assets"] if a["kind"] == "view"]
+        pres.save_spec(spec, out / "presentation.json")
+        with mock.patch("os_optics_kit.render_views.find_browser", return_value="unused"):
+            code, result, err = call(["build", str(out / "presentation.json"), "--no-gallery", "--quiet"])
+        self.assertEqual(code, 2, err)
+        self.assertEqual([m["code"] for m in result["missing"]], ["PART_UNKNOWN"])
+
     def test_variant_directory_missing_source_and_stale_assets(self):
         from os_optics_kit import workflow_common as wc
 

@@ -411,6 +411,24 @@ class DrawingTests(unittest.TestCase):
 
 
 @requires_plot
+def many_targets(count, runs=5):
+    """``count`` targets of ``runs`` runs: one missing value, one bounded value, one target with bounds per run."""
+    names = ["Nominal", "Swapped L2", "Thicker glass", "Refocused", "Final"][:runs]
+    panels = []
+    for number in range(count):
+        value = 0.0123456 * (number + 1)
+        entries = [entry(name[0], "exact", value * (1 + 0.01 * i), bounds=(0, 1.02 * value), delta=0.01 * i * value,
+                         assessment="MET" if i < 3 else "UNMET") for i, name in enumerate(names)]
+        entries[0].update(reference=True)
+        panels.append({"target": f"rms_spot_radius_{number}", "metric": "beam_radius_mm", "unit": "mm",
+                       "split_by_unit": False, "entries": entries})
+    panels[0]["entries"][-1] = entry(names[-1][0], "missing")
+    panels[1]["entries"][-1] = entry(names[-1][0], "bounded", 0.02, assessment="INDETERMINATE", bounds=(0, 0.026))
+    return {"schema": cf.TARGETS_SCHEMA, "schema_version": 1, "reference": names[0][0],
+            "runs": [{"source": n[0], "label": {"en": n, "zh-CN": n}, "color_index": i, "outcome": "PASS"}
+                     for i, n in enumerate(names)], "targets": [p["target"] for p in panels], "panels": panels}
+
+
 class SyntheticComposeTests(unittest.TestCase):
     """build_compose on a build context with hand-made panel entries (no engine, no browser)."""
 
@@ -565,6 +583,42 @@ class SyntheticComposeTests(unittest.TestCase):
             {"asset": "view-a"}, {"asset": "view-b"}, {"asset": "targets", "span": 2}])
         self.assertTrue(result["details"]["text_fits"])
         self.assertNotIn("labels_cramped", result["details"])
+
+    def plot_targets(self, name, count, **options):
+        """Draw a targets plot of ``count`` targets and make it available to compositions."""
+        asset = {"id": name, "kind": "plot", "type": "targets", **options}
+        self.ctx.spec["assets"].append({"id": name, "kind": "plot", "type": "targets"})
+        out = self.ctx.asset_dir(name)
+        data = cf.add_display_values(many_targets(count), self.ctx.theme)
+        with mock.patch.object(cf, "targets_data", return_value=data):
+            result = cf.build_targets_plot(asset, self.ctx, self.ctx.theme, out)
+        self.ctx._built[name] = {"id": name, "kind": "plot", "status": "written", "title": "Target values",
+                                 "sources": [], "details": result["details"],
+                                 "_abs": {"data": out / "data.json", "image": result["files"]["image"]}}
+        return result
+
+    def test_many_targets_become_a_table_that_can_be_read(self):
+        # regression: twelve targets of five runs were drawn as twelve small panels with their texts on one another
+        result = self.plot_targets("many", 12)
+        details = result["details"]
+        self.assertEqual((details["layout"], details["text_fits"]), ("table", True))
+        self.assertEqual(len(details["panels"]), 12)
+        self.assertEqual(details["missing"], [{"target": "rms_spot_radius_0", "source": "F"}])
+        svg = Path(result["files"]["svg"]).read_text(encoding="utf-8")
+        for shown in ("rms_spot_radius_11 [mm]", "Thicker glass", "missing", "0 … 0.15111", "0.148147", "Δ +0.00148147"):
+            self.assertIn(shown, svg)
+        # a composition places the table as it was drawn
+        _asset, combined = self.build(layout="column", panels=[{"asset": "view-a"}, {"asset": "many"}])
+        layout = wc.read_json(self.dir / "assets" / "combo" / "layout.json")
+        self.assertEqual(layout["panels"][1]["mode"], "image")
+
+    def test_the_layout_of_a_targets_plot_can_be_chosen(self):
+        self.assertEqual(self.plot_targets("few", 2)["details"]["layout"], "panels")
+        self.assertEqual(self.plot_targets("few-table", 2, layout="table")["details"]["layout"], "table")
+        crowded = self.plot_targets("many-panels", 12, layout="panels")["details"]
+        self.assertEqual((crowded["layout"], crowded["text_fits"]), ("panels", False))
+        with self.assertRaises(pres.PresentationError):
+            self.plot_targets("other", 2, layout="chart")
 
     def test_shared_axis_caption_prints_the_display_unit(self):
         self.spec["theme"] = {"preset": "presentation", "units": {"mm": "um"}}

@@ -15,7 +15,8 @@ SOURCE is a saved run directory (it holds manifest.json) or a sweep study direct
 presentation.json is the folder name (a folder named "run" takes its parent's name). init writes
 DIR/presentation.json: the theme, the sources (paths relative to the file) and default assets — a system view and
 the power distribution per run, a target chart for runs with targets, a curve per study target, and with several
-runs a target comparison and a side-by-side view; --animate adds an orbit and a playback of the first study.
+runs a target comparison and a side-by-side view at one scale (a run much smaller than the others also gets a view
+in its own framing); --animate adds an orbit and a playback of the first study.
 Edit the file or use --set, then build. Plot types sections, lineage and mtf-envelope compare saved Projects,
 node log --graph snapshots and optical MTF tables (see present settings).
 
@@ -60,6 +61,8 @@ DEFAULT_CAMERA = [55.0, 22.0]
 #: A study target is constant over the samples when its values span less than this share of the largest one.
 PLAYBACK_CONSTANT_REL = 1e-6
 VIEW_MARGIN = 0.08
+#: A run that fills less than this share of the framing shared by all runs also gets a view in its own framing.
+OWN_FRAMING_SHARE = 0.6
 
 
 # --------------------------------------------------------------------------------------------- build context
@@ -146,12 +149,22 @@ def padded_box(box, margin):
     return [[v - pad for v in low], [v + pad for v in high]]
 
 
+def _extent(box):
+    """The largest side of a box."""
+    return max(high - low for low, high in zip(*box))
+
+
 def view_box(asset, ctx, view):
     """Framing of a view asset: ``box`` [min, max] mm, else ``framing_sources`` (shared framing of several runs),
     else the ``focus`` of its own run; padded by ``margin`` (fraction of the largest box size)."""
     from .render_views import ViewScene, union_box
 
     focus = asset.get("focus", "optics")
+    hide = asset.get("hide", ())
+
+    def of(shown):
+        return shown.box(focus, [part for part in hide if part in shown.parts])
+
     if asset.get("box") is not None:
         box = asset["box"]
     elif asset.get("framing_sources"):
@@ -161,11 +174,10 @@ def view_box(asset, ctx, view):
                 source = ctx.source(source_id)
             except pres.PresentationError:
                 continue  # reported with the view of that run; the others keep their shared framing
-            boxes.append(view.box(focus) if source.path == ctx.source(asset["source"]).path
-                         else ViewScene(source.path).box(focus))
+            boxes.append(of(view if source.path == ctx.source(asset["source"]).path else ViewScene(source.path)))
         box = union_box(boxes)
     else:
-        box = view.box(focus)
+        box = of(view)
     return padded_box(box, float(asset.get("margin", VIEW_MARGIN)))
 
 
@@ -198,6 +210,8 @@ def build_view(asset, ctx):
                                background=theme.render_background(), box=box,
                                focus=asset.get("focus", "optics"), beams=asset.get("beams", True),
                                labels=asset.get("labels", False), edges=asset.get("edges", False),
+                               hide=asset.get("hide", ()), cut=asset.get("cut", ()),
+                               label_px=theme.font_pt("small") * theme.size[1] / pres.CANVAS_HEIGHT_IN / 72,
                                browser=ctx.browser, view=view)
     except RenderError as error:
         raise pres.PresentationError(error.code, str(error), recovery=_render_recovery(error.code),
@@ -209,8 +223,11 @@ def build_view(asset, ctx):
     image = out / f"{asset['id']}.png"
     label = {lang: pres.localized(source.label, lang, source.id) for lang in pres.LANGUAGES}
     several = len(ctx.spec.get("sources") or {}) > 1
-    title = {lang: pres.text("title.view_of", lang, source=label[lang]) if several else pres.text("title.view", lang)
-             for lang in pres.LANGUAGES}
+    name = "title.view_of" if several else "title.view"
+    if several and asset.get("framing_sources") and _extent(view.box(asset.get("focus", "optics"))) < \
+            OWN_FRAMING_SHARE * _extent(box):
+        name = "title.view_shared"  # tells it from the view of the same run in its own framing
+    title = {lang: pres.text(name, lang, source=label[lang]) for lang in pres.LANGUAGES}
     caption = {lang: pres.text("caption.view", lang, subject=label[lang] if several else title[lang],
                                angle=f"{azimuth:g}", elevation=f"{elevation:g}") for lang in pres.LANGUAGES}
     files: dict[str, Path] = {"image": image}
@@ -257,6 +274,7 @@ def _axis_text(value):
 def _render_recovery(code):
     return {"BROWSER_NOT_FOUND": "install Chrome or Chromium, or pass --browser PATH",
             "CAPTURE_NOT_INSTALLED": 'python -m pip install "os-optics-kit[render]"',
+            "PART_UNKNOWN": "list ids of parts in the run under the asset's hide and cut",
             "FOCUS_UNKNOWN": "set the asset's focus to optics, scene or element:<id> of a part in the run",
             "CAMERA_INVALID": "use |elevation| <= min(angle, 180 - angle) with 0 <= angle <= 180",
             "CAMERA_UNDEFINED": "set the asset's axis to the optical axis X,Y,Z",
@@ -615,7 +633,7 @@ def _clear_previous(out, asset, ctx):
 
 
 MISSING_CODES = {"SOURCE_MISSING", "SOURCE_UNKNOWN", "SOURCE_UNREADABLE", "COLUMN_UNKNOWN", "TARGET_UNKNOWN",
-                 "FOCUS_UNKNOWN", "PANEL_MISSING", "STUDY_NOT_READABLE", "RUN_UNREADABLE", "SAMPLES_MISSING"}
+                 "FOCUS_UNKNOWN", "PART_UNKNOWN", "PANEL_MISSING", "STUDY_NOT_READABLE", "RUN_UNREADABLE", "SAMPLES_MISSING"}
 
 
 def rebase_sources(spec, spec_dir, out_dir):
@@ -820,6 +838,25 @@ def _playback_target(path):
     return columns[0] if columns else None
 
 
+def _much_smaller(paths):
+    """Whether each run fills only a small part of the framing shared by all: a view in that framing alone would show
+    it tiny and off centre."""
+    from .render_views import RenderError, ViewScene, union_box
+
+    if len(paths) < 2:
+        return [False] * len(paths)
+    boxes = []
+    for path in paths:
+        try:
+            boxes.append(ViewScene(path).box())
+        except RenderError:
+            boxes.append(None)  # reported by the view of that run
+
+    known = [box for box in boxes if box]
+    limit = OWN_FRAMING_SHARE * _extent(union_box(known)) if known else 0.0
+    return [box is not None and _extent(box) < limit for box in boxes]
+
+
 def init(paths, out_dir, *, labels=None, title=None, theme=None, settings=(), animate=False, overwrite=False):
     """Write ``out_dir/presentation.json`` with default assets for the sources; returns the compact plan."""
     out_dir = Path(out_dir)
@@ -862,10 +899,17 @@ def init(paths, out_dir, *, labels=None, title=None, theme=None, settings=(), an
         spec["sources"][source_id] = entry
         (runs if kind == "run" else studies).append((source_id, Path(path)))
     assets = spec["assets"]
+    small = _much_smaller([path for _, path in runs])
+    shared = {"framing_sources": [s for s, _ in runs]} if len(runs) > 1 else {}
+    compared = []
     for position, (source_id, path) in enumerate(runs):
-        assets.append({"id": f"view-{source_id}", "kind": "view", "source": source_id, "camera": DEFAULT_CAMERA,
-                       "focus": "optics", "beams": True, "interactive": position == 0,
-                       **({"framing_sources": [s for s, _ in runs]} if len(runs) > 1 else {})})
+        view = {"id": f"view-{source_id}", "kind": "view", "source": source_id, "camera": DEFAULT_CAMERA,
+                "focus": "optics", "beams": True, "interactive": position == 0}
+        if small[position]:  # one view to look at, one at the scale of the comparison
+            assets.append(view)
+            view = {**view, "id": f"view-{source_id}-shared", "interactive": False}
+        assets.append({**view, **shared})
+        compared.append(view["id"])
         assets.append({"id": f"power-{source_id}", "kind": "plot", "type": "power", "source": source_id})
         targets = _run_targets(path)
         if targets and len(runs) == 1:
@@ -876,7 +920,7 @@ def init(paths, out_dir, *, labels=None, title=None, theme=None, settings=(), an
                            "sources": [s for s, _ in runs]})
         # a row: two runs may be alternatives, so "before"/"after" is left to the user (layout before-after)
         assets.append({"id": "views-compare", "kind": "compose", "layout": "row",
-                       "panels": [{"asset": f"view-{s}"} for s, _ in runs]})
+                       "panels": [{"asset": view} for view in compared]})
     for source_id, path in studies:
         for column in _study_targets(path)[:4]:
             assets.append({"id": f"sweep-{source_id}-{column.split(':', 1)[1]}"[:64].lower().replace(":", "-"),
@@ -952,6 +996,7 @@ def settings_document():
                 "view": {"source": "run source id", "camera": "[angle to optical axis, elevation, roll?] deg",
                          "focus": "optics | scene | element:<id>", "beams": "true", "labels": "false",
                          "edges": "false", "margin": VIEW_MARGIN, "framing_sources": "[run ids] shared framing",
+                         "hide": "[part ids] left out, e.g. a barrel", "cut": "[part ids] cut open along the optical axis",
                          "box": "[[x,y,z],[x,y,z]] mm", "interactive": "false: also write the interactive viewer",
                          "orientation": "auto (default: a straight system is shown with light travelling left "
                                         "to right; a folded one from the requested side) | left-to-right | "

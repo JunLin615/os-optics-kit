@@ -269,8 +269,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render] for SVG and PNG",
       "path": "tools/figure.md",
       "pages": [],
-      "tokens": 879,
-      "sha256": "492d32415cffb53eb70e8c2d6edc6f24b0991c6861008eb9a35106e6a955c9af"
+      "tokens": 900,
+      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24"
     },
     {
       "name": "image",
@@ -506,8 +506,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
-      "tokens": 900,
-      "sha256": "1b95a7c87f9239b0e90e488ae29d243b15b171eb5cd890e0bbcad0afff33425d"
+      "tokens": 899,
+      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e"
     },
     {
       "name": "report",
@@ -850,8 +850,8 @@
     },
     {
       "path": "tools/figure.md",
-      "sha256": "492d32415cffb53eb70e8c2d6edc6f24b0991c6861008eb9a35106e6a955c9af",
-      "tokens": 879
+      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24",
+      "tokens": 900
     },
     {
       "path": "tools/image.md",
@@ -955,8 +955,8 @@
     },
     {
       "path": "tools/present/compare.md",
-      "sha256": "7c24256f10796fe0354c7287a11dadfac381983f1a0dc517979c861be47dc8f2",
-      "tokens": 708
+      "sha256": "281bfadb6f593315ca4975210491d87e7b1b7820c87eeede7ea12187cc6df06a",
+      "tokens": 792
     },
     {
       "path": "tools/present/handoff.md",
@@ -965,8 +965,8 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "1b95a7c87f9239b0e90e488ae29d243b15b171eb5cd890e0bbcad0afff33425d",
-      "tokens": 900
+      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e",
+      "tokens": 899
     },
     {
       "path": "tools/report.md",
