@@ -50,5 +50,5 @@ coaxial Project, in sequence. Not requested: offer it (`workflows/delivery-depth
 
 ## Limits
 
-Rows are keyed by component id: renumbering components renames rows. ISO 10110 texts are carried, not
+Rows are keyed by component id: renumbering renames rows. ISO 10110 texts are carried, not
 interpreted. No PDF.
