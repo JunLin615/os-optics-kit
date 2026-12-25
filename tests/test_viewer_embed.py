@@ -1147,6 +1147,20 @@ runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
 """
 
 
+# A Viewer whose main thread is held up for a second after each line it prints, as when another of its threads holds
+# the interpreter lock: a host that stops it as soon as it reads the startup line stops it in that second.
+_HELD_AFTER_PRINT_VIEWER = """
+import runpy, time
+from os_optics_kit import _output
+_print = _output.print_json
+def print_json(*args, **kwargs):
+    _print(*args, **kwargs)
+    time.sleep(1.0)
+_output.print_json = print_json
+runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
+"""
+
+
 class _Viewer:
     """A ``view`` process in ``cwd`` and its startup record."""
 
@@ -1274,6 +1288,18 @@ class EmbedCLITests(unittest.TestCase):
         viewer.ready()
         self.assertTrue(self.descriptor_path.exists())
         viewer.proc.send_signal(signal.SIGUSR1)
+        self.assertEqual(viewer.proc.wait(20), 0)
+        self.assertFalse(self.descriptor_path.exists())
+
+    @requires_posix
+    def test_a_stop_as_soon_as_the_startup_line_is_read_is_clean(self):
+        """The stop signals are the Viewer's before it prints its startup line: a SIGTERM that follows the line at
+        once ended the process with the signal's default action, leaving its descriptor behind."""
+        viewer = _Viewer(self.ws, code=_HELD_AFTER_PRINT_VIEWER)
+        self.viewers.append(viewer)
+        viewer.ready()
+        self.assertTrue(self.descriptor_path.exists())
+        viewer.proc.terminate()
         self.assertEqual(viewer.proc.wait(20), 0)
         self.assertFalse(self.descriptor_path.exists())
 
