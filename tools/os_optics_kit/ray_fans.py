@@ -74,6 +74,9 @@ import subprocess
 import sys
 from typing import Any
 
+from . import _output
+from .result_summary import ArgumentParser, exit_status
+
 # A sampled ray lies on a fan azimuth when its pupil azimuth is within this of it (rad).
 AZIMUTH_TOLERANCE_RAD = 1e-9
 # Highest harmonic of the ring fit; 12 rays a ring resolve up to 5.
@@ -954,13 +957,13 @@ def _error(code: str, message: str, engine_code: str | None = None, details: dic
         error["engine_code"] = engine_code
     if details is not None:
         error["details"] = details
-    print(json.dumps({"error": error}), file=sys.stderr)
+    _output.print_json({"error": error}, sys.stderr, separators=None)
     return 4
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="os-optics-kit fans", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = ArgumentParser(prog="os-optics-kit fans", description=__doc__,
+                            formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run", type=Path)
     parser.add_argument("--monitor", required=True)
     parser.add_argument("--path", action="append", dest="paths")
@@ -972,10 +975,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path)
     try:
         args = parser.parse_args(argv)
-    except SystemExit as exc:  # --help returns 0; a usage error is a JSON error with exit 4
-        if exc.code in (0, None):
-            return 0
-        return _error("BAD_ARGUMENT", "invalid arguments")
+    except SystemExit as exc:  # --help
+        return exit_status(exc)
+    except ValueError as exc:  # a usage error
+        return _error("BAD_ARGUMENT", str(exc))
     if args.zones is not None and args.zones < 1:
         return _error("BAD_ARGUMENT", f"--zones must be at least 1 (got {args.zones})")
     imaging = None
@@ -1008,9 +1011,9 @@ def main(argv: list[str] | None = None) -> int:
         differing = [p["path_id"] for p in document["paths"] if p["chief_ray_path"]["status"] == ROUTE_DIFFERS]
         if differing:
             written["path_differs"] = differing
-        print(json.dumps(written))
+        _output.print_json(written, separators=None)
     else:
-        print(text)
+        print(_output.readable(text, sys.stdout))
     return 0
 
 

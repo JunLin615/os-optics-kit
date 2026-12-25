@@ -17,6 +17,8 @@ Subcommands (compact JSON on stdout, except ``show``):
                                    one project run per case, its execution and target assessments compared
                                    with expected.json (the run status is reported as run_status) and its run
                                    identity with images.json
+                                   status: MATCH, MISMATCH (a case differs) or ERROR (none differs, but one could
+                                   not be compared, such as a case whose catalog is not installed)
   verify --local DIR [--catalog FILE] [--out DIR] [--candidate PROJECT --prediction FILE]
                                    check a copied case, then optionally test a proposed edit against the same targets
   index --write | --check          generate or validate cases.json and every case's format
@@ -42,8 +44,8 @@ galleries, animations) need ``os-optics-kit[render]`` and Chrome or Chromium; ca
 Every subcommand takes --root DIR (or OS_OPTICS_KIT_ROOT): a kit checkout to use instead of the installed cases.
 ``images`` and ``verify --update-expected`` write into a kit checkout only.
 
-Exit codes: 0 success / every case matches / index valid; 1 a case differs from expected.json or images.json, or the
-index or a case fails its format checks; 4 usage error, unknown case, refused request or no engine.
+Exit codes: 0 success / every case matches / index valid; 1 a case differs from expected.json or images.json or
+could not be compared, or the index or a case fails its format checks; 4 usage error, unknown case, refused request or no engine.
 
 ``list``, ``vocabulary``, ``show``, ``copy`` and ``index`` need only the standard library; ``verify`` and ``images``
 run the installed engine (``python -m os_optics`` of this interpreter).
@@ -1284,7 +1286,9 @@ def verify(names, *, out=None, catalog=None, root=None, update_expected=False, o
     if temporary is not None:
         for entry in results:
             entry.pop("run", None)
-    document = {"status": "MATCH" if counts["MATCH"] == len(results) else "MISMATCH", "counts": counts,
+    # A case that could not be compared (ERROR) says nothing about a difference; counts tells the two apart in a mix.
+    status = "MISMATCH" if counts["MISMATCH"] else "ERROR" if counts["ERROR"] else "MATCH"
+    document = {"status": status, "counts": counts,
                 "out": None if temporary else out.as_posix(), "cases": results}
     if catalog_info:
         document["catalog"] = catalog_info
@@ -1818,15 +1822,14 @@ def main(argv=None):
     try:
         return run(list(sys.argv[1:] if argv is None else argv))
     except CaseError as exc:
-        print(json.dumps({"status": "ERROR", "error": {"code": exc.code, "message": str(exc)}},
-                         separators=(",", ":")), file=sys.stderr)
+        _output.print_json({"status": "ERROR", "error": {"code": exc.code, "message": str(exc)}}, sys.stderr)
         return EXIT_USAGE
     except OSError as exc:
         from . import workflow_common as wc
 
         denied = wc.denied_output(exc)
         error = denied.as_dict() if denied else {"code": "CASE_IO", "message": str(exc)}
-        print(json.dumps({"status": "ERROR", "error": error}, separators=(",", ":")), file=sys.stderr)
+        _output.print_json({"status": "ERROR", "error": error}, sys.stderr)
         return EXIT_USAGE
     except SystemExit as exc:  # --help
         return int(exc.code or 0)

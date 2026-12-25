@@ -91,11 +91,6 @@ class SfrError(ValueError):
         self.code = code
 
 
-class _Parser(ArgumentParser):
-    def error(self, message):
-        raise SfrError("BAD_ARGUMENT", message)
-
-
 @dataclass(frozen=True)
 class SfrConfig:
     """Settings of one SFR measurement (and, with ``design``, one comparison)."""
@@ -1104,7 +1099,7 @@ def _roi(text):
 
 def main(argv=None):
     def workflow():
-        parser = _Parser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        parser = ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
         parser.add_argument("input", type=Path, help="PNG/TIFF image, .npy or .csv 2-D array")
         parser.add_argument("--out", required=True, type=Path, help="output directory (new, or empty, or --overwrite)")
         parser.add_argument("--roi", help="X,Y,W,H in pixels, origin top-left (default: whole image)")

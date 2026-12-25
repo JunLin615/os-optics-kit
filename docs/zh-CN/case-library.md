@@ -21,7 +21,8 @@ JSON 记录原生退出码和逐项目标判定。某些案例特意保留了未
 完成对照后，`baseline_checks.outcome` 比较执行结果、目标判定和目录版本，`baseline_checks.image_run`
 比较图像存档和本次运行的工程哈希与引擎输入哈希。引擎输入格式升级时，即使目标判定全部一致，输入哈希也可能变化，
 此时 `note` 会说明设计已复现。
-任一项不一致时，总结果保持 `MISMATCH`，候选不会启动。先查看 `differences` 并复现存档环境。
+任一项不一致时，总结果保持 `MISMATCH`，候选不会启动。没有案例不一致、但有案例无法比较时（例如缺少案例所需的目录），
+总的 `status` 为 `ERROR`，原因见该案例的 `error`。两种情况的退出码都是 1。遇到不一致时，先查看 `differences` 并复现存档环境。
 确需迁移案例时，在单独的检出副本中重绘视图并重新核验，保留原始记录供对照。
 
 检查改型时，增加 `--candidate candidate.json --prediction prediction.txt` 并指定新的 `--out`。原方复检一致后，

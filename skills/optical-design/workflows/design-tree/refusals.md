@@ -21,7 +21,7 @@ changes nothing. Do the next step once. Never repeat a command unchanged.
 | `RUN_NOT_READABLE`, `METRICS_INVALID` | an unusable run folder or metrics file | give a finished run; a metrics file needs `project_hash` |
 | `PROJECT_INVALID` | the Engine refuses the Project | `os-optics project check P.json`, fix it |
 | `RESOURCE_MISSING`, `RESOURCE_HASH_MISMATCH`, `RESOURCE_UNSUPPORTED` | a pattern file absent, changed or elsewhere | put the right file beside P |
-| `INPUT_NOT_FOUND`, `ARTIFACT_ROLE_INVALID`, `ARGUMENTS_INVALID` | a missing file, a malformed role or bad options | fix what `message` names |
+| `INPUT_NOT_FOUND`, `ARTIFACT_ROLE_INVALID`, `ARGUMENTS_INVALID`, `BAD_ARGUMENT` | a missing file, role or option | fix what `message` names |
 | `OUTPUT_EXISTS` | `checkout --out` would replace content | other `--out` or `--overwrite` |
 | `TREE_LOCK_BUSY`, `TREE_PUBLISH_FAILED`, `REQUIREMENT_NOT_CREATED` | another process was in the way | once more, else report it |
 | `TREE_LOCK_UNAVAILABLE` | no file locks here (a network share) | a workspace on a local disk |

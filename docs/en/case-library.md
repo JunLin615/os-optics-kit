@@ -26,6 +26,8 @@ For a completed comparison, `baseline_checks.outcome` compares execution, target
 For example, a new input schema can change the input hash while every assessment still matches; `note` then says
 that the design is reproduced.
 A difference in either check keeps the overall result at `MISMATCH` and blocks candidate review.
+The overall `status` is `ERROR` when no case differs but one could not be compared, such as a catalog case without
+its catalog; its `error` says why. Both exit 1.
 Check `differences` and reproduce the recorded environment first. When migrating a case, render new views
 in a separate checkout and verify the case again. Keep the original records for comparison.
 

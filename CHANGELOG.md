@@ -76,6 +76,8 @@ that are not in a release yet come first, under "Unreleased".
 - Labels in renders grow with the image height instead of staying at 11 px. Figures with more than eight elements keep the element names when each fits next to its element. (#308)
 - `min_air_gap_mm` and the optimizer's `best.geometry` measure tilted and decentred neighbours instead of giving loose bounds, count mirrors as neighbours, and find lenses whose rims come close around a smaller lens between them. Bodies that share volume are reported as `BODIES_OVERLAP`; `not_measured` lists the optics that take part in no gap, such as prisms and stops (#192).
 - Tolerance compensation searches with parabolic steps inside a bracket: 5 instead of 18 runs a sample on the expander refocus, 16 instead of 53 on the mirror alignment, for the same or a lower objective. The study records the method; `"line_search": "golden"` keeps the earlier search, and a resumed study keeps its own. The optimization page says, with measurements, to start with `slsqp` for spot objectives and to use `trf` when `rays` limits bind. (#315)
+- Commands print paths and names beyond ASCII as readable text on a UTF-8 stdout or stderr and in a terminal that can show them (`summary`, `plot`, `view`, `live run` and the others). A pipe or file in another encoding (GBK, the C locale) still gets JSON escapes, so the document reads the same everywhere. Saved files and `node show --project` keep their bytes.
+- A command line a command's parser does not accept is `BAD_ARGUMENT` (exit 4) in every command, and so is a missing or impossible option of `plot sweep`, `edit` and `measurements`. Most gave `ValueError` before, and `render`, `live demo` and `contrib` gave `USAGE`; a program that matches those codes should accept `BAD_ARGUMENT` too. `fans` and `field` now name the wrong argument.
 
 ### Fixed
 
@@ -173,6 +175,9 @@ that are not in a release yet come first, under "Unreleased".
 - Wavelengths that share a path in a figure, or run closer together than a stroke, take turns along it. Before, only the last colour was visible. (#308)
 - When `figure` cannot cut a system in one plane, the error gives the `os-optics-kit render` command that draws it in 3D. (#308)
 - The derived envelope of a lens record follows an `architecture` mutation and a tilted member. The tolerance report binds the surfaces of a unit's members and says that its budget is uncompensated; a zero yield has a lower bound of exactly 0. Refused exports give the reason of each entry (`refused.details`), `compare` on a run with configurations names the runs to compare, and `plot` no longer warns about an empty legend. (#315)
+- A file or folder this process may not read is refused with `READ_DENIED` and the name of what is closed. `figure`, `compare`, `report`, `study`, `mtf`, `export` and others answered `WRITE_DENIED` "cannot write", or a bare `PermissionError`.
+- `cases verify` reports the overall status `ERROR`, not `MISMATCH`, when no case differs but one could not be compared, such as a catalog case without its catalog. The exit code stays 1.
+- `mode` with an unknown option is a refusal with exit 4 instead of a traceback.
 
 ## 0.10.0
 

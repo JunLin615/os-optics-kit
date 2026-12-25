@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 import sys
 
+from . import _output
 from ._engine import dependency_error, require_engine
 
 PROG = "os-optics-kit summary"
@@ -65,12 +66,18 @@ def requirement_exit_code(label, execution=None, exit_codes=None):
 _HELP_STREAM = contextvars.ContextVar("os_optics_kit_help_stream", default=None)
 
 
+class UsageError(ValueError):
+    """A command line the parser does not accept: ``BAD_ARGUMENT``, whichever command it is."""
+
+    code = "BAD_ARGUMENT"
+
+
 class ArgumentParser(argparse.ArgumentParser):
-    """Keep usage errors distinct from an UNKNOWN scientific result (a usage error raises ValueError: exit 4);
-    --help goes to the command's real stdout."""
+    """The commands' parser. It keeps usage errors distinct from an UNKNOWN scientific result: one raises
+    ``UsageError`` (exit 4). --help goes to the command's real stdout."""
 
     def error(self, message):
-        raise ValueError(message)
+        raise UsageError(message)
 
     def print_help(self, file=None):
         super().print_help(file if file is not None else (_HELP_STREAM.get() or sys.stdout))
@@ -95,7 +102,14 @@ def exit_status(exc):
 
 
 def error_document(exc):
-    """``{"code", "message", ...}`` of a failed command; missing dependencies get their own stable codes."""
+    """``{"code", "message", ...}`` of a failed command; a missing dependency and a path this process may not read
+    (``READ_DENIED``) get their own stable codes."""
+    if isinstance(exc, PermissionError):
+        from .workflow_common import denied_read
+
+        refused = denied_read(exc)
+        if refused is not None:
+            return refused.as_dict()
     return dependency_error(exc) or {"code": getattr(exc, "code", None) or type(exc).__name__, "message": str(exc)}
 
 
@@ -257,12 +271,12 @@ def emit_cli(workflow, *, exit_status_key="requirement_outcome", include_exit_co
             code = EXIT_CODES[summary[exit_status_key]]
         if include_exit_code:
             summary = {**summary, "exit_code": code}
-        output = json.dumps(summary, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        output = _output.readable(json.dumps(summary, allow_nan=False, separators=(",", ":")), sys.stdout)
     except SystemExit as exc:  # --help
         return exit_status(exc)
     except Exception as exc:  # noqa: BLE001 - every failure becomes a JSON error
         error = {**error_document(exc), **(exc.as_dict() if hasattr(exc, "as_dict") else {})}
-        print(json.dumps({"error": error}, ensure_ascii=True), file=sys.stderr)
+        _output.print_json({"error": error}, sys.stderr, separators=None)
         return ERROR_EXIT
     print(output)
     return code
@@ -279,9 +293,9 @@ def main(argv=None):
         summary = summarize_run(args.directory, details=args.details, configuration=args.configuration)
         integrity = summary["integrity"]
         if integrity["checked"] and not integrity["consistent"]:
-            print(json.dumps({"warning": {"code": "RUN_INTEGRITY_FAILED", "problems": integrity["problems"],
-                                          "check": f'os-optics project verify "{summary["artifacts"]["run_directory"]}"'}},
-                             ensure_ascii=True, separators=(",", ":")), file=sys.stderr)
+            _output.print_json({"warning": {
+                "code": "RUN_INTEGRITY_FAILED", "problems": integrity["problems"],
+                "check": f'os-optics project verify "{summary["artifacts"]["run_directory"]}"'}}, sys.stderr)
         return summary
 
     return emit_cli(workflow, include_exit_code=True)

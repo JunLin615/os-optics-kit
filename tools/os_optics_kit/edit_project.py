@@ -695,7 +695,7 @@ def main(argv=None):
                                        f"opensci.project); 'os-optics project check \"{args.base}\"' says more")
             return {"status": "DESCRIBED", **describe(document, ids)}
         if args.edits is None or args.out is None:
-            raise ValueError("--edits and --out are required (or use --describe)")
+            parser.error("--edits and --out are required (or use --describe)")
         wc.refuse_directory(args.out)
         wc.refuse_directory(args.changes)
         result = edit_file(args.base, wc.read_json(args.edits), args.out, changes_path=args.changes,

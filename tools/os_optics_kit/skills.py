@@ -947,7 +947,7 @@ def main(argv=None):
         denied = wc.denied_output(exc) if isinstance(exc, OSError) else None
         error = (denied or exc).as_dict() if denied or isinstance(exc, SkillsError) \
             else {"code": type(exc).__name__, "message": str(exc)}
-        print(json.dumps({"error": error}, ensure_ascii=False), file=sys.stderr)
+        _output.print_json({"error": error}, sys.stderr, separators=None)
         return EXIT_USAGE
 
 

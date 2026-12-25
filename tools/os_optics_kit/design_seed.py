@@ -21,13 +21,11 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import os
 from pathlib import Path
-import sys
 from typing import Any, Iterator
 
-from . import design_scope
+from . import _output, design_scope
 from .workflow_common import WorkflowError
 
 PROJECT_NAME = "project.json"
@@ -96,8 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - the Host reads one JSON line, never a traceback
         result = {"status": "FAILED", "error": {"code": "SEED_FAILED", "message": f"{type(exc).__name__}: {exc}"}}
         code = 1
-    sys.stdout.write(json.dumps(result, ensure_ascii=True, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    _output.print_json(result)
     return code
 
 
