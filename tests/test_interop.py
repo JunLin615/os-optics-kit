@@ -492,6 +492,40 @@ class EngineInteropTests(unittest.TestCase):
         self.assertNotEqual(statuses[530.0], "OUT_OF_MODEL_SCOPE")
         self.assertEqual(statuses[450.0], "OUT_OF_MODEL_SCOPE")
 
+    def test_the_largest_test_errors_include_the_tilted_test_case(self):
+        fit = case_module("interop-metasurface", "step3_fit_model")
+        step4 = case_module("interop-metasurface", "step4_engine_check")
+
+        # an external focus the model reproduces, except for the 1.5 deg case, whose focus and power differ most
+        def row(lam, tilt=0.0, kind=None, shift=1.0):
+            z, w = fit.thin_lens_focus(200.0, 30.0, lam)
+            return {"wavelength_nm": lam, "tilt_deg": tilt, "input_waist_radius_um": 30.0, "z_focus_um": z * shift,
+                    "w_focus_um": w, "focus_xy_um": [z * math.tan(math.radians(tilt)), 0.0],
+                    "focusing_efficiency": 0.8 * fit.aperture_fraction(30.0, 50.0) / shift,
+                    **({"set": kind} if kind else {})}
+
+        rows = [row(lam) for lam in step4.TABLE_NM + step4.CALIBRATION_NM + step4.TEST_NM]
+        rows.append(row(555, 1.5, "test", 1.05))
+        metric = {"rel_error": "0.1", "basis": "test fixture"}
+        model = {"model_id": "metalens", "model": {
+            "clear_radius_mm": "0.05", "edge_radius_mm": "0.06", "max_field_angle_deg": "2",
+            "rows": [{"wavelength_nm": lam, "focal_length_mm": "0.2", "transmittance": "0.8"} for lam in ("490", "580")],
+            "supported_metrics": [{"metric": "waist_distance_x_mm", "abs_error": "0.02", "basis": "test fixture"},
+                                  {"metric": "waist_radius_x_mm", **metric}, {"metric": "power_W", **metric}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            common.write_json(folder / "metalens_model.json", model)
+            common.write_json(folder / "focus.json", {"rows": rows, "design": {"input_waist_radius_um": 30.0,
+                                                                               "diameter_um": 100.0}})
+            common.write_json(folder / "step3_report.json", {"focus_table": str(folder / "focus.json")})
+            result = step4.run_example(folder, "per-wavelength-ideal")
+        (tilted,) = result["test_field_angles"]
+        self.assertEqual(tilted["tilt_deg"], 1.5)
+        for key, largest in result["test_max_abs"].items():
+            self.assertGreaterEqual(largest, abs(tilted[key]), key)
+        self.assertAlmostEqual(result["test_max_abs"]["power_rel_err"], 0.05, places=4)
+        self.assertGreater(result["test_max_abs"]["z_rel_err"], 0.04)
+
 
 if __name__ == "__main__":
     unittest.main()

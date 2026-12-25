@@ -53,6 +53,8 @@ that are not in a release yet come first, under "Unreleased".
 - In the workbench, the Command Center's deck is as tall as its content, and its command rows and activity lanes say when a run belongs to another conversation or to none. (#183, #189)
 - `dfx check --spec` uses the `3/` form text of the lens spec, which it used to carry without reading. A spec whose form rows were `NOT_EVALUATED` can now get a decision, so a `--fail-on` result can change. (#121)
 - `figure` shows legend wavelengths to 0.01 nm.
+- The published cases' image records name their inputs in the Engine's Project schema 1.15.0. No image changed. `cases verify` with os-optics 0.19.0 reports a different `engine_input_hash` for them, because that release still writes schema 1.14.
+- `os-optics-kit fans` and `os-optics-kit field` read a saved run once instead of starting the Engine for every path, plane and wavelength: a run with ten fields takes well under a second after start-up instead of about 20-40 s, and one with 80 fields a few seconds instead of minutes. Results, refusals and file formats are unchanged. Both now use the Engine installed with the Kit, as the other commands do; an `os-optics` found on the PATH is used only when none is installed.
 
 ### Fixed
 
@@ -132,6 +134,8 @@ that are not in a release yet come first, under "Unreleased".
 - The power plot keeps the scale of the source when a plane receives nothing, has only an upper bound or has no value, and shows the bound.
 - Live: an attempt marked verified always comes with its result. For a moment, or for good on an older attempt, it could show the running preview or no snapshot instead. A run committed with `node commit --run` in a moved or copied workspace is linked to its Live attempt again.
 - `live run`: Ctrl-Break on Windows now ends the attempt (exit 130) and removes the private copy beside the Project (not yet run on Windows). Engine output in another code page, such as GBK, names your Project file and not that copy.
+- The metasurface example's step 4 counts the 1.5 degree test case in `test_max_abs`, and its field-angle rows state the relative focus error.
+- `modulator place`: light that leaves a DMD along the face normal reads 0 degrees off it. Depending on how the platform rounds, it could read about 1e-6 degrees, which also failed a test on some computers.
 
 ## 0.10.0
 

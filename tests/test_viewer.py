@@ -26,7 +26,7 @@ from os_optics_kit.viewer import (
     build_snapshot,
     resolve_target,
 )
-from tests.workflow_fixtures import KIT, ROOT, TempDir, catalog_available, quiet_environment, requires_engine
+from tests.workflow_fixtures import KIT, ROOT, TempDir, quiet_environment, requires_catalog_of, requires_engine
 
 DETECTOR_CASE_PROJECT = ROOT / "cases" / "detector-measurements" / "project.json"
 BEAM_EXPANDER_PROJECT = ROOT / "cases" / "beam-expander" / "project.json"
@@ -1664,7 +1664,7 @@ class ViewerObservationPlaneFrameTests(unittest.TestCase):
             self._assert_vec(ctrl["plane"]["origin_mm"], [0.0, 100.0, 50.0], "dangling control")
 
 
-@unittest.skipUnless(catalog_available(), "no catalog release is installed")
+@requires_catalog_of(BEAM_EXPANDER_PROJECT)
 @requires_engine
 class ViewerCatalogGeometryTests(unittest.TestCase):
     @classmethod
