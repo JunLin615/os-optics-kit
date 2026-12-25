@@ -731,6 +731,7 @@ class LiveRunTests(unittest.TestCase):
         self.assertEqual((proc.returncode, out), (128 + signal.SIGTERM, ""))
         self.assertEqual((end["exit_code"], end["execution_outcome"]), (128 + signal.SIGTERM, None))
 
+    @unittest.skipIf(os.name == "nt", "POSIX signals (SIGUSR1 plays Ctrl-Break)")
     def test_ctrl_break_ends_the_attempt_and_leaves_nothing_behind(self):
         """Windows' Ctrl-Break, played by a signal a POSIX system can send."""
         played = "import signal\nsignal.SIGBREAK = signal.SIGUSR1\n" + RUN_LIVE_TOOL

@@ -261,6 +261,28 @@ def _attempts(state: dict, case_key: str) -> dict[int, dict]:
 
 
 @requires_engine
+
+def _command_words(command: str) -> list[str]:
+    """The words of a command line the Viewer gives for this machine's shell (``hub._command_line``): POSIX shell
+    quoting, or on Windows the quoting of ``subprocess.list2cmdline``, read back as Windows itself reads it."""
+    if os.name != "nt":
+        return shlex.split(command)
+    import ctypes
+    from ctypes import wintypes
+
+    shell32 = ctypes.WinDLL("shell32")  # type: ignore[attr-defined]
+    kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    shell32.CommandLineToArgvW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int))
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    count = ctypes.c_int()
+    argv = shell32.CommandLineToArgvW(command, ctypes.byref(count))
+    try:
+        return [argv[index] for index in range(count.value)]
+    finally:
+        kernel32.LocalFree(argv)
+
+
 class LiveViewerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1143,7 +1165,7 @@ class LiveViewerTests(unittest.TestCase):
             self.assertIn("ENGINE_CHANGED", old["result_reasons"])
 
             route = f"{server.url}api/live/cases/z/attempts/1/recompute"
-            words = shlex.split(_http_get_status_json(route)[1]["command"])
+            words = _command_words(_http_get_status_json(route)[1]["command"])
             self.assertEqual(words, ["os-optics-kit", "live", "run", str(project), "--out-dir",
                                      f"{run.as_posix()}-recomputed", "--case", "z", "--version", "v1",
                                      "--channel", str(channel.resolve())])
@@ -1156,7 +1178,7 @@ class LiveViewerTests(unittest.TestCase):
             case.version("v2", 2, project.read_bytes(), parent="v1")
             self._wait_state(server, lambda s: s["cases"][0]["current_version"] == "v2")
             status, answer, _ = _http_get_status_json(route)
-            words = shlex.split(answer["command"])
+            words = _command_words(answer["command"])
             self.assertEqual((status, words[3], words[-1]),
                              (200, str(channel / "designs/z/versions/v1.project.json"), "--keep-current"))
             before = {path.name: path.read_bytes() for path in run.iterdir() if path.is_file()}
