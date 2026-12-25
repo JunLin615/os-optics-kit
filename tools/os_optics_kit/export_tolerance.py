@@ -38,6 +38,9 @@ Z95 = 1.959963984540054
 NOMINAL_SAMPLE = "s0000"
 #: Sensitivity flags that make a first-order contribution approximate (sensitivity_analysis).
 FLAGGED = ("NEAR_EXTREMUM", "STEP_DEPENDENT", "ONE_SIDED")
+#: A parameter whose contribution is below this fraction of the margin has no inverse tolerance: it would extrapolate
+#: round-off over many orders of magnitude.
+NEGLIGIBLE = 1e-9
 #: Element fields listed as not simulated when no parameter perturbs them.
 ELEMENT_FIELDS = ("decentre_x", "decentre_y", "tilt_x", "tilt_y", "axial")
 NOT_IN_STUDY, ENGINE_CANNOT_SIMULATE = "NOT_IN_STUDY", "ENGINE_CANNOT_SIMULATE"
@@ -65,7 +68,8 @@ DEFINITIONS = {
     "inverse_tolerance": "the tolerance, in the parameter's unit, at which the parameter alone uses the fraction share "
                          "of the squared margin: its contribution is then sqrt(share) x margin, so without a "
                          "second_difference it is sqrt(share) x margin / |sensitivity|; share is 1/N for the N "
-                         "parameters with a contribution, or --share; null without a margin",
+                         "parameters with a contribution, or --share; null without a margin and for a contribution below "
+                         "1e-9 of the margin",
     "yield": "PASS samples / samples, from the tolerance study's counts (a sample passes when every selected target "
              "passes); compensated: the compensated outcome of a solved sample, the as-built outcome of any other",
     "wilson_95": "Wilson score interval of passes/n: (p + z^2/(2n) +- z sqrt(p(1 - p)/n + z^2/(4n^2))) / "
@@ -552,6 +556,8 @@ def _finish_budget(target, unit, rows, reason, nominal, bounds, share, log):
             r["inverse_tolerance_reason"] = ("zero sensitivity" if r["sensitivity"] == 0 else "NO_CHANGE: the "
                                              "target change is within round-off") + \
                 ": no tolerance uses the margin to first order"
+        elif r["tolerance"] and r["contribution"] < NEGLIGIBLE * margin:
+            r["inverse_tolerance_reason"] = "at its tolerance the parameter uses less than 1e-9 of the margin"
         else:
             r["inverse_tolerance"] = _offset_for(math.sqrt(used_share) * margin, r["sensitivity"],
                                                  r["second_difference"]) / factor

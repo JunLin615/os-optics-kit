@@ -220,6 +220,16 @@ class SmallStudyTests(unittest.TestCase):
         flagged = [e for e in entries(self.out) if e["code"] == "SENSITIVITY_FLAGGED"]
         self.assertIn("second-order contribution is approximate", flagged[-1]["detail"])
 
+    def test_a_round_off_derivative_gives_no_inverse_tolerance(self):
+        # A tilt that does not steer the beam: its derivative is round-off and has no NEAR_EXTREMUM flag.
+        edit_json(self.sens / "summary.json", lambda document: document["sensitivities"][1].update(
+            derivative=-4e-16, flags=["STEP_DEPENDENT"]))
+        self.assertEqual(self.export()[0], 0)
+        row = {r["parameter"]: r for r in report(self.out)["budgets"][0]["rows"]}["L1_decentre_x"]
+        self.assertAlmostEqual(row["contribution"], 0.0, places=15)
+        self.assertIsNone(row["inverse_tolerance"])
+        self.assertIn("less than 1e-9 of the margin", row["inverse_tolerance_reason"])
+
     def nominal_target(self, change, *, summary=None):
         """Edit the nominal ``spot`` row of samples/s0000/sample.json (and of summary.json with ``summary``)."""
         edit_json(self.tol / "samples" / "s0000" / "sample.json", lambda r: change(r["targets"][0]))
