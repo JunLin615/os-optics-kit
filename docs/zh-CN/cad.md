@@ -192,7 +192,7 @@ Project 没有说明浮雕刻在曲面的哪一侧，需要与加工厂商定。
 该结构。
 
 Project 对该透镜给出、但这些文件没有包含的其他内容，列在 `export.json` 中该元件的 `omitted` 里。其中三项可能关系到零件
-如何制造，还会写入图纸注释和摘要的 `omitted`：曲面的 `scatter`、模型自带的外形体（`design_geometry`，与圆形外形一致时除外）
+如何制造，还会写入图纸注释和摘要的 `omitted`：曲面的 `scatter`、模型自带的外形体（`design_geometry`，仅重复镜片自身外形时除外）
 和 `power_ratings`。
 
 其他命令读取同一个基面。`dfx check` 测量基面，并在 `notices` 中注明：不检查环带、台阶和浮雕深度。`export manufacturing`

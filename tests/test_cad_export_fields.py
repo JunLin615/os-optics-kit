@@ -232,11 +232,22 @@ class EveryField(unittest.TestCase):
         found = selection(lens(traced="REFLECTED"))
         self.assertEqual([p.code for p in found.problems], [lf.FIELDS["surface"]["traced"].text])
 
-    def test_the_outline_restated_as_the_outer_body_is_no_omission(self):
-        body = {"kind": "CYLINDER", "diameter_mm": "25.4", "z_min_mm": "0", "z_max_mm": "5", "status": "DECLARED"}
-        for diameter, omitted in (("25.4", False), ("30", True)):
-            [lens_part] = selection(in_model(design_geometry={**body, "diameter_mm": diameter})).parts
-            self.assertEqual("design_geometry" in {o.field for o in lens_part.omissions}, omitted)
+    def test_only_an_outer_body_other_than_the_outline_is_an_omission(self):
+        def cylinder(diameter="25.4", z_max="5"):
+            return in_model(design_geometry={"kind": "CYLINDER", "diameter_mm": diameter, "z_min_mm": "0",
+                                             "z_max_mm": z_max, "status": "DECLARED"})
+
+        def box(*half, centre=("0", "0", "2")):
+            body = {"kind": "BOX", "center_mm": list(centre), "half_extents_mm": list(half), "status": "DECLARED"}
+            return edited(lambda p: p["optical_models"][0].update(design_geometry=body), rectangular())
+
+        for name, document, omitted in (
+                ("round", cylinder(), False), ("wider", cylinder("30"), True), ("longer", cylinder(z_max="12"), True),
+                ("rectangular", box("10", "6", "2"), False), ("wider box", box("12", "6", "2"), True),
+                ("longer box", box("10", "6", "9"), True)):
+            with self.subTest(name):
+                [lens_part] = selection(document).parts
+                self.assertEqual("design_geometry" in {o.field for o in lens_part.omissions}, omitted)
 
     def test_a_field_of_a_newer_engine_is_never_dropped_in_silence(self):
         document = SAMPLES["surface"]["scatter"][0]
@@ -298,7 +309,7 @@ class DiffractiveTexts(unittest.TestCase):
         spec = ls.resolve(lens_part, load(spec_document(defaults=complete_defaults())))
         self.assertEqual(spec.missing, ("surfaces.S2.diffractive_relief", "surfaces.S2.diffractive_tolerance"))
         tables = ls.drawing_tables(lens_part, spec)
-        self.assertIn("stated in the Project", tables["missing"][0])
+        self.assertIn("missing in the Project", tables["missing"][0])
         self.assertIn(["Relief", "missing: the Project states no depth", "-"], tables["diffractive_tables"][0]["rows"])
 
     def test_a_tolerance_for_a_surface_without_a_structure(self):

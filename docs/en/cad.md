@@ -217,7 +217,7 @@ quotation draft. The files pass on what the design states. They do not show that
 
 Anything else the Project states of the lens that these files do not hold is listed in the element's `omitted` list in
 `export.json`. Three values that may concern how the part is made are also a note on the drawing and in the summary's
-`omitted`: a surface's `scatter`, a model's own outer body (`design_geometry`, unless it is the round outline itself) and
+`omitted`: a surface's `scatter`, a model's own outer body (`design_geometry`, unless it only restates the outline) and
 its `power_ratings`.
 
 The other commands read the same base surface. `dfx check` measures it and says so in its `notices`: zones, steps and

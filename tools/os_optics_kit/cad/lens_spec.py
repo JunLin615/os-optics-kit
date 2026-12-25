@@ -554,7 +554,7 @@ def describe_missing(part: lm.LensPart, path: str) -> str:
              "radius_tolerance": "radius tolerance", "form": "surface form 3/",
              "imperfections": "surface imperfections 5/", "coating": "coating",
              "diffractive_tolerance": "tolerances of the diffractive structure",
-             RELIEF: "relief depth or design wavelength (stated in the Project, not in the spec)"}
+             RELIEF: "relief depth or design wavelength (missing in the Project; the spec cannot state it)"}
     keys = path.split(".")
     if keys[0] != "surfaces":
         return f"{path}: {names.get(path, path)}"

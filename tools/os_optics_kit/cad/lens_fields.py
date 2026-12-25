@@ -177,7 +177,17 @@ def omissions(scope: str, where: str, record: Any) -> list[Omission]:
 
 
 def is_outline(geometry: Any, model: Any) -> bool:
-    """Whether a stated outer body has just the round outline of the model's surfaces."""
+    """Whether a stated outer body only restates the model's outline: the same cross-section, no longer than the glass."""
 
-    return (getattr(geometry, "kind", None) == "CYLINDER" and model.edge_radius_mm is not None
-            and Decimal(geometry.diameter_mm) == 2 * Decimal(model.edge_radius_mm))
+    if geometry.kind == "CYLINDER" and model.edge_radius_mm is not None:
+        same = Decimal(geometry.diameter_mm) == 2 * Decimal(model.edge_radius_mm)
+        low, high = Decimal(geometry.z_min_mm), Decimal(geometry.z_max_mm)
+    elif geometry.kind == "BOX" and model.edge_half_widths_mm is not None:
+        x, y, z = map(Decimal, geometry.center_mm)
+        hx, hy, hz = map(Decimal, geometry.half_extents_mm)
+        same = (x, y) == (0, 0) and (hx, hy) == tuple(map(Decimal, model.edge_half_widths_mm))
+        low, high = z - hz, z + hz
+    else:
+        return False
+    first, last = model.outline_z_range_mm()
+    return same and first <= low and high <= last
