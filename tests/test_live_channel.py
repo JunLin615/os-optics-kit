@@ -348,6 +348,25 @@ class WriterReaderTests(unittest.TestCase):
             self.assertEqual([(e["kind"], e["attempt"]) for e in events],
                              [("progress", 1), ("end", 1), ("stream", 2), ("progress", 2)])
 
+    def test_a_new_attempt_in_the_same_tick_of_the_file_clock_is_seen(self):
+        """kit#220 item 9: the flaky drain test on Windows, made certain. Two attempts that write stream.json within one
+        tick of the file clock (often 15.6 ms there) at the same size give it the same time; it is still a new file."""
+        with TempDir() as channel:
+            reader = ChannelReader(channel)
+            first = ChannelWriter(channel, "s")
+            first.begin({})
+            first.event({"done": 1})
+            stream = channel / "streams" / "s" / "stream.json"
+            before = stream.stat()
+            self.assertEqual([e["kind"] for e in reader.poll()], ["stream", "progress"])
+            first.end(exit_code=0, run_dir="/r", execution_outcome=None)
+            second = ChannelWriter(channel, "s")
+            second.begin({})
+            os.utime(stream, ns=(before.st_atime_ns, before.st_mtime_ns))  # the same tick
+            after = stream.stat()
+            self.assertEqual((after.st_mtime_ns, after.st_size), (before.st_mtime_ns, before.st_size))
+            self.assertEqual([(e["kind"], e["attempt"]) for e in reader.poll()], [("end", 1), ("stream", 2)])
+
     def test_a_vanished_stream_folder_is_tolerated(self):
         with TempDir() as channel:
             writer = ChannelWriter(channel, "s")
