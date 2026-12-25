@@ -1024,6 +1024,37 @@ class LiveViewerTests(unittest.TestCase):
                     [shown] = _attempts(hub.state(), "z").values()
                     self.assertTrue(shown["snapshot"]["is_current_result"])
 
+    def test_an_attempt_found_not_current_shows_its_run_and_not_its_running_preview(self):
+        """The same, for a run the background verification finds stale (another Engine made it)."""
+        with TempDir() as tmp:
+            run = tmp / "run"
+            _engine_run(LASER_PROJECT, run)
+            outdate(run)
+            case = _Case(tmp / "channel", "z")
+            case.version("v1", 1, LASER_PROJECT.read_bytes())
+            case.attempt(1, "v1", project=LASER_PROJECT, run_dir=run)
+            home = ViewerSession(resolve_target(LASER_PROJECT), poll_interval=60)
+            home.load_initial()
+            self.addCleanup(home.close)
+            hub = LiveHub(tmp / "channel", home, stream_poll_interval=60)
+            self.addCleanup(hub.close)
+            hub._plan_locked = lambda: None  # type: ignore[method-assign]  # its steps are taken by hand
+            hub.poll_once()  # not started: no verifier thread
+            att = hub._cases["z"].attempts[1]
+            with hub._lock:
+                att.token, att.building = att.token + 1, "preview"
+                inputs = hub._session_inputs(att, "preview")
+            hub._build_session("z", 1, att.token, inputs)
+            case.end(1, "v1", run, recorded=True)
+            hub.poll_once()
+            with hub._lock:
+                job = hub._next_to_verify()
+            assert job is not None
+            hub._verify(*job)
+            [shown] = _attempts(hub.state(), "z").values()
+            self.assertEqual((shown["result_state"], shown["snapshot"]["result_mode"],
+                              shown["snapshot"]["is_current_result"]), ("not-current", "stale_run", False))
+
     def test_a_run_that_cannot_be_shown_gets_a_verdict_with_its_reason(self):
         """A recorded run whose Project no viewer can show, or whose files fail the integrity check, is ``not-current``
         with the reason, not pending for good, whether its case shows it or it is verified in the background; once its
