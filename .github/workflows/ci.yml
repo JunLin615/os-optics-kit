@@ -468,6 +468,24 @@ jobs:
         with:
           name: engine-wheel
           path: ${{ runner.temp }}/engine-wheel
+      - name: "Probe: a drive without access control (exFAT disk image)"
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP "noacl.vhdx"
+          $script = Join-Path $env:RUNNER_TEMP "noacl.txt"
+          @(
+            "create vdisk file=`"$vhd`" maximum=512 type=expandable",
+            "select vdisk file=`"$vhd`"",
+            "attach vdisk",
+            "create partition primary",
+            "format fs=exfat quick label=NOACL",
+            "assign letter=Q"
+          ) | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          fsutil fsinfo volumeinfo Q:
+          New-Item -ItemType Directory -Force Q:\probe | Out-Null
+          "OS_OPTICS_KIT_TEST_NO_ACL_DIR=Q:\probe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Design-tree tests against the selected Engine
         env:
           ENGINE: ${{ needs.engine.outputs.version }}

@@ -232,7 +232,7 @@ WINDOWS_TESTS = ("tests/test_tree_*.py", "tests/test_live_channel.py", "tests/te
                  "tests/test_design_mode.py", "tests/test_live_run_node.py", "tests/test_live_viewer.py",
                  "tests/test_live_workspace_browser.py", "tests/test_viewer_browser.py", "tests/test_render_cli.py",
                  "tests/test_viewer.py", "tests/test_optimize.py", "tests/test_windows_*.py",
-                 "tests/test_live_capture_windows.py", "tests/test_viewer_tool.py", "tests/test_cli.py")
+                 "tests/test_winjob.py", "tests/test_viewer_tool.py", "tests/test_cli.py")
 WINDOWS_PACKAGE = "tree"
 WINDOWS_COMMANDS = ("__main__", "cli", "node_tool")
 # How many imports may lie between a changed Kit module and the modules a test imports or the commands it runs for a
