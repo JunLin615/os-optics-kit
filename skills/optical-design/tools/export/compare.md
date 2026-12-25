@@ -44,5 +44,5 @@ side states. `reader.warnings` holds what the Engine's reader said about FILE.
 ## Limits
 
 Both sides are read by the same Engine, so this does not show how another program reads the file. An r^2, conic or
-aspheric term is compared by its number, whatever its size on the surface. Gaps between tilted or decentred lenses are
-outside a coaxial sequence.
+aspheric term is compared by its number, whatever its size on the surface. For a tilted,
+decentred or folded system run `dfx geometry` on both Projects.

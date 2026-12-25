@@ -20,7 +20,7 @@
 2. `best`: `candidate`, `objective`, `constraints` (value, margin, `active` when |margin| <=
    `active_margin`), `active_constraints` (the limits that hold the design back), `worst_residual`
    with its `conditions` (target, plane, source, wavelength: the worst field), `ray_loss`.
-   `geometry`: thinnest glass and closest air gaps, a report only. `GEOMETRY_ERROR`: surfaces cross;
+   `geometry`: thinnest glass and closest optics, a report only. `GEOMETRY_ERROR`: surfaces cross;
    `UNRESOLVED`: never a pass; `LIMIT_NOT_MET`: misses the spec's `geometry: {"profile": ...}`.
    `findings`: elements, surfaces, location.
 3. `counts`: physical `evaluations` (by role: `start`, `step`, `jacobian`), `cache_hits`,

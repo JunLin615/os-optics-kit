@@ -12,6 +12,8 @@ package imports it, except ``export manufacturing``, which reads a requirements 
   the same way;
 * ``interval``: the validated numerics behind them (outward-rounded intervals, derivative enclosures, certified
   extrema in one or more variables, certified sign changes);
+* ``air_gaps``: the smallest gap between neighbouring lenses and mirrors, along a common axis or, by ``distance``, in
+  space; ``clearance``: the walls and gaps of one Project as findings (``dfx geometry``, ``optimize``);
 * ``dfm`` (geometry), ``incidence`` (the angles of a saved run's rays on each surface and its coating), ``mounting``
   (clear apertures against what the mounts leave open), ``screening`` (requested tolerances against published
   capability), ``dfa`` (optical-body interference, unit envelopes, assembly-plan findings), ``insertion`` (straight

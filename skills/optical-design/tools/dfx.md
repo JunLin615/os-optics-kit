@@ -1,7 +1,7 @@
 ---
 name: dfx
 description: Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.
-version: 0.2.0
+version: 0.3.0
 command: os-optics-kit dfx
 requires: os-optics>=0.19,<0.20
 kind: tool
@@ -13,6 +13,7 @@ kind: tool
 
 - DFM, DFA and DFT (可制造性): `dfx check`.
 - Before `cad export`: `--requirements`, `--spec`.
+- Thinnest glass, closest optics (tilted, folded too): `dfx geometry P.json`.
 - Actual focus, air gaps, seats, hood clearance: `dfx pose`, `tools/dfx/pose.md`.
 - Custom limits: `--overlay`, `tools/dfx/profile.md`.
 
@@ -36,7 +37,6 @@ kind: tool
 - `--profile NAME|FILE|DIR` (default `public-screening`), `--overlay FILE|DIR` (repeatable), `--process ID` (default by
   shape: spheres and planes CONVENTIONAL_POLISHING, aspheres CNC_ASPHERE).
 - `--out DIR` (default `./dfx`), `--overwrite`, `--fail-on none|warning|unknown|fail`.
-- Without the Engine: `dfx metrics|rules|profile`.
 
 ## Outputs
 
@@ -68,5 +68,4 @@ os-optics-kit dfx rules show DFT.FORM_TUR.MIN
 
 ## Version
 
-0.2.0 adds `pose` and finite rim evidence.
-0.1.0: first version.
+0.3.0 adds `geometry`.

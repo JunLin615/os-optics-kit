@@ -11,7 +11,7 @@
 
 ## 安装与入口
 
-`python -m pip install os-optics-kit` 安装此命令。`dfx check` 与 `dfx pose` 需要引擎 `os-optics`（随套件安装）；
+`python -m pip install os-optics-kit` 安装此命令。`dfx check`、`dfx geometry` 与 `dfx pose` 需要引擎 `os-optics`（随套件安装）；
 `dfx --help`、`dfx metrics`、`dfx rules ...` 和 `dfx profile ...` 不会导入引擎。
 
 ```text
@@ -19,6 +19,7 @@ os-optics-kit dfx check SOURCE [--family dfm,dfa,dft|all] [--rule ID] [--skip ID
                             [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
                             [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                             [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+os-optics-kit dfx geometry PROJECT [--configuration ID] [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
 os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F [--profile NAME|FILE|DIR]
 os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
 os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
@@ -170,10 +171,8 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
 `AIR` 或 `VACUUM` 间隙两侧的曲面（如 `A/S2+A/S3`），计入该间隙的 `SURFACES_INTERSECT` 错误，并在
 `details.engine_gap` 中保留间隙数据。各片玻璃的厚度仍由 DFM 单独测量。
 
-`min_air_gap_mm` 是相邻玻璃实体（单透镜或胶合组）相对两面之间的最小空气间隙，可在同一序列内、复合单元内或组件之间，
-例如 `L1/S2+L2/S1`。同轴的两面按最小厚度的方法在共同外形上搜索并给出证书。倾斜或偏心的一对为 `BOUNDED`，介于有证书的
-下界与顶点距离之间；得不到正的下界时为 `UNRESOLVED`。`public-screening` 没有对应的规则，可在自己的档案中添加。
-`optimize` 对其最佳候选报告同样的测量（[壁厚与空气间隙](optimize.md#壁厚与空气间隙)）。
+`min_air_gap_mm` 是相邻两个透镜、胶合组或反射镜之间的最小空气间隙，可在同一序列内、复合单元内或组件之间，例如
+`L1/S2+L2/S1`。`public-screening` 没有对应的规则，可在自己的档案中添加。测量方法见[壁厚与空气间隙](#壁厚与空气间隙)。
 
 来自装配计划修订版中记录的发现项：按类别计数（碰撞、光束间隙、
 接口不匹配、支撑、平台摆放、调整、未装镜架的光学件、缺失机械数据、未验证的斜向间隙、其他），以及
@@ -228,6 +227,49 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
   会指出该方法，以免把针对某个零件认定的 U 误当作通用值。
 
 有界的曲面数据只有在其认证的界满足时才判定谓词。拐点数在证明存在一个拐点时即不通过，只有在不可能有拐点时才通过。
+
+## 壁厚与空气间隙
+
+```bash
+os-optics-kit dfx geometry docs/examples/dfx/project.json
+```
+
+`dfx geometry` 只回答一个问题：玻璃在哪里最薄，哪两个光学件在哪里最近？它读取一个 Project 或已保存的运行，不需要档案，
+也不写文件。标准输出中的 `geometry` 与 `optimize` 给[最佳候选](optimize.md#壁厚与空气间隙)附上的记录相同：`minimum_wall`、
+`minimum_air_gap`，以及 `findings` 中每一处不正常的壁厚或间隙。给出 `--profile` 或 `--overlay` 时，还会应用其中对
+`min_thickness_mm`、`edge_thickness_mm` 与 `min_air_gap_mm` 的限值。
+
+透镜或反射镜的邻件是它两侧曲面所朝向的最近光学件；如果旁边另有更近的一件（例如折叠光路另一臂上的透镜），也算邻件。
+测量方式有两种，由 `measured` 说明：
+
+- `ALONG_AXIS`：两面同轴，在共同外形上沿轴测量，采用与玻璃厚度相同的有证书搜索。负值表示两面交叉。
+- `SHORTEST_DISTANCE`：其他所有位置关系（倾斜、偏心、并排、相互转过角度的柱面）。它是两个完整实体在空间中的最短距离，
+  包括曲面、平边和侧壁，直接由曲面方程计算，不经过网格。`location.on` 给出两端所在的曲面，侧壁记为 `EDGE`。在倾斜的边缘处，
+  它比沿轴距离更短。
+
+`minimum_mm` 是两个 `points_mm`（设计坐标系）之间的距离，`bound_mm` 是任意两点都不会小于的值，`uncertainty_mm` 是两者之差：
+不超过 1e-6 mm，间隙大于 10 mm 时不超过其 1e-7。两个半径几乎相等的面可能先用完搜索预算，此时 `tight` 为 `false`，
+不确定度也更大。
+
+| 结果 | `status` 与原因 |
+| --- | --- |
+| 两个实体占用同一空间，或同轴的两面交叉 | `GEOMETRY_ERROR`，`BODIES_OVERLAP` 或 `SURFACES_CROSS` |
+| 两个实体接触 | `WARNING`，`CONTACT` |
+| 过近，无法区分间隙与接触 | `UNRESOLVED`，`NOT_TIGHT` |
+| 搜索不支持的面形，如 Zernike 面形或带孔的反射镜 | 透镜为 `UNRESOLVED` 并带相应代码；反射镜列入 `not_measured` |
+| 同一元件内胶合的玻璃 | 列入 `cemented`：按设计接触，不算间隙 |
+
+反射镜连同 Project 给出的基底一起测量；没有给出基底时只计反射面。棱镜、光阑、没有曲面数据的平板和镜座不作测量，其中的光学件
+列在 `not_measured` 中，它们是否重叠由 `os-optics project check` 检查。
+
+| 问题 | 命令 |
+| --- | --- |
+| 这个设计哪里最薄、哪里最近？ | `dfx geometry` |
+| 优化返回的候选在实体上是否可能？ | `optimize` 的 `best.geometry` |
+| 是否满足车间的限值，并需要存档报告？ | `dfx check`，使用含相应规则的档案 |
+| 各实体是否重叠，包括棱镜和镜座？ | `os-optics project check`、`os-optics assembly plan check` |
+| 在某个焦位，指定的间隙、支承和遮光罩是否留有余量？ | `dfx pose` |
+| 导出的文件是否保留了壁厚与间隙？ | `export compare` |
 
 ## 核查单个焦位指令
 

@@ -178,7 +178,7 @@
       "name": "dfx",
       "kind": "tool",
       "description": "Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "command": "os-optics-kit dfx",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/dfx.md",
@@ -186,8 +186,8 @@
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
-      "tokens": 900,
-      "sha256": "ccc0c5c3dda667458a96958f7367011fffcccebb21fad621f5e80c99e68b4bad"
+      "tokens": 897,
+      "sha256": "b762c4fafb90931625722bd9da7e3a4cf39d46190ab689ae8627e3ca6b51907b"
     },
     {
       "name": "edit",
@@ -690,8 +690,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "b3d8d6b97310e134d34945665ffa52699c07eceeb658ae4a624174292bf15341",
-      "tokens": 897
+      "sha256": "3e75ae3c1994233919a901b1efee19e21e0f57e749d849e018be58624510597e",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -770,8 +770,8 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "ccc0c5c3dda667458a96958f7367011fffcccebb21fad621f5e80c99e68b4bad",
-      "tokens": 900
+      "sha256": "b762c4fafb90931625722bd9da7e3a4cf39d46190ab689ae8627e3ca6b51907b",
+      "tokens": 897
     },
     {
       "path": "tools/dfx/pose.md",
@@ -795,8 +795,8 @@
     },
     {
       "path": "tools/export/compare.md",
-      "sha256": "dd314b08188287ab77bd2cc5d4093488cc09e40ffc2347c2da7472fa000096f4",
-      "tokens": 735
+      "sha256": "348083f5314d9c8a9c87fc1cdaae0b3f8a745ad644ccd5b3d1bebbe7d6054399",
+      "tokens": 737
     },
     {
       "path": "tools/export/manufacturing.md",
@@ -930,8 +930,8 @@
     },
     {
       "path": "tools/optimize/interpret.md",
-      "sha256": "ab3f339d8858ddc5214b497a1913d9123c00de45caa4702549c1a07cb3da431e",
-      "tokens": 900
+      "sha256": "c8e1abfb6d71edce02fb5ac376458a9af665d5ed18991f3141f3fa9954365e0c",
+      "tokens": 899
     },
     {
       "path": "tools/optimize/spec.md",

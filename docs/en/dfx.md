@@ -14,7 +14,7 @@ a supplier's approval. Prices, quotes, lead times, supplier commitments and yiel
 
 ## Install and entry points
 
-`python -m pip install os-optics-kit` installs the command. `dfx check` and `dfx pose` need the Engine `os-optics` (installed with
+`python -m pip install os-optics-kit` installs the command. `dfx check`, `dfx geometry` and `dfx pose` need the Engine `os-optics` (installed with
 the kit); `dfx --help`, `dfx metrics`, `dfx rules ...` and `dfx profile ...` do not import it.
 
 ```text
@@ -22,6 +22,7 @@ os-optics-kit dfx check SOURCE [--family dfm,dfa,dft|all] [--rule ID] [--skip ID
                             [--plan PLAN_DIR] [--requirements REQ.json] [--spec SPEC.json]
                             [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
                             [--out DIR] [--overwrite] [--fail-on none|warning|unknown|fail]
+os-optics-kit dfx geometry PROJECT [--configuration ID] [--profile NAME|FILE|DIR] [--overlay FILE|DIR] [--process ID]
 os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F [--profile NAME|FILE|DIR]
 os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
 os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
@@ -204,12 +205,9 @@ gap where light crosses), members outside a compound unit's envelope and other b
 It counts the Engine's `SURFACES_INTERSECT` errors on that gap and records the gap in `details.engine_gap`.
 Glass thicknesses remain separate DFM measurements.
 
-`min_air_gap_mm` is the smallest air gap between the facing surfaces of neighbouring glass bodies (singlets and
-cemented groups), inside a sequence, a compound unit or between components, for example `L1/S2+L2/S1`. Coaxial faces
-are searched and certified as the minimum thickness is, over the outline both share. A tilted or decentred pair is
-`BOUNDED` between a certified lower bound and the distance of the vertices, or `UNRESOLVED` when no positive bound is
-found. `public-screening` has no rule on it: add one in your own profile. `optimize` reports the same measurements for
-its best candidate ([walls and air gaps](optimize.md#walls-and-air-gaps)).
+`min_air_gap_mm` is the smallest air gap between two neighbouring lenses, cemented groups or mirrors, inside a
+sequence, a compound unit or between components, for example `L1/S2+L2/S1`. `public-screening` has no rule on it: add
+one in your own profile. [Walls and air gaps](#walls-and-air-gaps) says how it is measured.
 
 From the findings
 recorded in an assembly plan revision: counts per category (collisions, beam clearance, interface mismatch,
@@ -279,6 +277,54 @@ repeatability figure is never used as U.
 
 A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
 inflection is proven and passes only when none is possible.
+
+## Walls and air gaps
+
+```bash
+os-optics-kit dfx geometry docs/examples/dfx/project.json
+```
+
+`dfx geometry` answers one question: where is the glass thinnest, and where do two optics come closest? It takes a
+Project or a saved run, needs no profile and writes no file. `geometry` on stdout holds the same record that `optimize`
+adds to its [best candidate](optimize.md#walls-and-air-gaps): `minimum_wall`, `minimum_air_gap`, and in `findings` every
+wall or gap that is not sound. With `--profile` or `--overlay` it also applies the limits on `min_thickness_mm`,
+`edge_thickness_mm` and `min_air_gap_mm`.
+
+The neighbours of a lens or mirror are the nearest ones its faces look at, on either side, and the nearest one beside
+it when that is closer still, such as a lens in the other arm of a folded path. Two ways of measuring, stated as
+`measured`:
+
+- `ALONG_AXIS`: faces on one axis, over the outline both share, with the certified search of the glass thickness. A
+  negative value means the faces cross.
+- `SHORTEST_DISTANCE`: every other placement (tilted, decentred, beside each other, turned cylinders). It is the
+  distance in space between the whole bodies, faces, flat rims and edges included, computed from the surfaces
+  themselves and not from a mesh. `location.on` names the surface at each end, or `EDGE`. At a sloping rim it is shorter
+  than the distance along the axis.
+
+`minimum_mm` is the distance of the two `points_mm` (design frame), `bound_mm` a value no two points are closer than, and
+`uncertainty_mm` their difference: at most 1e-6 mm, or 1e-7 of a gap above 10 mm. Two faces of nearly equal radii can use
+up the search before that; `tight` is then `false` and the uncertainty larger.
+
+| What is found | `status` and reason |
+| --- | --- |
+| two bodies share volume, or coaxial faces cross | `GEOMETRY_ERROR`, `BODIES_OVERLAP` or `SURFACES_CROSS` |
+| the bodies touch | `WARNING`, `CONTACT` |
+| too close to tell a gap from a contact | `UNRESOLVED`, `NOT_TIGHT` |
+| a surface of a shape the search does not know, such as a Zernike sag or a mirror with a hole | `UNRESOLVED` with its code for a lens; a mirror is listed in `not_measured` |
+| glass cemented within one element | listed in `cemented`: contact by design, no gap |
+
+A mirror is measured with the substrate its Project states; without one only the reflecting surface counts. Prisms, stops,
+plates without surfaces and mounts are not measured: `not_measured` lists those optics. `os-optics project check` tests
+them for overlaps.
+
+| Question | Command |
+| --- | --- |
+| Where is this design thinnest or closest? | `dfx geometry` |
+| Is the candidate my optimization returns a possible solid? | `optimize`: `best.geometry` |
+| Does it meet a shop's limits, with a report to file? | `dfx check` with a profile that has the rules |
+| Do bodies overlap, prisms and mounts included? | `os-optics project check`, `os-optics assembly plan check` |
+| Do named gaps, seats and a hood stay clear at one focus position? | `dfx pose` |
+| Did an exported file keep the walls and gaps? | `export compare` |
 
 ## Check one focus command
 
