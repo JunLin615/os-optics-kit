@@ -945,6 +945,29 @@ class PathMapTests(unittest.TestCase):
             self.assertRegex(Path(attempt["engine_project"]).name, r"^\.lentille-é\.live-[0-9a-f]{6}-\d+-[0-9a-f]{8}\.json$")
             self.assertEqual(sorted(p.name for p in folder.iterdir()), [project.name])
 
+    def test_the_engines_output_in_another_code_page_names_the_project_as_given(self):
+        """The Engine writes in the locale's code page (a Chinese Windows: GBK), not in the file system's encoding,
+        and escapes on stderr what that page does not hold."""
+        for encoding, name in (("gbk", "透镜.json"), ("ascii:backslashreplace", "é透镜.json")):
+            with self.subTest(encoding=encoding), TempDir() as tmp:
+                (tmp / name).write_text(json.dumps({"schema": "opensci.project"}), encoding="utf-8")
+                done = subprocess.run(
+                    [sys.executable, "-c", RUN_LIVE_TOOL, "run", name, "--out-dir", "run", "--channel", "channel",
+                     "--case", "c"], capture_output=True, timeout=60, cwd=tmp,
+                    env={**fake_env(tmp, "echo"), "PYTHONIOENCODING": encoding})
+                self.assertEqual(done.returncode, 64)
+                self.assertNotIn(b".live-", done.stdout + done.stderr)
+                shown = name.encode(encoding.partition(":")[0], "backslashreplace")
+                self.assertIn(b"error: cannot read the project: '" + shown + b"'", done.stderr)
+                self.assertIn(b"/" + shown + b'"}', done.stdout.replace(b"\\\\", b"/"))
+
+    def test_the_code_page_of_the_locale_is_mapped(self):
+        with mock.patch.dict(os.environ), mock.patch("locale.getencoding", return_value="cp936"):
+            os.environ.pop("PYTHONIOENCODING", None)
+            pairs = capture._path_map(".透镜.live-0123456789ab.json", "透镜.json")
+        self.assertEqual(capture._mapped("x .透镜.live-0123456789ab.json".encode("gbk"), pairs),
+                         "x 透镜.json".encode("gbk"))
+
     def test_mapping_pairs(self):
         pairs = capture._path_map(os.path.join("d", ".a b.live-0123456789ab.json"), os.path.join("d", "a b.json"))
         self.assertEqual(capture._mapped(b'x "d/.a b.live-0123456789ab.json" y', pairs), b'x "d/a b.json" y')

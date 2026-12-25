@@ -37,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import locale
 import math
 import os
 from pathlib import Path
@@ -139,14 +140,15 @@ def _private_copy(project: str, data: bytes) -> str:
 
 def _path_map(copy: str, project: str) -> list[tuple[bytes, bytes]]:
     """Byte replacements that turn the private copy's file name back into the Project's wherever the Engine prints
-    it: as is (any folder form around it then reads as the Project's path as given) and JSON-escaped."""
-    copy_name, name = os.path.basename(copy), os.path.basename(project)
-    pairs: list[tuple[bytes, bytes]] = []
-    for pair in ((os.fsencode(copy_name), os.fsencode(name)),
-                 (json.dumps(copy_name)[1:-1].encode("ascii"), json.dumps(name)[1:-1].encode("ascii"))):
-        if pair not in pairs:
-            pairs.append(pair)
-    return pairs
+    it: as is (any folder form around it then reads as the Project's path as given), JSON-escaped, and in the
+    encoding its output has: ``PYTHONIOENCODING``, else the locale's code page (GBK on a Chinese Windows, where
+    file names are UTF-8), with the escapes stderr writes for a character that encoding does not hold."""
+    names = os.path.basename(copy), os.path.basename(project)
+    forms = [[os.fsencode(name) for name in names], [json.dumps(name)[1:-1].encode("ascii") for name in names]]
+    for encoding in (os.environ.get("PYTHONIOENCODING", "").partition(":")[0], locale.getencoding()):
+        with contextlib.suppress(LookupError):  # none named, or no such encoding
+            forms.append([name.encode(encoding, "backslashreplace") for name in names])
+    return list(dict.fromkeys((old, new) for old, new in forms))
 
 
 def _mapped(data: bytes, pairs: list[tuple[bytes, bytes]]) -> bytes:
