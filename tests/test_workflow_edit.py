@@ -262,6 +262,15 @@ class CompoundUnitTests(unittest.TestCase):
         _, thicker = self.edit(f"/surfaces/{last}/vertex_z_mm", self.back - 15.0 + 0.1, "OBJ-D2")
         self.assertAlmostEqual(float(thicker["envelope"]["z_max_mm"]), self.back + 0.1, places=5)
 
+    def test_a_study_reads_the_nominal_of_the_member_and_not_of_the_envelope_that_follows(self):
+        from os_optics_kit.sensitivity_analysis import base_nominal
+
+        surfaces = next(m["model"]["surfaces"] for m in self.document["optical_models"] if m["model_id"] == "OBJ-D2")
+        radius = {"name": "R", "unit": "mm", "ops": [{
+            "op": "set_optical_model_value", "model_id": "OBJ-D2", "value": "$value",
+            "path": f"/surfaces/{len(surfaces) - 1}/radius_mm"}]}
+        self.assertEqual(base_nominal(self.document, radius), float(surfaces[-1]["radius_mm"]))
+
     def test_a_stated_envelope_still_refuses_that_member(self):
         self.unit["envelope"]["status"] = "NOMINAL"
         with self.assertRaises(wc.WorkflowError) as refused:

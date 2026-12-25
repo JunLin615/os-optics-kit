@@ -306,12 +306,13 @@ def normalize_ops(document, ops):
     return list(ops), [normalize_op(op, index, document) for index, op in enumerate(ops)]
 
 
-def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pattern_dir=None):
+def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pattern_dir=None, follow=True):
     """Normalize explicit units, delegate semantic edits to the Engine, and record the change.
 
     The Engine applies the whole batch before validation. A refused operation or final
     check leaves the original document and files unchanged. ``pattern_dir``: the folder of the
-    Project file, where the check reads its modulator pattern files.
+    Project file, where the check reads its modulator pattern files. ``follow=False``: only what the operations
+    themselves write, without the derived envelope that ``unit_envelope`` makes follow them.
     """
     from os_optics.local.project_ops import (
         ProjectOpError, ProjectUpdateError, apply_project_ops, update_project,
@@ -325,7 +326,7 @@ def apply_edits(document, ops, *, validate=True, expected_project_hash=None, pat
             before = current
             applied.append(engine_op(op, current, index))  # a kit op becomes an Engine op on the current document
             current = apply_project_ops(current, [applied[-1]])
-            if op["op"] in KIT_OPS:
+            if follow and op["op"] in KIT_OPS:
                 for follow_up in unit_envelope.follow(before, current, op["model_id"]):
                     applied.append(follow_up)
                     current = apply_project_ops(current, [follow_up])
