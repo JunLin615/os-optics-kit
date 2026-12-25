@@ -224,6 +224,25 @@ class LinkTests(ReviewCase):
                 self.assertEqual(made["linked_attempt"], f"{case}/{attempt}")
                 self.assertEqual(registry.read_end(workspace_channel(ws), case, attempt)["node_id"], made["node_id"])
 
+    def test_a_copy_commits_the_run_left_in_the_workspace_it_was_copied_from(self):
+        """The run named by the very path its attempt recorded is still that attempt's, also when the copy did not
+        take it along; the former workspace is only read."""
+        from os_optics_kit.live import adopt, registry
+        from os_optics_kit.live.channel import workspace_channel
+
+        old, copy = self.ws / "old", self.ws / "copy"
+        (old / ".os-optics" / "designs").mkdir(parents=True)
+        project = tf.write_json(old / "beam" / "project.json", tf.radius_project(12.5))
+        run = tf.run_project(project, old / "beam" / "output")
+        published = adopt.adopt_run(run, project, environ={k: v for k, v in os.environ.items()
+                                                           if not k.startswith("DSH_")})
+        case, attempt = published["case"], published["attempt"]
+        shutil.copytree(old, copy, ignore=shutil.ignore_patterns("output"))
+        made = tree.commit(str(copy / "beam" / "project.json"), run=str(run), workspace=copy, message="baseline")
+        self.assertEqual(made["linked_attempt"], f"{case}/{attempt}")
+        self.assertEqual(registry.read_end(workspace_channel(copy), case, attempt)["node_id"], made["node_id"])
+        self.assertIsNone(registry.read_end(workspace_channel(old), case, attempt).get("node_id"))
+
 
 class WorkspaceFindingTests(ReviewCase):
     @requires_engine
