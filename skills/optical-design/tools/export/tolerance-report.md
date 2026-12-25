@@ -1,7 +1,7 @@
 # export: tolerance-report
 
-Read this page to turn a finished `tolerance` study, and optionally a `sensitivity` study of the same base Project,
-into a tolerance budget. It reads study files only; no Engine is needed.
+Turns a finished `tolerance` study, and optionally a `sensitivity` study of the same base Project, into a tolerance
+budget, from the study files only.
 
 ## Command
 
@@ -12,20 +12,17 @@ os-optics-kit export tolerance-report [PROJECT] --tolerance TOL_DIR [--sensitivi
 `PROJECT` defaults to the study's `samples/s0000/project.json`. A given Project must be the study's base Project
 (`PROJECT_MISMATCH`).
 
-Add `--pieces` for verified grouped samples, actual offsets, commands and field readings. See
-`tools/export/pieces.md` for holdouts and matching external trials. Locked-focus summaries keep optical,
-mechanical, policy and joint counts separate. Unknown decisions suppress the corresponding Wilson interval.
+`--pieces` adds verified grouped samples, offsets, commands and field readings: `tools/export/pieces.md`. Locked-focus summaries keep optical,
+mechanical, policy and joint counts separate. Unknown decisions suppress the Wilson interval.
 
 ## Bindings
 
-A parameter or compensator may state `"binds": {"element", "surface", "field"}` in its spec. Otherwise the kit infers
-it from the ops when they are unambiguous:
+A parameter or compensator may state `"binds": {"element", "surface", "field"}`. Otherwise unambiguous ops give it:
 
 - `set_optical_model_value` with `/surfaces/1/radius_mm`: surface 2 of the one component using the model, field `R`; for
-  the model of a compound unit's member (a lens record) the element is `UNIT/MEMBER`;
+  a member of a compound unit (a lens record) the element is `UNIT/MEMBER`;
 - `transform` of one element: `axial`, `decentre_x`, `decentre_y` for a translation along one of its own axes, or
-  `tilt_x`, `tilt_y`, `roll` for a rotation about one through its origin; `transform_member` gives the same for
-  `UNIT/MEMBER`;
+  `tilt_x`, `tilt_y`, `roll` for a rotation about one through its origin; `transform_member`: the same of `UNIT/MEMBER`;
 - `set_source_model`: the source and the changed field.
 
 Anything else is `PARAM_UNBOUND`, with the reason.
@@ -41,18 +38,17 @@ Anything else is `PARAM_UNBOUND`, with the reason.
 - inverse tolerance `sqrt(share) x B / |S|` (or the `T` that solves the second-order form), the tolerance that uses
   `share` of `B²` (default 1/N).
 
-The budget is uncompensated: with compensation, compare it with the as-built yield (`budget_note` says so).
+With compensation the budget is still uncompensated: compare it with the as-built yield (`budget_note`).
 
 Without a margin, RSS / margin and the inverse tolerances are null. A derivative of non-exact values (sensitivity
 `value_use: reported`) gives no contribution.
 
-Monte Carlo yield is PASS/n, as built and compensated, with a Wilson 95 % interval (z = 1.959963984540054). The
-compensators section gives each compensator's bounds and the offsets it took. A missing quantity is null, with its
-reason.
+Yield is PASS/n, as built and compensated, with a Wilson 95 % interval (z = 1.959963984540054). The
+compensators section gives their bounds and offsets. A missing quantity is null, with its reason.
 
 ## Loss log
 
-`loss-log.json` uses the `export zmx` schema. The entries are:
+`loss-log.json` uses the `export zmx` schema. Entries:
 
 - `PARAM_BOUND` (EXACT);
 - `PARAM_UNBOUND`, `TOLERANCE_NOT_SIMULATED` (DEGRADED). The second covers surface form, homogeneity, and index or
@@ -65,7 +61,7 @@ reason.
 ## Exit codes
 
 - 0 `EXPORTED`.
-- 1 `REFUSED`: the three files are still written, and the refused quantities are null.
-- 4: invalid input, and nothing is written. The codes are `STUDY_INVALID` (also yield counts that are not integers
+- 1 `REFUSED`: the three files are still written, refused quantities null.
+- 4: invalid input, nothing written: `STUDY_INVALID` (also yield counts that are not integers
   with 0 <= numerator <= denominator), `BINDS_INVALID`, `PROJECT_MISMATCH` and `OUTPUT_EXISTS`; an unaggregated
   study gives `STUDY_NOT_AGGREGATED`.

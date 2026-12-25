@@ -86,6 +86,8 @@ A bare Project holds neither traced rays nor a mount, so the rules that need the
 (`worst_status`, `counts`, `families`, `profile`, `gate`).
 Each row of `dfx.csv` ends with a `notice` column. It carries the profile statement and any public-screening
 notices so that a row copied into a spreadsheet still identifies the limits of the screening.
+A lens with a diffractive structure is measured as its base surface: a notice names the surface, and no row checks its
+zones, steps or relief depth.
 
 - `summary.status`: the worst status of the selected families; `summary.by_family`: each family's status and counts.
 - `rows[]`: `rule_id`, `family`, `subject.id` (`L1`, `L1/S2`, `L1/S2@CLEAR`, `L1+L2`, `plan:r0002/mnt-1`),
@@ -443,7 +445,7 @@ The readings come from the sample pages of the
 [2015](https://cdn.standards.iteh.ai/samples/57566/28b8c4d8e74f405ebe2f2a23b9d7db6d/ISO-10110-5-2015.pdf) editions and
 from [lecture slides of the University of Arizona](https://wp.optics.arizona.edu/visualopticslab/wp-content/uploads/sites/52/2016/08/Section5Slides.pdf).
 The 2026 edition was not read. Python code can use the reader and writer alone: `os_optics_kit.iso10110` (`parse_form`,
-`in_nanometres`, `format_form`).
+`in_nanometres`, `format_form`; `reading` for every [code from `0/` to `6/`](cad.md#iso-10110-texts)).
 
 ### Chamfers and polishing overrun
 

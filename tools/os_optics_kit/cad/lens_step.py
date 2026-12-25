@@ -20,7 +20,8 @@ line (``CONICAL_SURFACE``). Anything else (aspheric or linear terms on a curved 
 the exact sag; its distance from the exact sag along the axis is measured by sampling every knot span densely and must
 not exceed ``max_deviation_mm`` (the points are doubled until it does not; ``SURFACE_APPROXIMATION_EXCEEDS_LIMIT``
 when even ``MAX_POINTS`` do not). Each such surface is stated as an ``Approximation``. Chamfers are not modelled (the
-drawing states them).
+drawing states them). A diffractive structure is not modelled either: the solid has the base surface and its header's
+description says so.
 
 The file is written by ``STEPCAFControl_Writer`` (AP214, millimetres) with the product named as asked, the material id
 as its XCAF material and a fixed header (file name as given, ``TIME_STAMP``, originating system ``os-optics-kit
@@ -804,7 +805,9 @@ def _write(shape: Any, part: lm.LensPart, product_name: str, file_name: str) -> 
         header.SetOrganizationValue(1, text(""))
         header.SetOriginatingSystem(text(f"os-optics-kit {__version__}"))
         header.SetAuthorisation(text(""))
-        header.SetDescriptionValue(1, text("nominal lens part, millimetres"))
+        base = [s.surface_id for s in part.surfaces if s.diffractive is not None]
+        header.SetDescriptionValue(1, text("nominal lens part, millimetres" + (
+            f"; base surface only, without the diffractive structure: {', '.join(base)}" if base else "")))
         with _tempdir.TemporaryDirectory(prefix="os-optics-kit-step-") as folder:
             path = Path(folder) / "part.step"
             if writer.Write(str(path)) != IFSelect_RetDone:
@@ -814,7 +817,19 @@ def _write(shape: Any, part: lm.LensPart, product_name: str, file_name: str) -> 
         for key, value in saved.items():
             Interface_Static.SetCVal_s(key, value)
     # Open CASCADE writes the UTF-8 bytes of non-ASCII names as they are; ISO 10303-21 strings are ASCII.
-    return _encode_non_ascii(written.decode("utf-8")).encode("ascii")
+    # It folds the lines at 72 bytes, a long name in the middle, which is no part of the string.
+    data = _encode_non_ascii(_STRING.sub(lambda m: m[0].replace(b"\n", b""), written).decode("utf-8"))
+    # It leaves the product's description empty.
+    return _PRODUCT.sub(lambda m: f"{m[1]}'{_step_string(_description(part))}'", data, count=1).encode("ascii")
+
+
+_STRING = re.compile(rb"'(?:[^']|'')*'")
+#: A PRODUCT entity up to its (empty) description; a line may be folded between any two tokens.
+_PRODUCT = re.compile(r"(PRODUCT\(\s*(?:'(?:[^']|'')*'\s*,\s*){2})''")
+
+
+def _description(part: lm.LensPart) -> str:
+    return f"part {part.part_id}, element {part.element_id}"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -932,12 +947,14 @@ def _check(data: bytes, part: lm.LensPart, approximated: dict[str, lm.Approximat
 
     problems: list[str] = []
     check: dict[str, Any] = {"reader": "STEPControl_Reader", "unit": "mm"}
-    text = data.decode("ascii", errors="replace")
+    # without the white space between the tokens, where a line may be folded
+    text = re.sub(r"('(?:[^']|'')*')|\s+", lambda m: m[1] or "", data.decode("ascii", errors="replace"))
     check["header"] = {
         "ascii": data.isascii(),
         "file_name": f"FILE_NAME('{_step_string(file_name)}'" in text,
         "product": f"PRODUCT('{_step_string(product_name)}'" in text,
         "unit_mm": "SI_UNIT(.MILLI.,.METRE.)" in text,
+        "part": f"'{_step_string(_description(part))}',(" in text,
         "material": f"DESCRIPTIVE_REPRESENTATION_ITEM('{_step_string(part.material.material_id)}'" in text}
     for key, found in check["header"].items():
         if not found:

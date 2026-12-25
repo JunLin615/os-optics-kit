@@ -43,7 +43,7 @@ os-optics-kit mode clear                # 恢复默认
 | 台账 | 用户变更与外部约束（附来源）、团队的假设、评价标准和策略（可修订，保留每个版本）、事实（附证据）、观点（解释）和方法（附适用条件、证据强度和反例）。带指标的条目注明它是最终目标、代理指标还是诊断指标。 |
 | 路线 | 每条技术路线、设计意图和状态（active、paused、stopped）。每条路线在设计树里用自己的方案（默认是同名的方案），所以两条路线不会写到同一条节点线上。停止一条路线只记录"停止投入"的决定，并不证明它不可行。 |
 | 任务 | 委派的工作：授权、修订、实例之间的交接说明和结果。任务的生命周期独立于执行它的实例。 |
-| 评审 | 两阶段独立评审：`reviews/R1/brief-initial.md`、`initial.md`、`brief-history.md`、`final.md`。 |
+| 评审 | 两阶段独立评审：`reviews/R1/brief-initial.md`、`initial.md`、`brief-history.md`、`final.md`。评审者把每次判断写入以评审编号命名的文件，再提交。 |
 | Skills | 任务级私有 skill；项目级和用户级见下文。 |
 
 ## 角色
@@ -59,6 +59,16 @@ os-optics-kit mode clear                # 恢复默认
 ## 启动简报
 
 `team brief ROLE [--task NAME]` 和 `team review start optical|mission` 根据记录为新实例写好启动提示，并返回一行 `prompt` 交给它。主导者不必向评审者复述自己的结论。评审第一阶段的简报不包含团队的评价标准、观点和排名（`withheld` 字段列出了哪些），提交第一阶段判断之前 `team review history ID` 会被拒绝。读取历史会记入日志；提交者本人读取历史之前，最终判断会被拒绝（`HISTORY_NOT_READ`）。再次启动同一评审（类型、关注点、对话、设计版本、要求和输入相同，尚无判断）会返回原评审并标明 `reused: true`，重试不会产生重复评审。
+
+`path` 相对于工作区。`prompt` 给出简报的完整路径，在其他文件夹里工作的子智能体也能打开。评审者把判断写入以评审编号命名的文件，再提交：
+
+```sh
+os-optics-kit team review submit R1 R1-initial.md --stage initial
+os-optics-kit team review history R1
+os-optics-kit team review submit R1 R1-final.md --stage final
+```
+
+如果都叫 `initial.md`，同一文件夹里的两名评审者会覆盖对方的文件。因此，`team review submit` 会拒绝另一项评审已有的相同文本（`REVIEW_JUDGEMENT_DUPLICATE`，`review` 指出是哪一项）。向同一评审再次提交相同文本，会返回已有的提交记录并标明 `repeated: true`。
 
 ### 冻结评审输入
 

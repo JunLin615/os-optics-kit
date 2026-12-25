@@ -8,6 +8,10 @@ user states (``--spec``, read by ``cad.lens_spec``; ``--requirements``, read by 
 field is ``{value, unit, iso10110, source}``; a field no input states is ``null`` and is listed in the loss log as
 ``SPEC_FIELD_MISSING`` (one entry per element and field, in table order).
 
+A field stated by an ISO 10110 code text (``0/`` to ``6/``) also has a ``reading`` (``iso10110.reading``): its terms in
+fixed units, for a form in fringe spacings with the wavelength used. A text that is not read is written as given, its
+``reading`` says why, and the loss log lists it as ``INDICATION_NOT_READ``.
+
 n_d and V_d are written only where the glass's declared validity band (``valid_band_nm``, vacuum wavelengths) holds
 the lines they are defined on: the d line for n_d; the d, F and C lines for V_d. The lines are the surface table's own
 standard air lines in vacuum, by the Engine's air model. A value the table states for a glass whose band does not hold
@@ -16,8 +20,9 @@ outside it in the loss log. A glass with a constant index (``CONSTANT_INDEX``) h
 the table's value, relative to air, differs between the F and C lines only by the air's dispersion and is not written.
 
 Elements are the glass elements of the table, in sequence: a component's instance id (``L1``), or ``L2:G1``, ``L2:G2``
-for the glass gaps of a cemented component. The Engine has no stable element uid yet, so an edit that renumbers the
-components renames the rows.
+for the glass gaps of a cemented component. The Engine has no stable element uid, so an edit that renumbers the
+components renames the rows. ``part_id`` (``cad.lens_model.LensPart``) does not depend on the numbering: it is the same in
+the table, on the lens drawing and in the STEP file as long as the nominal part is the same.
 
 With ``--tolerance`` (and ``--sensitivity``) each element also lists the parameters of a saved study that perturb it,
 with their contributions to each target, and the fields the study left at nominal (``join_tolerances``). They are what
@@ -38,7 +43,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import _engine, _version, export_tool as zmx, workflow_common as wc
+from . import _engine, _version, export_tool as zmx, iso10110, workflow_common as wc
 
 JSON_NAME = "manufacturing.json"
 CSV_NAME = "manufacturing.csv"
@@ -58,8 +63,12 @@ LENS_PART = "lens_part"
 REQUIREMENT_FIELDS = ("centre_thickness_tolerance", "outline_tolerance", "radius_tolerance", "form", "chamfer")
 REQUIREMENTS_ONLY = ("slope_error",)
 LIMITATIONS = (
-    "Elements are keyed by the Project's component instance id (L2:G1 for a glass gap of a cemented component). The "
-    "Engine has no stable element uid yet: an edit that renumbers the components renames the rows.",
+    "Elements are keyed by the Project's component instance id (L2:G1 for a glass gap of a cemented component): an edit "
+    "that renumbers the components renames the rows. part_id identifies the nominal part itself (glass, thickness, "
+    "outline, surfaces, coatings): it survives renumbering, changes with the part, and equal parts share it.",
+    "Mirrors are not in the table: the Engine's surface table holds transmitting surfaces on one axis only, so a system "
+    "with a mirror is refused.",
+    "An ISO 10110 text is converted to fixed units as far as it is read; this states no conformity with the standard.",
     "Edge thickness and sags are computed by the kit from the nominal model and written to 1e-6 mm; every other "
     "number is the surface table's or an input file's exact decimal text.",
     "Sags are measured from the surface vertex along +Z (the direction light travels); a surface whose mechanical "
@@ -198,14 +207,17 @@ def _glass_detail(element_id: str, symbol: str, record: dict) -> str:
 
 # --------------------------------------------------------------------------------------------- fields
 
-def _field(value: Any = None, unit: str | None = None, iso10110: str | None = None, source: str | None = None) -> dict:
-    """One manufacturing field. A field without a value or an ISO 10110 text has no source."""
-    stated = value is not None or iso10110 is not None
-    return {"value": value, "unit": unit, "iso10110": iso10110, "source": source if stated else None}
+def _field(value: Any = None, unit: str | None = None, iso: str | None = None, source: str | None = None,
+           reading: dict | None = None) -> dict:
+    """One manufacturing field. A field without a value or an ISO 10110 text has no source; ``reading`` only where a code
+    text states it."""
+    stated = value is not None or iso is not None
+    field = {"value": value, "unit": unit, "iso10110": iso, "source": source if stated else None}
+    return field if reading is None else {**field, "reading": reading}
 
 
 def _is_field(item: Any) -> bool:
-    return isinstance(item, dict) and set(item) == {"value", "unit", "iso10110", "source"}
+    return isinstance(item, dict) and set(item) - {"reading"} == {"value", "unit", "iso10110", "source"}
 
 
 def _missing(field: dict) -> bool:
@@ -261,7 +273,10 @@ def _spec_source(spec: Any, path: str) -> str:
 
 
 def _text_field(spec: Any, path: str, text: str | None, iso: bool) -> dict:
-    return _field(text, None, text if iso else None, _spec_source(spec, path))
+    from .cad import lens_spec
+
+    return _field(text, None, text if iso else None, _spec_source(spec, path),
+                  lens_spec.read_indication(text) if iso and text is not None else None)
 
 
 def _tolerance_field(tolerance: Any) -> dict:
@@ -284,10 +299,12 @@ def _form_field(form: Any) -> dict:
                  "rms": None if form.rms is None else form.rms.as_dict(),
                  "definition": form.definition,
                  "test_domain": {key: item for key, item in form.domain.as_dict().items() if key != "source"}}
-    iso = form.text if form.text is not None and form.text.startswith("3/") else None
+    iso = form.text if form.text is not None and (form.reading is not None or form.text.startswith("3/")) else None
     if form.text is not None and iso is None:
         value = form.text if value is None else {**value, "text": form.text}
-    return _field(value, None, iso, form.source)
+    # (form.text of a requirements file is a declaration, which nothing interprets: it has no reading)
+    return _field(value, None, iso, form.source,
+                  iso10110.reading(form.text) if form.text is not None and form.reading is not None else None)
 
 
 def _slope_field(slope: Any) -> dict:
@@ -352,6 +369,12 @@ def _surface(part: Any, surface: Any, index: int, row: dict, spec: Any, requirem
     if row["r2_coefficient"] is not None or row["aspheric_mm"]:
         entry["asphere"] = _field({"r2": row["r2_coefficient"], "coefficients_mm": list(row["aspheric_mm"])}, None,
                                   None, f"{at}.aspheric_mm")
+    phase = row.get("diffractive")
+    if phase is not None:
+        entry["diffractive"] = _field({k: v for k, v in phase.items() if k != "relief"}, None, None, f"{at}.diffractive")
+        entry["diffractive_relief"] = _field(phase.get("relief"), None, None, f"{at}.diffractive.relief")
+        entry["diffractive_tolerance"] = _text_field(spec, f"surfaces.{sid}.diffractive_tolerance",
+                                                     surface_spec.diffractive_tolerance, iso=False)
     if surface.radius_text is not None:
         entry["radius_tolerance"] = _tolerance_field(surface_req.radius_tolerance)
     entry["clear_aperture_diameter"] = _field(_double(row["clear_semi_diameter_mm"]), "mm", None,
@@ -405,7 +428,8 @@ def _element(part: Any, table: dict, indices: tuple[int, int], spec: Any, requir
     outline_semi = rows[outline_index][outline_key]
     _check("outline_diameter", outline_semi, part.outline.half_widths_text[0], "the outline semi-diameter as")
     element: dict[str, Any] = {
-        "element_id": part.element_id, "component": part.source.component_id, "glass_index": part.glass_index,
+        "element_id": part.element_id, "part_id": part.part_id, "component": part.source.component_id,
+        "glass_index": part.glass_index,
         "cemented_to": list(part.group), "table_surfaces": list(indices),
         "part_number": _field(spec.part_number, None, None, _spec_source(spec, "part_number")),
         "revision": _text_field(spec, "revision", spec.revision, iso=False),
@@ -444,6 +468,9 @@ def _missing_detail(element_id: str, path: str, required: bool, glass: dict) -> 
     leaf = path.rsplit(".", 1)[-1]
     if path in ("material.nd", "material.vd"):
         return _glass_detail(element_id, leaf, glass)
+    if leaf == "diffractive_relief":
+        return (f"{element_id} states no {path}: required for a production drawing; the relief is the design's: state its "
+                "depth_um or design_wavelength_nm in the Project")
     if leaf in REQUIREMENTS_ONLY:
         where = "--requirements"
     elif leaf in REQUIREMENT_FIELDS:
@@ -536,6 +563,11 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
             for path in element["missing"]:
                 entries.append(_kit_entry("SPEC_FIELD_MISSING", "DEGRADED", part.element_id, path,
                                           _missing_detail(part.element_id, path, path in required, glass)))
+            for path, field in fields(element):
+                if "reading" in field and field["reading"]["indication"] is None:
+                    entries.append(_kit_entry("INDICATION_NOT_READ", "DEGRADED", part.element_id, path,
+                                              f"{part.element_id} states {field['iso10110']!r} for {path}, which is written as "
+                                              f"given and not converted: {field['reading']['message']}"))
             for surface in element["surfaces"]:
                 if "model_coating" in surface:
                     sid = surface["surface_id"]
@@ -544,6 +576,12 @@ def build_model(table: Any, parts: list, problems: list, lens_ids: frozenset, sp
                         f"surfaces.{sid}.model_coating",
                         f"the design coats {sid} with {surface['model_coating']['value']}, a performance record for "
                         "the simulation, not a coating specification; state the coating in --spec"))
+                if "diffractive" in surface:
+                    sid = surface["surface_id"]
+                    entries.append(_kit_entry(
+                        "DIFFRACTIVE_BASE_SURFACE", "DEGRADED", f"{part.element_id}/{sid}", f"surfaces.{sid}.diffractive",
+                        f"{sid} has a diffractive structure, listed as the design states it; the radius, sags and "
+                        "thicknesses are those of its base surface"))
     return {"elements": elements, "apertures": apertures, "other_elements": others}, entries
 
 
@@ -630,6 +668,11 @@ def _cell(field: dict | None) -> str:
     return text
 
 
+def _converted(field: dict) -> str:
+    """What the field's ISO 10110 code text states in fixed units, or why it is not read."""
+    return iso10110.reading_text(field["reading"]) if "reading" in field else ""
+
+
 PART_COLUMNS = ("element_id", "component", "glass_index", "cemented_to", "part_number", "material_id", "material_name",
                 "catalog_material_id", "catalog_version", "nd", "vd", "designation", "stress_birefringence",
                 "bubbles", "inhomogeneity", "centre_thickness_mm", "centre_thickness_tolerance", "edge_thickness_mm",
@@ -638,8 +681,25 @@ SURFACE_COLUMNS = ("surface", "table_index", "radius_mm", "radius_iso10110", "co
                    "clear_aperture_diameter_mm", "mechanical_diameter_mm", "sag_clear_aperture_mm", "sag_outline_mm",
                    "form", "slope_error", "imperfections", "laser_damage", "roughness", "coating", "model_coating",
                    "chamfer")
+#: Converted ISO 10110 texts: of the element, and of each surface.
+CONVERTED = ("stress_birefringence", "bubbles", "inhomogeneity", "centering")
+SURFACE_CONVERTED = ("form", "imperfections", "laser_damage")
 COLUMNS = (PART_COLUMNS + tuple(f"{side}_{c}" for side in ("front", "back") for c in SURFACE_COLUMNS)
-           + ("missing_fields",))
+           + ("missing_fields", "part_id") + tuple(f"{c}_converted" for c in CONVERTED)
+           + tuple(f"{side}_{c}_converted" for side in ("front", "back") for c in SURFACE_CONVERTED))
+#: Added after ``COLUMNS`` when a surface of the table is diffractive.
+DIFFRACTIVE_FIELDS = ("diffractive", "diffractive_relief", "diffractive_tolerance")
+DIFFRACTIVE_COLUMNS = tuple(f"{side}_{name}" for side in ("front", "back") for name in DIFFRACTIVE_FIELDS)
+
+
+def _element_table(model: dict) -> tuple[tuple[str, ...], list[list[str]]]:
+    elements = model["elements"]
+    rows = [_row(element) for element in elements]
+    if not any("diffractive" in surface for element in elements for surface in element["surfaces"]):
+        return COLUMNS, rows
+    return COLUMNS + DIFFRACTIVE_COLUMNS, [
+        row + [_cell(surface.get(name)) for surface in element["surfaces"] for name in DIFFRACTIVE_FIELDS]
+        for element, row in zip(elements, rows)]
 
 
 def _row(element: dict) -> list[str]:
@@ -662,7 +722,9 @@ def _row(element: dict) -> list[str]:
                   _cell(surface["slope_error"]), _cell(surface["imperfections"]), _cell(surface["laser_damage"]),
                   _cell(surface["roughness"]), _cell(surface["coating"]), _cell(surface.get("model_coating")),
                   _cell(surface["chamfer"])]
-    cells.append(str(len(element["missing"])))
+    cells += [str(len(element["missing"])), element["part_id"]]
+    cells += [_converted({**material, **element}[name]) for name in CONVERTED]
+    cells += [_converted(surface[name]) for surface in element["surfaces"] for name in SURFACE_CONVERTED]
     return cells
 
 
@@ -676,7 +738,7 @@ def _csv(columns: tuple[str, ...], rows: list[list[str]]) -> str:
 
 def csv_text(model: dict) -> str:
     """One row per glass element, in table order; UTF-8 text with LF line ends."""
-    return _csv(COLUMNS, [_row(element) for element in model["elements"]])
+    return _csv(*_element_table(model))
 
 
 TOLERANCE_COLUMNS = ("element_id", "surface", "field", "parameter", "unit", "nominal", "low", "high", "tolerance",
@@ -706,6 +768,26 @@ def tolerance_rows(model: dict) -> list[list[str]]:
 NUMBER_COLUMNS = frozenset(
     {c for c in COLUMNS if c.endswith(("_mm", "_conic", "_table_index")) or c in ("glass_index", "nd", "vd", "missing_fields")}
     | {"nominal", "low", "high", "tolerance", "sensitivity", "contribution", "rss_share", "inverse_tolerance"})
+INDICATION_COLUMNS = ("element_id", "part_id", "field", "iso10110", "term", "value", "unit", "applies_to",
+                      "reference_wavelength_nm", "wavelength_stated", "note")
+
+
+def indication_rows(model: dict) -> list[list[str]]:
+    """One row per term of every ISO 10110 code text, in fixed units; one with a note for a text without terms."""
+    rows = []
+    for element in model["elements"]:
+        for path, field in fields(element):
+            if "reading" not in field:
+                continue
+            reading = field["reading"]
+            for term, entry in (reading["terms"] or {"": {"value": "", "unit": None}}).items():
+                rows.append([_render(v) for v in (
+                    element["element_id"], element["part_id"], path, field["iso10110"], term, entry["value"], entry["unit"],
+                    reading.get("applies_to"), reading.get("reference_wavelength_nm"), reading.get("wavelength_stated"),
+                    "" if reading["terms"] else iso10110.reading_text(reading))])
+    return rows
+
+
 LOSS_COLUMNS = ("source", "code", "status", "where", "field", "detail")
 
 
@@ -713,7 +795,9 @@ def xlsx_bytes(model: dict, entries: list[dict]) -> bytes:
     """The tables and the loss log as one workbook."""
     from .export_xlsx import workbook
 
-    sheets: list[Any] = [("Elements", COLUMNS, [_row(e) for e in model["elements"]], NUMBER_COLUMNS)]
+    sheets: list[Any] = [("Elements", *_element_table(model), NUMBER_COLUMNS)]
+    if indications := indication_rows(model):
+        sheets.append(("Indications", INDICATION_COLUMNS, indications, ("value", "reference_wavelength_nm")))
     if model["study"] is not None:
         sheets.append(("Tolerances", TOLERANCE_COLUMNS, tolerance_rows(model), NUMBER_COLUMNS))
     sheets.append(("Losses", LOSS_COLUMNS, [[_render(e.get(c)) for c in LOSS_COLUMNS] for e in entries], ()))
@@ -768,13 +852,14 @@ def markdown_text(model: dict) -> str:
             f"catalog {catalog['material_id']}, release {catalog['catalog_version']}, edition "
             f"{catalog['source_edition']}")
         lines += ["", f"## {_md(element['element_id'])}", "",
-                  f"Component `{_md(element['component'])}`, table surfaces "
+                  f"Part `{element['part_id']}`, component `{_md(element['component'])}`, table surfaces "
                   f"{', '.join(str(i) for i in element['table_surfaces'])}"
                   + (f", cemented to {', '.join(element['cemented_to'])}" if element["cemented_to"] else "")
                   + f". Glass `{_md(material['material_id'])}` ({_md(material['name'])}; {_md(origin)}).", "",
                   "| Field | Value | Unit | ISO 10110 | Source |", "| --- | --- | --- | --- | --- |"]
         for path, field in fields(element):
-            value = "missing" if _missing(field) else _render(field["value"])
+            value = ("missing" if _missing(field) else _converted(field) if "reading" in field
+                     else _render(field["value"]))
             lines.append("| " + " | ".join(_md(c) for c in (path, value, field["unit"] or "", field["iso10110"] or "",
                                                               field["source"] or "")) + " |")
         for note in element["notes"]:
@@ -946,7 +1031,8 @@ def add_parser(commands: Any) -> None:
         "manufacturing", help="a lens manufacturing parameter table (JSON, CSV, Markdown), with its loss log",
         description="Write one row per glass element of PROJECT's coaxial optics: the Engine's surface table (radii, "
         "thicknesses, diameters, glass, n_d, V_d) joined with the kit's part facts (edge thickness, sags) and the "
-        "manufacturing values of --spec and --requirements, as OUT/manufacturing.json, OUT/manufacturing.csv and "
+        "manufacturing values of --spec and --requirements, ISO 10110 texts also converted to fixed units, as "
+        "OUT/manufacturing.json, OUT/manufacturing.csv and "
         "OUT/manufacturing.md. OUT/loss-log.json lists every missing field (SPEC_FIELD_MISSING), an n_d or V_d that "
         "the glass's band or index law does not support included. A refused system writes only the loss log and exits "
         "1; a sensitivity study that does not fit the tolerance study also exits 1, with its quantities null in the "

@@ -401,6 +401,7 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertEqual([p.name for p in out.iterdir()], ["loss-log.json"])
         log = json.loads((out / "loss-log.json").read_text(encoding="utf-8"))
         self.assertIn("NON_COAXIAL_POSE", log["refused"])
+        self.assertIn("REFLECTION_UNSUPPORTED", log["refused"])  # the reason a mirror has no row
         self.assertFalse(log["written"])
 
         document = json.loads(self.projects["5000548a"].read_text(encoding="utf-8"))
@@ -467,8 +468,10 @@ class ManufacturingTableTests(unittest.TestCase):
                                              "source": "spec:parts.L1.part_number"})
         self.assertEqual(elements["L2"]["part_number"]["source"], "element_id")
         self.assertEqual(l1["material"]["designation"]["value"], "LAC7 (HOYA)")
-        self.assertEqual(l1["centering"], {"value": "4/ 2'", "unit": None, "iso10110": "4/ 2'",
-                                           "source": "spec:defaults.centering"})
+        self.assertEqual(l1["centering"], {
+            "value": "4/ 2'", "unit": None, "iso10110": "4/ 2'", "source": "spec:defaults.centering",
+            "reading": {"indication": "4/2'", "terms": {"tilt": {"value": "120", "unit": "arcsec"}},
+                        "applies_to": "FINISHED_PART"}})
         self.assertEqual(l1["surfaces"][0]["radius_tolerance"],
                          {"value": {"plus": "0.1", "minus": "0.1"}, "unit": "%", "iso10110": "±0.1%",
                           "source": "spec:parts.L1.surfaces.S1.radius_tolerance"})
@@ -489,6 +492,58 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertIn(("L1", "surfaces.S1.slope_error"), missing)
         self.assertNotIn(("L1", "centering"), missing)
 
+    def test_iso_10110_texts_are_converted_or_named_as_not_read(self):
+        spec = self.temp / "codes.json"
+        spec.write_text(json.dumps({
+            "schema": "os-optics-kit.lens-spec", "schema_version": 1,
+            "parts": {"L1": {"centering": "4/ 2", "material": {"bubbles": "01/ 2×0.1"},
+                             "surfaces": {"S1": {"form": "3/ 2(0.5); λ = 632.8 nm", "imperfections": "5/ 60-40"}}},
+                      "L2": {"centering": "4/ Δ1'"}}}), encoding="utf-8")
+        out = self.temp / "codes"
+        code, reply, err = _export(MANUFACTURING / "5000548a.json", out, "--spec", spec, "--xlsx")
+        self.assertEqual((code, err, reply["status"]), (0, "", "EXPORTED"))
+        model, log, rows = _read(out)
+        l1 = model["elements"][0]
+        form = l1["surfaces"][0]["form"]
+        self.assertEqual((form["iso10110"], form["reading"]["terms"]["irregularity"],
+                          form["reading"]["reference_wavelength_nm"]),
+                         ("3/ 2(0.5); λ = 632.8 nm", {"value": "158.2", "unit": "nm"}, "632.8"))
+        self.assertEqual(l1["material"]["bubbles"]["reading"]["applies_to"], "RAW_MATERIAL")
+        self.assertIn("irregularity 158.2 nm", rows[0]["front_form_converted"])
+        self.assertIn("irregularity 158.2 nm", (out / "manufacturing.md").read_text(encoding="utf-8"))
+        # a text that is not read is kept and named
+        self.assertEqual((l1["centering"]["iso10110"], l1["centering"]["reading"]["reason"], rows[0]["centering"]),
+                         ("4/ 2", "NO_UNIT", "4/ 2"))
+        self.assertEqual([(e["where"], e["field"], e["status"]) for e in log["entries"]
+                          if e["code"] == "INDICATION_NOT_READ"],
+                         [("L1", "centering", "DEGRADED"), ("L1", "surfaces.S1.imperfections", "DEGRADED"),
+                          ("L2", "centering", "DEGRADED")])
+        header, *lines = _sheets((out / "manufacturing.xlsx").read_bytes())["Indications"]
+        table = [dict(zip([name for name, _ in header], line)) for line in lines]
+        power = next(row for row in table if row["term"][0] == "power")
+        self.assertEqual([power[c] for c in ("element_id", "field", "value", "unit", "reference_wavelength_nm")],
+                         [("L1", False), ("surfaces.S1.form", False), ("632.8", True), ("nm", False), ("632.8", True)])
+
+    def test_a_part_id_survives_renumbering_and_changes_with_the_part(self):
+        def ids(document, name):
+            path = self.temp / f"{name}.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(_export(path, self.temp / name)[0], 0)
+            return {e["element_id"]: e["part_id"] for e in _read(self.temp / name)[0]["elements"]}
+
+        document = json.loads((MANUFACTURING / "5000548a.json").read_text(encoding="utf-8"))
+        before = ids(document, "numbered")
+        text = json.dumps(document)
+        renumbered = ids(json.loads(text.replace('"L3"', '"L9"').replace('"L2"', '"L3"').replace('"L9"', '"L2"')),
+                         "renumbered")
+        self.assertEqual(renumbered, {"L1": before["L1"], "L2": before["L3"], "L3": before["L2"], "L4": before["L4"]})
+        lens = next(c for c in document["components"] if c["instance_id"] == "L4")
+        model = next(m for m in document["optical_models"] if m["model_id"] == lens["optical_model_id"])
+        model["model"]["surfaces"][1]["radius_mm"] = "-14.25"
+        changed = ids(document, "changed")
+        self.assertNotEqual(changed.pop("L4"), before.pop("L4"))
+        self.assertEqual(changed, before)
+
     def test_a_chamfer_of_the_requirements_replaces_the_specs(self):
         requirements = self.temp / "chamfer-requirements.json"
         requirements.write_text(json.dumps({
@@ -504,6 +559,22 @@ class ManufacturingTableTests(unittest.TestCase):
         self.assertEqual(surfaces["L1"][0]["chamfer"]["value"]["width"], "0.15")
         self.assertIsNone(surfaces["L1"][1]["chamfer"]["value"])
         self.assertEqual(surfaces["L2"][0]["chamfer"]["source"], "spec:defaults.surfaces.*.chamfer")
+
+    def test_a_form_indication_of_the_requirements_is_converted_or_named_as_not_read(self):
+        requirements = self.temp / "indication-requirements.json"
+        requirements.write_text(json.dumps({
+            "schema": "os-optics-kit.dfx-requirements", "schema_version": 1,
+            "parts": {"L1": {"surfaces": {"S1": {"form": {"indication": "3 / 2(0.5)"}},
+                                          "S2": {"form": {"indication": "3 / λ/4"}}}}}}), encoding="utf-8")
+        out = self.temp / "indication"
+        code, _, err = _export(MANUFACTURING / "5000548a.json", out, "--requirements", requirements)
+        self.assertEqual((code, err), (0, ""))
+        model, log, _ = _read(out)
+        front, back = (surface["form"] for surface in model["elements"][0]["surfaces"])
+        self.assertEqual((front["iso10110"], front["reading"]["terms"]["irregularity"]["value"]), ("3 / 2(0.5)", "136.5175"))
+        self.assertEqual((back["iso10110"], back["reading"]["terms"]), ("3 / λ/4", {}))
+        entry, = (e for e in log["entries"] if e["code"] == "INDICATION_NOT_READ")
+        self.assertIn("L1 states '3 / λ/4' for surfaces.S2.form", entry["detail"])
 
     def test_a_spec_part_that_names_no_lens_is_refused(self):
         spec = json.loads((MANUFACTURING / "spec.json").read_text(encoding="utf-8"))
@@ -723,7 +794,7 @@ class ManufacturingTableTests(unittest.TestCase):
             books.append((self.temp / name / "manufacturing.xlsx").read_bytes())
         self.assertEqual(*books)
         sheets = _sheets(books[0])
-        self.assertEqual(list(sheets), ["Elements", "Tolerances", "Losses", "Limitations"])
+        self.assertEqual(list(sheets), ["Elements", "Indications", "Tolerances", "Losses", "Limitations"])
         for sheet, file in (("Elements", "manufacturing.csv"), ("Tolerances", "manufacturing-tolerances.csv")):
             text = (self.temp / "book-1" / file).read_text(encoding="utf-8")
             self.assertEqual([[value for value, _ in row] for row in sheets[sheet]], list(csv.reader(io.StringIO(text))))

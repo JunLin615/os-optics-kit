@@ -28,6 +28,7 @@ from .. import workflow_common as wc
 from . import criteria
 from . import nodes as nd
 from . import prescriptions
+from . import repair as damage
 from . import schemas
 from . import solutions as sol
 from . import store as st
@@ -952,13 +953,22 @@ def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: Pat
             lock_wait_s: float | None = None, requirement: Any = _UNSET) -> dict:
     """Point ``branch`` at ``node`` (a ref). ``expect``: the head the caller expects (a ref, or ``"none"``: the
     branch must not exist), else ``REF_CHANGED``. A variant-bound process moves only its variant's branch
-    (``VARIANT_BASELINE_PROTECTED``)."""
+    (``VARIANT_BASELINE_PROTECTED``). A damaged branch file is replaced (this is the explicit choice ``verify`` with
+    ``repair`` asks for when the records leave several possible nodes) and kept beside it (``kept``), except with
+    ``expect``, which has nothing to compare with."""
     st.check_branch(branch)
     store = _open(workspace, requirement)
     node_id = _resolve(store, node)
     expected = _expected(store, expect) if expect is not None else None
-    with store.locked(lock_wait_s) as recovered:
-        old = store.read_ref(branch)
+    kept = None
+    with store.locked(lock_wait_s, recover=False):
+        valued = True
+        if expect is None and store.ref_damaged(f"refs/heads/{branch}"):
+            _protect(store, branch, node_id)
+            store.require_closure(node_id)
+            kept, valued = damage.choose(store, branch, node_id)
+        recovered = store.recover()
+        old = store.read_ref(branch) if valued else None
         if expect is not None and old != expected:
             raise _changed(branch, expected, old)
         seq = None
@@ -969,8 +979,8 @@ def set_ref(branch: str, node: str, *, expect: str | None = None, workspace: Pat
                 "type": "ref", "branch": branch, "old": old, "new": node_id, "node_id": node_id,
                 "project_hash": store.project_hash(node_id)})
     return _with_recovered({"status": "COMPLETED", "branch": branch, "old": old, "new": node_id, "node_id": node_id,
-                            "ref_updated": seq is not None, "seq": seq, "workspace": store.workspace.as_posix()},
-                           recovered)
+                            "ref_updated": seq is not None or kept is not None, "seq": seq,
+                            **({"kept": kept} if kept else {}), "workspace": store.workspace.as_posix()}, recovered)
 
 
 def _move_head(store: st.TreeStore, value: str, node_id: str, lock_wait_s: float | None) -> tuple[int | None, dict]:
@@ -1433,7 +1443,7 @@ def _verify_target(store: st.TreeStore, ref: Any, results: list[dict], ref_probl
     except wc.WorkflowError as exc:
         if exc.code != "TREE_OBJECT_CORRUPT" or exc.details.get("kind") != "ref":
             raise
-        ref_problems.append({"code": exc.code, "ref": base, **exc.details})
+        ref_problems.append({"code": exc.code, "ref": base, "message": str(exc), **exc.details})
         return []
     for step in range(steps):
         try:
@@ -1465,7 +1475,7 @@ def _readable_refs(store: st.TreeStore, problems: list[dict]) -> tuple[dict[str,
         try:
             node_id = store.read_ref(name)
         except wc.WorkflowError as exc:
-            problems.append({"code": exc.code, "ref": name, **exc.details})
+            problems.append({"code": exc.code, "ref": name, "message": str(exc), **exc.details})
             damaged.add(name)
             continue
         except OSError as exc:
@@ -1493,8 +1503,24 @@ def _lost_branches(known: dict[str, dict], stored: set[str], damaged: set[str], 
     return problems
 
 
+def _repaired(workspace: PathLike | None, requirement: Any, lock_wait_s: float | None) -> dict:
+    """Restore the damaged ``VERSION`` and refs of a tree where the records leave one possible content (``repair``)."""
+    try:
+        store, version = _open(workspace, requirement, empty=True), None
+    except wc.WorkflowError as exc:
+        if exc.code != "TREE_OBJECT_CORRUPT" or exc.details.get("kind") != "version":
+            raise
+        version = damage.version(st.locate(workspace, requirement), lock_wait_s)
+        store = _open(workspace, requirement, empty=True)
+    if not store.version_path.is_file():
+        return {"restored": [], "undecided": []}  # nothing was committed yet
+    found = damage.refs(store, lock_wait_s)
+    return {**found, "restored": [*([version] if version else []), *found["restored"]]}
+
+
 def verify(ref: str | None = None, *, solution: str | None = None, workspace: PathLike | None = None,
-           engine: bool = True, failures_only: bool = False, requirement: Any = _UNSET) -> dict:
+           engine: bool = True, failures_only: bool = False, requirement: Any = _UNSET, repair: bool = False,
+           lock_wait_s: float | None = None) -> dict:
     """Verify one node (``ref``), one solution (``solution``) or the whole tree; never raises for what it finds (it
     reports it), and ``ok`` is false when anything is wrong. Only a ref or a solution name that names nothing is
     refused.
@@ -1519,12 +1545,20 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
     and leave ``ok`` alone: ``HEAD_UNBORN``, and ``SOLUTION_FROM_MISMATCH`` (a solution's record names another
     start than its first node has: a first commit named another parent; the readers follow the node).
 
+    ``repair`` (whole tree only; the one form that writes): first restore a damaged ``VERSION``, branch file or HEAD
+    whose content the records leave no doubt about, then verify. ``repair`` in the result lists what was ``restored``
+    (``path``, ``value``, and where the damaged file is ``kept``) and what stays ``undecided`` (``message`` says how to
+    decide it). No node, object, artifact or recorded event is changed.
+
     ``failures_only``: the bounded form ``os-optics-kit node verify`` prints: under ``nodes`` only nodes that have a
     problem, and at most ``VERIFY_NODES`` of them (``nodes_truncated`` then). ``checked`` and ``failed`` stay exact,
     and ``failures`` counts the failing nodes by the first check each fails, so a problem every node has (a lost
     ``objects/`` folder) reads as one line whatever the size of the tree."""
     if ref is not None and solution is not None:
         raise wc.WorkflowError("ARGUMENTS_INVALID", "give a node (REF) or --solution NAME, not both")
+    if repair and (ref is not None or solution is not None):
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "--repair works on the whole tree: leave REF and --solution out")
+    repaired = _repaired(workspace, requirement, lock_wait_s) if repair else None
     store = _open(workspace, requirement, empty=True)
     scope = "node" if ref is not None else "solution" if solution is not None else "tree"
     stored = set(store.node_ids())
@@ -1548,7 +1582,7 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
         try:
             head = store.read_ref(solution)  # the branch itself: a damaged file is a finding, not "no node yet"
         except wc.WorkflowError as exc:
-            ref_problems.append({"code": exc.code, "ref": solution, **exc.details})
+            ref_problems.append({"code": exc.code, "ref": solution, "message": str(exc), **exc.details})
             head = None
             damaged.add(solution)
         if head is not None and head not in stored:
@@ -1576,7 +1610,7 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
         try:
             raw_head = store.read_head()
         except wc.WorkflowError as exc:
-            ref_problems.append({"code": exc.code, "ref": "HEAD", **exc.details})
+            ref_problems.append({"code": exc.code, "ref": "HEAD", "message": str(exc), **exc.details})
             raw_head = ""
         symbolic = raw_head is not None and raw_head.startswith("ref: refs/heads/")
         head_branch = raw_head[len("ref: refs/heads/"):] if raw_head and symbolic else None
@@ -1626,7 +1660,7 @@ def verify(ref: str | None = None, *, solution: str | None = None, workspace: Pa
             "solutions": {"ok": not solution_problems, "problems": solution_problems,
                           **({"notes": solution_notes} if solution_notes else {})},
             "marks": {"ok": not mark_problems, "problems": mark_problems},
-            "requirement": store.design or None, "workspace": store.workspace.as_posix()}
+            **({"repair": repaired} if repaired is not None else {}), "requirement": store.design or None, "workspace": store.workspace.as_posix()}
 
 
 def _solution_problems(store: st.TreeStore, stored: set[str], *, only: str | None = None,

@@ -1,7 +1,6 @@
 # tolerance: compensation
 
-Read this page when a tolerance spec declares `compensation`: for every sample, the compensator offsets that
-minimise the objective are solved and the compensated Project is run.
+For every sample, the compensator offsets that minimise the objective are solved and the compensated Project is run.
 
 ## Spec
 
@@ -17,13 +16,11 @@ minimise the objective are solved and the compensated Project is run.
 
 - Objective: `sum(((value - goal) / scale)^2)` over exact target values only; goal and scale in the target unit.
 - `bounds`: offsets from the as-built state, low < 0 < high. `"$value"` = nominal + offset, as for parameters.
-- Solver: coordinate descent within the bounds, starting at offset 0; several compensators: 2+ sweeps. A trial whose
-  objective value is not exact is never selected.
-- `line_search`: `"parabolic"` (default; parabolic steps in a bracket, golden section where one does not help) or
-  `"golden"` (golden section only, about `2 + 2.1 ln(range / tolerance)` trials a search; the only method of
-  earlier studies). On the two examples below parabolic takes 5 and 16 trials a sample, golden 18 and 53, for the
-  same or a lower objective.
-- `"enabled": false` or `--no-compensation`: the same samples, as-built only.
+- Solver: coordinate descent within the bounds, starting at offset 0; several compensators: 2+ sweeps. A trial
+  without an exact objective is never selected.
+- `line_search`: `"parabolic"` (default; 5 and 16 trials a sample on the two examples below) or `"golden"` (18 and 53;
+  about `2 + 2.1 ln(range / tolerance)` a search), as in earlier studies. `--resume` keeps the recorded one.
+- `"enabled": false` or `--no-compensation`: as-built only.
 
 ## Checks before any run
 
@@ -39,7 +36,7 @@ minimise the objective are solved and the compensated Project is run.
   and `summary.json`) holds the stage counts, `compensated_or_as_built`, `states` and `failure_reasons`.
 - `states`: `SOLVED`; `FAILED` with a reason (`AS_BUILT_ERROR`, `EVALUATION_ERROR`, `NOT_CONVERGED`, `BOUNDS_HIT`,
   `RUN_STOPPED`, `WORSE_THAN_AS_BUILT`), keeping the as-built result; `NOT_EVALUATED` (`COMPENSATION_NOT_RUN`): its
-  record was written by another evaluator, for example before studies recorded theirs. `solved_without_improvement` counts SOLVED samples no better than
+  record was written by another evaluator. `solved_without_improvement` counts SOLVED samples no better than
   as-built.
 
 ## Running
@@ -54,8 +51,7 @@ minimise the objective are solved and the compensated Project is run.
   time limit fails the solve (`RUN_STOPPED`) and keeps the as-built result.
 - `--resume` runs the compensated samples again (the nominal run is kept) after a change to the objective, a
   compensator (name, unit, nominal, ops, bounds, tolerance) or a solver setting; a description change keeps them. A
-  sample interrupted during its solve runs again. A resumed study keeps the line search it was recorded with
-  unless the spec states another.
+  sample interrupted during its solve runs again.
 
 Examples: `cases/expansion-focus/studies/tolerance_expander_refocus.json` (refocus),
 `cases/mirror-alignment/studies/tolerance_alignment_compensated.json` (mirror alignment).

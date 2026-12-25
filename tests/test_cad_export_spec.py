@@ -399,7 +399,7 @@ class TableTests(unittest.TestCase):
         defaults["surfaces"]["*"]["chamfer"] = {"width_mm": 0.3, "angle_deg": 45, "width_tolerance_mm": 0.1}
         defaults["material"] = {"designation": "N-BK7 (SCHOTT)", "stress_birefringence": "0/ 20"}
         tables = self.tables(biconvex(), spec_document(defaults=defaults))
-        self.assertEqual(set(tables), {"iso_table", "asphere_tables", "notes", "missing"})
+        self.assertEqual(set(tables), {"iso_table", "asphere_tables", "diffractive_tables", "notes", "missing"})
         self.assertEqual(tables["iso_table"]["columns"], ["Left surface S1", "Material", "Right surface S2"])
         rows = self.rows(tables)
         self.assertEqual(rows["R"], ["50 CX ±0.05", "", "50 CX ±0.05"])
@@ -415,6 +415,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(rows["0/ Stress birefringence"], ["", "0/ 20", ""])
         self.assertEqual(rows["1/ Bubbles and inclusions"], ["", "-", ""])
         self.assertEqual(tables["asphere_tables"], [])
+        self.assertEqual(tables["diffractive_tables"], [])
         self.assertEqual(tables["missing"], [])
         notes = "\n".join(tables["notes"])
         self.assertIn("Dimensions in mm", notes)
@@ -423,6 +424,12 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("Material: the design model", notes)
         self.assert_printable(tables)
         self.assertEqual(tables, self.tables(biconvex(), spec_document(defaults=defaults)))
+
+    def test_a_datum_the_drawing_does_not_mark_is_noted(self):
+        defaults = {**complete_defaults(), "centering": "4/ 3' A"}
+        notes = self.tables(biconvex(), spec_document(defaults=defaults))["notes"]
+        self.assertIn("4/: datum A is not marked on this drawing.", notes)
+        self.assertFalse([note for note in notes if "axis of the outline" in note])
 
     def test_draft_marks_missing_and_unspecified(self):
         tables = self.tables(biconvex())

@@ -44,7 +44,13 @@ relative to the outline's axis), ``surfaces`` keyed by the model's surface IDs (
 ``notes`` (texts). Surface fields: ``radius_tolerance`` (a number or ``{"mm": }`` for ``±`` mm, ``{"plus": , "minus":
 }`` mm, ``{"percent": }`` ``±`` % of the radius), ``form`` (ISO 10110-5 ``3/A(B/C)``), ``imperfections`` (ISO 10110-7
 ``5/N×A``), ``laser_damage`` (``6/``), ``coating`` (a text, e.g. an ISO 10110-9 indication), ``chamfer``
-(``{"width_mm": , "angle_deg": , "width_tolerance_mm"?: }`` or ``"none"``), ``roughness`` (ISO 10110-8 text).
+(``{"width_mm": , "angle_deg": , "width_tolerance_mm"?: }`` or ``"none"``), ``roughness`` (ISO 10110-8 text),
+``diffractive_tolerance`` (a text: the tolerances of the surface's diffractive structure, e.g. ``depth ±5 %, zone radii
+±2 µm``; a ``"*"`` one is not applied to a surface without such a structure).
+
+The ISO code texts are read by ``iso10110`` (``indications``): the export states what each means in fixed units, or why it
+is not read. A text that is not read is still drawn as given. ``0/``, ``1/`` and ``2/`` may name the raw material instead
+(``00/``, ``01/``, ``02/``).
 
 Texts are single lines of characters the drawings can print: Windows-1252 plus the Greek letters and signs of the PDF's
 Symbol font (so ``Ø ± ° × µ σ λ ≤ ≥ ≈`` are fine; ``drawing_pdf.can_print``). ISO code texts are kept as given and must start with their code (``"3/ 2(0.5)"``).
@@ -54,14 +60,15 @@ Numbers are JSON numbers; their decimal text is kept as written (``0.050`` print
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
 import re
 from typing import Any, Collection
 
-from .. import workflow_common as wc
+from .. import iso10110, workflow_common as wc
 from . import lens_model as lm
 
 SCHEMA = "os-optics-kit.lens-spec"
@@ -80,10 +87,15 @@ NUMBER_DIGITS_LIMIT = 16
 
 ISO_CODES = {"form": "3/", "imperfections": "5/", "laser_damage": "6/", "centering": "4/",
              "stress_birefringence": "0/", "bubbles": "1/", "inhomogeneity": "2/"}
+#: The codes that may name the raw material with a zero before them (``01/3 × 0,5``).
+RAW_MATERIAL_CODES = ("0/", "1/", "2/")
 PART_FIELDS = ("part_number", "revision", "title", "material", "centre_thickness_tolerance", "outline_tolerance",
                "centering", "surfaces", "notes")
 MATERIAL_FIELDS = ("designation", "stress_birefringence", "bubbles", "inhomogeneity")
-SURFACE_FIELDS = ("radius_tolerance", "form", "imperfections", "laser_damage", "coating", "chamfer", "roughness")
+SURFACE_FIELDS = ("radius_tolerance", "form", "imperfections", "laser_damage", "coating", "chamfer", "roughness",
+                  "diffractive_tolerance")
+#: The path of a relief the Project does not state (never a spec field).
+RELIEF = "diffractive_relief"
 WILDCARD = "*"
 
 _GAP = re.compile(r"^(?P<base>.+):G(?P<index>\d+)$")
@@ -139,7 +151,8 @@ def _text(value: Any, field: str, limit: int = TEXT_LIMIT, code: str | None = No
                        + ", ".join(f"U+{ord(ch):04X}" for ch in bad), characters=[f"U+{ord(ch):04X}" for ch in bad])
     if len(text) > limit:
         raise _invalid(field, f"is longer than {limit} characters", length=len(text), limit=limit)
-    if code is not None and (not text.startswith(code) or not text[len(code):].strip()):
+    codes = () if code is None else (code, f"0{code}") if code in RAW_MATERIAL_CODES else (code,)
+    if code is not None and not any(text.startswith(c) and text[len(c):].strip() for c in codes):
         raise _invalid(field, f"must be an ISO 10110 indication starting with {code} (e.g. {_EXAMPLES[code]})")
     return text
 
@@ -390,7 +403,8 @@ def required_fields(part: lm.LensPart) -> tuple[str, ...]:
     """The fields a production (non-draft) drawing of ``part`` needs, as paths. The rule: the outline tolerance, the
     centre thickness tolerance and the centering (``4/``); per surface the surface form (``3/``) and the surface
     imperfections (``5/``), the radius tolerance of a surface with a radius (not a plane, not an axicon without a base
-    radius) and the coating of a surface the model coats. Everything else is stated where specified."""
+    radius), the coating of a surface the model coats, and the relief and tolerances of a diffractive structure (its
+    relief comes from the Project, no spec states it). Everything else is stated where specified."""
 
     fields = ["outline_tolerance", "centre_thickness_tolerance", "centering"]
     for surface in part.surfaces:
@@ -400,6 +414,10 @@ def required_fields(part: lm.LensPart) -> tuple[str, ...]:
         fields += [f"surfaces.{sid}.form", f"surfaces.{sid}.imperfections"]
         if surface.coating is not None:
             fields.append(f"surfaces.{sid}.coating")
+        if surface.diffractive is not None:
+            if not surface.diffractive.states_relief:
+                fields.append(f"surfaces.{sid}.{RELIEF}")
+            fields.append(f"surfaces.{sid}.diffractive_tolerance")
     return tuple(fields)
 
 
@@ -448,6 +466,12 @@ def resolve(part: lm.LensPart, doc: SpecDocument | None) -> lm.PartSpec:
                                        f"{sid} has no radius (a plane or an axicon); state its form in 3/")
                 if key == "coating" and wildcard and sid in cemented:
                     continue
+                if key == "diffractive_tolerance" and surface.diffractive is None:
+                    if wildcard:
+                        continue
+                    if layer[key] is not None:
+                        raise _invalid(f"parts.{element_id}.surfaces.{sid}.diffractive_tolerance",
+                                       f"the Project states no diffractive structure on {sid}")
                 if layer[key] is not None:
                     sources[f"surfaces.{sid}.{key}"] = label
                 values[key] = layer[key]
@@ -459,7 +483,7 @@ def resolve(part: lm.LensPart, doc: SpecDocument | None) -> lm.PartSpec:
             form=values.get("form"), imperfections=values.get("imperfections"),
             laser_damage=values.get("laser_damage"), coating=values.get("coating"),
             chamfer=None if values.get("chamfer") is None else _chamfer(values["chamfer"], f"{where}.chamfer"),
-            roughness=values.get("roughness"))
+            roughness=values.get("roughness"), diffractive_tolerance=values.get("diffractive_tolerance"))
 
     material: dict[str, Any] = {}
     for key in MATERIAL_FIELDS:
@@ -524,8 +548,30 @@ def _check_limits(part: lm.LensPart, spec: lm.PartSpec) -> None:
 def _value(spec: lm.PartSpec, path: str) -> Any:
     parts = path.split(".")
     if parts[0] == "surfaces":
-        return getattr(spec.surface(parts[1]), parts[2])
+        return None if parts[2] == RELIEF else getattr(spec.surface(parts[1]), parts[2])
     return getattr(spec, parts[0])
+
+
+def read_indication(text: str) -> dict[str, Any]:
+    """``iso10110.reading`` of a code text of a part, which is one glass element: a cement wedge (``4/Δτ``) is not read."""
+
+    reading = iso10110.reading(text)
+    if "cement_wedge" in reading["terms"]:
+        return iso10110.unread("NOT_FOR_ONE_ELEMENT", "4/Δτ states the wedge of a cemented joint, and the part is one glass "
+                                                      "element")
+    return reading
+
+
+def indications(part: lm.LensPart, spec: lm.PartSpec) -> dict[str, dict[str, Any]]:
+    """Every ISO code text of ``spec`` by its field path: ``text`` as given and its ``read_indication``."""
+
+    texts = {f"material.{key}": getattr(spec, key) for key in MATERIAL_FIELDS if key in ISO_CODES}
+    texts["centering"] = spec.centering
+    for surface in part.surfaces:
+        for key in SURFACE_FIELDS:
+            if key in ISO_CODES:
+                texts[f"surfaces.{surface.surface_id}.{key}"] = getattr(spec.surface(surface.surface_id), key)
+    return {path: {"text": text, **read_indication(text)} for path, text in texts.items() if text is not None}
 
 
 def describe_missing(part: lm.LensPart, path: str) -> str:
@@ -535,7 +581,9 @@ def describe_missing(part: lm.LensPart, path: str) -> str:
                                                            else "both widths") + ")",
              "centre_thickness_tolerance": "centre thickness tolerance", "centering": "centering 4/",
              "radius_tolerance": "radius tolerance", "form": "surface form 3/",
-             "imperfections": "surface imperfections 5/", "coating": "coating"}
+             "imperfections": "surface imperfections 5/", "coating": "coating",
+             "diffractive_tolerance": "tolerances of the diffractive structure",
+             RELIEF: "relief depth or design wavelength (missing in the Project; the spec cannot state it)"}
     keys = path.split(".")
     if keys[0] != "surfaces":
         return f"{path}: {names.get(path, path)}"
@@ -647,6 +695,56 @@ def _asphere_table(part: lm.LensPart, surface: lm.LensSurface) -> dict[str, Any]
     return {"surface_id": sid, "title": f"Asphere {sid} (ISO 10110-12)", "equation": equation, "rows": rows}
 
 
+def _exact(value: Fraction) -> str | None:
+    """A fraction as decimal text when that is exact, else ``None``."""
+
+    rest = value.denominator
+    for factor in (2, 5):
+        while rest % factor == 0:
+            rest //= factor
+    if rest != 1:
+        return None
+    with localcontext() as context:
+        context.prec = 200
+        return lm.decimal_text(Decimal(value.numerator) / Decimal(value.denominator))
+
+
+def _diffractive_table(surface: lm.LensSurface, phase: lm.Diffractive) -> dict[str, Any]:
+    """The structure as the Project states it, with its exact numbers."""
+
+    sid = surface.surface_id
+    terms = [f"C{i}·(r/r0)^{2 * i}" for i in range(1, len(phase.coefficients_text) + 1)]
+    rows = [["φ", "phase of the structure about the axis", "rad"], ["r", "sqrt(x² + y²), radial height", "mm"],
+            ["r0", phase.normalization_radius_text, "mm"]]
+    rows += [[f"C{i}", coefficient_text(c), "rad"] for i, c in enumerate(phase.coefficients_text, start=1)]
+    rows.append(["m", f"{phase.order}, traced diffraction order", "-"])
+    if not phase.states_relief:
+        rows.append(["Relief", f"{MISSING}: the Project states no depth", "-"])
+        return {"surface_id": sid, "title": f"Diffractive structure {sid}", "equation": "φ(r) = " + " + ".join(terms),
+                "rows": rows}
+    blaze = phase.blaze_order if phase.blaze_order is not None else phase.order or 1
+    if phase.depth_um_text is not None:
+        rows.append(["h", f"{phase.depth_um_text}, height of the continuous sawtooth", "µm"])
+        rows.append(["b", f"{'+' if blaze > 0 else '-'}, sign of the blazed order", "-"])
+    else:
+        rows.append(["λ0", f"{phase.design_wavelength_nm_text} in vacuum, sets the sawtooth height h = |b|·λ0/|n2 - n1|",
+                     "nm"])
+        rows.append(["b", f"{blaze}, blazed order", "-"])
+    if phase.levels is None:
+        rows.append(["Levels", "none: a continuous slope", "-"])
+    else:
+        n = phase.levels
+        step, etch = f"h/{n}", f"{n - 1}·h/{n}"
+        if phase.depth_um_text is not None:
+            depth = Fraction(phase.depth_um_text)
+            values = _exact(depth / n), _exact(depth * (n - 1) / n)
+            if None not in values:
+                step, etch = f"{step} = {values[0]} µm", f"{etch} = {values[1]} µm"
+        rows.append(["Levels", f"{n}, equal steps of {step}; deepest etch {etch}", "-"])
+    return {"surface_id": sid, "title": f"Diffractive structure {sid}", "equation": "φ(r) = " + " + ".join(terms),
+            "rows": rows}
+
+
 def drawing_tables(part: lm.LensPart, spec: lm.PartSpec) -> dict[str, Any]:
     """Every text table of the part's drawing (plain strings, Windows-1252 + Greek):
 
@@ -655,6 +753,7 @@ def drawing_tables(part: lm.LensPart, spec: lm.PartSpec) -> dict[str, Any]:
       surface texture, 3/, 4/, 5/, 6/ on the surface columns; the material, 0/, 1/, 2/ on the material column;
     * ``asphere_tables``: one per aspheric surface (ISO 10110-12): ``surface_id``, ``title``, ``equation`` and ``rows``
       ``[name, value, unit]`` with the model's exact numbers;
+    * ``diffractive_tables``: one per diffractive surface, in the same form;
     * ``notes``: the general notes;
     * ``missing``: the required fields the spec lacks, in words (empty: a production drawing).
 
@@ -708,6 +807,8 @@ def drawing_tables(part: lm.LensPart, spec: lm.PartSpec) -> dict[str, Any]:
         surface_row("4/ Centering", lambda s: centering),
         surface_row("5/ Surface imperfections", field("imperfections")),
         surface_row("6/ Laser damage threshold", field("laser_damage")),
+        *([surface_row("Diffractive tolerances", field("diffractive_tolerance"))]
+          if any(s.diffractive is not None for s in part.surfaces) else []),
         ["Material", "", material, ""],
         ["0/ Stress birefringence", "", cell(spec.stress_birefringence, "stress_birefringence"), ""],
         ["1/ Bubbles and inclusions", "", cell(spec.bubbles, "bubbles"), ""],
@@ -716,6 +817,7 @@ def drawing_tables(part: lm.LensPart, spec: lm.PartSpec) -> dict[str, Any]:
     columns = [f"Left surface {part.front.surface_id}", "Material", f"Right surface {part.back.surface_id}"]
     asphere_tables = [_asphere_table(part, s) for s in part.surfaces if s.is_aspheric]
     return {"iso_table": {"columns": columns, "rows": rows}, "asphere_tables": asphere_tables,
+            "diffractive_tables": [_diffractive_table(s, s.diffractive) for s in part.surfaces if s.diffractive is not None],
             "notes": _notes(part, spec, cemented), "missing": [describe_missing(part, p) for p in spec.missing]}
 
 
@@ -733,7 +835,9 @@ def _notes(part: lm.LensPart, spec: lm.PartSpec, cemented: tuple[str, ...]) -> l
              f"Surfaces are numbered along the model axis: {front} (left), then {back} (right).",
              "Values marked - are not specified; no general tolerance is implied."]
     if spec.centering is not None:
-        notes.append("4/: tilt tolerance of each surface relative to the axis of the outline.")
+        datum = read_indication(spec.centering)["terms"].get("datum")
+        notes.append("4/: tilt tolerance of each surface relative to the axis of the outline." if datum is None else
+                     f"4/: datum {datum['value']} is not marked on this drawing.")
     if part.outline.shape == lm.RECTANGLE:
         notes.append(f"Outline {_outline_text(part.outline)}; the outline tolerance applies to both widths.")
     for surface in part.surfaces:
@@ -746,6 +850,11 @@ def _notes(part: lm.LensPart, spec: lm.PartSpec, cemented: tuple[str, ...]) -> l
             notes.append(f"{sid}: cylindrical surface, straight along {surface.cylinder_axis}.")
         if surface.is_aspheric:
             notes.append(f"{sid}: aspheric surface, see the table Asphere {sid}.")
+        if surface.diffractive is not None:
+            notes.append(f"{sid}: diffractive structure on this surface, see the table Diffractive structure {sid}. The "
+                         "views, the dimensions and the STEP solid show its base surface only.")
+            notes.append(f"{sid}: along the surface n2·k2 = n1·k1 + m·(λ/2π)·grad φ, light from left to right. The design "
+                         "model does not state which side of the surface the relief is cut into.")
     if part.group:
         surfaces = f" (cemented surface {', '.join(cemented)})" if cemented else ""
         notes.append(f"Cemented group: cemented to {', '.join(printable(g) for g in part.group)}{surfaces}.")
@@ -759,6 +868,7 @@ def _notes(part: lm.LensPart, spec: lm.PartSpec, cemented: tuple[str, ...]) -> l
     if spec.material_designation is None:
         notes.append(f"Material: the design model's {_model_material(part)}; no designation specified.")
     notes += [printable(note) for note in part.notes]
+    notes += [printable(f"{o.where}: {o.field} is not in these files: {o.message}.") for o in part.omissions if o.drawn]
     notes += list(spec.notes)
     return notes
 
