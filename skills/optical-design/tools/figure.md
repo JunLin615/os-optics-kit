@@ -39,7 +39,7 @@ SVG and PNG require Chromium and the `render` extra. Choose a new or empty direc
 ## Outputs
 
 Read `manifest.json` for source digests, relative output files, dimensions, matched labels, overlap warnings,
-the number of displayed ray groups and `omitted` parts (bare markers, planes no light reaches).
+the number of displayed ray groups and `omitted` parts (bare markers, planes no drawn ray reaches).
 A paper defaults to 180 mm and 600 dpi. Articles are 1200 or 2400 px
 wide. Video uses transparent 1920 × 1080 or 3840 × 2160 artwork. `--layers` adds the nonempty optics,
 rays and labels plates in the same frame.

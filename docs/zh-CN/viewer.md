@@ -60,7 +60,7 @@ os-optics-kit figure geometry_2d.json --preset all --layers --out media
 
 命令行渲染使用 `os-optics-kit[render]` 和本机 Chromium。`--format html` 只打包离线编辑页，打开后才绘制。`--editor` 会在成图旁保留这份可编辑页面，内含当前的光学数据。对外发布时可直接取用 SVG 或 PNG。
 
-输入可以是已有运行目录、查看器场景、`opensci.optical_section` 截面，或含 `sections` 的 JSON。直接传 Project 文件时需显式加 `--evaluate`，在临时目录中计算。多个输入共用一次浏览器启动，分别写到新目录的子文件夹中。`manifest.json` 记录来源摘要、尺寸、文件名和图层，并在 `omitted` 中列出没有外形可画的部件，例如只以标记表示的探测器。先叠元件，再叠光线，最后叠标注，各层保持同样的画幅和比例。更多选项见 [制图命令](../../skills/optical-design/tools/figure.md)。
+输入可以是已有运行目录、查看器场景、`opensci.optical_section` 截面，或含 `sections` 的 JSON。直接传 Project 文件时需显式加 `--evaluate`，在临时目录中计算。多个输入共用一次浏览器启动，分别写到新目录的子文件夹中。`manifest.json` 记录来源摘要、尺寸、文件名和图层，并在 `omitted` 中列出未画出的部件：没有外形的部件（例如只以标记表示的探测器），以及图中光线没有到达的观测面。先叠元件，再叠光线，最后叠标注，各层保持同样的画幅和比例。更多选项见 [制图命令](../../skills/optical-design/tools/figure.md)。
 
 ## 实况直播
 

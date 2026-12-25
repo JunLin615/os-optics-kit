@@ -1,12 +1,14 @@
 """Figures of systems a bench has besides centred lenses: folded, off-axis, pierced and diffractive ones."""
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import math
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import numpy as np
 import pytest
 
 from os_optics_kit import figure
@@ -182,6 +184,17 @@ def test_pierced_mirror_leaves_its_hole_open(executable, tmp_path):
         assert (inside, solid) == (False, True)
 
 
+def test_an_obstructed_telescope_shows_its_image_plane(executable, tmp_path):
+    """The chief ray ends on the back of the secondary. The light around it is focused on the image."""
+    document = project([source([0, 0, 0], unit(0), waist=9),
+                        component("M1", "mirror", [200, 0, 0], unit(180), optical_model_id="PM"),
+                        component("M2", "mirror", [100, 0, 0], unit(45), optical_model_id="SM")],
+                       ([100, 50, 0], unit(90)), [mirror("PM", 14, 12.7, radius_mm="300"), mirror("SM", 6, 5)])
+    out = drawn(tmp_path, document, "--browser", executable)
+    record = json.loads((out / "manifest.json").read_bytes())["sources"][0]["outputs"][0]
+    assert record["omitted"] == [] and "screen" in texts(out)
+
+
 def test_marker_only_detector_is_named_not_refused(executable, tmp_path):
     """The Engine marks a detector without a declared shape by a cross. There is no body to cut."""
     document = bench()
@@ -214,3 +227,21 @@ def test_facets_away_from_the_section_change_nothing(executable, tmp_path, monke
     full = drawn(tmp_path, document, "--browser", executable, name="full")
     assert counts and all(small < whole / 5 for small, whole in counts)
     assert (less / "paper.svg").read_bytes() == (full / "paper.svg").read_bytes()
+
+
+def test_a_path_off_the_design_planes_keeps_every_facet():
+    """Half a micrometre of drift gives an oblique cut, whose facets lie elsewhere than those of the XY plane."""
+    def pack(values, kind):
+        return base64.b64encode(np.array(values, kind).tobytes()).decode("ascii")
+
+    def scene(drift):
+        # One facet across the plane and one 4 mm above it.
+        mesh = {"material": "mirror_face", "indices": pack([0, 1, 2, 3, 4, 5], "<u4"),
+                "positions": pack([[40, y, z] for z in (0, 5) for y, z in ((-1, z - 1), (1, z - 1), (0, z + 1))], "<f4")}
+        points = [[0, 0, 0], [40, 0, 0], [40, 30, drift]]
+        return {"beams": [{"runs": [{"role": "PRIMARY", "points": points}]}],
+                "parts": [{"id": "M", "meshes": [mesh]}]}
+
+    flat, drifting = scene(0), scene(.0005)
+    assert _size(figure._cut_only(flat)) < _size(flat)
+    assert figure._cut_only(drifting) == drifting

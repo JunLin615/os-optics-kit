@@ -641,11 +641,12 @@
       for (const [member, section] of groups) {
         const obj = component(part, member, section, pl, check);
         const lines = contacts(obj), fp = part.facts.footprints;
-        // A secondary path may share an ID with its primary. Require an
-        // actual chief vertex on the bounded measuring plane, not its extension.
+        // A secondary path may share an ID with its primary. Require an actual vertex of a
+        // drawn ray on the bounded measuring plane, not its extension. The chief ray of a
+        // telescope ends at the central obstruction while the rays around it go on.
         if (observer && Array.isArray(fp) && fp.length &&
             !rays.some(r => fp.some(f => r.sourceIds.includes(f.path_id)) &&
-              r.chief.some(p => touches(p, lines, TRACE_MM)))) { omitted.push(part.id); continue; }
+              [r.chief, ...r.pupils].some(line => line.some(p => touches(p, lines, TRACE_MM))))) { omitted.push(part.id); continue; }
         obj.id = 'item-' + (optics.length + 1);
         obj.partId = obj.id;
         optics.push(obj);

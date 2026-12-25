@@ -30,6 +30,7 @@ GEOMETRY = ("figure-geometry", "figure-section", "figure-state")
 DRAW = ("figure-paths", "figure-labels", "figure-render")
 SCENE = "opensci.local_viewer.scene"
 SECTION = "opensci.optical_section"
+TRACE_MM = 0.00011  # the compositor's planarity tolerance (figure-geometry.js): a path that leaves it gets an oblique cut
 CUT_MARGIN_MM = 0.001  # wider than the compositor's plane tolerance within 14 m of the origin
 
 
@@ -161,7 +162,7 @@ def _cut_only(scene: dict) -> dict:
         chief = np.array([p for beam in scene["beams"] for run in beam["runs"] if run["role"] == "PRIMARY"
                           for p in run["points"]], dtype=float).reshape(-1, 3)
         low, high = chief.min(0), chief.max(0)
-        planes = [(axis, (low[axis] + high[axis]) / 2) for axis in range(3) if high[axis] - low[axis] <= CUT_MARGIN_MM]
+        planes = [(axis, (low[axis] + high[axis]) / 2) for axis in range(3) if high[axis] - low[axis] <= TRACE_MM]
         if not planes:
             return scene
         parts = []
@@ -170,6 +171,8 @@ def _cut_only(scene: dict) -> dict:
             for mesh in part["meshes"]:
                 xyz = np.frombuffer(base64.b64decode(mesh["positions"]), "<f4").reshape(-1, 3)
                 index = np.frombuffer(base64.b64decode(mesh["indices"]), "<u4").reshape(-1, 3)
+                if not np.isfinite(xyz).all():
+                    return scene
                 keep = np.zeros(len(index), bool)
                 for axis, offset in planes:
                     across = xyz[index, axis]

@@ -62,7 +62,7 @@ os-optics-kit figure geometry_2d.json --preset all --layers --out media
 
 Command-line rendering uses `os-optics-kit[render]` and local Chromium. Use `--format html` to package an offline editor without rendering. The `--editor` option includes this page beside rendered outputs. The HTML contains optical data. Share just the SVG or PNG when distributing a finished illustration.
 
-Provide a run directory, a viewer scene, an `opensci.optical_section` document, or a JSON wrapper with `sections`. Projects require `--evaluate` to run in a temporary directory. Multiple sources share one browser and produce separate folders. `manifest.json` lists source digests, sizes, files, layers and the parts that have no shape to draw (`omitted`), such as a detector shown only by a marker. Stack optics, rays and labels in that order. Their frames and scales match. See the [figure command](../../skills/optical-design/tools/figure.md) for the full option list.
+Provide a run directory, a viewer scene, an `opensci.optical_section` document, or a JSON wrapper with `sections`. Projects require `--evaluate` to run in a temporary directory. Multiple sources share one browser and produce separate folders. `manifest.json` lists source digests, sizes, files, layers and the parts left out (`omitted`): those without a shape, such as a detector shown only by a marker, and observation planes that no drawn ray reaches. Stack optics, rays and labels in that order. Their frames and scales match. See the [figure command](../../skills/optical-design/tools/figure.md) for the full option list.
 
 ## Live broadcast
 
