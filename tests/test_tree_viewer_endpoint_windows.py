@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -102,6 +103,39 @@ class SystemProgramOutputTests(unittest.TestCase):
         self.assertIsInstance(error, OSError)
         self.assertIn("icacls failed (5): ", str(error))
         self.assertIn("denied", str(error))
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows connects to a closed loopback port slowly")
+class StaleDescriptorTests(unittest.TestCase):
+    """kit#197 item 1 on Windows itself: connecting to a closed loopback port takes about 2 s there before it is
+    refused, so a stale descriptor (its Viewer ended, its port closed) is told by its process first, and a port that
+    refused once is not asked again within one start."""
+
+    def descriptor(self, pid: int) -> dict:
+        import socket
+
+        with socket.socket() as sock:  # a port nobody listens on any more
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        instance_id, secret = endpoint.new_identity()
+        config = embed.EmbedConfig(instance_id=instance_id, workspace="C:/ws", secret=secret)
+        return dict(endpoint.build_descriptor(port=port, config=config, tree_root=None, channel=None,
+                                              started_at=endpoint.utc_now()), pid=pid)
+
+    def test_the_descriptor_of_an_ended_viewer_is_told_by_its_process(self):
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait(timeout=30)
+        started = time.monotonic()
+        self.assertFalse(endpoint.probe(self.descriptor(ended.pid)))
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_a_refused_port_is_asked_once(self):
+        descriptor, refused = self.descriptor(os.getpid()), set()  # a live process: the port is asked
+        self.assertFalse(endpoint.probe(descriptor, refused=refused))
+        self.assertEqual(refused, {descriptor["instance_id"]})
+        started = time.monotonic()
+        self.assertFalse(endpoint.probe(descriptor, refused=refused))
+        self.assertLess(time.monotonic() - started, 0.1)
 
 
 #: A folder on a drive that keeps no access control (exFAT, FAT32), where a test machine has one (the probe runs of
