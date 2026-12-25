@@ -130,6 +130,8 @@ that are not in a release yet come first, under "Unreleased".
 - `figure` shows the image plane of a telescope with a central obstruction. It was left out because the chief ray stops at the secondary mirror.
 - `figure` handles very large lenses: a 1 m objective takes seconds where the browser ran out of memory.
 - The power plot keeps the scale of the source when a plane receives nothing, has only an upper bound or has no value, and shows the bound.
+- Live: an attempt marked verified always comes with its result. For a moment, or for good on an older attempt, it could show the running preview or no snapshot instead. A run committed with `node commit --run` in a moved or copied workspace is linked to its Live attempt again.
+- `live run`: Ctrl-Break on Windows now ends the attempt (exit 130) and removes the private copy beside the Project (not yet run on Windows). Engine output in another code page, such as GBK, names your Project file and not that copy.
 
 ## 0.10.0
 
