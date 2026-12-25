@@ -63,7 +63,7 @@ def fake_evaluator(request, sample_dir, limits=None):
         "identity": {"engine_version": None, "engine_build_id": None, "catalog_version": None,
                      "project_hash": wc.canonical_digest(request["project"]), "input_hash": None,
                      "result_hash": hashlib.sha256(repr(value).encode()).hexdigest()},
-        "seconds": float(fake.get("seconds") or 0.001)})
+        "seconds": float(fake.get("seconds") or 0.001), "peak_memory_bytes": fake.get("peak_memory_bytes")})
     return record
 
 
@@ -983,11 +983,21 @@ class WorkerChoiceTests(unittest.TestCase):
 
     def quick_start(self):
         """Workers that count 0.4 s of start-up, at most two: worth it for eight samples of 0.3 s, not for quick ones."""
-        def suggest(samples, seconds=resources.DEFAULT_SECONDS_PER_SAMPLE, *, cpus=None, max_workers=2):
-            return resources.suggest_workers(samples, seconds, 0.4, cpus=4, available_mib=6000,
+        def suggest(samples, seconds=resources.DEFAULT_SECONDS_PER_SAMPLE, *, memory_mib=150.0, cpus=None,
+                    max_workers=2):
+            return resources.suggest_workers(samples, seconds, 0.4, memory_mib, cpus=4, available_mib=6000,
                                              max_workers=max_workers)
 
         return mock.patch.object(execute, "suggest_workers", suggest)
+
+    def test_auto_starts_no_more_workers_than_the_measured_memory_allows(self):
+        with TempDir() as tmp, self.quick_start():  # (6000 MiB available: one process of 4000 MiB fits)
+            needs = {f"s{k:04d}": {"peak_memory_bytes": 4000 * resources.MIB} for k in range(1, 9)}
+            store.plan_study(tmp / "s", header(), fake_requests([float(v) for v in range(1, 9)], sleep=0.3, extra=needs))
+            summary = execute.execute_study(tmp / "s", evaluator=FAKE, workers="auto")
+            self.assertEqual((summary.state, summary.scheduler, summary.ran), ("COMPLETED", "serial", 8))
+            choice = store.read_study(tmp / "s")["execution"]["workers_choice"]
+            self.assertEqual((choice["memory_mib"], choice["bounds"]["memory"]), (4000.0, 1))
 
     def test_auto_measures_the_first_samples_and_hands_the_rest_to_workers(self):
         values = [float(v) for v in range(1, 9)]

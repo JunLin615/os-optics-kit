@@ -62,8 +62,8 @@ includes the one-time start-up. As soon as worker processes (about 4 s of start-
 of the time for the rest, at most 4 of them take over; otherwise the study stays serial, and `auto` looks again
 after every sample. `study.json` `execution.workers_choice` records the figures (`seconds_per_sample`,
 `seconds_per_sample_source`, `measured_samples`, the `samples` left at the choice). The estimate counts every
-worker at the serial per-sample speed, and the start-up (4 s) and memory (150 MiB) per worker are fixed
-estimates; the measurements below show slower workers, so `auto` can overrate a larger count. With
+worker at the serial per-sample speed, and the start-up (4 s) per worker is a fixed estimate. Each worker counts
+with the peak memory of the measured samples, at least 150 MiB, and together they take at most 80 % of the free memory. The measurements below show slower workers, so `auto` can overrate a larger count. With
 `--scheduler serial`, `--workers auto` runs serially.
 
 Each worker uses one numerical-library thread (`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`), so

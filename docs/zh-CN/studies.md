@@ -55,7 +55,8 @@ os-optics-kit sweep sweep.json --base project.json --out study --workers 4
 其余样本至少节省 10 % 的时间，就由最多 4 个工作进程接手；否则继续串行，`auto` 在每个样本之后重新判断。
 `study.json` 的 `execution.workers_choice` 记录所依据的数值（`seconds_per_sample`、
 `seconds_per_sample_source`、`measured_samples`，以及选择时剩余的 `samples`）。该估算按串行的单样本速度计算
-每个工作进程，每个工作进程的启动时间（4 s）和内存（150 MiB）也是固定估计值；下文的实测显示工作进程更慢，
+每个工作进程，每个工作进程的启动时间（4 s）是固定估计值。每个工作进程的内存按已测样本的峰值计算（至少 150 MiB），
+合计不超过可用内存的 80 %。下文的实测显示工作进程更慢，
 因此 `auto` 可能高估较多工作进程的收益。指定 `--scheduler serial` 时，`--workers auto` 串行运行。
 
 每个工作进程只使用一个数值库线程（`OPENBLAS_NUM_THREADS`、`OMP_NUM_THREADS`、`MKL_NUM_THREADS`），使

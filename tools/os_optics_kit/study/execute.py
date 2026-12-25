@@ -64,7 +64,7 @@ import time
 from .. import workflow_common as wc
 from ..design_scope import guard_delivery
 from . import evaluators, result_binding, schedulers, store
-from .resources import ResourceBudget, cpu_count, further_sample_seconds, suggest_workers
+from .resources import DEFAULT_MEMORY_MIB, MIB, ResourceBudget, cpu_count, further_sample_seconds, suggest_workers
 
 FINAL_STATES = ("COMPLETED", "REFUSED")
 #: Scheduler error codes of a job that was stopped -> the problem code of its ``RUN_STOPPED`` record (state
@@ -573,6 +573,7 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
     requests = {entry["sample_id"]: request for entry, request, _attempt in runnable}
     waiting = deque(runnable)  # a sample leaves it when it is handed out: a change of scheduler takes over the rest
     times = []  # seconds of the evaluations of this call, in the order they ended
+    peaks = [DEFAULT_MEMORY_MIB]  # MiB the process that ran them had used by then: what a worker may need
 
     def note_execution(**fields):
         study = store.read_study(study_dir)
@@ -584,7 +585,7 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
         nonlocal choice, measuring
         if not measuring or not times:
             return False
-        count, reasons = suggest_workers(len(waiting), further_sample_seconds(times),
+        count, reasons = suggest_workers(len(waiting), further_sample_seconds(times), memory_mib=max(peaks),
                                          cpus=cpu_count() // (blas_threads or 1))
         if count > 1 or (len(times) > 1 and choice["seconds_per_sample_source"] == "assumed"):
             choice = {**reasons, "seconds_per_sample_source": "measured", "measured_samples": len(times)}
@@ -648,6 +649,7 @@ def _execute(study_dir, owner, t0, *, workers, scheduler, evaluator, limits, res
         worker_s = (record.get("timing") or {}).get("worker_s", (error or {}).get("worker_s"))
         if worker_s is not None:
             times.append(worker_s)
+            peaks.append((record.get("peak_memory_bytes") or 0) / MIB)
         store.append_journal(study_dir, event, sample_id, state=record["state"], outcome=record["outcome"],
                              code=(record.get("error") or {}).get("code"), execution=owner["id"],
                              request_hash=job["request_hash"], attempt=job["attempt"], worker_s=worker_s)
