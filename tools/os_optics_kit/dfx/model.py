@@ -191,10 +191,11 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
     "process": "enum",              # fabrication route id (profile ``processes``): --process, or the profile's default
     "surface_shape": "enum",        # PLANE | SPHERE | CONIC | EVEN_ASPHERE (rotationally symmetric shapes)
     "surface_form": "enum",         # CONVEX | CONCAVE | PLANO | MIXED (sign of the local curvature over the domain)
-    "domain": "enum",               # CLEAR | MACHINED (the region a surface metric covers)
+    "domain": "enum",               # CLEAR | MACHINED | OVERRUN (the region a surface metric covers)
     "material": "enum",             # the element's material id (N-BK7, ...)
     "characteristic": "enum",       # DFT: SURFACE_FORM, ...
     "element_shape": "enum",        # ROUND | RECTANGULAR outline
+    "coating_kind": "enum",         # the kind of the surface's coating record, NONE without a coating (COATING_KINDS)
     "outline_diameter_mm": "number",  # an element's outline diameter (a rectangle: its diagonal)
     "clear_diameter_mm": "number",    # the larger clear-aperture diameter of the element's two surfaces / the surface's
     "test_diameter_mm": "number",     # DFT: the diameter of the required test domain
@@ -206,9 +207,13 @@ SCOPE_ATTRIBUTES: dict[str, str] = {
 #: characteristic ids it declares).
 SURFACE_SHAPES = ("PLANE", "SPHERE", "CONIC", "EVEN_ASPHERE")
 SURFACE_FORMS = ("CONVEX", "CONCAVE", "PLANO", "MIXED")
-DOMAINS = ("CLEAR", "MACHINED")
+DOMAINS = ("CLEAR", "MACHINED", "OVERRUN")
 CHARACTERISTICS = ("SURFACE_FORM",)
 ELEMENT_SHAPES = ("ROUND", "RECTANGULAR")
+#: The Engine's coating kinds; ``NONE``: the Project puts no coating on the surface, or states it uncoated;
+#: ``UNSTATED``: it names a coating whose record or kind is not known.
+COATING_KINDS = ("NONE", "ANTI_REFLECTION", "DIELECTRIC_HIGH_REFLECTOR", "METALLIC_REFLECTOR", "BEAMSPLITTER",
+                 "DICHROIC", "BANDPASS", "EDGEPASS", "NOTCH", "NEUTRAL_DENSITY", "UNSTATED")
 #: What a requested surface form PV covers (requirements ``form.definition``): ``IRREGULARITY`` the deviation left
 #: after the power (the best-fit radius change) is removed, as the irregularity of ISO 10110-5 and of supplier tables;
 #: ``TOTAL`` the whole deviation from the nominal surface, power included.
@@ -313,10 +318,10 @@ class Measurement:
 class Extremum:
     """An extreme value of a function over a radial domain and where it is: ``r_mm`` (the radial coordinate),
     ``region`` ``"VERTEX"`` (r = 0), ``"INTERIOR"`` or ``"RIM"`` (the domain's outer end). ``value`` in the unit
-    the field that holds it names: attained at ``r_mm`` (a real point evaluation). ``bound``: a certified value at or
-    beyond the true extremum on the conservative side (above a largest value; below a smallest radius), the true
-    extremum lying between ``value`` and ``bound``; ``None`` when the extremum is exact (certified to rounding
-    level)."""
+    the field that holds it names: attained at ``r_mm`` (a real point evaluation, or beside a ``bound`` the certified
+    end of one). ``bound``: a certified value at or beyond the true extremum on the conservative side (above a largest
+    value; below a smallest radius), the true extremum lying between ``value`` and ``bound``; ``None`` when the
+    extremum is exact (certified to rounding level)."""
 
     value: float
     r_mm: float

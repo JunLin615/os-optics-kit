@@ -37,6 +37,9 @@ Ordinary `view` (without `--embed`) is unchanged: it publishes nothing and keeps
 An embedded viewer answers only requests whose `Host` header is its canonical `127.0.0.1:<port>`; any other host
 name, including `localhost`, gets `403 FORBIDDEN_HOST`.
 
+Every response asks the browser for a process of its own (`Origin-Agent-Cluster: ?1`). In Chromium a workbench served
+from `127.0.0.1` therefore keeps answering clicks and typing while the viewer draws a heavy scene.
+
 ## Frame policy
 
 Every response of an embedded viewer omits `X-Frame-Options` and sends
@@ -118,9 +121,9 @@ file or the run directory. The file is compact ASCII JSON
 | `secret` | separate per-instance secret: 32 cryptographically random bytes, unpadded base64url |
 
 Every start draws a new `instance_id` and `secret` together. Publication is atomic (a temporary file in the same
-directory, flushed, then renamed over the old one). A clean stop (Ctrl-C, SIGTERM) removes the descriptor if it still
-names its own instance; a descriptor left by a crash is detected by the health check below. A start that fails after
-it has taken the lock (no IPv4 loopback, the input cannot be loaded) removes, still under the lock, a descriptor whose
+directory, flushed, then renamed over the old one). A clean stop (Ctrl-C, SIGTERM; on Windows also Ctrl-Break)
+removes the descriptor if it still names its own instance; a descriptor left by a crash is detected by the health
+check below. A start that fails after it has taken the lock (no IPv4 loopback, the input cannot be loaded) removes, still under the lock, a descriptor whose
 viewer fails its health check, so a failed start never leaves a stale descriptor behind.
 
 **Protection.** These permissions isolate operating-system users; a process with the same file privileges as the

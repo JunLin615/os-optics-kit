@@ -365,7 +365,9 @@ class _Builder:
             record = self.index.catalog.coating(coating_id)
         if record is None:
             return Coating(coating_id)
-        return Coating(coating_id, None if record.kind is None else str(_value(record.kind)), record.display_name)
+        angles = record.valid_aoi_deg
+        return Coating(coating_id, None if record.kind is None else str(_value(record.kind)), record.display_name,
+                       (decimal_text(angles.min_deg), decimal_text(angles.max_deg)), str(_value(record.aoi_reference)))
 
     def material(self, element: _Element, material_id: str) -> Material:
         if self._catalog(element):

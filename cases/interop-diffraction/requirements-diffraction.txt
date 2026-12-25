@@ -1,5 +1,5 @@
 # Diffraction case, OpenSci side and external side in one environment. Needs Python 3.12 or newer (numpy 2.5.4 and
-# scipy 1.18.1 require it); verified with Python 3.14.7 and os-optics 0.13.0.
+# scipy 1.18.1 require it); verified with Python 3.14.10 and os-optics 0.19.0.
 os-optics>=0.19,<0.20
 os-optics-kit>=0.10,<0.11
 numpy==2.5.4

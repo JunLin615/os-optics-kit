@@ -37,6 +37,7 @@ BACK = "BACK"
 #: ``LensPart.status`` of the selected element in the result (set by ``lens_export``).
 EXPORTED = "EXPORTED"
 QUOTATION_DRAFT = "QUOTATION_DRAFT"
+INCOMPLETE = "INCOMPLETE"
 UNSUPPORTED = "UNSUPPORTED"
 #: Roundoff of the dimensionless conic radicand at the domain edge, as in the Engine's surface mesh.
 DOMAIN_MARGIN = 8 * math.ulp(1.0)
@@ -92,11 +93,14 @@ class Outline:
 @dataclass(frozen=True)
 class Coating:
     """The coating the Project's model puts on a surface: its optical performance record (``model_coatings`` or the
-    catalog's), not a manufacturing specification."""
+    catalog's), not a manufacturing specification. ``aoi_deg``: the angles of incidence (smallest, largest) the record
+    states its values for, read as ``aoi_reference`` says (``AIR_EQUIVALENT`` | ``INCIDENT_MEDIUM``)."""
 
     coating_id: str
     kind: str | None = None
     display_name: str | None = None
+    aoi_deg: tuple[str, str] | None = None
+    aoi_reference: str | None = None
 
 
 @dataclass(frozen=True)

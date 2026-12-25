@@ -216,6 +216,16 @@ class ImportRefusals(fx.CatalogPatched):
 
         self.assertEqual(self.located(self.refusal(short_row))[0][:3], ("BAD_ROW", "rules.csv", 1))
 
+    def test_a_table_exported_before_the_coating_scope_existed_still_imports(self) -> None:
+        with TempDir() as tmp:
+            export_to(tmp / "a", user_profile())
+            rows = read_rows(tmp / "a" / "limits.csv")
+            index = rows[0].index("coating_kind")
+            self.assertEqual({row[index] for row in rows[1:]}, {""})  # none of its limits is scoped by the coating
+            whole = table.load_validated(tmp / "a")
+            write_rows(tmp / "a" / "limits.csv", [row[:index] + row[index + 1:] for row in rows])
+            self.assertEqual(table.load_validated(tmp / "a"), whole)
+
     def user_refusal(self, change) -> list[dict]:
         with TempDir() as tmp:
             export_to(tmp / "t", user_profile())

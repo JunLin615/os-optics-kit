@@ -159,6 +159,14 @@ class WorkflowIntegrity(unittest.TestCase):
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/study/imaging/geometry.py", [])), {
             "os_optics_kit.dfx", "os_optics_kit.dfx.sections",
         })
+        # 'barrel' names the Project it was derived from; 'export compare' measures the lenses with the same helpers.
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/barrel/derive.py", [])), {
+            "os_optics_kit.dfx.dfa", "os_optics_kit.dfx.dfa.project_hash",
+        })
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/export_compare.py", [])), {
+            "os_optics_kit.dfx", "os_optics_kit.dfx.air_gaps", "os_optics_kit.dfx.surface_metrics",
+            "os_optics_kit.dfx.thickness",
+        })
         # The optimizer measures the walls and air gaps of the candidates it promotes, never at a search step.
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/optimize.py", [])), {
             "os_optics_kit.dfx", "os_optics_kit.dfx.clearance", "os_optics_kit.dfx.evaluate",
@@ -397,7 +405,7 @@ class EntryPoints(unittest.TestCase):
 
 @requires_engine
 class BundledExample(unittest.TestCase):
-    """``docs/examples/dfx``: a conic asphere the public-screening DFM accepts, whose 0.7 um PV form requirement no
+    """``docs/examples/dfx``: a conic asphere whose glass the public-screening DFM accepts, whose 0.7 um PV form requirement no
     public method can be shown to verify; a user-qualified uncertainty gives the ratio 3.5 (below 4: manual review)."""
 
     @classmethod
@@ -419,8 +427,13 @@ class BundledExample(unittest.TestCase):
     def test_dfm_passes_and_dft_cannot_verify(self) -> None:
         out, report, _ = self.results["public"]
         self.assertEqual(out["profile"]["id"], "public-screening")
-        self.assertEqual((out["families"]["DFM"], out["families"]["DFA"]), ("PASS", None))
-        self.assertEqual({row["outcome"] for row in rows_of(report, "DFM")} - {"PASS", "NOT_APPLICABLE"}, set())
+        self.assertEqual((out["families"]["DFM"], out["families"]["DFA"]), ("UNKNOWN", None))
+        # a Project alone holds no traced rays and no mount; everything the glass itself decides passes
+        open_rows = {(row["rule_id"], row["outcome"], row["reason"]) for row in rows_of(report, "DFM")
+                     if row["outcome"] not in ("PASS", "NOT_APPLICABLE")}
+        self.assertEqual(open_rows, {("FAB.AOI.MAX", "NOT_EVALUATED", "NO_SAVED_RUN"),
+                                     ("FAB.AOI.RANGE", "NOT_EVALUATED", "NO_SAVED_RUN"),
+                                     ("FAB.CA.MOUNT.MIN", "NOT_EVALUATED", "NO_MOUNT_STATED")})
         for rule_id in ("DFT.FORM_METHOD.STANDARD", "DFT.FORM_METHOD.ANY"):
             self.assertEqual(row_for(report, rule_id, "A1/S1@CLEAR")["outcome"], "PASS", rule_id)
         ratio = row_for(report, "DFT.FORM_TUR.MIN", "A1/S1@CLEAR")
@@ -429,7 +442,7 @@ class BundledExample(unittest.TestCase):
 
     def test_qualified_uncertainty_gives_manual_review(self) -> None:
         out, report, _ = self.results["qualified"]
-        self.assertEqual(out["families"]["DFM"], "PASS")
+        self.assertEqual(out["families"]["DFM"], "UNKNOWN")
         ratio = row_for(report, "DFT.FORM_TUR.MIN", "A1/S1@CLEAR")
         self.assertEqual(Decimal(ratio["metric"]["value"]), Decimal("3.5"))
         self.assertEqual(ratio["outcome"], "MANUAL_REVIEW")

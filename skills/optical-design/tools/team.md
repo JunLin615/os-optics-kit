@@ -29,7 +29,7 @@ kind: tool
   `ledger list [--kind K] [--all]`.
 - `route open NAME --intent TEXT [--branch B]`, `route set NAME --status active|paused|stopped --reason TEXT`,
   `route note NAME TEXT [--spent TEXT]`.
-- `task open NAME --mandate TEXT [--role ROLE]`, `task mandate|close NAME TEXT`,
+- `task open NAME --mandate TEXT [--role ROLE]` (scope: `workflows/delivery-depth.md`), `task mandate|close NAME TEXT`,
   `task handoff NAME FILE [--instance LABEL]`, `task instance NAME LABEL --start|--end`.
 - `role list|show ROLE`: lead, optical-staff, mission-staff, tactical-commander, secretary.
 - `brief ROLE [--task NAME] [--focus TEXT] [--out FILE]`; mission staff: `review start`.
@@ -44,9 +44,9 @@ kind: tool
   `briefs/`, `reviews/RN/` (brief-initial.md, initial.md, brief-history.md, final.md), `skills/`.
 - `brief` and `review start`: `path`, `tokens`, `withheld` (what stage one leaves out) and `prompt`, the one line
   to give the new instance. `review history` is refused before the initial judgement.
-- `status`: observations (commits since each review, routes, unrouted solutions, requirement
-  counts by origin, open tasks, `design_mode`, `reviews`); no thresholds. A stopped route is not infeasible.
-- Writers (`actor`), reused starts, `HISTORY_NOT_READ`, independence: `tools/team/record.md`.
+- `status`: observations (commits, mandate changes since reviews, routes, unrouted solutions, requirement
+  counts, open tasks, `design_mode`, `reviews`), no thresholds. A stopped route is not infeasible.
+- `actor`, reused starts, `HISTORY_NOT_READ`, independence: `tools/team/record.md`.
 - Exit 0; 4 refused: `TEAM_NOT_FOUND`, `SOURCE_REQUIRED`, `EVIDENCE_REQUIRED`, `SKILL_EXISTS`, ...
 
 ## Minimal example
@@ -66,4 +66,4 @@ os-optics-kit team review start mission
 
 ## Version
 
-0.2.0: who did what (`tools/team/record.md`). 0.1.0: first version.
+0.2.0: who did what.

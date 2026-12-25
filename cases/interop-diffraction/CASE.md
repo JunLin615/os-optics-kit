@@ -51,8 +51,9 @@ Diffractio needs numpy < 2: install `requirements-diffractio.txt` in a second en
 
 ## Baseline
 
-os-optics 0.19.0, no catalog, vacuum: run status WARNING (`expected.json`). External side ran with os-optics 0.13.0 on Python 3.14.7
-(LightPipes, prysm, POPPY) and 3.12.14 (Diffractio) with the pinned requirements.
+os-optics 0.19.0, no catalog, vacuum: run status WARNING (`expected.json`). The handoffs and the external
+side ran with os-optics 0.19.0 on Python 3.14.10 (LightPipes, prysm, POPPY) and 3.12.16 (Diffractio), both on Linux,
+with the pinned requirements.
 
 ## Files
 

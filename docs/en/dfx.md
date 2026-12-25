@@ -47,7 +47,8 @@ rule with its metric definition, limit rows and sources.
 
 - a Project JSON;
 - a saved run directory: alone, the checker checks the run's Project; with `--project P.json` it checks `P.json` and
-  records the run's freshness against it (`inputs.run.freshness`);
+  records the run's freshness against it (`inputs.run.freshness`). A run is the only source of the
+  [angles of incidence](#angles-of-incidence-on-coatings);
 - an assembly plan directory (`os-optics assembly plan`): the Project of its head revision, or `--plan-revision N`;
   the DFA family then uses that plan.
 
@@ -58,7 +59,7 @@ rule with its metric definition, limit rows and sources.
 | `--lens ID` | only these glass elements (`L1`, `UNIT/L4`, `D1:G2`); default every lens of the Project |
 | `--plan PLAN_DIR` | an assembly plan of this Project for DFA (`--plan-revision N`, default the head) |
 | `--requirements REQ.json` | tolerances per part and surface ([Requirements](#requirements)) |
-| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances are used, its ISO 10110 code texts carried |
+| `--spec SPEC.json` | the lens spec of `cad export`: its numeric tolerances and chamfers are used, its ISO 10110 code texts carried |
 | `--profile NAME\|FILE\|DIR` | the base profile: `public-screening` (default), a profile JSON or a table directory |
 | `--overlay FILE\|DIR` | an overlay layered on the base; repeatable, later ones win (`--rules PACK.json` is the same) |
 | `--process ID` | one declared process forced on every measurement (default: by surface shape) |
@@ -72,9 +73,12 @@ select.
 ```bash
 os-optics project run docs/examples/dfx/project.json --out-dir run
 os-optics-kit dfx check run --project docs/examples/dfx/project.json --family dfm --out dfx-run
-os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --skip FAB.INFLECTION.MAX \
-  --fail-on warning --out dfx-gate
+os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-gate --fail-on warning \
+  --skip FAB.INFLECTION.MAX --skip FAB.AOI.MAX --skip FAB.AOI.RANGE --skip FAB.CA.MOUNT.MIN
 ```
+
+A bare Project holds neither traced rays nor a mount, so the rules that need them are `NOT_EVALUATED`, which
+`--fail-on warning` and `unknown` count. Give the data (a saved run, the mount openings) or skip the rules, as above.
 
 ## Read the report
 
@@ -99,7 +103,7 @@ notices so that a row copied into a spreadsheet still identifies the limits of t
 | `ADVISORY` | `WARNING` | it does not, under an `ADVISORY` policy |
 | `MANUAL_REVIEW` | `UNKNOWN` | it does not, under a `MANUAL` policy: a person decides |
 | `FAIL` | `FAIL` | it does not, under a `HARD` policy |
-| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_QUALIFIED_UNCERTAINTY`, `UNCERTAINTY_NOT_APPLICABLE`, `UNCERTAINTY_APPLICABILITY_UNKNOWN`, `UNCERTAINTY_UNBOUND`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`) |
+| `NOT_EVALUATED` | `UNKNOWN` (`OUT_OF_MODEL_SCOPE` for geometry outside the model) | no decision; `reason` says why: no data (`NO_SAVED_RUN`, `NO_MOUNT_STATED`, `NO_QUALIFIED_UNCERTAINTY`, `UNCERTAINTY_NOT_APPLICABLE`, `UNCERTAINTY_APPLICABILITY_UNKNOWN`, `UNCERTAINTY_UNBOUND`, `NO_ASSEMBLY_PLAN`, `UNINTERPRETED_DECLARATION`), no limit in scope (`NO_LIMIT_IN_SCOPE`, `SCOPE_ATTRIBUTE_UNKNOWN`), outside the model, an unresolved boundary (`BOUNDARY_UNRESOLVED`) |
 | `NOT_APPLICABLE` | `NOT_APPLICABLE` | the rule does not concern the subject (an asphere rule on a sphere, no requirement stated) |
 
 Nothing missing is ever reported as `PASS`. An interval value passes only when every value in it meets the limit.
@@ -119,7 +123,8 @@ outline radius + 0.5 mm, a blank 1 mm larger before final edging), minimum thick
 diameter over centre thickness. Per surface: clear-aperture margin and clear over physical diameter. Per surface and
 domain, `CLEAR` (the clear aperture) and `MACHINED` (to the surface's own edge, else the outline): largest slope
 angle, smallest concave local radius, vertex radius over domain diameter, largest aspheric departure and departure
-slope, number of inflections. Requested tolerances from `--requirements` or `--spec` are screened against typical
+slope, number of inflections. A stated [polishing overrun](#chamfers-and-polishing-overrun) adds the domain `OVERRUN`.
+Requested tolerances from `--requirements` or `--spec` are screened against typical
 capabilities: centre thickness, outline, radius, form PV and slope error.
 
 - Surfaces: `PLANE`, `SPHERE`, `CONIC`, `EVEN_ASPHERE`. Derivatives are analytic. At the endpoint of a conic,
@@ -135,9 +140,10 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
 - Surface facts are certified, not just sampled. Each largest or smallest value (slope, local radius, departure,
   departure slope, sag range) starts from 257 samples refined by golden-section search. A branch-and-bound search
   then bounds it with outward-rounded interval arithmetic on the analytic profile and its derivatives. The value is
-  `EXACT` when the certified bound meets the attained value to rounding level. Otherwise the row is `BOUNDED`
-  between the attained value and the certified bound (`NOT_TIGHT`), and a limit inside that interval is not
-  decided. A narrow feature between two samples can therefore not pass unseen.
+  `EXACT` when the certified bound meets the attained value to rounding level, at most 1e-6 of the value. Otherwise
+  the row is `BOUNDED` between a certified value at the attained point and the certified bound (`NOT_TIGHT`), and a
+  limit inside that interval is not decided. Rounding noise can leave a surface `BOUNDED` this way where its profile
+  runs almost vertical, as an exact hemisphere's does at its rim. A narrow feature between two samples can therefore not pass unseen.
 - Inflections are certified sign changes of the tangential curvature: each listed radius holds exactly one. If a
   stretch of the profile cannot be decided, the count is `BOUNDED` [proven, upper] (`INFLECTION_UNDECIDED`), and a
   limit of 0 passes only when the upper bound is 0. A form whose curvature sign cannot be decided leaves
@@ -150,7 +156,45 @@ capabilities: centre thickness, outline, radius, form PV and slope error.
   certified lower bound and the attained value (`NOT_TIGHT`).
 - `UNRESOLVED` (row `NOT_EVALUATED`) remains for a value that is not finite (a vertical tangent) or not defined.
 - Out of model scope: cylindrical, toroidal, Zernike, XY and biconic surfaces, axicon terms and thin lenses
-  (`OUT_OF_MODEL_SCOPE`). The nominal `check` measures glass at the outline before chamfering. For explicit rims use `pose`.
+  (`OUT_OF_MODEL_SCOPE`). A Project states no chamfer, so `check` measures the glass before chamfering unless the
+  requirements or the spec state one ([below](#chamfers-and-polishing-overrun)). For explicit rims use `pose`.
+
+#### Angles of incidence on coatings
+
+With a saved run as the source (`dfx check RUN`), two metrics per air-to-glass surface come from the rays the run
+recorded in `ray_data.json`: the chief ray and the pupil rays of every path, over all sources and wavelengths. Nothing is
+traced again. The normal is that of the surface the Project states, at the recorded point.
+
+- `coating_incidence_deg`: the largest angle in air between a ray and the normal. Light that comes through the glass
+  counts with the angle it leaves at, so both faces of a lens read alike.
+- `coating_range_excess_deg`: how far the angles leave the range `valid_aoi_deg` of the surface's own coating record.
+  The Engine compares only the chief ray with that range. A record with one design angle states no range
+  (`COATING_STATES_ONE_ANGLE`).
+
+`public-screening` asks for at most 30° on anti-reflection coated and uncoated surfaces (`FAB.AOI.MAX`, the ±30° for
+which one supplier specifies its broadband coatings) and for no excess over the coating's own range (`FAB.AOI.RANGE`).
+Both are `ADVISORY`. Mirrors, beam splitters, filters and polarisers have no public limit of this kind: their row is
+`DISABLED`.
+
+The value holds for the recorded rays. The outermost pupil rays of a Gaussian beam lie near 1.2 beam radii, not at the edge
+of the clear aperture. `details` gives the largest ray height next to the clear radius, so you can see how much of the
+aperture was sampled. The row is `NOT_EVALUATED` without a run (`NO_SAVED_RUN`), for a run of another version of the
+Project (`RUN_NOT_CURRENT`) and where no ray crosses the surface (`NO_RAY_AT_SURFACE`).
+
+Where some rays are missing, the value is `BOUNDED` from below: it can break a limit, never meet it. That is so when the
+run recorded its chief rays only, not every source, or only some rays of an extended emitter, and where the Engine did not
+follow a ray to the surface (`RAYS_NOT_FOLLOWED`). It stops following a pupil ray that next meets another surface than its
+chief ray, for example another lenslet of an array, or a large lens behind a small one it misses.
+
+#### Clear aperture against the mount
+
+`mount_aperture_margin_mm` is half the difference between the free diameter the mount leaves in front of a surface and
+the surface's clear-aperture diameter, with both concentric. It is negative where the mount covers part of the clear
+aperture, which `FAB.CA.MOUNT.MIN` reports as `ADVISORY`. A Project does not hold its mounts, so the opening comes from
+the requirements file ([`mount_opening_diameter_mm`](#requirements): the bore of the seat, spacer or retaining ring),
+else from the clear aperture that an assembly plan's mount states for the catalog lens it holds. Without either the row
+is `NOT_EVALUATED` `NO_MOUNT_STATED`. It checks the light path only: seat width, contact stress and decentring are not
+in it.
 
 ### DFA: optical bodies and assembly plans
 
@@ -175,6 +219,17 @@ overlap, light-path contact and plan errors (`DFA.PLAN_ERRORS`) are `HARD`; the 
 `MANUAL`. A check the plan did not evaluate widens a count to an interval, so a limit of 0 is never met silently.
 Without a plan the plan rows are `NOT_EVALUATED` `NO_ASSEMBLY_PLAN`; a plan of another Project is
 `PLAN_PROJECT_MISMATCH`.
+
+`plan_insertion_blocked_count` takes the plan's own assembly order. For each post holder, post and mount it counts the
+parts set earlier, its own carrier excepted, that stand in the space it passes when lowered straight down to its
+place. A final layout can be free of collisions and still fail this, for example where a wide mount set first reaches
+over the place of a later holder. Bodies are the boxes the Engine checks layouts with. A count therefore says that a box
+is in the way, which a tilted path or another order may avoid, and `DFA.PLAN_INSERTION` asks for a review (`MANUAL`).
+Sideways and threaded insertion are not modelled, and lenses in a barrel are not in a plan.
+
+Access for tools and adjustment (`plan_access_region_blocked_count`) is defined and not evaluated: no Project, plan or
+mechanical document states where a hand, a key or an adjuster needs room. Its rule `DFA.PLAN_ACCESS` is a `DISABLED` gap
+that appears in the coverage only.
 
 ### DFT: surface form test
 
@@ -218,6 +273,9 @@ repeatability figure is never used as U.
   whose `subjects` (when given) name the surface, gives a number. If a predicate fails or the subject is not listed,
   the row is `NOT_EVALUATED` `UNCERTAINTY_NOT_APPLICABLE`. If the context lacks an attribute, the row is
   `NOT_EVALUATED` `UNCERTAINTY_APPLICABILITY_UNKNOWN`, or an interval when another method's U applies.
+  An `applies_to` that no surface can fail (such as `test_diameter_mm` `(0,)` alone) with no `subjects` is used as
+  stated, for every surface the method can measure. The report's `notices` and the `warnings` of `dfx profile
+  validate` then name the method, so that a U qualified on one part is not taken for a general one by oversight.
 
 A bounded surface fact decides a predicate only when its certified bound does. An inflection count fails once one
 inflection is proven and passes only when none is possible.
@@ -313,8 +371,11 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
            "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "definition": "TOTAL",
                                         "test_domain": {"diameter_mm": "36"}},
                                "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
-                               "radius_tolerance": {"percent": "0.1"}},
-                        "*": {"form": {"text": "3/ 2(0.5)"}}}}
+                               "radius_tolerance": {"percent": "0.1"},
+                               "polishing_overrun_mm": "1.5",
+                               "mount_opening_diameter_mm": "37"},
+                        "*": {"form": {"text": "3/ 2(0.5)"},
+                              "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
   }
 }
 ```
@@ -335,14 +396,53 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
   attribute `slope_window_mm`). The bundled limits hold over 1 mm: a request over another window, or with no
   `window_mm`, is `NOT_EVALUATED` (`NO_LIMIT_IN_SCOPE` or `SCOPE_ATTRIBUTE_UNKNOWN`), never `PASS`. A lens spec
   from `cad export` has no slope-error field; a slope tolerance inside its `3/` text stays uninterpreted.
+- `chamfer` and `polishing_overrun_mm` are described [below](#chamfers-and-polishing-overrun).
+- `mount_opening_diameter_mm` is the free diameter the mount leaves in front of the surface
+  ([Clear aperture against the mount](#clear-aperture-against-the-mount)). State it once for a barrel under `defaults`,
+  `"surfaces": {"*": {"mount_opening_diameter_mm": "19"}}`.
 - A `text` (fringes, waves, an ISO 10110 `3/` indication) is carried as a declaration and never interpreted: a metric
   that needs a number reports `UNINTERPRETED_DECLARATION`. The same holds for the ISO code texts of `--spec`.
 - A field the requirements file states replaces the spec's value of the same field; every value records its source.
   An invalid file is refused `REQUIREMENTS_INVALID` with every problem listed.
 
+### Chamfers and polishing overrun
+
+Both are optional and stated per surface. A design that states neither gets the same rows as before.
+
+`chamfer` is the protective chamfer where the surface meets the cylindrical edge:
+`{"width_mm": "0.3", "angle_deg": "45"}`, or `"none"` for an edge stated to have none. The spec of `cad export` has the
+same field, which `check --spec` reads. It means what the drawing's callout says: `width_mm` is the width of the
+chamfer's face and `angle_deg` its angle to the optical surface where the two meet. So 0.3 mm at 45° takes
+0.3 sin 45° = 0.212 mm off the edge of a plane face, a little more or less on a curved one.
+
+- **What it is deducted from:** the edge thickness (`edge_thickness_mm`), then what the chamfers leave of the
+  cylindrical edge, and the minimum thickness, searched over the chamfered section. The details list each chamfer with
+  its source, its length along the edge (`axial_mm`) and across the surface (`radial_mm`).
+- **What it is not deducted from:** the oversize blank, which is not chamfered yet, the clear-aperture margin and the
+  surface domains. The edge thickness on the `cad export` drawing and in the `export manufacturing` table is also the
+  one before chamfering.
+- It is deducted at its nominal width. The spec's `width_tolerance_mm` is not added. State the largest width to screen
+  the worst case.
+- Only round, rotationally symmetric parts are modelled. On another part, or where the chamfer would not meet both the
+  surface and the edge, the row is `BOUNDED` from above by the thickness without the chamfer
+  (`CHAMFER_NOT_MODELLED`): a limit above that thickness still fails, and none passes.
+- `public-screening` limits the finished edge only for `CNC_ASPHERE` and `PRECISION_GLASS_MOLDING` (`FAB.ET.MIN`). It
+  checks a conventionally polished lens on its oversize blank and has no rule for the minimum thickness, so a chamfer on
+  an all-spherical lens changes no row there. [Your own profile](#your-own-limits) can add these limits.
+- `bevel_width_mm` of `dfx pose` is another quantity: the radial width of a bevel on an explicit rim.
+
+`polishing_overrun_mm` is how far the polishing tool runs beyond the clear aperture, measured radially. It adds the
+domain `OVERRUN`, from the axis to the clear radius plus this width, with the same metrics as `CLEAR` and `MACHINED`
+(`L1/S1@OVERRUN`). An overrun past the outline continues the surface's formula, as on an oversize blank, and the details
+say by how much (`beyond_outline_mm`). One that leaves the surface's own edge for the flat annulus is
+`OUT_OF_MODEL_SCOPE` (`OVERRUN_BEYOND_SURFACE`).
+
+`public-screening` states no limits for `OVERRUN`, so its rows are `NOT_EVALUATED` `NO_LIMIT_IN_SCOPE` and give the
+measured values only. To decide them, add limit rows with `domain` `OVERRUN` in [your own profile](#your-own-limits).
+
 ## The bundled profile
 
-`public-screening` 2026.12.1 is a public-data screening, not supplier approved. Each limit is a published typical
+`public-screening` 2026.12.2 is a public-data screening, not supplier approved. Each limit is a published typical
 capability, a published instrument range or a stated screening assumption, with its sources; a derived row
 (`DERIVED_SCREENING`) states the assumption it rests on. It carries no expanded uncertainty, so the `T / (2U)` rule
 is `NOT_EVALUATED` until you add one. Rows marked `DISABLED` are scopes with no public source; they give no row and
@@ -377,7 +477,8 @@ The tables are `profile.csv` (`field,value`), `sources.csv`, `processes.csv`, `m
 `expanded_uncertainty_applies_to` holds `attribute=predicate` pairs separated by `;` (for example
 `surface_shape=CONIC|EVEN_ASPHERE;test_diameter_mm=[0,40]`) and `expanded_uncertainty_subjects` a `|` list.
 `PROFILE.md` is a generated view and never read. Export, import and export again is byte-identical. Import refuses
-an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file, row and column).
+an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALID`, with file, row and column). An
+export of an earlier Kit without the `coating_kind` column still imports.
 
 - An edited export is a complete `BASE` profile: use it with `--profile`. When you change limits, set `status` in
   `profile.csv` and the changed rows' `basis` to `USER_DEFINED` or `SUPPLIER_STATED`; a `PUBLIC_SCREENING` layer
@@ -405,6 +506,12 @@ an unknown or missing column, an unknown file or a malformed cell (`TABLE_INVALI
 - `policy`: `HARD` (a miss is `FAIL`), `ADVISORY` (`ADVISORY`), `MANUAL` (`MANUAL_REVIEW`), `DISABLED` (not
   evaluated; listed in coverage).
 
+## Worked example: hard to make, hard to assemble
+
+The case [dfx-review](../../cases/dfx-review/README.md) is a two-lens condenser whose optical target is met and whose glass
+is a poor candidate for manufacture. Its page runs `dfx check` on the saved run with the retaining rings of its barrel
+and shows the rows it gets.
+
 ## Worked example: made, but not verifiable
 
 `docs/examples/dfx/` holds a plano-convex conic asphere in N-BK7 (`project.json`: R 50 mm, conic −0.1, centre
@@ -422,11 +529,13 @@ Both families are selected; DFA appears in coverage only. Summary from `dfx.md`:
 
 | family | rows | status | PASS | NOT_EVALUATED | NOT_APPLICABLE |
 | --- | --- | --- | --- | --- | --- |
-| DFM | 24 | PASS | 15 | 0 | 9 |
+| DFM | 27 | UNKNOWN | 15 | 3 | 9 |
 | DFT | 6 | UNKNOWN | 4 | 1 | 1 |
 
-Every DFM row that applies passes, for example edge thickness 1.84459 mm ≥ 1.0 mm, departure slope 1.95054 µm/mm ≤
+Every measured DFM row passes, for example edge thickness 1.84459 mm ≥ 1.0 mm, departure slope 1.95054 µm/mm ≤
 2 µm/mm over the machined domain, form PV 700 nm ≥ 632.8 nm (the precision-grade typical), all under `CNC_ASPHERE`.
+The other three, two on the angles of incidence and one on the mount, are `NOT_EVALUATED`: the Project alone holds no
+traced rays and no mount.
 The DFT rows of S1:
 
 | rule | measured | limit | outcome | reason |
@@ -449,7 +558,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --requirements docs/examp
 | --- | --- | --- | --- | --- |
 | `DFT.FORM_TUR.MIN` | 3.5 | ≥ 4 (`MANUAL`) | MANUAL_REVIEW | `LIMIT_NOT_MET` |
 
-T / (2U) = 700 nm / 200 nm = 3.5, below the 4:1 rule. DFM succeeds while DFT cannot verify the specification with
+T / (2U) = 700 nm / 200 nm = 3.5, below the 4:1 rule. The glass can be made while DFT cannot verify the specification with
 this method: relax the form tolerance, qualify a better method, or accept a lower ratio by review. The report's
 profile is now `my-metrology` 1, `USER_DEFINED`, layered on `public-screening`. Both runs exit 0; add
 `--fail-on unknown` to make either exit 1.

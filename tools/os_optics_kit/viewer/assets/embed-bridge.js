@@ -196,11 +196,12 @@
           if (seq !== challengeSeq) return;
           var caps = capabilities(), ready = {page: pageKind()};
           if (caps.length) ready.capabilities = caps;
-          if (caps.indexOf('layout') >= 0 && currentLayout()) ready.layout = currentLayout();
           // the Live page names its default example (a short read of the example list: never a computation)
           (caps.indexOf('examples') >= 0 ? exampleInfo() : Promise.resolve(null)).then(function (ex) {
             if (seq !== challengeSeq) return;
             if (ex) ready.example = ex;
+            // read now: the host may have set the layout while the example list was read
+            if (caps.indexOf('layout') >= 0 && currentLayout()) ready.layout = currentLayout();
             post('os-optics.ready', ready);
             emit('os-optics:authenticated', {origin: origin});
             pollSelection();

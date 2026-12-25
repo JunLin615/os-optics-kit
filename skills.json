@@ -13,8 +13,8 @@
     "description": "Local optical design and simulation with os-optics and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 889,
-    "sha256": "64d0d372363e223d29a553cb722357dc04de9788aefbeafd21474aeebcfa2425"
+    "tokens": 900,
+    "sha256": "f1c802af793a6ba0d4b3226dcf1fb218cc2450eefd2a687e066c24c2a649eb5b"
   },
   "references": [
     {
@@ -30,6 +30,18 @@
       "sha256": "091c0de7ddc4f7efa93601c49052c42dd5a83d2be002889a21fde921803af246"
     },
     {
+      "name": "barrel",
+      "kind": "tool",
+      "description": "Put a provisional opaque barrel (straight or stepped, lips, baffles) around a coaxial lens or lens group as a derived Project, and measure per field and wavelength which light it takes.",
+      "version": "0.1.0",
+      "command": "os-optics-kit barrel",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "tools/barrel.md",
+      "pages": [],
+      "tokens": 779,
+      "sha256": "a1c054758c7587216740b9ae985dc4f6177a523122cbdaba888878f7aa280aec"
+    },
+    {
       "name": "cad",
       "kind": "tool",
       "description": "Import STEP, IGES or STL parts into a native Project or a bench (optics as exact surfaces with a named glass, mechanics as opaque facets); export a Project's lenses as STEP solids with toleranced ISO 10110 drawings (PDF, DXF).",
@@ -40,8 +52,8 @@
       "pages": [
         "tools/cad/export.md"
       ],
-      "tokens": 895,
-      "sha256": "5b56b916d87f5411a42e6fd91e9f062abb5d3d1677a4eb8c755caedb83ea761c"
+      "tokens": 896,
+      "sha256": "c8f2146a19ac215bd0638815140bfc864bde3fb254d4fae1a303ca9fef51f48e"
     },
     {
       "name": "candidates",
@@ -122,28 +134,30 @@
     {
       "name": "delivery-depth",
       "kind": "workflow",
-      "description": "Choose how deep a design goes from the user's intent - their requirements, the assumptions the work needs and your own optional improvements kept apart; the lightest credible delivery; deepen only where needed; stop when the requested outcome is supported.",
-      "version": "0.2.0",
+      "description": "Choose how deep a design goes from the user's intent - requirements, assumptions and optional extras kept apart; stop when the requested outcome is supported.",
+      "version": "0.3.0",
       "command": "none",
       "requires": "none",
       "path": "workflows/delivery-depth.md",
-      "pages": [],
+      "pages": [
+        "workflows/delivery-depth/intake-notes.md"
+      ],
       "tokens": 899,
-      "sha256": "8cde530e225624d76ab472024b6cb7255c9f43f2c1dd6eed8cc5cf95d9c706d7"
+      "sha256": "000e51d122dbde3a96ffe0d0e1608b3d8f7551a11e928f7bc7f93f8d4e826e74"
     },
     {
       "name": "design-team",
       "kind": "workflow",
       "description": "Lead a long optical design with a team, independent reviews, continued exploration and private learning.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "command": "os-optics-kit team",
       "requires": "none",
       "path": "workflows/design-team.md",
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 871,
-      "sha256": "b5ccf71bd7be1fcfbebd5109dce5c9f065d6c76fdfdbaa711025644ca5fd58a1"
+      "tokens": 895,
+      "sha256": "acd9f7ede732afa22805820b868566a13b5b76cebd92b7b1366082fcf4ca66db"
     },
     {
       "name": "design-tree",
@@ -158,7 +172,7 @@
         "workflows/design-tree/refusals.md"
       ],
       "tokens": 900,
-      "sha256": "f37a7bc0cb02397bedaaf8d822e991a53d0e68257b7e463852a3c65d342d1abd"
+      "sha256": "71ffe00381ea685f8b269882c11f2610dbdeec295c0065d8e3dd6ff1815183d3"
     },
     {
       "name": "dfx",
@@ -172,8 +186,8 @@
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
-      "tokens": 888,
-      "sha256": "873fe7f42bb749f97e6a05cad4d6d0c69016b7f19d5957f862e81f60d4ecaec8"
+      "tokens": 900,
+      "sha256": "723cb237da089504f5a29fb75afc4d2189ad25256eaa637c7425619a84bcd467"
     },
     {
       "name": "edit",
@@ -190,18 +204,19 @@
     {
       "name": "export",
       "kind": "tool",
-      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log of what it states exactly, approximately or not at all.",
-      "version": "0.3.0",
+      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.",
+      "version": "0.4.0",
       "command": "os-optics-kit export",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/export.md",
       "pages": [
+        "tools/export/compare.md",
         "tools/export/manufacturing.md",
         "tools/export/pieces.md",
         "tools/export/tolerance-report.md"
       ],
-      "tokens": 877,
-      "sha256": "5e4631a2cf268029e5f93e8d80020eebd1b6b796e0e0d4b40701ef70c5bc0da6"
+      "tokens": 894,
+      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb"
     },
     {
       "name": "fans",
@@ -212,8 +227,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/fans.md",
       "pages": [],
-      "tokens": 896,
-      "sha256": "f53ae21f1a580f169bc51000969703ed4fa057f9f92ff97f5bb6bc28872f7678"
+      "tokens": 894,
+      "sha256": "2620c1c8a92aa9193f88a796e1ef3a8b5a910c39a9e41af0f4451ca6959a31d3"
     },
     {
       "name": "field",
@@ -226,8 +241,8 @@
       "pages": [
         "tools/field/stop.md"
       ],
-      "tokens": 897,
-      "sha256": "b7abd39936f6ad5bfcebce3802c7b54d581dcdaca9d15faaaac425173b4ffaf8"
+      "tokens": 898,
+      "sha256": "1fea9b7092c48404aa2ead6a978a0fe34d9edd37b158f661c7918886dfa4021d"
     },
     {
       "name": "field-points",
@@ -416,16 +431,16 @@
     {
       "name": "optical-review",
       "kind": "workflow",
-      "description": "An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional diagnosis, fair-evaluation and exploration methods and experiments proposed rather than run.",
-      "version": "0.2.0",
+      "description": "An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional methods and experiments proposed rather than run.",
+      "version": "0.3.0",
       "command": "os-optics-kit team review",
       "requires": "none",
       "path": "workflows/optical-review.md",
       "pages": [
         "workflows/optical-review/methods.md"
       ],
-      "tokens": 759,
-      "sha256": "28703b99cf3fff2959d3be6a9377f2ad0d6dce622239fe4538072eb3e6c0b4db"
+      "tokens": 899,
+      "sha256": "d1884e51d5e520b84d248e6955855437a54b766249a63a2edbd7680b677822cb"
     },
     {
       "name": "optimize",
@@ -491,8 +506,8 @@
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
-      "tokens": 880,
-      "sha256": "7b7c9499dc49065371a2a3b5a38742ad3190357f7f6f9ad81e5cfaac01c8df71"
+      "tokens": 895,
+      "sha256": "5acb22d1ce88a2c6c1e66bc004f17713f3af1b24a190aa9eac380ff51aeff4c4"
     },
     {
       "name": "report",
@@ -513,13 +528,13 @@
       "name": "requirement",
       "kind": "tool",
       "description": "The requirements of a workspace used outside an agent host - list them, start one with a name and a statement, choose the current one, edit its name and statement; each requirement owns one design tree.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit requirement",
       "requires": "none",
       "path": "tools/requirement.md",
       "pages": [],
-      "tokens": 750,
-      "sha256": "faacd6a2c8e4cbf1ca918ce5e49e787fe470cfe1ec2478318d9452f877da8e8a"
+      "tokens": 816,
+      "sha256": "223bc2b33bc9899cba48361ad26fec9d02c68ee2bc9c8afa77adc24cc54611c5"
     },
     {
       "name": "run-case",
@@ -574,8 +589,8 @@
         "tools/study/recipe.md",
         "tools/study/session.md"
       ],
-      "tokens": 900,
-      "sha256": "0a7ca46740c01bf59efd3f891c19a5f1b9d56c2cb76688ff284ca6a0ecb9e7e9"
+      "tokens": 895,
+      "sha256": "3595873d0111a33d0f0c925a58e225309bf2505394beae0109748a3c9ceb420f"
     },
     {
       "name": "summary",
@@ -586,8 +601,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/summary.md",
       "pages": [],
-      "tokens": 633,
-      "sha256": "f705b7747876c7d74c54bd967a50c58fcefd8dc65f29109af168af1e6bf5953c"
+      "tokens": 657,
+      "sha256": "eae793297400151e330647e9c1ae4679c45a38282de57c245752673dd5ac2248"
     },
     {
       "name": "sweep",
@@ -612,8 +627,8 @@
       "pages": [
         "tools/team/record.md"
       ],
-      "tokens": 900,
-      "sha256": "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06"
+      "tokens": 896,
+      "sha256": "4b6a8882d550b599170c886ed9de2ea2f5f1a2d98bf5e38c3542dcc543c0905a"
     },
     {
       "name": "tolerance",
@@ -627,8 +642,8 @@
         "tools/tolerance/compensation.md",
         "tools/tolerance/physical-groups.md"
       ],
-      "tokens": 815,
-      "sha256": "1376205ff0a057f3f53ba3f5f9db6193a81cc0a333b789e3c5140bd03ec0bd3b"
+      "tokens": 896,
+      "sha256": "cce6a6e7e710de5bd077979d1e84015c190d46aee0e88227e0852ec2ce960d96"
     },
     {
       "name": "view",
@@ -651,8 +666,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/zoom.md",
       "pages": [],
-      "tokens": 898,
-      "sha256": "93f4ceb80e09909fd28498e0019fa6dc8d27e9b0b9a60adf5dd141a70376bf7b"
+      "tokens": 899,
+      "sha256": "e5cd5ddbd6fb94f03d626a739b086d5f4bf5d937e90fa8f116005b2a5e2983d1"
     },
     {
       "name": "zos",
@@ -670,13 +685,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "64d0d372363e223d29a553cb722357dc04de9788aefbeafd21474aeebcfa2425",
-      "tokens": 889
+      "sha256": "f1c802af793a6ba0d4b3226dcf1fb218cc2450eefd2a687e066c24c2a649eb5b",
+      "tokens": 900
     },
     {
       "path": "commands.md",
-      "sha256": "1cd6853cf1320e4647441643f9811e2369e1b5c3e5043ef5afea8e56718d74f2",
-      "tokens": 900
+      "sha256": "b3d8d6b97310e134d34945665ffa52699c07eceeb658ae4a624174292bf15341",
+      "tokens": 897
     },
     {
       "path": "contrib/contrib-case.md",
@@ -724,14 +739,19 @@
       "tokens": 764
     },
     {
+      "path": "tools/barrel.md",
+      "sha256": "a1c054758c7587216740b9ae985dc4f6177a523122cbdaba888878f7aa280aec",
+      "tokens": 779
+    },
+    {
       "path": "tools/cad.md",
-      "sha256": "5b56b916d87f5411a42e6fd91e9f062abb5d3d1677a4eb8c755caedb83ea761c",
-      "tokens": 895
+      "sha256": "c8f2146a19ac215bd0638815140bfc864bde3fb254d4fae1a303ca9fef51f48e",
+      "tokens": 896
     },
     {
       "path": "tools/cad/export.md",
-      "sha256": "d1a3853926d6b017c5cf0eb9932d21b46a11b0073526921bf96144be70112a35",
-      "tokens": 691
+      "sha256": "7d337f025b4ba0ef1811a8b9c28bcca33fe141e68d552c5037b7d59aea5fc4bf",
+      "tokens": 757
     },
     {
       "path": "tools/candidates.md",
@@ -750,8 +770,8 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "873fe7f42bb749f97e6a05cad4d6d0c69016b7f19d5957f862e81f60d4ecaec8",
-      "tokens": 888
+      "sha256": "723cb237da089504f5a29fb75afc4d2189ad25256eaa637c7425619a84bcd467",
+      "tokens": 900
     },
     {
       "path": "tools/dfx/pose.md",
@@ -760,8 +780,8 @@
     },
     {
       "path": "tools/dfx/profile.md",
-      "sha256": "db7ffca6c42007880f58d6e7533fa57ab0b9b7bb4232bb6e941ee03f7b9bd794",
-      "tokens": 899
+      "sha256": "dfb650ac72547790833bf8f25fba0ec6a6270b362747973ea74f14f2622770f9",
+      "tokens": 900
     },
     {
       "path": "tools/edit.md",
@@ -770,13 +790,18 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "5e4631a2cf268029e5f93e8d80020eebd1b6b796e0e0d4b40701ef70c5bc0da6",
-      "tokens": 877
+      "sha256": "03c011dd193474405c0185a50c154ff9e81bf331cdaab246b90fd7b1aa7850eb",
+      "tokens": 894
+    },
+    {
+      "path": "tools/export/compare.md",
+      "sha256": "dd314b08188287ab77bd2cc5d4093488cc09e40ffc2347c2da7472fa000096f4",
+      "tokens": 735
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "7b98ac39ed634e315f0c76e8177d9e0612f82ae247c46059fa91ac3c1cc0c908",
-      "tokens": 872
+      "sha256": "a354d82c860ffea7112b36ec03b7c7ad3efeb5d0bed4b6a9b8003677dfe5d221",
+      "tokens": 899
     },
     {
       "path": "tools/export/pieces.md",
@@ -790,8 +815,8 @@
     },
     {
       "path": "tools/fans.md",
-      "sha256": "f53ae21f1a580f169bc51000969703ed4fa057f9f92ff97f5bb6bc28872f7678",
-      "tokens": 896
+      "sha256": "2620c1c8a92aa9193f88a796e1ef3a8b5a910c39a9e41af0f4451ca6959a31d3",
+      "tokens": 894
     },
     {
       "path": "tools/field-points.md",
@@ -815,8 +840,8 @@
     },
     {
       "path": "tools/field.md",
-      "sha256": "b7abd39936f6ad5bfcebce3802c7b54d581dcdaca9d15faaaac425173b4ffaf8",
-      "tokens": 897
+      "sha256": "1fea9b7092c48404aa2ead6a978a0fe34d9edd37b158f661c7918886dfa4021d",
+      "tokens": 898
     },
     {
       "path": "tools/field/stop.md",
@@ -895,8 +920,8 @@
     },
     {
       "path": "tools/node/solutions.md",
-      "sha256": "1cc1dff25b7a2c04cf65563fba4e30b2d6cc9edbe66a7623082f318d4af2b6d7",
-      "tokens": 856
+      "sha256": "9f11f836396fc69a06468e68d994c3b1c47370d9b19dac4c81c4c6c973c14ac6",
+      "tokens": 899
     },
     {
       "path": "tools/optimize.md",
@@ -940,8 +965,8 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "7b7c9499dc49065371a2a3b5a38742ad3190357f7f6f9ad81e5cfaac01c8df71",
-      "tokens": 880
+      "sha256": "5acb22d1ce88a2c6c1e66bc004f17713f3af1b24a190aa9eac380ff51aeff4c4",
+      "tokens": 895
     },
     {
       "path": "tools/report.md",
@@ -960,8 +985,8 @@
     },
     {
       "path": "tools/requirement.md",
-      "sha256": "faacd6a2c8e4cbf1ca918ce5e49e787fe470cfe1ec2478318d9452f877da8e8a",
-      "tokens": 750
+      "sha256": "223bc2b33bc9899cba48361ad26fec9d02c68ee2bc9c8afa77adc24cc54611c5",
+      "tokens": 816
     },
     {
       "path": "tools/sensitivity.md",
@@ -980,8 +1005,8 @@
     },
     {
       "path": "tools/study.md",
-      "sha256": "0a7ca46740c01bf59efd3f891c19a5f1b9d56c2cb76688ff284ca6a0ecb9e7e9",
-      "tokens": 900
+      "sha256": "3595873d0111a33d0f0c925a58e225309bf2505394beae0109748a3c9ceb420f",
+      "tokens": 895
     },
     {
       "path": "tools/study/budget.md",
@@ -1000,8 +1025,8 @@
     },
     {
       "path": "tools/summary.md",
-      "sha256": "f705b7747876c7d74c54bd967a50c58fcefd8dc65f29109af168af1e6bf5953c",
-      "tokens": 633
+      "sha256": "eae793297400151e330647e9c1ae4679c45a38282de57c245752673dd5ac2248",
+      "tokens": 657
     },
     {
       "path": "tools/sweep.md",
@@ -1010,23 +1035,23 @@
     },
     {
       "path": "tools/team.md",
-      "sha256": "ad15621d921e8f6f261d24b2d4eb753536120ccc3fb66e7bafe47b561f5bad06",
-      "tokens": 900
+      "sha256": "4b6a8882d550b599170c886ed9de2ea2f5f1a2d98bf5e38c3542dcc543c0905a",
+      "tokens": 896
     },
     {
       "path": "tools/team/record.md",
-      "sha256": "bafcd27d07240a9b0a3055beee472d85ce7e8688805ef3693e0b00accb1c52f8",
-      "tokens": 853
+      "sha256": "7f06fb67b78ff8ee70a36d3e75eff36e1a26b96c2d6ff52a220d2a3c3534ff2d",
+      "tokens": 900
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "1376205ff0a057f3f53ba3f5f9db6193a81cc0a333b789e3c5140bd03ec0bd3b",
-      "tokens": 815
+      "sha256": "cce6a6e7e710de5bd077979d1e84015c190d46aee0e88227e0852ec2ce960d96",
+      "tokens": 896
     },
     {
       "path": "tools/tolerance/compensation.md",
-      "sha256": "363117954c1b92090a8bbc0b435c0e5425d6940fb07fbe7f0a25748fcb38ded6",
-      "tokens": 866
+      "sha256": "1b0be5969bc7b1fc7e966e0c08f5ee18b7c97aa52b12c178e05744ab2874c447",
+      "tokens": 876
     },
     {
       "path": "tools/tolerance/physical-groups.md",
@@ -1040,8 +1065,8 @@
     },
     {
       "path": "tools/zoom.md",
-      "sha256": "93f4ceb80e09909fd28498e0019fa6dc8d27e9b0b9a60adf5dd141a70376bf7b",
-      "tokens": 898
+      "sha256": "e5cd5ddbd6fb94f03d626a739b086d5f4bf5d937e90fa8f116005b2a5e2983d1",
+      "tokens": 899
     },
     {
       "path": "tools/zos.md",
@@ -1050,13 +1075,18 @@
     },
     {
       "path": "workflows/delivery-depth.md",
-      "sha256": "8cde530e225624d76ab472024b6cb7255c9f43f2c1dd6eed8cc5cf95d9c706d7",
+      "sha256": "000e51d122dbde3a96ffe0d0e1608b3d8f7551a11e928f7bc7f93f8d4e826e74",
       "tokens": 899
     },
     {
+      "path": "workflows/delivery-depth/intake-notes.md",
+      "sha256": "d46001e49778ccf729d23bae97822e2969ed94215d27bc913db616be60ce9e39",
+      "tokens": 624
+    },
+    {
       "path": "workflows/design-team.md",
-      "sha256": "b5ccf71bd7be1fcfbebd5109dce5c9f065d6c76fdfdbaa711025644ca5fd58a1",
-      "tokens": 871
+      "sha256": "acd9f7ede732afa22805820b868566a13b5b76cebd92b7b1366082fcf4ca66db",
+      "tokens": 895
     },
     {
       "path": "workflows/design-team/hosts.md",
@@ -1065,7 +1095,7 @@
     },
     {
       "path": "workflows/design-tree.md",
-      "sha256": "f37a7bc0cb02397bedaaf8d822e991a53d0e68257b7e463852a3c65d342d1abd",
+      "sha256": "71ffe00381ea685f8b269882c11f2610dbdeec295c0065d8e3dd6ff1815183d3",
       "tokens": 900
     },
     {
@@ -1110,8 +1140,8 @@
     },
     {
       "path": "workflows/optical-review.md",
-      "sha256": "28703b99cf3fff2959d3be6a9377f2ad0d6dce622239fe4538072eb3e6c0b4db",
-      "tokens": 759
+      "sha256": "d1884e51d5e520b84d248e6955855437a54b766249a63a2edbd7680b677822cb",
+      "tokens": 899
     },
     {
       "path": "workflows/optical-review/methods.md",

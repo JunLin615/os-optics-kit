@@ -7,8 +7,8 @@ these helpers and add their own analysis (best sample, finite differences, distr
 
 Row columns (``row_from_record``): ``sample_id, outcome, status, state`` (job), ``refused`` (planner or Engine),
 ``observation_power_states`` (plane id to quantity state), ``in_model_scope, execution, execution_outcome``
-(``COMPLETED`` or ``PARTIAL``; empty for a sample without a run), ``budgets_exhausted`` (the budgets a ``PARTIAL`` run
-reached), ``requirements, model_scope_issues, out_of_model_issues, warnings, error_stage, error_code,
+(``COMPLETED`` or ``PARTIAL``; empty for a sample without a run), ``budgets_exhausted`` (the budgets the run
+reached; a ``COMPLETED`` run can list some too), ``requirements, model_scope_issues, out_of_model_issues, warnings, error_stage, error_code,
 error_problems``, ``param:<name>`` and
 ``param:<name>:unit`` per parameter, per target ``target:<id>`` (value in the target unit) with ``:status``, ``:unit``,
 ``:assessment``, ``:issue_codes``, ``:quantity_state``, ``:exact``, ``:value_kind`` (``workflow_common.target_value_use``),

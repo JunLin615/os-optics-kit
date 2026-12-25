@@ -12,8 +12,10 @@ package imports it, except ``export manufacturing``, which reads a requirements 
   the same way;
 * ``interval``: the validated numerics behind them (outward-rounded intervals, derivative enclosures, certified
   extrema in one or more variables, certified sign changes);
-* ``dfm`` (geometry), ``screening`` (requested tolerances against published capability), ``dfa`` (optical-body
-  interference, unit envelopes, assembly-plan findings), ``dft`` (test-method coverage and accuracy): measurements;
+* ``dfm`` (geometry), ``incidence`` (the angles of a saved run's rays on each surface and its coating), ``mounting``
+  (clear apertures against what the mounts leave open), ``screening`` (requested tolerances against published
+  capability), ``dfa`` (optical-body interference, unit envelopes, assembly-plan findings), ``insertion`` (straight
+  insertion in the plan's order), ``dft`` (test-method coverage and accuracy): measurements;
 * ``requirements``: the structured requirements file and the lens spec's declarations, per part and surface;
 * ``profile``: the capability profile (rules, limits, scopes, policies, methods, processes, sources), its validation,
   layering and limit resolution; ``table``: its CSV / Markdown table form and import;

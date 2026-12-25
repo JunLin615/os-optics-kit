@@ -65,6 +65,7 @@ from . import ray_fans
 from . import workflow_common as wc
 from .design_scope import guard_delivery
 from .imaging_results import check_run as check_run
+from .run_configurations import configuration_directory
 
 PROG = "os-optics-kit mtf"
 SCHEMA = "os-optics-kit.mtf"
@@ -113,37 +114,10 @@ def _engine_refusal(exc: Exception, **details: Any) -> wc.WorkflowError:
                             **details)
 
 
-def _configurations(run: Path) -> list[dict[str, Any]] | None:
-    """The configurations of a run of a Project with configurations (its manifest's entries), else ``None``."""
-    from os_optics.local.configurations import is_configurations_manifest
-
-    try:
-        manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not is_configurations_manifest(manifest):
-        return None
-    return [entry for entry in manifest.get("configurations") or [] if isinstance(entry, dict)]
-
-
 def resolve_run(run: str | Path, configuration: str | None = None) -> Path:
-    """The run directory holding the results: ``run`` itself, or ``run/configurations/<id>`` of a run of a Project
-    with configurations (``CONFIGURATION_REQUIRED`` without a ``configuration``, ``CONFIGURATION_UNKNOWN`` for one
-    the run does not hold, also on an ordinary run)."""
+    """The run directory holding the results of ``configuration`` (``run_configurations.configuration_directory``)."""
     guard_delivery("mtf")
-    run = Path(run)
-    if not run.is_dir():
-        raise wc.WorkflowError("RUN_UNREADABLE", f"{run} is not a run directory", run=run.as_posix())
-    entries = _configurations(run)
-    ids = [str(entry.get("configuration_id")) for entry in entries or []]
-    wc.check_configuration(ids, configuration, what=f"the Project of run {run}", run=run.as_posix())
-    if entries is None or configuration is None:
-        return run
-    entry = entries[ids.index(configuration)]
-    if entry.get("manifest_sha256") is None:
-        raise wc.WorkflowError("RUN_UNREADABLE", f"configuration {configuration} of {run} was not written",
-                               run=run.as_posix(), configuration_id=configuration)
-    return run / str(entry.get("directory") or f"configurations/{configuration}")
+    return configuration_directory(run, configuration)
 
 
 def _load(run_dir: Path) -> Any:

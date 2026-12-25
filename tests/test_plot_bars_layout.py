@@ -1,4 +1,5 @@
-"""plot_results.plot_bars keeps long bar labels inside the figure (offline, no Engine run)."""
+"""plot_results.plot_bars keeps long bar labels inside the figure, and the figure's settings to itself (offline, no
+Engine run)."""
 
 import unittest
 
@@ -35,6 +36,16 @@ class PlotBarsLayoutTests(unittest.TestCase):
         renderer = canvas.get_renderer()
         for label in fig.axes[0].get_yticklabels():
             self.assertGreaterEqual(label.get_window_extent(renderer).x0, 0.0)
+
+    def test_a_figure_leaves_the_settings_of_the_process(self):
+        import matplotlib
+
+        matplotlib.use("Agg")  # the kit draws files only: the backend stays selected
+        with TempDir() as tmp, matplotlib.rc_context({"font.size": 17.0, "axes.grid": False, "svg.fonttype": "path"}):
+            before = dict(matplotlib.rcParams)
+            pr.plot_bars(["a", "b"], [1.0, -0.5], "mm", tmp, "bars", title="settings")
+            after = dict(matplotlib.rcParams)
+        self.assertEqual({key: after[key] for key in after if after[key] != before[key]}, {})
 
 
 if __name__ == "__main__":

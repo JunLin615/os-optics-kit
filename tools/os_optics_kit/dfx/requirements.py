@@ -15,8 +15,11 @@ The requirements file (JSON, UTF-8)::
                "surfaces": {"S1": {"form": {"pv": {"value": "100", "unit": "nm"}, "rms": null,
                                             "definition": "IRREGULARITY", "test_domain": {"diameter_mm": "36"}},
                                    "slope_error": {"value": "1", "unit": "um/mm", "window_mm": "1"},
-                                   "radius_tolerance": {"percent": "0.1"}},
-                            "*": {"form": {"text": "3/ 2(0.5)"}}}}
+                                   "radius_tolerance": {"percent": "0.1"},
+                                   "polishing_overrun_mm": "1.5",
+                                   "mount_opening_diameter_mm": "37"},
+                            "*": {"form": {"text": "3/ 2(0.5)"},
+                                  "chamfer": {"width_mm": "0.3", "angle_deg": "45"}}}}
       }
     }
 
@@ -29,8 +32,14 @@ is ``{"percent": x}`` (``±`` x % of the vertex radius) or ``{"mm": x}`` (``±``
 ``{"diameter_mm": x}`` (a centred circle). ``definition`` states what the form PV and RMS cover
 (``model.FORM_DEFINITIONS``): ``"IRREGULARITY"`` (power removed, as ISO 10110-5 irregularity) or ``"TOTAL"`` (the
 whole deviation from the nominal surface, power included); a form tolerance without it finds no limit (a limit row
-states the definition its value holds for). A ``"text"`` (fringes, waves, an ISO 10110 ``3/`` indication) is carried as
-a declaration and never interpreted: a metric that needs a number reports it as ``UNINTERPRETED_DECLARATION``.
+states the definition its value holds for). ``chamfer`` is the protective chamfer where the surface meets the part's
+cylindrical edge, as the lens spec states it (``cad.lens_model.Chamfer``: ``width_mm`` the width of the chamfer face,
+``angle_deg`` its angle to the surface, or ``"none"``); it is a nominal dimension, deducted from the edge and minimum
+thickness (``thickness``). ``polishing_overrun_mm`` is how far the polishing tool runs radially beyond the clear
+aperture: it adds the OVERRUN domain to the surface's measurements (``dfm``). ``mount_opening_diameter_mm`` is the free
+diameter the mount leaves in front of the surface: the bore of its seat, spacer or retaining ring (``mounting``). A ``"text"`` (fringes, waves, an ISO
+10110 ``3/`` indication) is carried as a declaration and never interpreted: a metric that needs a number reports it as
+``UNINTERPRETED_DECLARATION``.
 
 ``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
 ``check_part_keys``. ``defaults`` holds the part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
@@ -39,8 +48,8 @@ then the defaults' ``"*"``; a part field from the part, then the defaults. ``nul
 the layers below it. A ``"*"`` radius tolerance is not applied to a surface without a radius (a plane).
 
 Merging with a lens spec (``for_parts``): the spec's numeric tolerances (centre thickness, outline, radius) are used as
-they are; its ISO 10110 code texts (``3/`` form, ``4/`` centering, ``5/``, ``6/``, roughness, ``0/``-``2/``) are
-carried as uninterpreted declarations. A field the requirements file states (in any layer, ``null`` included)
+they are, and so is its chamfer (without its width tolerance); its ISO 10110 code texts (``3/`` form, ``4/``
+centering, ``5/``, ``6/``, roughness, ``0/``-``2/``) are carried as uninterpreted declarations. A field the requirements file states (in any layer, ``null`` included)
 replaces the spec's value of the same field. Every value records its source (``requirements:parts.L1.surfaces.S1.form``,
 ``spec:parts.L1.surfaces.S1.form``).
 
@@ -66,7 +75,8 @@ SCHEMA_VERSION = 1
 WILDCARD = "*"
 
 PART_FIELDS = ("centre_thickness_tolerance_mm", "outline_tolerance_mm", "surfaces")
-SURFACE_FIELDS = ("form", "slope_error", "radius_tolerance")
+SURFACE_FIELDS = ("form", "slope_error", "radius_tolerance", "chamfer", "polishing_overrun_mm",
+                  "mount_opening_diameter_mm")
 FORM_FIELDS = ("pv", "rms", "definition", "test_domain", "text")
 SLOPE_ERROR_FIELDS = ("value", "unit", "window_mm", "text")
 #: Units a form PV / RMS may be given in, and a slope error.
@@ -181,6 +191,40 @@ class SlopeErrorRequirement:
 
 
 @dataclass(frozen=True)
+class ChamferRequirement:
+    """The protective chamfer stated for a surface's rim (``chamfer.none``: stated to have none) and where."""
+
+    chamfer: lm.Chamfer
+    source: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"width_mm": self.chamfer.width_text, "angle_deg": self.chamfer.angle_deg_text,
+                "text": self.chamfer.text(), "source": self.source}
+
+
+@dataclass(frozen=True)
+class OverrunRequirement:
+    """How far polishing runs beyond the clear aperture (mm, radially) and where it was stated."""
+
+    width_mm: Decimal
+    source: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"width_mm": number_text(self.width_mm), "source": self.source}
+
+
+@dataclass(frozen=True)
+class MountOpeningRequirement:
+    """The free diameter the mount leaves in front of the surface (mm) and where it was stated."""
+
+    diameter_mm: Decimal
+    source: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"diameter_mm": number_text(self.diameter_mm), "source": self.source}
+
+
+@dataclass(frozen=True)
 class Declaration:
     """A requirement text the checker carries without interpreting it (an ISO 10110 code text of the lens spec):
     ``field`` its path in the part (``centering``, ``surfaces.S1.imperfections``)."""
@@ -203,11 +247,17 @@ class SurfaceRequirements:
     slope_error: SlopeErrorRequirement | None = None
     radius_tolerance: Tolerance | None = None
     declarations: tuple[Declaration, ...] = ()
+    chamfer: ChamferRequirement | None = None
+    polishing_overrun: OverrunRequirement | None = None
+    mount_opening: MountOpeningRequirement | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"form": None if self.form is None else self.form.as_dict(),
                 "slope_error": None if self.slope_error is None else self.slope_error.as_dict(),
                 "radius_tolerance": None if self.radius_tolerance is None else self.radius_tolerance.as_dict(),
+                "chamfer": None if self.chamfer is None else self.chamfer.as_dict(),
+                "polishing_overrun": None if self.polishing_overrun is None else self.polishing_overrun.as_dict(),
+                "mount_opening": None if self.mount_opening is None else self.mount_opening.as_dict(),
                 "declarations": [d.as_dict() for d in self.declarations]}
 
 
@@ -416,6 +466,20 @@ def _radius_tolerance(value: Any, path: str, problems: _Problems) -> dict | None
     return {key: number}
 
 
+def _chamfer(value: Any, path: str, problems: _Problems) -> lm.Chamfer | None:
+    if value == "none":
+        return lm.Chamfer(none=True)
+    entry = _keys(value, path, ("width_mm", "angle_deg"), problems, ("width_mm", "angle_deg"))
+    if entry is None or "width_mm" not in entry or "angle_deg" not in entry:
+        return None
+    width = _decimal(entry["width_mm"], f"{path}.width_mm", problems)
+    angle = _decimal(entry["angle_deg"], f"{path}.angle_deg", problems)
+    if angle is not None and angle >= 90:
+        problems.add(BAD_NUMBER, f"{path}.angle_deg", "must be less than 90 degrees (the angle to the surface)")
+        return None
+    return None if width is None or angle is None else lm.Chamfer(number_text(width), number_text(angle))
+
+
 def _surface(entry: Any, path: str, problems: _Problems) -> dict:
     checked = _keys(entry, path, SURFACE_FIELDS, problems)
     if checked is None:
@@ -430,6 +494,10 @@ def _surface(entry: Any, path: str, problems: _Problems) -> dict:
             out[key] = _form(value, f"{path}.form", problems)
         elif key == "slope_error":
             out[key] = _slope_error(value, f"{path}.slope_error", problems)
+        elif key == "chamfer":
+            out[key] = _chamfer(value, f"{path}.chamfer", problems)
+        elif key in ("polishing_overrun_mm", "mount_opening_diameter_mm"):
+            out[key] = _decimal(value, f"{path}.{key}", problems)
         else:
             out[key] = _radius_tolerance(value, f"{path}.radius_tolerance", problems)
     return out
@@ -711,6 +779,15 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
             radius = _from_spec_tolerance(surface_spec.radius_tolerance,
                                           _spec_source(spec, f"surfaces.{sid}.radius_tolerance"))
 
+        chamfer: ChamferRequirement | None = None
+        if "chamfer" in stated:
+            value, source = stated["chamfer"]
+            chamfer = None if value is None else ChamferRequirement(value, source)
+        elif surface_spec is not None and surface_spec.chamfer is not None and spec is not None:
+            chamfer = ChamferRequirement(surface_spec.chamfer, _spec_source(spec, f"surfaces.{sid}.chamfer"))
+        overrun, overrun_source = stated.get("polishing_overrun_mm", (None, ""))
+        opening, opening_source = stated.get("mount_opening_diameter_mm", (None, ""))
+
         surface_declarations: list[Declaration] = []
         if surface_spec is not None and spec is not None:
             for name in ("imperfections", "laser_damage", "roughness"):
@@ -718,8 +795,11 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
                 if text is not None:
                     path = f"surfaces.{sid}.{name}"
                     surface_declarations.append(Declaration(path, text, _spec_source(spec, path)))
-        surfaces[sid] = SurfaceRequirements(sid, form=form, slope_error=slope, radius_tolerance=radius,
-                                            declarations=tuple(surface_declarations))
+        surfaces[sid] = SurfaceRequirements(
+            sid, form=form, slope_error=slope, radius_tolerance=radius, declarations=tuple(surface_declarations),
+            chamfer=chamfer,
+            polishing_overrun=None if overrun is None else OverrunRequirement(overrun, overrun_source),
+            mount_opening=None if opening is None else MountOpeningRequirement(opening, opening_source))
 
     return PartRequirements(element_id=element_id,
                             centre_thickness_tolerance=tolerances["centre_thickness_tolerance"],

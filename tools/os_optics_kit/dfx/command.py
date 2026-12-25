@@ -75,31 +75,36 @@ def tool_identity() -> dict[str, Any]:
 # --------------------------------------------------------------------------------------------- check
 
 def collect(inputs: inp.Inputs, profile: pf.EffectiveProfile, families: Sequence[str] = FAMILIES) -> list[Measurement]:
-    """The measurements of the selected ``families``: DFM geometry (``dfm``) and the requested-tolerance screening
-    (``screening``), DFA from the Project's optical solids and the plan (``dfa``), DFT from the profile's test methods
+    """The measurements of the selected ``families``: DFM geometry (``dfm``), the angles of incidence of a saved run's
+    rays (``incidence``), the mounts' openings (``mounting``) and the requested-tolerance screening (``screening``),
+    DFA from the Project's optical solids and the plan (``dfa``, ``insertion``), DFT from the profile's test methods
     (``dft``). The requirements and lens spec are combined per part by ``requirements.for_parts``."""
 
     selection = inputs.selection
     parts, problems = selection.parts, selection.problems
     found: list[Measurement] = []
-    part_requirements = None
+    part_requirements = shared = None
     if "DFM" in families or "DFT" in families:
-        from . import requirements
+        from . import requirements, surface_metrics
 
+        shared = surface_metrics.SharedAnalyses()
         part_requirements = requirements.for_parts(parts, inputs.requirements, inputs.spec)
     if "DFM" in families:
-        from . import dfm, screening
+        from . import dfm, incidence, mounting, screening
 
-        found.extend(dfm.measure(parts, problems))
+        found.extend(dfm.measure(parts, problems, part_requirements, shared=shared))
+        found.extend(incidence.measure(parts, selection.bodies, inputs.rays))
+        found.extend(mounting.measure(parts, selection.bodies, part_requirements, inputs.plan))
         found.extend(screening.measure(parts, part_requirements, problems))
     if "DFA" in families:
-        from . import dfa
+        from . import dfa, insertion
 
         found.extend(dfa.measure(selection, inputs.plan))
+        found.extend(insertion.measure(inputs.plan, configuration=selection.project.get("configuration")))
     if "DFT" in families:
         from . import dft
 
-        found.extend(dft.measure(parts, problems, part_requirements, profile.entries("methods")))
+        found.extend(dft.measure(parts, problems, part_requirements, profile.entries("methods"), shared=shared))
     catalog = metrics.catalog()
     for measurement in found:
         metric = catalog.get(measurement.metric_id)
@@ -251,7 +256,7 @@ def profile_validate(args: Any) -> dict[str, Any]:
         raise pf.refusal(problems, f"{target.name} does not validate")
     return {"status": "VALID", "problems": [], "kind": document.get("kind"), "profile_id": document.get("profile_id"),
             "profile_version": document.get("profile_version"), "effective_digest": profile.effective_digest,
-            "layers": list(profile.layers)}
+            "layers": list(profile.layers), "warnings": profile.uncertainty_warnings()}
 
 
 def _md_cell(value: Any) -> str:
@@ -328,8 +333,9 @@ def profile_export(args: Any) -> dict[str, Any]:
         # the merged result is one document: carry the notices of every surviving public-screening layer into its
         # statement, so a reader of the exported table still sees them whatever the last layer's status
         own = pf.PUBLIC_NOTICE.format(profile_id=profile.profile_id, profile_version=profile.profile_version)
-        extra = [n for n in profile.notices()[1 if profile.statement else 0:]
-                 if not (profile.status == pf.PUBLIC_SCREENING and n == own) and n not in profile.statement]
+        warnings = profile.uncertainty_warnings()  # not carried: the exported profile gives them again
+        extra = [n for n in profile.notices()[1 if profile.statement else 0:] if n not in warnings
+                 and not (profile.status == pf.PUBLIC_SCREENING and n == own) and n not in profile.statement]
         if extra:
             document = {**document, "statement": " ".join([profile.statement, *extra]).strip()}
     files = table.export_tables(document, effective=len(profile.layers) > 1)

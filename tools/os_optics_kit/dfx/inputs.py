@@ -14,20 +14,23 @@ the requirements file and the lens spec. Nothing here writes; every input is onl
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .. import workflow_common as wc
+from . import incidence
 
 PROJECT, RUN, PLAN = "PROJECT", "RUN", "PLAN"
 RUN_PROJECT_FILE = "project.json"
+RAY_FILE = "ray_data.json"
 
 
 @dataclass(frozen=True)
 class Inputs:
     """Everything ``dfx check`` read: ``source`` ``{name, kind, sha256}``, the checked Project ``document``, the
-    lens ``selection`` (``lens_source.Selection``), the run freshness record (``None`` unless the source is a run),
+    lens ``selection`` (``lens_source.Selection``), the run freshness record (``None`` unless the source is a run)
+    and the run's recorded ``rays`` (``incidence.RunRays``),
     the plan facts (``dfa.PlanFacts`` or ``None``), the requirements document and the lens spec (``None`` when not
     given), with the names and hashes of the files they came from."""
 
@@ -35,6 +38,7 @@ class Inputs:
     document: dict
     selection: Any
     run: dict | None = None
+    rays: incidence.RunRays = field(default_factory=incidence.RunRays)
     plan: Any = None
     requirements: Any = None
     requirements_file: dict | None = None
@@ -180,6 +184,7 @@ def load(args: Any, *, families: Sequence[str] = ("DFM", "DFA", "DFT")) -> Input
                                "catalog": getattr(args, "catalog", None), "all_lenses": True}
 
     run: dict[str, Any] | None = None
+    rays = incidence.RunRays()
     plan: Any = None
     source_record: dict[str, Any]
     if kind == PLAN:
@@ -206,6 +211,7 @@ def load(args: Any, *, families: Sequence[str] = ("DFM", "DFA", "DFT")) -> Input
                "checked_against": "PROJECT" if project_arg is not None else "RUN_PROJECT"}
         if fresh.get("problems"):
             run["problems"] = list(fresh["problems"])
+        rays = _run_rays(source, document, run, getattr(args, "configuration", None))
         run_sha = wc.sha256_file(source / RUN_PROJECT_FILE)
         source_record = {"name": source.name, "kind": RUN, "sha256": run_sha}
     else:
@@ -233,8 +239,34 @@ def load(args: Any, *, families: Sequence[str] = ("DFM", "DFA", "DFT")) -> Input
         if check is not None:
             check(requirements, selection.lens_ids)
         requirements_file = _file_record(req_path, requirements)
-    return Inputs(source=source_record, document=document, selection=selection, run=run, plan=plan,
+    return Inputs(source=source_record, document=document, selection=selection, run=run, rays=rays, plan=plan,
                   requirements=requirements, requirements_file=requirements_file, spec=spec, spec_file=spec_file)
+
+
+def _run_rays(run_dir: Path, document: dict, record: dict, configuration: str | None) -> incidence.RunRays:
+    """The ray document of the saved run ``run_dir`` for the checked Project ``document`` (``record``: its freshness), or
+    of the run's part for ``configuration``. Only a run that is CURRENT tells the angles of the Project's surfaces."""
+
+    directory, name = run_dir, run_dir.name
+    if configuration is not None:
+        directory, name = run_dir / "configurations" / configuration, f"{run_dir.name}, configuration {configuration}"
+        if not directory.is_dir():
+            return incidence.RunRays(reason="CONFIGURATION_NOT_RUN", message=f"The saved run {run_dir.name} did not run "
+                                     f"configuration {configuration}.")
+        record = wc.freshness(wc.configured(document, configuration), directory)
+    if record["freshness"] != "CURRENT":
+        why = ", ".join(str(r) for r in record["reasons"]) or record["freshness"]
+        return incidence.RunRays(reason="RUN_NOT_CURRENT", message=f"The saved run {name} is not current for the checked "
+                                 f"Project ({why}): run the Project again.")
+    try:
+        found = wc.read_json(directory / RAY_FILE)
+    except (OSError, ValueError):
+        return incidence.RunRays(reason="NO_RAY_DATA", message=f"The saved run {name} holds no readable {RAY_FILE}.")
+    if found.get("status") != "TRACED":
+        return incidence.RunRays(reason="RUN_NOT_TRACED", message=f"The saved run {name} traced no rays: "
+                                 f"{found.get('message') or found.get('status')}.")
+    sources = tuple(str(c["instance_id"]) for c in document.get("components") or () if c.get("optical_role") == "source")
+    return incidence.RunRays(found, sources=sources)
 
 
 def _read_project(path: Path) -> dict:

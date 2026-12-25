@@ -56,8 +56,9 @@ IMAGING_SPOT_NOT_KNOWN.
 
 Paths that do not reach the plane with counted rays are listed in 'unreached' (with the engine's termination), paths
 whose fans cannot be built in 'refused' (with the code, the reason and, where there are any, details); when no path
-gives fans the result is the error NO_FANS. --zones N keeps, per fan, N of the rings that carry its points (its
-outermost always). Output is JSON.
+gives fans the result is the error NO_FANS, whose details hold both lists. --zones N keeps, per fan, N of the rings
+that carry its points (its outermost always); fan_zones_available counts them per fan, zones_available over both fans.
+Output is JSON.
 """
 
 from __future__ import annotations
@@ -507,9 +508,8 @@ def path_fans(rays: list[dict], frame: dict, wavefront: dict | None = None, zone
     if empty:
         raise _fan_axis_not_sampled(chief["path_id"], empty, axes, rings, complete, partial, per_ring)
 
-    eligible = sorted({row["zone"] for rows in fans.values() for row in rows})
-    for name in fans:  # per fan, so that every fan keeps its outermost ring
-        own = sorted({row["zone"] for row in fans[name]})
+    available = {name: sorted({row["zone"] for row in rows}) for name, rows in fans.items()}
+    for name, own in available.items():  # per fan, so that every fan keeps its outermost ring
         kept = set(own)
         if zones is not None and zones < len(own):
             step = len(own) / zones
@@ -539,7 +539,8 @@ def path_fans(rays: list[dict], frame: dict, wavefront: dict | None = None, zone
             "rho_max": max(sum(s["radius"] for s in samples) / len(samples) for samples in rings.values()),
             "fan_rho_max": {name: max(abs(row["rho"]) for row in rows) for name, rows in fans.items()},
             "zones": {name: sorted({row["zone"] for row in rows}) for name, rows in fans.items()},
-            "zones_requested": zones, "zones_available": len(eligible),
+            "zones_requested": zones, "zones_available": len(set().union(*available.values())),
+            "fan_zones_available": {name: len(own) for name, own in available.items()},
             "fans": fans, "spot_rms_um": spot_rms_um, "opd_rms_waves": opd_rms,
             "engine": {"opd_rms_waves": wavefront.get("rms_waves"), "opd_pv_waves": wavefront.get("pv_waves"),
                        "wavefront_status": wavefront.get("status"),
@@ -817,6 +818,8 @@ def assemble(collected: dict, zones: int | None = None, imaging: dict | None = N
     if imaging is not None:
         spots = imaging_spots(imaging, collected["monitor"])
         run_check = imaging_run_check(imaging, collected.get("run_identity"))
+        if collected.get("run_identity_error"):
+            run_check["error"] = collected["run_identity_error"]
     results, refused = [], []
     routes = chief_ray_routes(list(collected["arrivals"].values()))
     for path_id in collected["selected"]:
@@ -849,7 +852,8 @@ def assemble(collected: dict, zones: int | None = None, imaging: dict | None = N
         reasons = [f"{item['path_id']}: {item['code']}" for item in refused]
         reasons += [f"{item['path_id']}: {item['reason']}" for item in collected["unreached"]]
         raise FanError("NO_FANS", f"no path at {collected['monitor']} gives fans"
-                       + (f" ({'; '.join(reasons)})" if reasons else " (no rays at the plane)"))
+                       + (f" ({'; '.join(reasons)})" if reasons else " (no rays at the plane)"),
+                       details={"refused": refused, "unreached": collected["unreached"]})
     return {"schema": "os-optics-kit.ray-fans", "schema_version": 2, "run": collected["run"],
             "monitor": collected["monitor"],
             "basis": "published engine ray data (results rays, monitor, paths, wavefront) and the run's source poses; "
@@ -890,7 +894,10 @@ def build(run_dir: Path, monitor: str, paths: list[str] | None = None, zones: in
         check_imaging(imaging)
     collected = collect(run_dir, monitor, paths, runner)
     if imaging is not None and imaging_run_check(imaging, None)["status"] != "NOT_STATED":
-        collected["run_identity"] = load_run_identity(run_dir, runner)
+        try:
+            collected["run_identity"] = load_run_identity(run_dir, runner)
+        except FanError as exc:  # the fans do not need it: only the engine's spot stays out (IMAGING_RUN_NOT_VERIFIED)
+            collected["run_identity_error"] = {"code": exc.code, "engine_code": exc.engine_code, "message": str(exc)}
     return assemble(collected, zones, imaging)
 
 

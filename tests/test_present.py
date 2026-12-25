@@ -182,6 +182,27 @@ class LegacyPlotTests(unittest.TestCase):
         self.assertAlmostEqual(result["no_value_position"], 0.733 - 0.12 * (1.2 - 0.733))
 
 
+class PlaybackDefaultTests(unittest.TestCase):
+    def playback_of(self, **targets):
+        """The quantity ``init --animate`` plays back of a study with these target values per sample."""
+        from os_optics_kit import workflow_common as wc
+
+        rows = [{"sample_id": f"s{i}", **{f"target:{k}": v[i] for k, v in targets.items()}} for i in range(3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            study = Path(tmp) / "study"
+            wc.write_json(study / "study.json", {"schema": "os-optics-kit.study", "kind": "sweep"})
+            wc.write_json(study / "summary.json", {"rows": rows, "columns": [f"target:{k}" for k in targets],
+                                                   "parameters": [{"name": "x", "unit": "mm"}]})
+            present.init([study], Path(tmp) / "out", animate=True)
+            spec = json.loads((Path(tmp) / "out" / pres.SPEC_FILE).read_text(encoding="utf-8"))
+        return next(a["y"] for a in spec["assets"] if a["id"] == "playback-study")
+
+    def test_the_playback_plots_the_first_target_that_varies(self):
+        self.assertEqual(self.playback_of(power=[0.9, 0.9, 0.9], spot=[0.7, None, 2.1]), "target:spot")
+        self.assertEqual(self.playback_of(power=[0.8, 0.9, 0.9], spot=[0.7, 1.4, 2.1]), "target:power")
+        self.assertEqual(self.playback_of(power=[0.0, 0.0, 0.0], spot=[2.0, 2.0, 2.0]), "target:power")
+
+
 class SpecificationTests(unittest.TestCase):
     def spec(self):
         spec = pres.default_spec()

@@ -13,7 +13,10 @@ For every selected glass element the command writes, into a new output directory
 come only from ``--spec``: the Engine's Project states geometry, material, clear apertures and coatings' optical
 performance, never a tolerance. A part whose spec lacks a required value is exported as a ``QUOTATION_DRAFT`` (its
 drawing says so and lists the missing fields); an element whose geometry cannot be exported is ``UNSUPPORTED`` with
-its problems and gets no files. Everything is built in memory first; nothing is written when the request is refused.
+its problems and gets no files. An element whose drawing cannot be made (``DRAWING_DOES_NOT_FIT``,
+``DIMENSION_NOT_EXACT``) keeps its checked STEP file alone: it is ``INCOMPLETE``, ``missing_files`` names the drawing's
+files, and nothing in its entry claims production. Everything is built in memory first; nothing is written when the
+request is refused.
 """
 
 from __future__ import annotations
@@ -208,26 +211,25 @@ def export_lenses(args: Any) -> dict[str, Any]:
                                     "the Project's geometry: " + "; ".join(map(str, step.check.get("problems", [])))}])
             entries[part.element_id] = entry
             continue
+        names = {"step": f"{stem}.step", "pdf": f"{stem}.pdf", "dxf": f"{stem}.dxf"}
+        datas = {"step": step.data}
+        specification = {"missing": list(pspec.missing), "sources": dict(sorted(pspec.sources.items()))}
         tables = lens_spec.drawing_tables(part, pspec)
         try:
             drawing = lens_drawing.build_drawing(part, pspec, tables, context)
         except lens_drawing.DrawingDoesNotFit as exc:
-            entry.update(status=lm.UNSUPPORTED, geometry=geometry,
+            entry.update(status=lm.INCOMPLETE, missing_files=[names["pdf"], names["dxf"]], geometry=geometry,
+                         specification=specification,
                          problems=[{"code": exc.code, "message": str(exc), "details": {"layout": exc.problems}}])
-            entries[part.element_id] = entry
-            continue
-        names = {"step": f"{stem}.step", "pdf": f"{stem}.pdf", "dxf": f"{stem}.dxf"}
-        datas = {"step": step.data, "pdf": drawing.pdf, "dxf": drawing.dxf}
-        for kind, name in names.items():
-            files[name] = datas[kind]
-        status = lm.EXPORTED if pspec.complete else lm.QUOTATION_DRAFT
-        entry.update(status=status, files={kind: _file_entry(names[kind], datas[kind]) for kind in names},
-                     geometry=geometry,
-                     drawing={"sheet": drawing.sheet, "scale": drawing.scale,
-                              "status": "PRODUCTION" if pspec.complete else "QUOTATION DRAFT",
-                              "callouts": list(drawing.callouts)},
-                     specification={"missing": list(pspec.missing), "sources": dict(sorted(pspec.sources.items()))},
-                     problems=[])
+        else:
+            datas.update(pdf=drawing.pdf, dxf=drawing.dxf)
+            entry.update(status=lm.EXPORTED if pspec.complete else lm.QUOTATION_DRAFT, geometry=geometry,
+                         drawing={"sheet": drawing.sheet, "scale": drawing.scale,
+                                  "status": "PRODUCTION" if pspec.complete else "QUOTATION DRAFT",
+                                  "callouts": list(drawing.callouts)},
+                         specification=specification, problems=[])
+        entry["files"] = {kind: _file_entry(names[kind], data) for kind, data in datas.items()}
+        files.update((names[kind], data) for kind, data in datas.items())
         if part.notes:
             entry["notes"] = list(part.notes)
         entries[part.element_id] = entry
@@ -250,7 +252,7 @@ def export_lenses(args: Any) -> dict[str, Any]:
     statuses = [entry["status"] for entry in ordered]
     if not files:
         status = "NOTHING_EXPORTED"
-    elif lm.UNSUPPORTED in statuses:
+    elif lm.UNSUPPORTED in statuses or lm.INCOMPLETE in statuses:
         status = "INCOMPLETE"
     elif lm.QUOTATION_DRAFT in statuses:
         status = "QUOTATION_DRAFT"
@@ -277,6 +279,7 @@ def export_lenses(args: Any) -> dict[str, Any]:
             "elements": [{"element_id": e["element_id"], "status": e["status"],
                           **({"part_number": e["part_number"]} if "part_number" in e else {}),
                           **({"files": [f["name"] for f in e["files"].values()]} if "files" in e else {}),
+                          **({"missing_files": e["missing_files"]} if "missing_files" in e else {}),
                           **({"missing": e["specification"]["missing"]} if e.get("specification", {}).get("missing")
                              else {}),
                           **({"problems": [p["code"] for p in e["problems"]]} if e.get("problems") else {})}

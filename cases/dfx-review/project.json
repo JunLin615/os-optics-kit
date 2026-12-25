@@ -1,0 +1,306 @@
+{
+  "components": [
+    {
+      "custom_part": {
+        "custom_part_key": "user-laser",
+        "description": "Collimated 633 nm laser beam"
+      },
+      "instance_id": "SRC",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          -20.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_role": "source",
+      "retained_dofs": [],
+      "selected_parameters": [],
+      "source_model": {
+        "m2": 1.0,
+        "model_kind": "GAUSSIAN_BEAM",
+        "polarization": {
+          "angle_deg": 0.0,
+          "kind": "LINEAR"
+        },
+        "power_w": 0.001,
+        "waist_position_mm": 0.0,
+        "waist_radius_mm": 2.5,
+        "wavelength_nm": 633.0
+      }
+    },
+    {
+      "custom_part": {
+        "custom_part_key": "condenser-L1",
+        "description": "Biconvex N-BK7 lens, 20 mm"
+      },
+      "instance_id": "L1",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_model_id": "condenser-L1",
+      "optical_role": "lens",
+      "retained_dofs": [],
+      "selected_parameters": []
+    },
+    {
+      "custom_part": {
+        "custom_part_key": "condenser-L2",
+        "description": "Thin F2 meniscus, 20 mm"
+      },
+      "instance_id": "L2",
+      "nominal_pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          8.2
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "optical_model_id": "condenser-L2",
+      "optical_role": "lens",
+      "retained_dofs": [],
+      "selected_parameters": []
+    }
+  ],
+  "environment": {
+    "air_model": "EDLEN_1953_OPTICSTUDIO",
+    "pressure_pa": "101325",
+    "temperature_c": "20"
+  },
+  "materials": [],
+  "model_coatings": [
+    {
+      "aoi_reference": "AIR_EQUIVALENT",
+      "bands": [
+        {
+          "max_nm": "700",
+          "min_nm": "400",
+          "reflectance": "0.003",
+          "status": "DESIGN_BASIS",
+          "transmittance": "0.997"
+        }
+      ],
+      "basis": "Declared anti-reflection coating (lossless: T = 1 - R)",
+      "coating_id": "AR-633",
+      "display_name": "Declared AR coating, 0 to 15 degrees",
+      "kind": "ANTI_REFLECTION",
+      "valid_aoi_deg": {
+        "max_deg": "15",
+        "min_deg": "0",
+        "status": "DESIGN_BASIS"
+      }
+    }
+  ],
+  "model_materials": [
+    {
+      "absorption_coefficient_per_mm": "0",
+      "basis": "Sellmeier dispersion formula of N-BK7 (SCHOTT)",
+      "dispersion": {
+        "b": [
+          "1.03961212",
+          "0.231792344",
+          "1.01046945"
+        ],
+        "c_um2": [
+          "0.00600069867",
+          "0.0200179144",
+          "103.560653"
+        ],
+        "kind": "SELLMEIER"
+      },
+      "display_name": "N-BK7",
+      "material_id": "N-BK7",
+      "valid_band_nm": {
+        "max_nm": "2500",
+        "min_nm": "320",
+        "status": "SPECIFIED"
+      }
+    },
+    {
+      "absorption_coefficient_per_mm": "0",
+      "basis": "Sellmeier dispersion formula of F2 (SCHOTT)",
+      "dispersion": {
+        "b": [
+          "1.34533359",
+          "0.209073176",
+          "0.937357162"
+        ],
+        "c_um2": [
+          "0.00997743871",
+          "0.0470450767",
+          "111.886764"
+        ],
+        "kind": "SELLMEIER"
+      },
+      "display_name": "F2",
+      "material_id": "F2",
+      "valid_band_nm": {
+        "max_nm": "2500",
+        "min_nm": "320",
+        "status": "SPECIFIED"
+      }
+    }
+  ],
+  "observations": [
+    {
+      "absorbing": false,
+      "aperture": {
+        "center_offset_mm": [
+          0.0,
+          0.0
+        ],
+        "obstruction_radius_mm": 0.0,
+        "radius_mm": 5.0,
+        "shape": "circle"
+      },
+      "medium": "air",
+      "observation_id": "focus",
+      "pose": {
+        "position_mm": [
+          0.0,
+          0.0,
+          28.0
+        ],
+        "quaternion_wxyz": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  ],
+  "optical_models": [
+    {
+      "display_name": "Biconvex condenser lens",
+      "model": {
+        "approximations": [
+          "COATING_AT_SPECIFIED_BOUND",
+          "COATING_PHASE_NOT_MODELLED",
+          "EDGE_AS_OPAQUE_RIM",
+          "GHOST_REFLECTIONS_NOT_TRACED",
+          "IDEAL_SURFACE_FIGURE",
+          "LOSSLESS_COATING",
+          "NOMINAL_PRESCRIPTION",
+          "POLARIZATION_INDEPENDENT_COATING"
+        ],
+        "edge_radius_mm": "10",
+        "fidelity": "SURFACE_PRESCRIPTION",
+        "media": [
+          "N-BK7"
+        ],
+        "model_kind": "SURFACE_SEQUENCE",
+        "model_version": "2",
+        "status": "DECLARED",
+        "surfaces": [
+          {
+            "clear_radius_mm": "9.7",
+            "coating_id": "AR-633",
+            "radius_mm": "15",
+            "status": "DECLARED",
+            "surface_id": "S1",
+            "traced": "TRANSMITTED",
+            "vertex_z_mm": "0"
+          },
+          {
+            "clear_radius_mm": "9.7",
+            "coating_id": "AR-633",
+            "radius_mm": "-15",
+            "status": "DECLARED",
+            "surface_id": "S2",
+            "traced": "TRANSMITTED",
+            "vertex_z_mm": "8.1"
+          }
+        ],
+        "valid_band_nm": {
+          "max_nm": "700",
+          "min_nm": "400",
+          "status": "DESIGN_BASIS"
+        }
+      },
+      "model_id": "condenser-L1"
+    },
+    {
+      "display_name": "Thin meniscus corrector",
+      "model": {
+        "approximations": [
+          "COATING_AT_SPECIFIED_BOUND",
+          "COATING_PHASE_NOT_MODELLED",
+          "EDGE_AS_OPAQUE_RIM",
+          "GHOST_REFLECTIONS_NOT_TRACED",
+          "IDEAL_SURFACE_FIGURE",
+          "LOSSLESS_COATING",
+          "NOMINAL_PRESCRIPTION",
+          "POLARIZATION_INDEPENDENT_COATING"
+        ],
+        "edge_radius_mm": "10",
+        "fidelity": "SURFACE_PRESCRIPTION",
+        "media": [
+          "F2"
+        ],
+        "model_kind": "SURFACE_SEQUENCE",
+        "model_version": "2",
+        "status": "DECLARED",
+        "surfaces": [
+          {
+            "clear_radius_mm": "8.6",
+            "coating_id": "AR-633",
+            "radius_mm": "-15.6",
+            "status": "DECLARED",
+            "surface_id": "S1",
+            "traced": "TRANSMITTED",
+            "vertex_z_mm": "0"
+          },
+          {
+            "clear_radius_mm": "8.6",
+            "radius_mm": "-42",
+            "status": "DECLARED",
+            "surface_id": "S2",
+            "traced": "TRANSMITTED",
+            "vertex_z_mm": "1.2"
+          }
+        ],
+        "valid_band_nm": {
+          "max_nm": "700",
+          "min_nm": "400",
+          "status": "DESIGN_BASIS"
+        }
+      },
+      "model_id": "condenser-L2"
+    }
+  ],
+  "project_schema_version": "2.0",
+  "schema": "opensci.project",
+  "targets": [
+    {
+      "maximum": 0.02,
+      "metric": "spot_rms_mm",
+      "observation_id": "focus",
+      "parameters": [],
+      "target_id": "spot_rms",
+      "unit": "mm"
+    }
+  ]
+}

@@ -3587,6 +3587,32 @@ def test_embedded_viewer_is_framed_only_by_approved_parents():
             browser.close()
 
 
+def test_the_workbench_stays_responsive_while_the_embedded_viewer_is_busy():
+    """The Viewer has a process of its own beside a workbench page of the same host (``Origin-Agent-Cluster``): while
+    the Viewer's page works for 1.5 s without a break, the workbench's timers go on."""
+    browser_path = _live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    with _embedded_viewer(_LOOPBACK_PARENTS) as (server, _descriptor), \
+            _workbench_pages(server.url, lambda port: f"http://127.0.0.1:{port}/sibling.html") as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = _open_workbench(browser, "http://127.0.0.1", port)
+            frame = _viewer_frame(page, server.url.rstrip("/"))
+            assert frame is not None and frame.evaluate("() => window.originAgentCluster") is True
+            page.evaluate("""() => { window.__gap = 0; window.__ticks = 0; let last = performance.now();
+              setInterval(() => { const now = performance.now(); window.__ticks++;
+                window.__gap = Math.max(window.__gap, now - last); last = now; }, 20); }""")
+            frame.evaluate("""() => new Promise(done => setTimeout(() => { const t = performance.now();
+              while (performance.now() - t < 1500) { /* busy */ } done(); }, 100))""")
+            page.wait_for_function("() => window.__ticks > 5", timeout=10000)
+            assert page.evaluate("() => window.__gap") < 1000
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
 def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
     """#143: the Viewer answers os-optics.auth.challenge from its parent window with a proof the reference verifier
     accepts, sent to the parent's exact origin; it ignores challenges from another window or for another instance,

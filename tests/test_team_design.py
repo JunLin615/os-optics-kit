@@ -395,6 +395,8 @@ class ReviewBasisTests(DesignCase):
         # the fresh review had no Project to compare with: never a guess
         self.assertEqual([rows[r["id"]]["project_changes_since_start"] for r in (baseline, fresh, variant)],
                          [1, None, 0])
+        self.assertEqual([rows[r["id"]]["head_is_reviewed_project"] for r in (baseline, fresh, variant)],
+                         [False, None, True])
 
     @requires_engine
     def test_project_changes_count_only_commits_that_change_the_reviewed_project(self):
@@ -415,10 +417,12 @@ class ReviewBasisTests(DesignCase):
             tree.commit(str(wider), message="A wider")
         row = self.rows(A, lead("rA"))[rid]
         self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (2, 1))
+        self.assertIs(row["head_is_reviewed_project"], False)
         with self.bound(A, lead("rA")):
             tree.commit(str(project), message="A back to the reviewed radius")
         row = self.rows(A, lead("rA"))[rid]
         self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (3, 1))
+        self.assertIs(row["head_is_reviewed_project"], True, "the count stays, the head is the reviewed Project again")
 
     @requires_engine
     def test_project_changes_are_null_when_a_commit_project_cannot_be_read(self):
@@ -491,6 +495,78 @@ class ReviewBasisTests(DesignCase):
             tree.set_ref("s1", first)
         row = self.rows(A, lead("rA"))[rid]
         self.assertEqual((row["commits_since_start"], row["project_changes_since_start"]), (1, 1))
+
+    @requires_engine
+    def test_a_move_keeps_its_project_when_its_node_can_no_longer_be_read(self):
+        """The branch and HEAD moved through a node that is gone: their events still say which Project that was."""
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        wider = tf.write_json(self.tmp / "q.json", tf.radius_project(radius_mm=13.0))
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            other = tree.commit(str(wider), message="wider")["node_id"]
+            first = tree.commit(str(project), message="base")["node_id"]
+            named = tree.commit(str(project), branch="named", message="named")["node_id"]
+            baseline = api.review_start("optical")["id"]
+        with self.bound(A, lead("rA2"), variant="named"):
+            variant = api.review_start("optical")["id"]
+        with self.bound(A, lead("rA")):
+            tree.set_ref("named", other)
+            tree.set_ref("named", named)
+            tree.checkout(other, self.tmp / "detached.json")
+            tree.checkout("s1", self.tmp / "back.json")
+        read_node = TreeStore.read_node
+
+        def node(store, node_id):
+            if node_id == other:
+                raise wc.WorkflowError("TREE_OBJECT_MISSING", "gone")
+            return read_node(store, node_id)
+
+        with mock.patch.object(TreeStore, "read_node", node):
+            rows = self.rows(A, lead("rA"))
+        self.assertNotEqual(first, other)
+        for rid in (baseline, variant):
+            row = rows[rid]
+            self.assertEqual((row["commits_since_start"], row["project_changes_since_start"],
+                              row["head_is_reviewed_project"]), (2, 1, True), rid)
+
+    @requires_engine
+    def test_a_side_variant_is_no_change_of_a_detached_baseline(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        wider = tf.write_json(self.tmp / "q.json", tf.radius_project(radius_mm=13.0))
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            node = tree.commit(str(project), message="base")["node_id"]
+            tree.checkout(node, self.tmp / "detached.json")
+            rid = api.review_start("optical")["id"]
+        with self.bound(A, lead("rA2"), variant="side"):
+            tree.commit(str(wider), message="a side variant")
+        row = self.rows(A, lead("rA"))[rid]
+        self.assertEqual((row["commits_since_start"], row["project_changes_since_start"],
+                          row["head_is_reviewed_project"]), (0, 0, True))
+
+    @requires_engine
+    def test_only_status_reads_the_projects_of_past_versions(self):
+        project = tf.write_json(self.tmp / "p.json", tf.radius_project())
+        with self.bound(A, lead("rA")):
+            api.init(text=A_TEXT)
+            past = tree.commit(str(project), message="base")["node_id"]
+            tree.commit(str(project), message="report")
+        read_events, read_node, seen = TreeStore.read_events, TreeStore.read_node, []
+
+        def events(store, after_seq=0):  # an earlier kit's: a version is known by its node only
+            return [{k: v for k, v in e.items() if k != "project_hash"} for e in read_events(store, after_seq)]
+
+        def node(store, node_id):
+            seen.append(node_id)
+            return read_node(store, node_id)
+
+        with mock.patch.object(TreeStore, "read_events", events), mock.patch.object(TreeStore, "read_node", node), \
+                self.bound(A, lead("rA")):
+            api.review_start("optical")
+            api.route_open("wide", intent="wider plane")
+            self.assertNotIn(past, seen)
+            api.status()
+            self.assertIn(past, seen)
 
     @requires_engine
     def test_a_review_recorded_before_bases_counts_every_commit(self):
