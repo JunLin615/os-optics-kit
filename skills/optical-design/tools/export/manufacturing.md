@@ -40,8 +40,8 @@ coaxial Project, in sequence.
 ## Exit codes
 
 - 0 `EXPORTED`.
-- 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a folded, decentred or
-  tilted system (`NON_COAXIAL_POSE`, ...) or a lens the kit cannot build (`GLASS_BODY_INVALID`, ...).
+- 1 `REFUSED`: only `DIR/loss-log.json` is written, never a table without an element. For a system off the +Z
+  axis (`NON_COAXIAL_POSE`), a lens record (`COMPOUND_UNSUPPORTED`; `cad export` takes both) or an unbuildable lens.
 - 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
   quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
 - 4: an input error on stderr: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),
