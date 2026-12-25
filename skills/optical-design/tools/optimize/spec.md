@@ -40,8 +40,8 @@ Rules:
   lenses: give the case's request). When every MTF constraint names `source_id` / `wavelength_nm`,
   only those fields and lines are analysed (less work).
 - `solver`: `trf` minimizes the residuals' sum of squares (needs `aggregation: sum_squares`);
-  `slsqp` minimizes the objective with every margin >= 0. Spots: `slsqp` with fewer spot targets
-  than variables, `trf` with more or when `rays` limits bind; on a stall try the other. `max_evaluations`
+  `slsqp` minimizes the objective with every margin >= 0. Spots: start with `slsqp`;
+  `trf` when `rays` limits bind; on a stall try the other. `max_evaluations`
   counts every Engine evaluation, probes included; repeats are cached.
 - `verify.ops` apply to the best Project before a second evaluation, e.g. a full
   `set_compute_budget` block with `pupil_ring_count` doubled; `verify.imaging` overrides `imaging`.

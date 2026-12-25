@@ -32,7 +32,8 @@ vocabulary, applied in order to a copy of BASE; ``changes`` objects are merged a
                           rigid move of one member of a compound unit (model_id: the unit's optical model), in the
                           member's own axes: the rotation turns it about its own origin, translation_mm is along its
                           axes as they were before the rotation. Every component using the unit gets the move, every
-                          copy of an arrayed member turns about its own origin; the DERIVED envelope grows as above
+                          copy of an arrayed member turns about its own origin; the DERIVED envelope grows as above,
+                          except in a unit with an arrayed member, where it stays
   transform              {selector: {ids|groups|instances|kinds}, translation_mm?, rotation?: {axis, angle_deg} |
                           {quaternion_wxyz}, frame?: "design" | {"component": ID}, pivot?: "frame_origin" |
                           "selection_centroid" | {"point_mm": [x, y, z]} | {"component": ID}}

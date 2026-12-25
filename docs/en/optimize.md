@@ -110,11 +110,11 @@ the status `STOPPED`, with the best feasible evaluation as `best`. A last point 
 constraint scales), as SLSQP lands on a binding nonlinear constraint, counts as on it. Use `slsqp`, or a smaller constraint `scale` (a
 stiffer penalty), when a constraint is expected to bind.
 
-Choosing the method. For spot RMS objectives, use `slsqp` when there are fewer spot targets than variables. `trf`
-estimates the curvature from the residuals' first derivatives, so two spot targets show it two directions of a
-14-variable design; `slsqp` builds its estimate up from successive gradients. Use `trf` when there are more spot targets than
-variables, or when `rays` limits bind: `slsqp` steps through a limit whose derivative reads zero. When a search stalls,
-rerun with the other method from the same start; the history shows which one got further. Best feasible objective
+Choosing the method. For spot RMS objectives, start with `slsqp`, above all when there are fewer spot targets than
+variables. `trf` estimates the curvature from the residuals' first derivatives, so two spot targets show it two directions
+of a 14-variable design; `slsqp` builds its estimate up from successive gradients. Use `trf` when `rays` limits bind:
+`slsqp` steps through a limit whose derivative reads zero, and on the aspheric lens it stayed at the start. When a search
+stalls, rerun with the other method from the same start; the history shows which one got further. Best feasible objective
 (sum of squared spot RMS / 0.01 mm) after a number of evaluations, same start and limits for both, os-optics 0.19.0:
 
 | Design | Variables / spots | Limits | Start | `trf` after 40, 120 | `slsqp` after 40, 120 |
@@ -123,9 +123,10 @@ rerun with the other method from the same start; the history shows which one got
 | Sonnar telephoto lens, two radii off | 5 / 2 | `rays` | 0.347 | 0.0233, 0.0135 | 0.0154, 0.0124 |
 | The same lens, all radii free, five off | 14 / 2 | `rays`, EFL | 1.27 | 0.120, 0.0184 | 0.0245, 0.0110 |
 | Aspheric lens of [Verification](#verification) | 5 / 9 | `rays` bind, EFL, thickness | 162 | 97.1, 94.1 | 161.9, 161.9 |
+| Cemented doublet, front radius and image plane only | 2 / 3 | none | 17.5 | 0.00076, 0.00076 (converged at 64) | 0.00084 (converged at 26) |
 
 After 400 evaluations the 14-variable search reached 0.0115 with `trf` and 0.00045 with `slsqp`. `x_scale: "jac"` gave
-`trf` no consistent gain on these four.
+`trf` no consistent gain on the first four.
 
 ## Parallel probes
 
