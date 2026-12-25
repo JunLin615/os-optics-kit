@@ -160,6 +160,53 @@ def test_every_short_mark_without_targets_is_neutral(results):
     assert any(UNTARGETED in s for s in said) and not any("0/0" in s for s in said), said
 
 
+#: every short mark of a case's count: its text, its words for a screen reader, its tooltip and how it is drawn; and
+#: whether the qualification makes its tab wider
+_NOTED_JS = """name => {
+  const box = (s, n) => Array.from(document.querySelectorAll(s)).find(e => e.querySelector(n).textContent === name);
+  const mark = (e, m) => { if (!e) return null; const x = e.querySelector(m), c = getComputedStyle(x);
+    return {text: x.textContent, said: x.getAttribute('aria-label'), title: e.title, color: c.color, line: c.textDecorationLine + ' ' + c.textDecorationStyle}; };
+  const tab = box('.tab', '.label'), wide = tab.offsetWidth, noted = tab.classList.contains('noted');
+  const marks = {tab: mark(tab, '.st'), row: mark([...box('.seat', '.seat-name').querySelectorAll('.run')].pop(), '.rs'), recent: mark(box('.recent .rrow', '.rp'), 'b')};
+  tab.classList.remove('noted'); const plain = tab.offsetWidth; tab.classList.toggle('noted', noted);
+  return {widens: wide - plain, marks}; }"""
+
+
+def test_a_count_the_engine_qualifies_does_not_read_as_a_plain_pass(results):
+    page, _channel, _root = results
+    _pinned(page, "lens/3")
+    met, _unmet = page.evaluate(_TONES_JS)
+    page.wait_for_function("() => document.querySelectorAll('.recent .rrow').length === 3", timeout=10000)
+    for lang, undetermined, outside in (("en", "Engine status: undetermined", OUTSIDE), ("zh-CN", "引擎状态：待定", "超出模型适用范围")):
+        page.evaluate("l => window.OSOPrefs.locale.set(l)", lang)
+        try:
+            page.wait_for_function("t => Array.from(document.querySelectorAll('.recent .rrow')).some(r => r.title.includes(t))", arg=undetermined, timeout=5000)
+            plain = page.evaluate(_NOTED_JS, "Lens")["marks"]
+            for name, count, words in (("Expander", "1/1", undetermined), ("Wide angle, asked", "6/9", outside)):
+                got = page.evaluate(_NOTED_JS, name)
+                assert got["widens"] == 0, (lang, got)
+                for place in ("tab", "row", "recent"):
+                    mark = got["marks"][place]
+                    assert (mark["text"], mark["said"], mark["line"]) == (count, f"{count}, {words}", "underline dotted"), (lang, name, place, mark)
+                    assert words in mark["title"] and mark["color"] != (plain[place]["color"] if plain[place] else met), (lang, name, place, mark)
+            for place in ("tab", "row"):
+                assert (plain[place]["text"], plain[place]["said"]) == ("4/4", None) and "none" in plain[place]["line"], (lang, plain)
+            # the deck's sum over the cases carries it too
+            total = page.evaluate("() => { const b = document.querySelector('.n-met b'); return [b.title, b.getAttribute('aria-label'), getComputedStyle(b).textDecorationLine]; }")
+            assert undetermined in total[0] and outside in total[1] and total[2] == "underline", (lang, total)
+        finally:
+            page.evaluate("() => window.OSOPrefs.locale.set('en')")
+    # the version tree of the case
+    page.evaluate("() => window.__live.hold('expander')")
+    page.evaluate("() => document.querySelector('.tab.on').closest('.tabw').querySelector('.vt-toggle').click()")
+    page.wait_for_function("() => document.querySelectorAll('#vtree .vt-row').length === 1", timeout=5000)
+    tree = page.evaluate("""() => ['.vt-score', '.vt-att'].map(s => { const e = document.querySelector('#vtree ' + s);
+      return [e.textContent, e.getAttribute('aria-label'), e.title, getComputedStyle(e).textDecorationLine]; })""")
+    page.keyboard.press("Escape")
+    assert [t[:2] for t in tree] == [["1/1", "1/1, Engine status: undetermined"], ["a1 1/1", "a1 1/1, Engine status: undetermined"]], tree
+    assert all("Engine status: undetermined" in t[2] and t[3] == "underline" for t in tree), tree
+
+
 @pytest.mark.parametrize("shown, expected", [("lens/1", (None, EARLIER, None)), ("lens/2", ("3/4", None, None)),
                                              ("lens/3", ("4/4", None, None)), ("wide/1", (None, EARLIER, OUTSIDE))])
 def test_an_earlier_result_beside_a_running_attempt_says_the_same(results, tmp_path, shown, expected):

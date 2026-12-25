@@ -107,7 +107,7 @@
   // the panels, flows and stage follow: status, liveness, last record, paths, snapshot, end, changes, landing...).
   // Maps keyed by names from the channel have no prototype ('constructor' is a valid case id)
   var live = {
-    home: null, cases: Object.create(null), caseOrder: [], atts: Object.create(null), liveSeq: null, resyncing: false,
+    home: null, channel: '', cases: Object.create(null), caseOrder: [], atts: Object.create(null), liveSeq: null, resyncing: false,
     buffer: [], es: null, connected: false, listeners: [], loaded: false, skew: null, serverTime: null,
     designs: Object.create(null),  // requirement id -> its name (the workspace's registered ones, /api/live/state)
     specs: Object.create(null),    // requirement id -> its statement, as that list has it
@@ -510,6 +510,7 @@
       live.loaded = true;
       clockFrom(st.server_time);
       live.home = st.home || null;
+      live.channel = typeof st.channel === 'string' ? st.channel : '';
       restyle();
       if (Array.isArray(st.designs)) {
         live.designs = Object.create(null);
@@ -1861,8 +1862,9 @@
   }
 
   // ================================================================================================ scope on the stage
-  // the waiting card (no case of this conversation yet) and the reference banner (the user holds another
-  // conversation's case): live-example.css styles both. An example on show has its own bar and hides them
+  // the waiting card (no case of this conversation yet), which for a page without a scope or the whole workspace says how
+  // the channel's first run gets here, and the reference banner (the user holds another conversation's case):
+  // live-example.css styles them. An example on show has its own bar and hides them
   var scopeUI = null, scopeKey = '';
   function scopeElements() {
     if (scopeUI) return scopeUI;
@@ -1886,8 +1888,14 @@
     bar.appendChild(badge); bar.appendChild(text); bar.appendChild(back);
     app.appendChild(card);
     app.appendChild(bar);
-    scopeUI = { card: card, ct: ct, cs: cs, bar: bar, badge: badge, bt: bt, bs: bs, back: back };
+    scopeUI = { card: card, ct: ct, cs: cs, start: false, bar: bar, badge: badge, bt: bt, bs: bs, back: back };
     return scopeUI;
+  }
+  // the command that starts a run: the channel this page reads is named where it is not one a run finds by itself (its
+  // workspace's, or the Kit's cache of the Project's folder)
+  function startCommand() {
+    var c = live.channel || '', own = !c || /\/\.os-optics\/live$|\/os-optics-kit\/live\//.test(c);
+    return ['os-optics-kit live run PROJECT', '--out-dir RUN', '--case ID'].concat(own ? [] : '--channel "' + c + '"');
   }
   function renderScope() {
     var st = scopeState(), exOn = example.state !== 'off';
@@ -1895,22 +1903,27 @@
     var origin = C ? caseOrigin(C) : '';
     // its own cases are all narrowed away ("This conversation only"): the card says so instead of an empty stage
     var narrowed = st === 'own' && !show.caseKey && narrowedAway();
-    var key = st + '|' + exOn + '|' + origin + '|' + scope.mode + '|' + narrowed + '|' + LT.lang();
+    // (the workspace's requirement cards say where its work stands themselves)
+    var start = (st === 'off' || st === 'workspace') && !overviewOn() && live.loaded && !Object.keys(live.atts).length;
+    var key = st + '|' + exOn + '|' + origin + '|' + scope.mode + '|' + narrowed + '|' + start + '|' + LT.lang();
     if (key === scopeKey) return;
     scopeKey = key;
     var app = $('live-app');
     if (app.getAttribute('data-scope') !== st) app.setAttribute('data-scope', st);
-    if ((st === 'off' || st === 'workspace') && !scopeUI) return;
+    if ((st === 'off' || st === 'workspace') && !scopeUI && !start) return;
     var U = scopeElements(), req = byDesign();
-    U.card.hidden = !(st === 'waiting' || narrowed) || exOn;
+    U.start = start && !exOn;
+    U.card.hidden = !(st === 'waiting' || narrowed || start) || exOn;
     U.bar.hidden = st !== 'reference' || exOn;
-    U.card.setAttribute('data-why', narrowed ? 'narrowed' : 'waiting');
-    U.ct.textContent = narrowed ? LT('This conversation has not run anything for this requirement yet')
+    U.card.setAttribute('data-why', start ? 'start' : narrowed ? 'narrowed' : 'waiting');
+    U.ct.textContent = start ? LT('No live run yet. Start one with this command and it appears here:')
+      : narrowed ? LT('This conversation has not run anything for this requirement yet')
       : LT(req ? "Waiting for this requirement's first visualization" : "Waiting for this conversation's first visualization");
-    U.cs.textContent = narrowed ? LT('Other conversations have. Turn off "This conversation only" to see their results.')
+    U.cs.textContent = start ? '' : narrowed ? LT('Other conversations have. Turn off "This conversation only" to see their results.')
       : LT(req
         ? 'It appears here as soon as a run is published for this requirement. Results of other requirements in this workspace are put away: choose "Whole workspace" to see them.'
         : 'It appears here as soon as this conversation publishes a run. Results of other conversations in this workspace are put away: choose "Whole workspace" to see them.');
+    if (start) startCommand().forEach(function (part, i) { U.cs.append(i ? ' ' : '', el('span', null, part)); });
     var what = LT(req ? 'Reference result, not this requirement' : "Reference result, not this conversation's");
     U.bar.setAttribute('aria-label', what);
     U.bar.setAttribute('data-origin', origin);
@@ -1922,7 +1935,7 @@
       : origin === 'unlinked' ? "Published outside any conversation. It is not evidence for this conversation's work."
         : "Published by another conversation in this workspace. It is not evidence for this conversation's work.");
     U.back.textContent = '← ' + LT(req ? 'Back to this requirement' : 'Back to this conversation');
-    relayout();   // the columns start under a banner that reaches over them
+    relayout();   // the columns start under a banner that reaches over them, the bench stays clear of either
   }
 
   // ================================================================================================ selection
@@ -1987,7 +2000,7 @@
     var v = a.versionId || 'a' + a.n;
     if (isCurrent(a)) {
       var res = LP.resultMark(a.snapshot);
-      return { status: 'finished', txt: v, st: res.text, tone: res.tone, about: LP.resultAbout(a.snapshot) };
+      return { status: 'finished', txt: v, st: res.text, tone: res.tone, said: res.said, about: LP.resultAbout(a.snapshot) };
     }
     var word = LP.resultWord(a, isCurrent);
     if (word === 'pending') return { status: 'finished', txt: v, st: '', pending: true };
@@ -2165,6 +2178,7 @@
       if (E.files.textContent !== nf) E.files.textContent = nf;
       if (E.act.textContent !== line.txt) E.act.textContent = line.txt;
       if (E.st.textContent !== line.st) E.st.textContent = line.st;
+      LP.sayMark(E.st, line.said);
       var lab = files.length > 1 ? LT('Files and version history of {title}', { title: name })
         : LT('Version history of {title}', { title: C.title });
       if (E.toggle.getAttribute('aria-label') !== lab) E.toggle.setAttribute('aria-label', lab);
@@ -2496,6 +2510,7 @@
       reqsOn = on;
       syncFigure();
       $('live-app').classList.toggle('reqs-on', on);
+      renderScope();
       relayout();
       atOnce = true;
     }
@@ -2566,10 +2581,12 @@
   }
   // the safe rect for the HOME shot. The presentation: between the seats and the results, under the tabs, above the
   // instrument deck. The workspace: its grid's open stage cell (between the docked columns, under the toolbar, above
-  // the strips and the drawer), a margin in from its edges. Either way clear of the host's insets.
-  var stageCell = $('stage-cell');
+  // the strips and the drawer), a margin in from its edges. Either way clear of the host's insets, of the words that say
+  // how to start a run, and, in a window too short to spare the room, of the reference banner.
+  var stageCell = $('stage-cell'), shortMq = window.matchMedia ? window.matchMedia('(max-height: 580px)') : null;
   function safeRect() {
     var W = window.innerWidth, H = window.innerHeight, ins = insets(), x0, x1, y0, y1;
+    var short = !!(shortMq && shortMq.matches), banner = !short || !scopeUI ? bannerB : scopeUI.bar.getBoundingClientRect().bottom;
     if (workspaceOn && stageCell) {
       // the presentation's margins (below), taken from the cell instead of the window: the same shot, in the cell
       var r = stageCell.getBoundingClientRect(), mx = clamp(r.width * 0.05, 16, 110);
@@ -2584,12 +2601,14 @@
       // under whichever is lower
       var te = top.querySelector('.top-end');
       var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0,
-        bannerB, ins.top);
+        banner, ins.top);
       y0 = (topBottom + clamp(H * 0.05, 16, 56)) / H;
       y1 = (Math.min(status.offsetTop, H - ins.bottom) - clamp(H * 0.03, 10, 32)) / H;
     }
+    var foot = scopeUI && scopeUI.start ? scopeUI.card.getBoundingClientRect() : null;
+    if (foot && foot.height) y1 = Math.min(y1, (foot.top - 10) / H);
     if (x1 - x0 < 0.3) { var c = (x0 + x1) / 2; x0 = c - 0.15; x1 = c + 0.15; }
-    if (workspaceOn && y1 - y0 < 0.2) { var cy = (y0 + y1) / 2; y0 = cy - 0.1; y1 = cy + 0.1; }
+    if ((workspaceOn || short) && y1 - y0 < 0.2) { var cy = (y0 + y1) / 2; y0 = cy - 0.1; y1 = cy + 0.1; }
     return { x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +y0.toFixed(4), y1: +y1.toFixed(4) };
   }
   function pushSafeRect(force) {

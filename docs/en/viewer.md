@@ -86,7 +86,8 @@ engineering *workspace*, which is also what a frame shows when its host names no
 - the design tree docked as a column (a strip in a narrow frame) that stays open while you orbit the bench or pick a
   tab, until TREE or `Esc` closes it;
 - **Diagnostics** opens session history (04), commands, activity, rate and counts under the bench.
-  Close it to return the full height to the stage. Activity strands also follow this control.
+  Close it to return the full height to the stage. Activity strands also follow this control. In a short frame it
+  shows one row of instruments and scrolls to the others;
 - no brand corner and no link that leaves the workbench; the parts of the frame the workbench's floating chat covers
   are kept clear.
 
@@ -102,6 +103,9 @@ os-optics-kit live demo
 os-optics-kit view doublet-1.json --live
 os-optics-kit live run doublet-1.json --out-dir run-1 --case doublet --case-title "Cemented doublet" --agent A1
 ```
+
+Until the first run the page shows this `live run` command at the foot of the stage, with `--channel` when the page was
+opened on a channel of its own.
 
 ### The demo
 
@@ -466,7 +470,9 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   version tree), in neither the met nor the unmet colour. While a later attempt runs, or after it failed, the
   card says **Earlier run finished** instead. What the Engine says of the model stands on a line of its own
   under the target count: **Outside the model's scope**, with the light paths still shown, or **Engine status:
-  undetermined**.
+  undetermined**. Elsewhere (tabs, seats, rows, the version tree, the deck) such a count has a dotted line under it and
+  is never in the met colour; its tooltip gives the Engine's words. In a short window the presentation's result
+  scrolls in its column.
 - **A missing beam:** a finished attempt without a current result says why beside its result, and **Figure** stays
   closed with the same reason. `pending`: the result is still being checked. `replaced`: another run has taken its run
   directory, or the directory is gone. `other input`: that directory holds a run of other Project content. `not

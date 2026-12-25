@@ -1349,7 +1349,7 @@ _CROWDED_JS = """() => {
     : {...w, x0: Math.max(w.x0, b.x0), x1: Math.min(w.x1, b.x1)}; };
   return {W: innerWidth, scope: L.scope().state, strip: at(q('.tabs')), seats: at(q('#seats')), results: at(q('#results')),
     top: at(q('#top')), controls: at(q('.top-end')), hist: at(q('#hist')), bar: at(q('#scope-bar')),
-    stage: L.safeRect().y0 * innerHeight, resultsClip: getComputedStyle(q('#results')).overflowY !== 'visible',
+    spot: at(q('.f-spots canvas')), stage: L.safeRect().y0 * innerHeight, resultsClip: getComputedStyle(q('#results')).overflowY !== 'visible',
     resultsFit: q('#results').scrollHeight <= q('#results').clientHeight + 1,
     tabs: [...document.querySelectorAll('.tabw')].filter(at).map(w => ({box: at(w), tab: at(w.querySelector('.tab')),
       mark: at(w.querySelector('.st')), words: [...w.querySelectorAll('.org, .who, .act, .label')]
@@ -1364,7 +1364,8 @@ def test_presentation_keeps_its_tabs_banner_and_tags_apart_in_a_crowded_frame(tm
     conversation that has none:
       - a tab's words stay inside it, clear of its mark, whole in the strip's height, and no tab lies over the next;
       - the reference banner covers neither the seats nor the result: where it is wider than the room between them they
-        start under it, the stage too, and the result scrolls rather than running over the history below;
+        start under it, the stage too (in the short frame wherever it is);
+      - the result fits its column or scrolls in it, never over the history below, the short frame's spot plot in view;
       - where it fits between them they stay where they were;
       - a tag that says whose a seat or a result is stays in its column."""
     browser_path = vb._live_browser_path()
@@ -1404,6 +1405,13 @@ def test_presentation_keeps_its_tabs_banner_and_tags_apart_in_a_crowded_frame(tm
                                 assert w["y0"] >= got["strip"]["y0"] - 1, (where, "cut at the top", name, text, w)
                                 assert not t["mark"] or _overlap(w, t["mark"]) <= 1, (where, name, text, w, t["mark"])
                         columns = (got["seats"], got["results"])
+                        # the result ends above the history, or scrolls there
+                        assert got["resultsClip"] or got["resultsFit"], (where, got)
+                        assert got["results"]["y1"] <= got["hist"]["y0"] + 1, (where, got["results"], got["hist"])
+                        if size[0] == "short-1000x450":
+                            assert got["spot"]["y1"] <= got["results"]["y1"], (where, got["spot"], got["results"])
+                            if got["bar"]:
+                                assert got["stage"] >= got["bar"]["y1"], (where, got["stage"], got["bar"])
                         if state == "off":
                             tops[size[0]] = [c["y0"] for c in columns]
                             assert got["bar"] is None and not got["tags"], (where, got)
@@ -1417,8 +1425,6 @@ def test_presentation_keeps_its_tabs_banner_and_tags_apart_in_a_crowded_frame(tm
                         if bar["x0"] < got["seats"]["x1"] or bar["x1"] > got["results"]["x0"]:
                             under.add(size[0])
                             assert got["stage"] >= bar["y1"], (where, got["stage"], bar)
-                            assert got["resultsClip"] or got["resultsFit"], (where, got)
-                            assert got["results"]["y1"] <= got["hist"]["y0"] + 1, (where, got["results"], got["hist"])
                         elif size[0] == "pane-1920x1080":
                             assert [c["y0"] for c in columns] == tops[size[0]], (where, columns, tops[size[0]])
                         assert {t[0].split()[0] for t in got["tags"]} == {"seat-org", "f-org"}, (where, got["tags"])
@@ -1581,7 +1587,7 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
 
 #: frames too short for the whole result strip, and (the last two) as tall as it needs, narrow and wide
 _SHORT = (("short-555x400", 900, 450, 555, 1), ("short-555x360", 900, 410, 555, 1), ("short-555x320", 900, 370, 555, 1),
-          ("short-298x400", 1024, 450, 298, 1), ("short-298x320", 1024, 370, 298, 1),
+          ("short-298x440", 1024, 490, 298, 1), ("short-298x400", 1024, 450, 298, 1), ("short-298x320", 1024, 370, 298, 1),
           ("short-674x360", 1400, 410, 674, 1))
 _TALL = (_PANES[0], _PANES[3])
 #: the Results panel at each place it scrolls to: how much of each reading is in view (0 to 1), and whether the count
@@ -1625,7 +1631,7 @@ def test_a_short_frame_keeps_the_results_readings_in_reach(tmp_path):
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
-            for theme, locale, more, sizes in (("dark", "en", "More", _SHORT), ("light", "zh-CN", "更多", _SHORT[2:4])):
+            for theme, locale, more, sizes in (("dark", "en", "More", _SHORT), ("light", "zh-CN", "更多", _SHORT[2:5])):
                 s = _Session(browser, port, server, instance_id, size=sizes[0], theme=theme, locale=locale, shots=shots)
                 for size in sizes:
                     s.resize(size)
@@ -1665,6 +1671,109 @@ def test_a_short_frame_keeps_the_results_readings_in_reach(tmp_path):
                 assert not s.errors, s.errors
                 s.close()
         finally:
+            browser.close()
+
+
+#: frames too short for the stage's two rows of instruments and the drawer under them, narrow and wide
+_SHORT_DRAWER = (("drawer-555x480", 900, 530, 555, 1), ("drawer-440x500", 1024, 550, 440, 1),
+                 ("drawer-298x480", 1024, 530, 298, 1), ("drawer-1000x400", 1000, 450, 0, 1), ("drawer-800x360", 800, 410, 0, 1))
+
+
+def test_a_short_frame_gives_the_open_drawer_a_row_of_instruments(tmp_path):
+    """Diagnostics open in short frames (``_SHORT_DRAWER``): the toolbar keeps its controls, the first instrument shows
+    whole, the stage keeps a few lines' height and nothing lies over anything else."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    ws, channel = _cases_channel(tmp_path)
+    with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            s = _Session(browser, port, server, instance_id, size=_SHORT_DRAWER[0], theme="dark", locale="en", shots=shots)
+            s.frame.click("#diagbtn")
+            for size in _SHORT_DRAWER:
+                s.resize(size)
+                s.settle("lens")
+                s.shot(size[0])
+                st, pane = s.state(), s.frame.evaluate(_PANE_JS)
+                _assert_workspace(st, size[0], stage_largest=False)
+                for c in pane["controls"]:
+                    assert c["y1"] <= st["regions"]["top"]["y1"], (size[0], c, st["regions"]["top"])
+                assert any(i["visible"] >= i["h"] - 1 for i in pane["instruments"]), (size[0], pane)
+                assert pane["stage"]["y1"] - pane["stage"]["y0"] >= 70, (size[0], pane["stage"])
+            assert not s.errors, s.errors
+            s.close()
+        finally:
+            browser.close()
+
+
+#: the card of a page without a run: its words, where it is, and where the camera's shot ends
+_START_JS = """() => { const c = document.getElementById('scope-card'), L = window.__live;
+  if (!c || !c.getClientRects().length) return null;
+  const b = c.getBoundingClientRect(), t = document.getElementById('top').getBoundingClientRect(), h = document.getElementById('hist').getBoundingClientRect();
+  return {why: c.dataset.why, title: c.querySelector('.sc-title').textContent, command: c.querySelector('.sc-sub').textContent,
+    x0: b.left, y0: b.top, x1: b.right, y1: b.bottom, W: innerWidth, top: t.bottom, foot: h.height ? h.top : innerHeight,
+    shot: L.safeRect().y1 * innerHeight, bench: !!L.stage.model}; }"""
+_START = {"en": "No live run yet. Start one with this command and it appears here:", "zh-CN": "还没有实时运行。用此命令启动后会显示在这里："}
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["workspace-channel", "named-channel"])
+def test_a_page_without_a_run_says_how_to_start_one(tmp_path, own):
+    """An empty channel, in both layouts, languages and a narrow and a wide frame: one sentence and the command, at the
+    stage's foot, the opened Project's bench framed above it; ``--channel`` only where a run would not find the channel
+    by itself. A conversation's waiting card takes its place, the whole workspace shows
+    it again, and the first run puts it away."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    shots = _shots(tmp_path)
+    channel = tmp_path / "ws" / (".os-optics/live" if own else "channel")
+    channel.mkdir(parents=True)
+    command = "os-optics-kit live run PROJECT --out-dir RUN --case ID"
+    if not own:
+        command += f' --channel "{channel.as_posix()}"'
+    attempt = None
+    with _viewer(channel) as (server, instance_id), _workbench(server.url) as port, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            s = _Session(browser, port, server, instance_id, size=_PANES[0], theme="dark", locale="en", shots=shots)
+            s.frame.wait_for_function("() => window.__live.stage.model", timeout=30000)
+            for layout in ("workspace", "presentation"):
+                s.send({"type": "os-optics.layout", "layout": layout})
+                s.frame.wait_for_function("l => window.__live.workspace.state().layout === l", arg=layout, timeout=5000)
+                for size, locale in ((_PANES[2], "zh-CN"), (_PANES[3], "en"), (_CROWDED[3], "en")):
+                    where = f"start-{layout}-{size[0]}-{locale}"
+                    s.host("dark", locale)
+                    s.resize(size)
+                    s.settle(None)
+                    s.shot(where)
+                    got = s.frame.evaluate(_START_JS)
+                    assert got and (got["why"], got["title"], got["command"]) == ("start", _START[locale], command), (where, got)
+                    assert got["x0"] >= 0 and got["x1"] <= got["W"] and got["top"] <= got["y0"] and got["y1"] <= got["foot"], (where, got)
+                    assert got["bench"] and got["shot"] <= got["y0"] + 5, (where, got)
+            s.send({"type": "os-optics.select", "session": "conversation-b"})
+            s.frame.wait_for_function("() => window.__live.scope().state === 'waiting'", timeout=10000)
+            got = s.frame.evaluate(_START_JS)
+            assert got["why"] == "waiting" and "conversation" in got["title"] and "live run" not in got["command"], got
+            # the whole workspace holds no run either: choosing it, as that card offers, does not leave the page silent
+            s.frame.evaluate("() => { const e = document.getElementById('scopesel'); e.value = 'workspace'; e.dispatchEvent(new Event('change')); }")
+            s.frame.wait_for_function("() => window.__live.scope().state === 'workspace'", timeout=10000)
+            got = s.frame.evaluate(_START_JS)
+            assert got and (got["why"], got["command"]) == ("start", command), got
+            assert not s.errors, s.errors
+            s.close()
+            s = _Session(browser, port, server, instance_id, size=_PANES[0], theme="dark", locale="en", shots=shots)
+            s.frame.wait_for_function("() => window.__live.live.loaded", timeout=10000)
+            assert s.frame.evaluate(_START_JS)["why"] == "start"
+            attempt = vb._LiveAttempt(channel, "first", vb._live_project(tmp_path / "first.json", 0.001))
+            s.frame.wait_for_function("() => document.getElementById('scope-card').hidden", timeout=15000)
+            assert not s.errors, s.errors
+            s.close()
+        finally:
+            if attempt:
+                attempt.end(4)
             browser.close()
 
 

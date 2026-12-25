@@ -75,6 +75,7 @@
     'agent: {who}': '智能体：{who}', 'agents: {who}': '智能体：{who}',
     // scope: what the workbench shows (live.js "scope"): the current requirement or the whole workspace, and the
     // filter "This conversation only"
+    'No live run yet. Start one with this command and it appears here:': '还没有实时运行。用此命令启动后会显示在这里：',
     "Waiting for this requirement's first visualization": '正在等待本需求的首次可视化',
     "Waiting for this conversation's first visualization": '正在等待本对话的首次可视化',
     'It appears here as soon as a run is published for this requirement. Results of other requirements in this workspace are put away: choose "Whole workspace" to see them.':

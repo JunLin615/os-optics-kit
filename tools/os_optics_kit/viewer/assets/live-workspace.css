@@ -17,7 +17,7 @@
        Diagnostics control opens them as a drawer under the stage, its command rows and activity lanes naming the
        cases whole (a row grows a line rather than cutting or overlapping). The drawer shows up to two rows of
        instruments whole (then it scrolls); while it is open the stage's row keeps two rows of instruments' height
-       (--ws-stage-min-diag) and the drawer gives way first; a narrow frame's drawer takes the result strip's place
+       (--ws-stage-min-diag) and the drawer gives way first, but in a short frame the drawer keeps one row of them; a narrow frame's drawer takes the result strip's place
        while it is open (the result comes back when it closes), so a short frame keeps a usable stage;
      - no brand corner (the workbench shows the product's name) and no link that leaves the workbench;
      - the host's insets (the parts of the frame its floating or minimized chat covers, --os-optics-inset-*) are kept
@@ -124,8 +124,9 @@
   --k: 0 !important;   /* no close-up slide: the columns stay docked (live.js keeps its layout at HOME too) */
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
-  /* the stage's row keeps a few lines of type at least (--ws-stage-min); the drawer gives way first */
-  grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) auto minmax(0, auto);
+  /* the toolbar's row holds all of its controls, however short the frame; the stage's row keeps a few lines of type at
+     least (--ws-stage-min); the drawer gives way first */
+  grid-template-rows: max-content minmax(var(--ws-stage-min), 1fr) auto minmax(0, auto);
   grid-template-areas:
     "top   top   top  top"
     "seats stage tree results"
@@ -507,7 +508,7 @@
 @media (max-width: 760px) {
   :root[data-os-optics-layout="workspace"] #live-app {
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(var(--ws-stage-min), 1fr) minmax(0, auto) minmax(0, auto) auto minmax(0, auto);
+    grid-template-rows: max-content minmax(var(--ws-stage-min), 1fr) minmax(0, auto) minmax(0, auto) auto minmax(0, auto);
     grid-template-areas:
       "top   top"
       "seats stage"
@@ -557,14 +558,20 @@
   :root[data-os-optics-layout="workspace"] .f-sum > .f-model { grid-column: 2; grid-row: 1; margin-top: 0; }
   :root[data-os-optics-layout="workspace"] .f-sum:has(> .f-model) .f-ticks { grid-column: 1 / -1; }
 }
+/* a frame too short for the stage's two rows of instruments and a drawer under them: the open drawer is one row of
+   instruments (then it scrolls) and the stage takes what is left */
+@media (max-width: 760px) and (max-height: 560px), (max-height: 480px) {
+  :root[data-os-optics-layout="workspace"] #live-app.ws-diag { --ws-stage-min: 6em; }
+  :root[data-os-optics-layout="workspace"] .status { max-height: calc(var(--ws-deck-row) + 2 * var(--ws-gap) + 1px); }
+}
 /* a narrow frame that is short too: the toolbar keeps its height with two rows of tabs at most (then they scroll), and
-   the strip room for the count's line, spending less on its header and its edges. An open design tree or drawer
-   takes a little of the stage's height as well */
-@media (max-width: 760px) and (max-height: 420px) {
+   the strip room for the count's line, spending less on its header and its edges. An open design tree takes
+   a little of the stage's height as well */
+@media (max-width: 760px) and (max-height: 420px), (max-width: 400px) and (max-height: 480px) {
   :root[data-os-optics-layout="workspace"] #live-app {
     grid-template-rows: max-content minmax(var(--ws-stage-min), 1fr) auto auto auto minmax(0, auto);
   }
-  :root[data-os-optics-layout="workspace"] #live-app:is(.ws-diag, :has(> .dtree:not([hidden]))) { --ws-stage-min: 6em; }
+  :root[data-os-optics-layout="workspace"] #live-app:has(> .dtree:not([hidden])) { --ws-stage-min: 6em; }
   :root[data-os-optics-layout="workspace"] .tabs { max-height: calc(2 * var(--ws-row-h) + 10px); }
   :root[data-os-optics-layout="workspace"] .dtree { min-height: 4em; }
   :root[data-os-optics-layout="workspace"] #live-app:not(.ws-results-folded) .dock-results { min-height: 64px; }

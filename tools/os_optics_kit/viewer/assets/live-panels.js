@@ -80,11 +80,20 @@
     return { met: met, total: targets.length, judged: judged, all: targets.length > 0 && met === targets.length };
   }
   // a current result in one mark, for the rows, chips and tabs: its targets met ("3/4", toned met or unmet). Without
-  // declared targets there is nothing to meet or miss: the mark only says it was computed, in a tone of its own
+  // declared targets there is nothing to meet or miss: the mark only says it was computed, in a tone of its own.
+  // Where the Engine qualifies the result (modelNote) the mark is `noted`: a dotted line under it, never in the colour
+  // of a pass (live.css), and the Engine's words for a screen reader (`said`), as the tooltip has them (resultAbout)
   function resultMark(snapshot) {
-    var sc = score(snapshot.targets);
-    if (sc.total) return { text: sc.met + '/' + sc.total, tone: sc.all ? 'met' : 'unmet' };
-    return { text: LT.word(snapshot.execution_outcome === 'PARTIAL' ? 'partial' : 'done'), tone: 'neutral' };
+    var sc = score(snapshot.targets), note = modelNote(snapshot);
+    var text = sc.total ? sc.met + '/' + sc.total : LT.word(snapshot.execution_outcome === 'PARTIAL' ? 'partial' : 'done');
+    return { text: text, tone: (sc.total ? sc.all ? 'met' : 'unmet' : 'neutral') + (note ? ' noted' : ''),
+      said: note ? text + ', ' + note.text : '' };
+  }
+  // the words a screen reader says for a mark drawn as `node`, where they are more than its text
+  function sayMark(node, said) {
+    if ((node.getAttribute('aria-label') || '') === (said || '')) return;
+    if (said) { node.setAttribute('role', 'img'); node.setAttribute('aria-label', said); }
+    else { node.removeAttribute('role'); node.removeAttribute('aria-label'); }
   }
   // (`earlier`: it stands on the card of an attempt that runs or failed, which must not read as finished itself)
   function untargeted(snapshot, earlier) {
@@ -96,19 +105,19 @@
   // to add (hub.compact_summary: in_model_scope, engine_status)
   function modelNote(snapshot) {
     if (snapshot.in_model_scope === false) {
-      return { cls: 'out', text: LT("Outside the model's scope"),
+      return { cls: 'out', key: "Outside the model's scope", text: LT("Outside the model's scope"),
         why: LT('Part of this result is outside what the optical model covers. The light paths are still shown.') };
     }
     if (snapshot.engine_status === 'UNKNOWN') {
-      return { cls: 'open', text: LT('Engine status: undetermined'),
+      return { cls: 'open', key: 'Engine status: undetermined', text: LT('Engine status: undetermined'),
         why: LT('The Engine left some quantities undetermined. Targets are judged separately.') };
     }
     return null;
   }
-  // what a mark leaves out, for its title: that no target is set, and that the model does not cover the result
+  // what a mark leaves out, for its title: that no target is set, and what the Engine says of the model
   function resultAbout(snapshot) {
-    var said = snapshot.targets && snapshot.targets.length ? [] : [untargeted(snapshot)];
-    if (snapshot.in_model_scope === false) said.push(modelNote(snapshot).text);
+    var said = snapshot.targets && snapshot.targets.length ? [] : [untargeted(snapshot)], note = modelNote(snapshot);
+    if (note) said.push(note.text);
     return said.join(' · ');
   }
   // a script's evaluations on its run row (live.provider): how many, and the best so far; `long` (its tooltip): also
@@ -393,12 +402,14 @@
       [r, this.featEl, this.recentEl].forEach(function (e) { seen.observe(e); });
     }
   };
-  // the workspace's result in a frame too short for it: its header says which way there is more, and the keyboard
-  // reaches it to scroll
+  // the result in a frame too short for it: the keyboard reaches it to scroll, and the workspace's header says which
+  // way there is more (the presentation has no header: the column fades out, live.css)
   Panels.prototype.markMore = function () {
     var r = this.resultsEl, sign = this.moreEl, most = r.scrollHeight - r.clientHeight;
-    var over = document.documentElement.getAttribute('data-os-optics-layout') === 'workspace' && r.clientHeight > 0 && most > 1;
+    var over = r.clientHeight > 0 && most > 1;
     if (over) r.tabIndex = 0; else r.removeAttribute('tabindex');
+    r.classList.toggle('over', over);
+    r.classList.toggle('below', over && most - r.scrollTop > 1);
     sign.hidden = !over;
     if (over) sign.textContent = LT('More') + ' ' + (r.scrollTop > 1 ? '↑' : '') + (most - r.scrollTop > 1 ? '↓' : '');
   };
@@ -641,6 +652,7 @@
         R.n.textContent = ev;   // (a script's evaluations: takes what is left of the row, never widens the column)
         R.a.textContent = '';
         R.st.textContent = st;
+        sayMark(R.st, stat === 'finished' && res ? res.said : '');
         R.root.className = 'run ' + stat + (res && res.tone !== 'met' ? ' ' + res.tone : '') + (a.liveness === 'late' ? ' late' : '') +
           (stale ? ' stale' : '') + (ev ? ' script' : '');
         R.root.title = tag + (label !== a.label && a.label ? ' · ' + a.label : '') + (ev ? ' · ' + scriptNote(a, true) : '') + (a.agent !== null ? ' · ' + a.agent : '') + ' · ' + LT.word(stat) +
@@ -867,7 +879,9 @@
         drawSpot(cv, hs[0], scaleOf(hs), U, { tiny: true, dot: 1.4 });
         c.appendChild(cv);
         c.appendChild(el('span', null, h.versionId || 'a' + h.n));
-        c.appendChild(el('b', null, mark.text));
+        var hb = el('b', null, mark.text);
+        sayMark(hb, mark.said);
+        c.appendChild(hb);
         trail.appendChild(c);
       });
       f.appendChild(trail);
@@ -925,7 +939,9 @@
       txt.appendChild(el('span', 'rl', (x.s.versionId || '') + (x.s.label ? (x.s.versionId ? ' · ' : '') + x.s.label : '')));
       row.appendChild(txt);
       row.appendChild(el('span', 'ra', 'a' + x.s.n));
-      row.appendChild(el('b', null, mark.text));
+      var rb = el('b', null, mark.text);
+      sayMark(rb, mark.said);
+      row.appendChild(rb);
       var cv = spotCanvas(28, 'thumb');
       var hs = x.spots.slice(0, 1);
       drawSpot(cv, hs[0], scaleOf(hs), U, { tiny: true, dot: 1.5 });
@@ -990,6 +1006,7 @@
       // a run names its version; an edit and a result say what, then whose; a script its command line (no Project)
       x: verb === 'run' || script ? vt : target,
       p: script ? '' : shortProject(s.seat.name) + (verb === 'run' ? '' : ' ' + (s.versionId || '')),
+      note: verb === 'result' && s.snapshot ? modelNote(s.snapshot) : null,
       ms: Date.now()
     };
     this.logQ.push(row);
@@ -1018,6 +1035,7 @@
     n.appendChild(lv);
     var target = el('span', 'lx');
     writeActionTarget(target, r.verb, r.x);
+    if (r.note) { target.title = r.note.text; target.setAttribute('data-i18n-title', r.note.key); }
     n.appendChild(target);
     if (r.p) n.appendChild(el('span', 'lp', r.p));
     n.appendChild(el('span', 'la', r.la !== undefined ? r.la : 'a' + r.attempt));
@@ -1448,7 +1466,7 @@
   // this design's cases and attempts only, so a conversation with none reads —)
   Panels.prototype.renderNums = function () {
     var live = this.ctx.live, ctx = this.ctx, self = this;
-    var running = 0, done = 0, met = 0, total = 0;
+    var running = 0, done = 0, met = 0, total = 0, notes = [];
     live.caseOrder.forEach(function (ck) {
       var C = live.cases[ck];
       if (!self.mineCase(C)) return;
@@ -1458,14 +1476,21 @@
         if (a.end) done++;
       });
       var r = ctx.newestResult(C);
-      if (r) { var sc = score(r.snapshot.targets); met += sc.met; total += sc.total; }
+      if (!r) return;
+      var sc = score(r.snapshot.targets), note = modelNote(r.snapshot);
+      met += sc.met; total += sc.total;
+      if (sc.total && note && notes.indexOf(note.text) < 0) notes.push(note.text);
     });
-    var key = running + '|' + done + '|' + met + '/' + total;
+    var text = total ? met + '/' + total : '—', about = notes.join(' · ');
+    var key = running + '|' + done + '|' + text + '|' + about;
     if (key === this.numsKey) return;
     this.numsKey = key;
     this.num.run.textContent = running;
     this.num.done.textContent = done;
-    this.num.met.textContent = total ? met + '/' + total : '—';
+    this.num.met.textContent = text;
+    this.num.met.title = about;
+    this.num.met.classList.toggle('noted', !!about);
+    sayMark(this.num.met, about && text + ', ' + about);
   };
 
   // ---------------------------------------------------------------- per frame
@@ -1857,10 +1882,10 @@
   };
   // an attempt's chip: "a1 ✕", "a2 4/5", "a2 done" (no targets), "a3 ⟳", "a4 lost", "a5 superseded"
   VersionTree.prototype.chip = function (a) {
-    var ctx = this.ctx, mark, cls;
+    var ctx = this.ctx, mark, cls, said = '';
     if (ctx.isCurrent(a)) {
       var res = resultMark(a.snapshot);
-      mark = res.text; cls = res.tone;
+      mark = res.text; cls = res.tone; said = res.said && 'a' + a.n + ' ' + res.said;
     } else if (a.status === 'running' && a.superseded) { mark = LT.word('superseded'); cls = 'lost'; }
     else if (a.status === 'running' && a.liveness !== 'lost') { mark = '⟳'; cls = 'running' + (a.liveness === 'late' ? ' late' : ''); }
     else if (a.status === 'lost' || a.liveness === 'lost') { mark = LT.word('lost'); cls = 'lost'; }
@@ -1872,7 +1897,7 @@
       mark = word === 'pending' || !word ? '…' : LT.word(word);
       cls = word === 'pending' || !word ? 'finished pending' : 'finished stale';
     }
-    return { text: 'a' + a.n + ' ' + mark, cls: cls };
+    return { text: 'a' + a.n + ' ' + mark, cls: cls, said: said };
   };
   // the rows' content, as plain data (the DOM is rebuilt only when it changes)
   VersionTree.prototype.model = function (C) {
@@ -1887,7 +1912,7 @@
       // the attempt's design-tree node: linked only when the viewer serves the tree (view --tree); a requirement's
       // run's node lives in that requirement's tree (named <node>@<requirement>)
       var node = a.nodeId && ctx.treeOn && ctx.treeOn() ? a.nodeId : null;
-      return { key: a.id, text: c.text, cls: c.cls, air: a.id === air, pin: a.id === pin, node: node,
+      return { key: a.id, text: c.text, cls: c.cls, said: c.said, air: a.id === air, pin: a.id === pin, node: node,
         design: node && typeof a.design === 'string' && a.design ? a.design : null,
         title: 'a' + a.n + ' · ' + LT.word(a.superseded && a.status === 'running' ? 'superseded' : a.status) +
           (resultWord(a, ctx.isCurrent) ? ' (' + LT('result') + ' ' + LT.word(resultWord(a, ctx.isCurrent)) +
@@ -1908,7 +1933,7 @@
       var note = v.label || ctx.editSummary(v.changes) || '';
       return { id: o.id, depth: o.depth, last: o.last, guides: o.guides, current: C.current === o.id, running: running,
         air: list.some(function (a) { return a.id === air; }), score: res ? res.text : (failed ? LT.word(failed) : ''),
-        scoreCls: res ? res.tone : failed ? 'bad' : '', agent: v.agent || '', note: note,
+        scoreCls: res ? res.tone : failed ? 'bad' : '', scoreSaid: res ? res.said : '', scoreAbout: res ? resultAbout(best.snapshot) : '', agent: v.agent || '', note: note,
         origin: ctx.versionOrigin ? ctx.versionOrigin(C, v) : '',
         parent: typeof v.parent === 'string' && C.versions[v.parent] ? v.parent : null,
         open: !self.collapsed[C.key + '\n' + o.id], atts: list.map(att) };
@@ -1984,7 +2009,12 @@
       if (r.current) line.appendChild(el('b', 'vt-b cur', LT('CURRENT')));
       if (r.running) line.appendChild(el('b', 'vt-b run', LT('IN PROGRESS') + (r.running > 1 ? ' ' + r.running : '')));
       if (r.air) line.appendChild(el('b', 'vt-b air', LT('ON AIR')));
-      if (r.score) line.appendChild(el('span', 'vt-score ' + r.scoreCls, r.score));
+      if (r.score) {
+        var vs = el('span', 'vt-score ' + r.scoreCls, r.score);
+        vs.title = r.scoreAbout || '';
+        sayMark(vs, r.scoreSaid);
+        line.appendChild(vs);
+      }
       if (r.agent) line.appendChild(el('span', 'vt-agent', r.agent));
       if (r.origin) line.appendChild(el('span', 'vt-org', r.origin));
       if (r.note) { var nt = el('span', 'vt-note', r.note); nt.title = r.note; line.appendChild(nt); }
@@ -1998,6 +2028,7 @@
           b.type = 'button';
           b.tabIndex = -1;
           b.title = x.title;
+          if (x.said) b.setAttribute('aria-label', x.said);
           b.setAttribute('data-a', x.key);
           b.setAttribute('data-f', 'a:' + x.key);
           if (x.air) b.setAttribute('aria-current', 'true');
@@ -2459,7 +2490,7 @@
     }
   };
 
-  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, Requirements: Requirements, score: score,
+  window.LivePanels = { Panels: Panels, VersionTree: VersionTree, Earlier: Earlier, Requirements: Requirements, score: score, sayMark: sayMark,
     resultMark: resultMark, resultAbout: resultAbout,
     resultWord: resultWord, resultWhy: resultWhy, resultHelp: resultHelp, drawSpot: drawSpot, scaleOf: scaleOf };
 })();
