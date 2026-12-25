@@ -17,9 +17,12 @@ minimise the objective are solved and the compensated Project is run.
 
 - Objective: `sum(((value - goal) / scale)^2)` over exact target values only; goal and scale in the target unit.
 - `bounds`: offsets from the as-built state, low < 0 < high. `"$value"` = nominal + offset, as for parameters.
-- Solver: coordinate descent with golden-section line searches within the bounds, starting at offset 0. A trial
-  whose objective value is not exact is never selected. A search takes about `2 + 2.1 ln(range / tolerance)`
-  trials; several compensators: 2+ sweeps.
+- Solver: coordinate descent within the bounds, starting at offset 0; several compensators: 2+ sweeps. A trial whose
+  objective value is not exact is never selected.
+- `line_search`: `"parabolic"` (default; parabolic steps in a bracket, golden section where one does not help) or
+  `"golden"` (golden section only, about `2 + 2.1 ln(range / tolerance)` trials a search; the only method of
+  earlier studies). On the two examples below parabolic takes 5 and 16 trials a sample, golden 18 and 53, for the
+  same or a lower objective.
 - `"enabled": false` or `--no-compensation`: the same samples, as-built only.
 
 ## Checks before any run
@@ -51,7 +54,8 @@ minimise the objective are solved and the compensated Project is run.
   time limit fails the solve (`RUN_STOPPED`) and keeps the as-built result.
 - `--resume` runs the compensated samples again (the nominal run is kept) after a change to the objective, a
   compensator (name, unit, nominal, ops, bounds, tolerance) or a solver setting; a description change keeps them. A
-  sample interrupted during its solve runs again.
+  sample interrupted during its solve runs again. A resumed study keeps the line search it was recorded with
+  unless the spec states another.
 
 Examples: `cases/expansion-focus/studies/tolerance_expander_refocus.json` (refocus),
 `cases/mirror-alignment/studies/tolerance_alignment_compensated.json` (mirror alignment).

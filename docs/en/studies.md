@@ -250,6 +250,10 @@ the sample keeping its as-built result; or `NOT_EVALUATED`. Before any run the c
 offset 0 and at both bounds; a spec that fails is refused (`SPEC_INVALID`, `NOMINAL_MISMATCH`,
 `COMPENSATOR_OVERLAP`) and no study is written. `--no-compensation` runs the same samples as built only.
 
+Each line search takes parabolic steps inside a bracket, with golden-section steps where one does not help. The study
+records the method; `"line_search": "golden"` in `compensation` gives the golden-section search of earlier versions,
+which takes about three times as many runs. `--resume` keeps the method a study was recorded with.
+
 The solves run in the evaluator `os_optics_kit.study.compensation:run_compensated`, which `study.json` records.
 `study run` and `tolerance SPEC --resume` use the recorded one, the `next` command that `--plan-only` prints names it,
 and another one is refused before anything is written (`EVALUATOR_MISMATCH`). With `--evaluator session` the solves run in
