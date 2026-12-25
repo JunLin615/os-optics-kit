@@ -1483,7 +1483,8 @@ def test_light_presentation_floats_its_seats_and_results_on_the_stage(tmp_path):
 
 #: frames too short for the whole result strip, and (the last two) as tall as it needs, narrow and wide
 _SHORT = (("short-555x400", 900, 450, 555, 1), ("short-555x360", 900, 410, 555, 1), ("short-555x320", 900, 370, 555, 1),
-          ("short-298x400", 1024, 450, 298, 1), ("short-674x360", 1400, 410, 674, 1))
+          ("short-298x400", 1024, 450, 298, 1), ("short-298x320", 1024, 370, 298, 1),
+          ("short-674x360", 1400, 410, 674, 1))
 _TALL = (_PANES[0], _PANES[3])
 #: the Results panel at each place it scrolls to: how much of each reading is in view (0 to 1), and whether the count
 #: ever shows without what the Engine says of the model behind it

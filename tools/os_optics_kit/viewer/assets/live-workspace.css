@@ -571,6 +571,10 @@
   :root[data-os-optics-layout="workspace"] .dock-results .dock-h { min-height: 28px; padding-block: 0; }
   :root[data-os-optics-layout="workspace"] .results { padding-block: 4px; }
 }
+/* (the narrowest, whose controls take two rows: the stage gives way before the result strip leaves the frame) */
+@media (max-width: 400px) and (max-height: 350px) {
+  :root[data-os-optics-layout="workspace"] #live-app { grid-template-rows: max-content minmax(3.5em, 1fr) auto auto auto minmax(0, auto); }
+}
 /* a drawer of one track: each instrument on its own row */
 @media (max-width: 400px) {
   /* Stack the instruments with a four-line command list. Keep the timeline's markers clickable and the stage
