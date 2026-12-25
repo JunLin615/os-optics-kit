@@ -751,13 +751,13 @@ def plot_sensitivity(study_dir, summary):
                                   title=f"Sensitivity of {target_id} (primary estimate)", ylabel=xlabel,
                                   source=source, engine_build=engine, catalog_version=catalog)
             written.append({"target": target_id, "plot": "bars", **result["out"]})
-        written.append({"target": target_id, "plot": "tornado",
-                        **_tornado(pr, ordered, target_id, unit, out_dir, source, engine, catalog)})
+        with pr.styled(pr.Style()) as plt:
+            tornado = _tornado(pr, plt, ordered, target_id, unit, out_dir, source, engine, catalog)
+        written.append({"target": target_id, "plot": "tornado", **tornado})
     return {"written": written, "skipped": skipped}
 
 
-def _tornado(pr, entries, target_id, unit, out_dir, source, engine, catalog):
-    plt = pr._pyplot()
+def _tornado(pr, plt, entries, target_id, unit, out_dir, source, engine, catalog):
     fig, ax = plt.subplots(figsize=(6.6, max(2.6, 0.55 * len(entries) + 1.6)))
     labels, legend_done = [], set()
     for i, entry in enumerate(entries):

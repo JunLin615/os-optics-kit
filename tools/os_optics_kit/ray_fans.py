@@ -64,6 +64,7 @@ Output is JSON.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -106,8 +107,13 @@ class FanError(RuntimeError):
 # ----------------------------------------------------------------------------------------------------- engine calls
 
 
+def _engine_installed() -> bool:
+    return importlib.util.find_spec("os_optics") is not None
+
+
 def _engine_command() -> list[str]:
-    engine = shutil.which("os-optics")
+    """The command line of the engine installed with the kit, else of the os-optics on the PATH."""
+    engine = None if _engine_installed() else shutil.which("os-optics")
     return [engine] if engine else [sys.executable, "-m", "os_optics"]
 
 
@@ -115,9 +121,9 @@ def _tail(text: str | None, limit: int = 500) -> str:
     return (text or "").strip()[-limit:]
 
 
-def _engine_document(argv: list[str], runner=subprocess.run) -> tuple[int, Any]:
+def _engine_document(argv: list[str], runner=None) -> tuple[int, Any]:
     """The engine's exit code and its JSON document (stdout, whole); an engine error document is a FanError."""
-    done = runner(_engine_command() + argv, capture_output=True, text=True, encoding="utf-8")
+    done = (runner or subprocess.run)(_engine_command() + argv, capture_output=True, text=True, encoding="utf-8")
     try:
         document = json.loads(done.stdout)
     except (TypeError, ValueError):
@@ -131,39 +137,78 @@ def _engine_document(argv: list[str], runner=subprocess.run) -> tuple[int, Any]:
     return done.returncode, document
 
 
-def _engine_json(argv: list[str], runner=subprocess.run) -> Any:
-    returncode, document = _engine_document(argv, runner)
-    if returncode != 0:
-        raise FanError("ENGINE_RESULTS_FAILED", f"os-optics {' '.join(argv[:2])} exited {returncode}: "
-                       + _tail(json.dumps(document)))
-    return document
+class SavedRun:
+    """The engine's answers about one saved run, as the 'os-optics results' commands print them.
+
+    The run is read once and its queries are answered in this process (``os_optics.results.load_run``); a command for
+    each of them would start Python and import the engine again. A query the engine does not answer here is asked as the
+    command, whose error document then says why. ``runner`` (called like ``subprocess.run``) gets every query as a
+    command instead."""
+
+    # query (command and RunResults method) -> the options of its arguments; None: a positional argument
+    OPTIONS: dict[str, tuple[str | None, ...]] = {
+        "describe": (), "paths": (), "monitor": (None,), "rays": ("--monitor",), "wavefront": ("--monitor", "--path")}
+
+    def __init__(self, run_dir: Path, runner=None):
+        self.run_dir = run_dir
+        self.runner = runner
+        self._results: Any = None
+
+    def document(self, query: str, *names: str) -> tuple[int, Any]:
+        """The exit code and JSON document of 'os-optics results QUERY RUN'; an engine error is a FanError."""
+        if self.runner is None and _engine_installed():
+            try:
+                if self._results is None:
+                    from os_optics.results import load_run
+
+                    self._results = load_run(self.run_dir, verify=True)
+                document = json.loads(json.dumps(getattr(self._results, query)(*names), allow_nan=False))
+            except Exception:  # noqa: BLE001 - whatever it is, the command below names it
+                pass
+            else:
+                return 2 if query == "wavefront" and document.get("status") != "OK" else 0, document
+        argv = ["results", query, str(self.run_dir)]
+        for option, name in zip(self.OPTIONS[query], names, strict=True):
+            argv += [name] if option is None else [option, name]
+        return _engine_document(argv, self.runner)
+
+    def answer(self, query: str, *names: str) -> Any:
+        """The document of a query that exits 0; anything else is a FanError."""
+        returncode, document = self.document(query, *names)
+        if returncode != 0:
+            raise FanError("ENGINE_RESULTS_FAILED", f"os-optics results {query} exited {returncode}: "
+                           + _tail(json.dumps(document)))
+        return document
 
 
-def load_rays(run_dir: Path, monitor: str, runner=subprocess.run) -> list[dict]:
-    rows = _engine_json(["results", "rays", str(run_dir), "--monitor", monitor], runner)
+def _saved(run: Path | SavedRun, runner=None) -> SavedRun:
+    return run if isinstance(run, SavedRun) else SavedRun(run, runner)
+
+
+def load_rays(run: Path | SavedRun, monitor: str, runner=None) -> list[dict]:
+    rows = _saved(run, runner).answer("rays", monitor)
     rows = rows.get("rows") if isinstance(rows, dict) else rows
     if not isinstance(rows, list):
         raise FanError("ENGINE_RESULTS_FAILED", "os-optics results rays returned no list of rows")
     return rows
 
 
-def load_monitor(run_dir: Path, monitor: str, runner=subprocess.run) -> dict:
-    document = _engine_json(["results", "monitor", str(run_dir), monitor], runner)
+def load_monitor(run: Path | SavedRun, monitor: str, runner=None) -> dict:
+    document = _saved(run, runner).answer("monitor", monitor)
     if not isinstance(document, dict) or not isinstance(document.get("plane"), dict):
         raise FanError("ENGINE_RESULTS_FAILED", f"os-optics results monitor returned no plane for {monitor}")
     return document
 
 
-def load_paths(run_dir: Path, runner=subprocess.run) -> list[dict]:
-    document = _engine_json(["results", "paths", str(run_dir)], runner)
+def load_paths(run: Path | SavedRun, runner=None) -> list[dict]:
+    document = _saved(run, runner).answer("paths")
     return document if isinstance(document, list) else []
 
 
-def load_wavefront(run_dir: Path, monitor: str, path_id: str, runner=subprocess.run) -> dict:
+def load_wavefront(run: Path | SavedRun, monitor: str, path_id: str, runner=None) -> dict:
     """The engine's wavefront of one path; a refusal (status UNAVAILABLE, e.g. behind an idealized element) is returned
     with the engine's status, reason and message, and no rays. An engine error (bad run, path or plane) is a FanError."""
-    returncode, document = _engine_document(
-        ["results", "wavefront", str(run_dir), "--monitor", monitor, "--path", path_id], runner)
+    returncode, document = _saved(run, runner).document("wavefront", monitor, path_id)
     if not isinstance(document, dict):
         raise FanError("ENGINE_RESULTS_FAILED", "os-optics results wavefront returned no JSON object")
     if returncode == 0 and document.get("status") == "OK":
@@ -619,11 +664,11 @@ def _hashes(identity: Any, keys: tuple[str, ...]) -> dict[str, str]:
     return {key: identity[key] for key in keys if isinstance(identity, dict) and isinstance(identity.get(key), str)}
 
 
-def load_run_identity(run_dir: Path, runner=subprocess.run) -> dict[str, str]:
+def load_run_identity(run: Path | SavedRun, runner=None) -> dict[str, str]:
     """The run's engine_input_hash and run_result_hash, from 'os-optics results describe'."""
-    run = _engine_json(["results", "describe", str(run_dir)], runner)
-    run = run.get("run") if isinstance(run, dict) else None
-    identity = _hashes(run, ("engine_input_hash", "result_hash"))
+    described = _saved(run, runner).answer("describe")
+    described = described.get("run") if isinstance(described, dict) else None
+    identity = _hashes(described, ("engine_input_hash", "result_hash"))
     if "result_hash" in identity:
         identity["run_result_hash"] = identity.pop("result_hash")
     return identity
@@ -755,11 +800,12 @@ def chief_ray_routes(arrivals: list[dict]) -> dict[str, dict]:
     return routes
 
 
-def collect(run_dir: Path, monitor: str, paths: list[str] | None = None, runner=subprocess.run) -> dict:
+def collect(run: Path | SavedRun, monitor: str, paths: list[str] | None = None, runner=None) -> dict:
     """Everything the fans of ``monitor`` need from the engine and the run: rays, plane, arrivals, path tree, OPD."""
-    rows = load_rays(run_dir, monitor, runner)
-    monitor_document = load_monitor(run_dir, monitor, runner)
-    tree = load_paths(run_dir, runner)
+    saved = _saved(run, runner)
+    rows = load_rays(saved, monitor)
+    monitor_document = load_monitor(saved, monitor)
+    tree = load_paths(saved)
     grouped: dict[str, list[dict]] = {}
     for row in rows:
         if row.get("crossing_index", 0) == 0:
@@ -804,10 +850,10 @@ def collect(run_dir: Path, monitor: str, paths: list[str] | None = None, runner=
                               "termination_surface_id": entry.get("termination_surface_id")})
     arrivals = {a["beam"]["path_id"]: a for a in monitor_document.get("arrivals", [])
                 if isinstance(a, dict) and a.get("crossing_index", 0) == 0 and isinstance(a.get("beam"), dict)}
-    wavefronts = {path_id: load_wavefront(run_dir, monitor, path_id, runner) for path_id in selected}
-    return {"run": str(run_dir), "monitor": monitor, "plane": monitor_document["plane"], "rays": grouped,
+    wavefronts = {path_id: load_wavefront(saved, monitor, path_id) for path_id in selected}
+    return {"run": str(saved.run_dir), "monitor": monitor, "plane": monitor_document["plane"], "rays": grouped,
             "arrivals": arrivals, "selected": selected, "explicit": bool(paths), "unreached": unreached,
-            "wavefronts": wavefronts, "source_poses": _source_poses(run_dir)}
+            "wavefronts": wavefronts, "source_poses": _source_poses(saved.run_dir)}
 
 
 def assemble(collected: dict, zones: int | None = None, imaging: dict | None = None) -> dict:
@@ -887,15 +933,16 @@ def assemble(collected: dict, zones: int | None = None, imaging: dict | None = N
 
 
 def build(run_dir: Path, monitor: str, paths: list[str] | None = None, zones: int | None = None,
-          imaging: dict | None = None, runner=subprocess.run) -> dict:
+          imaging: dict | None = None, runner=None) -> dict:
     if zones is not None and zones < 1:
         raise FanError("BAD_ARGUMENT", f"--zones must be at least 1 (got {zones})")
     if imaging is not None:
         check_imaging(imaging)
-    collected = collect(run_dir, monitor, paths, runner)
+    run = SavedRun(run_dir, runner)
+    collected = collect(run, monitor, paths)
     if imaging is not None and imaging_run_check(imaging, None)["status"] != "NOT_STATED":
         try:
-            collected["run_identity"] = load_run_identity(run_dir, runner)
+            collected["run_identity"] = load_run_identity(run)
         except FanError as exc:  # the fans do not need it: only the engine's spot stays out (IMAGING_RUN_NOT_VERIFIED)
             collected["run_identity_error"] = {"code": exc.code, "engine_code": exc.engine_code, "message": str(exc)}
     return assemble(collected, zones, imaging)

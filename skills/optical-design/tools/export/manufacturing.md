@@ -2,7 +2,7 @@
 
 `os-optics-kit export manufacturing P.json --out DIR [--configuration ID] [--spec SPEC.json] [--requirements
 REQ.json] [--tolerance TOL_DIR [--sensitivity SENS_DIR]] [--xlsx] [--overwrite]` writes one row per glass element of a
-coaxial Project, in sequence.
+coaxial Project, in sequence. Not requested: offer it (`workflows/delivery-depth.md`).
 
 ## Inputs
 
@@ -26,7 +26,7 @@ coaxial Project, in sequence.
 - A field no input states is `null` and is listed in `missing`; `missing_required` holds those a production drawing
   needs.
 - n_d needs the d line and V_d the d, F and C lines inside the glass's declared `valid_band_nm`; else the field is
-  `null` and its `SPEC_FIELD_MISSING` entry names the lines outside. A `CONSTANT_INDEX` glass has no V_d.
+  `null` and `SPEC_FIELD_MISSING` names the lines outside. A `CONSTANT_INDEX` glass has no V_d.
 - `DIR/manufacturing.csv` (a row per element, `front_*`/`back_*` columns) and `DIR/manufacturing.md` (summary,
   one table per element with sources, missing fields).
 - With `--tolerance`: per element `tolerances` (the parameters that perturb it, their sampled offsets, contribution and
@@ -44,11 +44,11 @@ coaxial Project, in sequence.
   axis (`NON_COAXIAL_POSE`), a lens record (`COMPOUND_UNSUPPORTED`; `cad export` takes both) or an unbuildable lens.
 - 1 `REFUSED` with all files written: a sensitivity study that does not fit (`SENSITIVITY_STUDY_MISMATCH`, ...; its
   quantities null), or a tolerance study of zero offsets (`ZERO_TOLERANCE_STUDY`).
-- 4: an input error on stderr: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),
+- 4: input error: `PROJECT_INVALID`, `CONFIGURATION_REQUIRED`/`CONFIGURATION_UNKNOWN` (loss log kept),
   `PROJECT_MISMATCH` (a study of another Project), `SPEC_INVALID`, `SPEC_PART_UNKNOWN`, `REQUIREMENTS_INVALID`,
   `OUTPUT_EXISTS`.
 
 ## Limits
 
 Rows are keyed by component id: renumbering components renames rows. ISO 10110 texts are carried, not
-interpreted. PDF is not written.
+interpreted. No PDF.

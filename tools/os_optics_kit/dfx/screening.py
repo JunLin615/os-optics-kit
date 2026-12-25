@@ -4,8 +4,9 @@ part, put next to published typical capability by the profile's limits.
 The metric is the request itself (``0.05`` mm for a centre thickness tolerance of ``±0.05``), never a judgment: the
 profile decides with a comparator (a request tighter than a published typical capability is a warning). A part without
 the requirement gets a ``NOT_APPLICABLE`` / ``NO_REQUIREMENT`` measurement (nothing is requested, so there is nothing to
-screen: never a PASS), a requirement stated only as a text (fringes, an ISO 10110 code) ``MISSING_INPUT`` /
-``UNINTERPRETED_DECLARATION``.
+screen: never a PASS), a requirement stated only as a text (fringes, waves) ``MISSING_INPUT`` /
+``UNINTERPRETED_DECLARATION``. An ISO 10110-5 ``3/`` indication is converted (``requirements.read_indication``); the
+row shows how.
 
 Also home of the context helpers the DFT module shares (``surface_shape``, ``part_context``, ``surface_context``,
 ``problem_measurements``).
@@ -62,17 +63,21 @@ METRICS: tuple[MetricDef, ...] = (
         "form_pv_tolerance_nm", FAMILY, SURFACE, "nm", "Requested surface form PV tolerance",
         "The peak-to-valley surface form tolerance the requirements file states for the surface (form.pv, explicit "
         "nm, um or mm), converted exactly to nm, over its test domain (details.test_domain; the clear aperture by "
-        "default). What the PV covers is part of its definition, the scope attribute form_definition (requirements "
+        "default). An ISO 10110-5 3/A(B/C) indication (form.indication, or the form of the lens spec) states it by its "
+        "irregularity B: a fringe spacing is half the test wavelength, 546.07 nm unless stated "
+        "(details.requirement.reading). What the PV covers is part of its definition, the scope attribute "
+        "form_definition (requirements "
         "form.definition): IRREGULARITY (power removed) or TOTAL (power included). A limit row states the definition "
         "its value holds for, and a request of another definition, or with none stated, finds no limit "
         "(NOT_EVALUATED). The scope attribute domain is CLEAR when the test domain lies within the surface's clear "
-        "aperture, MACHINED when it is larger. Fringe, wave and ISO 10110 3/ texts are not interpreted "
+        "aperture, MACHINED when it is larger. A form.text (fringes, waves) is not interpreted "
         "(UNINTERPRETED_DECLARATION).",
         SURFACE_CONTEXT + ("test_diameter_mm", "form_definition", "domain"),
         (_SOURCE, ("domain", "the requirement's test domain; context domain CLEAR (within the clear aperture) or "
                              "MACHINED (larger than it), absent when the surface states no clear aperture and the "
                              "domain is a diameter"),
-         ("definition", "form_definition: the requirement's form.definition; absent when it states none")),
+         ("definition", "form_definition: the requirement's form.definition, absent when it states none; "
+                        "IRREGULARITY for the B of an indication, TOTAL when its power A is 0")),
         defining_scope=("form_definition",)),
     MetricDef(
         "slope_error_tolerance_um_per_mm", FAMILY, SURFACE, "um/mm", "Requested slope error tolerance",
@@ -250,21 +255,18 @@ def _form_pv(part: lm.LensPart, surface: lm.LensSurface, req: rq.SurfaceRequirem
         context["domain"] = "CLEAR"
         if "clear_diameter_mm" in context:
             context["test_diameter_mm"] = context["clear_diameter_mm"]
-    if form.definition is not None:
-        context["form_definition"] = form.definition
-    if form.pv is None:
-        if form.text is not None:
-            return _missing(metric_id, subject, "UNINTERPRETED_DECLARATION", f"The form requirement of "
-                            f"{subject.subject_id} is the text {form.text!r}, which the checker does not interpret "
-                            "(state form.pv with an explicit unit).", context, details)
-        return _missing(metric_id, subject, "NO_PV_TOLERANCE", f"The form requirement of {subject.subject_id} "
-                        "states no PV tolerance.", context, details)
-    value = to_decimal(convert(form.pv.value, form.pv.unit, "nm"))
+    if form.pv_definition is not None:
+        context["form_definition"] = form.pv_definition
+    pv = form.pv_tolerance
+    if pv is None:
+        reason, why = form.no_pv()
+        return _missing(metric_id, subject, reason, f"{subject.subject_id}: {why}.", context, details)
+    value = to_decimal(convert(pv.value, pv.unit, "nm"))
     return Measurement(
         metric_id, subject, EXACT, value=value,
-        message=f"{subject.subject_id} requests a surface form of {number_text(form.pv.value)} {form.pv.unit} PV "
-                f"({_definition_text(form.definition)}) over {_domain_text(form.domain)}.",
-        context=context, details=details)
+        message=f"{subject.subject_id} requests a surface form of {number_text(pv.value)} {pv.unit} PV "
+                f"({_definition_text(form.pv_definition)}) over {_domain_text(form.domain)}.",
+        context=context, details=details, conversion=None if form.reading is None else form.reading.message)
 
 
 def _inscribed_diameter(aperture: lm.Outline | None) -> Decimal | None:

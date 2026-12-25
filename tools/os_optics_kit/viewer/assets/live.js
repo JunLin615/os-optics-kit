@@ -332,6 +332,23 @@
     a.endedLive = how === 'live';
     if (how === 'live') out.push(['end', a]);
   }
+  // The results this tab has shown. A page built again in the same tab (the workbench comes back from its chat, a
+  // reload) puts the light of one it has shown on the bench at once: the close-ups belong to a result's first show.
+  var SHOWN_KEY = 'os-optics.viewer.shown', SHOWN_MAX = 40;
+  var shownIds = [];
+  try {
+    var shownSaved = JSON.parse(window.sessionStorage.getItem(SHOWN_KEY) || '[]');
+    if (Array.isArray(shownSaved)) shownIds = shownSaved.map(String).slice(-SHOWN_MAX);
+  } catch (e) { /* storage off: every page is the first */ }
+  var shownAtOpen = shownIds.slice();
+  function shownId(a) { return a.id + '|' + (a.snapshot.snapshot_id || ''); }
+  function shownBefore(a) { return !!a.snapshot && shownAtOpen.indexOf(shownId(a)) >= 0; }
+  function noteShown(a) {
+    var id = shownId(a);
+    if (shownIds.indexOf(id) >= 0) return;
+    shownIds = shownIds.concat(id).slice(-SHOWN_MAX);
+    try { window.sessionStorage.setItem(SHOWN_KEY, JSON.stringify(shownIds)); } catch (e) { /* storage off: this page only */ }
+  }
   // a verified result is new when it arrives live for an attempt whose end the page saw live (however long its
   // verification took), or when it finished within NEW_RESULT_S of the server's clock (without times: when it arrives
   // live); else (read from the state, older) it is in place already
@@ -341,7 +358,7 @@
     var fresh = (how === 'live' && a.endedLive) ||
       (num(a.finishedT) !== null && sn !== null ? sn - a.finishedT <= NEW_RESULT_S : how === 'live');
     var C = live.cases[a.caseKey];
-    if (fresh && C && !C.archived && aired(a)) { a.resultAt = now(); out.push(['result', a]); }
+    if (fresh && C && !C.archived && aired(a) && !shownBefore(a)) { a.resultAt = now(); out.push(['result', a]); }
     else { a.resultAt = a.endedAt === null ? now() : a.endedAt; a.landed = true; a.landedAt = a.resultAt; }
   }
   // an attempt document (state or an `attempt` message). how: 'first' (the page's first state), 'state' (a later
@@ -1693,7 +1710,8 @@
     if (a && resultVisible() && show.revealedFor !== a.id) {
       show.revealedFor = a.id;
       var freshResult = a.resultAt !== null && !a.landed && now() - a.resultAt < 12;
-      camDir.onResult(!freshResult);
+      if (shownBefore(a)) camDir.onSettled(); else camDir.onResult(!freshResult);
+      noteShown(a);
     }
     if (!a && show.model.owner === HOME && camDir.mode !== 'idle' && camDir.mode !== 'settled') camDir.mode = 'idle';
   }
@@ -1904,6 +1922,7 @@
       : origin === 'unlinked' ? "Published outside any conversation. It is not evidence for this conversation's work."
         : "Published by another conversation in this workspace. It is not evidence for this conversation's work.");
     U.back.textContent = '← ' + LT(req ? 'Back to this requirement' : 'Back to this conversation');
+    relayout();   // the columns start under a banner that reaches over them
   }
 
   // ================================================================================================ selection
@@ -2368,7 +2387,7 @@
   }
 
   // ================================================================================================ panels + flows
-  // the attempts the history strip and the thinking pulse read: those of the cases the page lists (every case under the
+  // the attempts the history strip and the pulse between calls read: those of the cases the page lists (every case under the
   // workspace's cards), the ones that speak for their case
   function historyAttempts() {
     var out = [], all = overviewOn();
@@ -2382,10 +2401,12 @@
   function commandSeat(c) {
     var G = c && c.solution ? live.groups[GROUP + (c.design || '') + '~' + c.solution] : null;
     if (G && groupListed(G)) return G.seat;
-    return { key: '~cmd', name: c && c.agent ? String(c.agent) : LT('assistant'), color: NEUTRAL_ACCENT, order: 1e9 };
+    // (`word`: the name is the page's own word, so it follows the language)
+    var agent = c && c.agent ? String(c.agent) : null;
+    return { key: '~cmd', name: agent || LT('assistant'), word: agent ? null : 'assistant', color: NEUTRAL_ACCENT, order: 1e9 };
   }
   // when the work last moved (server s), on which seat, and whether something runs now: between two calls of the
-  // agent's (nothing runs) the deck shows a thinking pulse with the seconds since (live-panels.js renderThink)
+  // agent's (nothing runs) the deck shows a pulse with the time since (live-panels.js renderThink)
   function lastCall() {
     var best = null, busy = false;
     historyAttempts().forEach(function (a) {
@@ -2451,7 +2472,7 @@
       return G && conversationOfCases(G.cases.filter(listed)) === 'other' ? LT('another conversation') : '';
     },
     attemptNote: conversationText,
-    // the commands of this scope, a command's seat, and when the work last moved (the thinking pulse)
+    // the commands of this scope, a command's seat, and when the work last moved (the pulse)
     commands: function () { return live.commands.filter(ownCommand); }, commandSeat: commandSeat,
     lastActivity: lastCall
   });
@@ -2562,7 +2583,8 @@
       // a phone-wide window puts the bar's right end on a strip of its own under the bar (live.css): the stage starts
       // under whichever is lower
       var te = top.querySelector('.top-end');
-      var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0, ins.top);
+      var topBottom = Math.max(top.offsetTop + top.offsetHeight, te ? te.getBoundingClientRect().bottom : 0,
+        bannerB, ins.top);
       y0 = (topBottom + clamp(H * 0.05, 16, 56)) / H;
       y1 = (Math.min(status.offsetTop, H - ins.bottom) - clamp(H * 0.03, 10, 32)) / H;
     }
@@ -2581,6 +2603,7 @@
     show.feat = null;
     setTimeout(function () {
       measureStrip();
+      measureBanner();
       pushSafeRect(true);
       if (vtree.isOpen()) vtree.place();
       if (earlier.isOpen()) earlier.place();
@@ -3062,6 +3085,17 @@
     var b = Math.round(stripEl.getBoundingClientRect().bottom) + 'px';
     if (b !== stripB) $('live-app').style.setProperty('--strip-b', stripB = b);
   }
+  // the reference banner, where it reaches over the columns (a frame too narrow to hold it between them): where it
+  // ends. The columns and the stage start under it (live-example.css, safeRect)
+  var bannerB = 0;
+  function measureBanner() {
+    var app = $('live-app'), seats = $('seats'), results = $('results');
+    var b = scopeUI && !workspaceOn ? scopeUI.bar.getBoundingClientRect() : null;
+    var over = !!b && b.width > 0 && (b.left < seats.offsetLeft + seats.offsetWidth || b.right > results.offsetLeft);
+    bannerB = over ? Math.round(b.bottom) : 0;
+    app.classList.toggle('banner-over', over);
+    app.style.setProperty('--banner-b', bannerB + 'px');
+  }
   // (after a change of the strip's controls: measured at the next frame; the stage's frame follows only if it moved)
   var stripAt = 0;
   function stripSoon() {
@@ -3070,7 +3104,7 @@
       stripAt = 0;
       var was = stripB;
       measureStrip();
-      if (stripB !== was) pushSafeRect(false);
+      if (stripB !== was) { measureBanner(); pushSafeRect(false); }
     });
   }
   var relayoutAt = 0;
@@ -3079,6 +3113,7 @@
     relayoutAt = requestAnimationFrame(function () {
       relayoutAt = 0;
       measureStrip();
+      measureBanner();
       measureStage();
       panels.place();
       pushSafeRect(true);

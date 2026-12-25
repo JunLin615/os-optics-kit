@@ -26,11 +26,10 @@ kind: tool
 - `check SOURCE`: Project JSON, saved run dir (`--project P.json` checks P, records freshness) or assembly plan dir.
   Only a run gives the angles of incidence (`FAB.AOI.*`).
 - `--family dfm,dfa,dft|all` (default all); `--rule ID`, `--skip ID`, `--lens ID`; `--plan DIR` (DFA).
-- `--requirements REQ.json` (`os-optics-kit.dfx-requirements`: CT, outline, form PV/RMS, slope error, radius
-  tolerance, chamfer, overrun, mount opening per part and surface); `--spec SPEC.json` (`cad export`). Fringe and ISO
-  texts are not read.
-  Bundled limits compare slope error over `window_mm` 1 and form with `form.definition` `IRREGULARITY` (not `TOTAL`)
-  within the clear aperture, round parts. Else NOT_EVALUATED.
+- `--requirements REQ.json` (`os-optics-kit.dfx-requirements`: CT, outline, form, slope error, radius tolerance,
+  chamfer, overrun, mount opening per part and surface); `--spec SPEC.json` (`cad export`). ISO `3/A(B/C)` in
+  `form.indication` or spec: B is the PV (default 546.07 nm). `form.text` is not read.
+  Bundled limits: slope error over `window_mm` 1; form `definition` `IRREGULARITY` in the clear aperture, round parts.
 - `chamfer` (`{"width_mm","angle_deg"}`: face width, angle to surface; also in `--spec`) lowers edge and minimum
   thickness (round parts). `polishing_overrun_mm` adds domain `OVERRUN` (no bundled limits).
   `mount_opening_diameter_mm` (ring or seat bore) feeds `FAB.CA.MOUNT.MIN`.

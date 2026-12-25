@@ -16,6 +16,7 @@ kind: tool
 ## When not to use
 
 - Use `sensitivity` for ranking and `sweep` for systematic scans.
+- Nobody asked for a yield: offer it (`workflows/delivery-depth.md`).
 
 ## Inputs
 
@@ -66,9 +67,9 @@ os-optics-kit tolerance --verify-seed tol
 
 ## Limits
 
-- Fractions describe simulated samples under the declared distributions. When some errors enter a yield only as a
-  budget (outside the model's scope, so not traced), two labelled rows read more honestly than one: the yield with
-  the errors the Engine perturbed, and the yield conditional on the budget, naming what the budget stands for.
+- Fractions describe simulated samples under the declared distributions. Report apart, a row each: the yield of the
+  metrics the Engine perturbed; estimates derived per sample; independent checks; a yield conditional on an assumed
+  budget (name it); effects not verified. A yield goal you chose is not a delivery condition.
 - For each sampling rule, the same seed and spec reproduce `samples.csv`.
 
 ## Version

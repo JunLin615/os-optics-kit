@@ -42,7 +42,7 @@ Press `Ctrl-C` to stop the server cleanly.
 Choose **Figure** on a computed result in either viewer. The drawing keeps the revision that was visible when you opened it, even while a new run arrives. Choose **Apply layout to new result** to pick up the new trace with your edits in place. For an archived node, open its inspection page first.
 
 1. Pick **Paper**, **Article** or **Video**. Paper columns are 90 or 180 mm wide with a 300 or 600 dpi PNG. Article images are 1200 or 2400 pixels wide. Video plates use transparent 1920 × 1080 or 3840 × 2160 frames designed for dark footage. While the studio is open, each preset keeps the size, line weight, color and annotation switches you last set for it. The section, enlarged detail and labels are shared by all three. **Reset** returns the current figure to the defaults of its preset, including the detail and labels. The other presets keep their settings.
-2. Choose a section and a wavelength. An oblique planar path uses a UV section with its physical basis saved in the layout. Two compatible orthogonal sections share one scale. Show all groups or select three or five evenly spaced records from a fan sorted by angle. The section uses the measured outlines and orthogonally projected ray samples.
+2. Choose a section and a wavelength. A path in the XY plane is drawn as seen from above (from +Z). An oblique planar path uses a UV section with its physical basis saved in the layout. Two compatible orthogonal sections share one scale. Show all groups or select three or five evenly spaced records from a fan sorted by angle. The section uses the measured outlines and orthogonally projected ray samples.
 3. Enlarge an element or a crossing of the recorded marginal rays. The inset has its own scale bar. Read the calculated metrics for focal length and aberrations.
 4. Drag a label to reposition it, double-click to rename it, or use the controls to reset, undo, adjust line weight or switch to monochrome. **Save layout** records the section, component IDs, labels and their positions. **Load layout** matches those IDs on a subsequent result. **Lock frame** retains the physical bounds for a sequence. If a new result extends past those bounds, reframe the shot.
 
@@ -62,7 +62,7 @@ os-optics-kit figure geometry_2d.json --preset all --layers --out media
 
 Command-line rendering uses `os-optics-kit[render]` and local Chromium. Use `--format html` to package an offline editor without rendering. The `--editor` option includes this page beside rendered outputs. The HTML contains optical data. Share just the SVG or PNG when distributing a finished illustration.
 
-Provide a run directory, a viewer scene, an `opensci.optical_section` document, or a JSON wrapper with `sections`. Projects require `--evaluate` to run in a temporary directory. Multiple sources share one browser and produce separate folders. `manifest.json` lists source digests, sizes, files and layers. Stack optics, rays and labels in that order. Their frames and scales match. See the [figure command](../../skills/optical-design/tools/figure.md) for the full option list.
+Provide a run directory, a viewer scene, an `opensci.optical_section` document, or a JSON wrapper with `sections`. Projects require `--evaluate` to run in a temporary directory. Multiple sources share one browser and produce separate folders. `manifest.json` lists source digests, sizes, files, layers and the parts left out (`omitted`): those without a shape, such as a detector shown only by a marker, and observation planes that no drawn ray reaches. Stack optics, rays and labels in that order. Their frames and scales match. See the [figure command](../../skills/optical-design/tools/figure.md) for the full option list.
 
 ## Live broadcast
 
@@ -71,8 +71,9 @@ detailed 3D bench, directed automatically. On the left is one seat per design ca
 run it, on the right the results, and along the bottom an instrument deck. Each design case gets a browser-style tab,
 and each tab opens the case's version history. It is opt-in; nothing else changes.
 
-**Two layouts.** In a browser tab of its own the Live page is this broadcast, the *presentation*. Framed by the OS
-Optics workbench it opens as an engineering *workspace* instead:
+**Two layouts.** In a browser tab of its own the Live page is this broadcast, the *presentation*. In a frame, the host
+chooses the layout. The OS Optics workbench opens the presentation as its Command Center and may switch to the
+engineering *workspace*, which is also what a frame shows when its host names no layout:
 
 - one toolbar with the design cases' tabs (each name whole; the tabs wrap to further rows rather than being cut) and
   the camera, hold-view, design-tree, **Diagnostics** and AUTO controls, drawn in the workbench's own type, surfaces
@@ -87,9 +88,9 @@ Optics workbench it opens as an engineering *workspace* instead:
 - no brand corner and no link that leaves the workbench; the parts of the frame the workbench's floating chat covers
   are kept clear.
 
-What you fold or open stays for that Viewer page's session. The workbench may switch the layout to the presentation
-and back ([embedding](viewer-embedding.md)); its choice is the workbench's. The bullets below describe the page
-itself; the brand corner, the deck and the strands are the presentation's (in the workspace: the Diagnostics drawer).
+What you fold or open stays for that Viewer page's session. The layout is the host's choice
+([embedding](viewer-embedding.md)). The bullets below describe the page itself; the brand corner, the deck and the
+strands are the presentation's (in the workspace: the Diagnostics drawer).
 
 ```bash
 # One command: five lens cases of the kit, worked on at once by three seats
@@ -162,8 +163,9 @@ outside the run directory:
   `view P.json --live --channel DIR` or `live case list --channel DIR` reads it.
 - **A workspace that was moved or imported:** its Live history keeps its results. A recorded run is looked for at the
   same place in the workspace as it lies now, and the same check as ever decides whether it is that attempt's: a run
-  directory that another run has used since shows as replaced. The older folder is only read. A copy must keep the
-  files' modification times, as the import of OS Optics does.
+  directory that another run has used since shows as replaced. The older folder is only read. A run
+  committed there (`node commit --run`) links its attempt to the node as before the move. A copy must keep the files'
+  modification times, as the import of OS Optics does.
 - **Behaviour:** its output, run directory and exit code are those of `os-optics project run`, and a signal stops it
   as it stops that command. A channel that cannot be written never fails the run: a warning goes to stderr and the
   run continues without a broadcast.
@@ -413,7 +415,8 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
 - **Shots:** the director returns to a wide operations shot (seats, bench, results) and moves in for close-ups:
   - the glass while the Engine computes;
   - the element an edit changed;
-  - the light reaching the image plane when a result lands.
+  - the light reaching the image plane when a result lands. A tab plays this once per result. When the page is built
+    again in that tab (you return from the workbench's chat, or reload), the bench is there at once with its light.
 - **Scene style.** A design is drawn as optics alone or on a laboratory bench (`live case style`, above).
 - **Light on the bench.** A straight lens train may show a faint guide while the run is in progress.
   A folded bench waits for the trace. Light then follows the verified ray segments, turning at each reflection
@@ -438,11 +441,14 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
 - **Deck (presentation; the workspace's Diagnostics drawer):** the recent commands, an activity lane per seat (Engine progress over the last two minutes, with its
   commands and results marked), the interaction rate in events per second with its last five minutes, and the run
   counts. An event is one interaction seen live: a dispatched run or edit, an Engine progress record, or a run's end
-  (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`).
-- **Thinking pulse:** between two calls of the agent's (nothing runs, nothing reported for 3 seconds) the activity
-  panel shows a quiet pulse with the time since the last call, `thinking, 12 s`, and the seat of that call says
-  `thinking`. After 3 minutes without a call it reads `waiting`. It claims nothing more: no text of the agent's, no
-  progress, only the time.
+  (its result, a failure or a stop). Commands keep their own list, marks and total (`Σ … cmd`). Where the page follows
+  one conversation or requirement, a command row or lane of other work says whose it is, as its tab does (`Not linked to
+  a conversation`, `From another conversation`, `earlier conversation`). In the workbench the deck is as tall as its
+  instruments need, up to about a fifth of the frame.
+- **Time since the last call:** when nothing runs and nothing was reported for 3 seconds, the activity panel shows a
+  quiet pulse with the time since the last call, `last call 12 s ago`, and the seat of that call says `last call`. After
+  3 minutes without a call the pulse rests. The page cannot tell whether the agent is thinking or has finished, so it
+  states only the time.
 - **History (04).** The strip covers the entire session, scaled to fit (the newest
   stretch of activity without a pause of an hour, up to 12 hours): every seat's events as one area, each finished
   run as a marker coloured by its targets met, the nodes runs became, milestones and deliveries, each solution's
@@ -753,6 +759,7 @@ requirements under `designs`: `id`, `name`, `statement` (and `title`, `spec` as 
 - **Interactive 3D optical path & traced rays** — reuses the engine's local 3D viewer directly (offline, zero CDN), distinguishes traced branches, drawable rays and recorded plane-crossing rows (working cleanly on `--ray-data summary` runs and runs without observation planes), and pairs the view with branch color chips showing power and termination.
 - **Honest unevaluated geometry** — Project-only views resolve catalog and nominal dimensions through the engine's layout API without running ray tracing; parts lacking resolved dimensions are explicitly tagged as schematic placeholders.
 - **Power ledger** — total input power, power residual, conservation check, stacked channel proportion bar, exact channel values/units (`W`, `mW`, `µW`) and per-element breakdown.
+- **Engine codes in words** — notices, power channels, path endings and target issues read as words in the page's language, each with its exact code (`BULK_LOSS_UNKNOWN`, `UNTRACED_REFLECTION`) beside it for a report.
 - **Execution, integrity & freshness** — separates execution completion (`COMPLETED` vs `PARTIAL` with exhausted budgets), model scope, manifest hash integrity and freshness (`CURRENT` vs `HISTORICAL`).
 - **Target assessments & observation planes** — displays `MET`, `UNMET`, `INDETERMINATE` and `NOT_APPLICABLE` assessments alongside measured values, declared bounds and bounded/untraced power intervals on partial runs.
 - **Bilingual UI (`EN` / `中文`)** — switch display language directly in the top bar without restarting.
@@ -778,7 +785,7 @@ The active 3D frame (`iframe.engine-frame.active`) carries the same `data-snapsh
 
 ## Checking a release in a browser
 
-`python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0` (in a checkout of this repository) installs the published wheels into a fresh environment outside the checkout, checks their SHA-256 against PyPI, and follows a saved run, a Project edit and a re-run in one page of a local Chrome, comparing the page, `/api/snapshot` and the engine's `results` commands at each step, and requires that the page carries its camera from one revision to the next. `OUT_DIR` receives a JSON record of every check (`released-viewer-check.json`), a screenshot per revision, the engine outputs and the viewer's log; `--kit-source .` checks a build of the checkout instead. No workflow runs it: run it by hand after a release, on each operating system to check (for example Linux and Windows).
+`python scripts/released_viewer_check.py OUT_DIR --engine-version 0.14.0 --kit-version 0.5.0` (in a checkout of this repository) installs the published wheels into a fresh environment outside the checkout, checks their SHA-256 against PyPI, and follows a saved run, a Project edit and a re-run in one page of a local Chrome, comparing the page, `/api/snapshot` and the engine's `results` commands at each step, and requires that the page carries its camera from one revision to the next. `OUT_DIR` receives a JSON record of every check (`released-viewer-check.json`), a screenshot per revision, the engine outputs and the viewer's log; `--kit-source .` checks a build of the checkout instead. The default Project (the `detector-measurements` case) needs no catalog service; `--input example:KIND` uses catalog products and needs it. No workflow runs it: run it by hand after a release, on each operating system to check (for example Linux and Windows).
 
 The script never removes or overwrites anything it did not write. `OUT_DIR` and `--work-dir` must not be, contain or lie inside the checkout (or `--kit-source`), and neither may be the other or inside it; paths are compared after resolving `..`, links, junctions and, on Windows, letter case, and a directory that does not exist yet is compared through its deepest existing ancestor, so another spelling of the same place (a `\\?\` prefix, an administrative share) is recognised too. `OUT_DIR` must be new or empty, or a directory the script wrote before: it lists every file and directory it writes there in `released-viewer-check-files.json`, and a later run into that directory removes exactly those entries. A directory holding anything else, and a `--work-dir` that exists and is not empty, are refused with exit status 4 before anything is removed or written. A record that cannot be written, for example because that list was damaged during the check, also gives exit status 4 (`SETUP_ERROR`). Without `--work-dir` the environments go to a new temporary directory, removed at the end unless `--keep-work`.
 

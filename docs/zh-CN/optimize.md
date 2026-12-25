@@ -330,7 +330,7 @@ print(result["robust"]["decision"], result["robust"]["locked_project_sha256"])
 
 非球面镜头（[aspheric-lens](../../cases/aspheric-lens)，`studies/optimize-aspheric.json`）：五个变量（L1 前表面
 半径、L5 后表面半径、L5 前表面四阶系数、L2 前表面二次曲面系数、像面位置）各在局部范围内，九个光斑 RMS 目标作为
-目标量，近轴 EFL 保持在 50 ± 0.25 mm，玻璃厚度至少 3 mm，并用 `rays` 约束限制渐晕（轴上与 12.5° 的光瞳光线全部
+目标量（对应案例的 1.6 mm 光束，约 f/15.6），近轴 EFL 保持在 50 ± 0.25 mm，玻璃厚度至少 3 mm，并用 `rays` 约束限制渐晕（轴上与 12.5° 的光瞳光线全部
 到达，25° 至少 75 %）。两种方法使用相同的起点、边界、要求与预算（150 次计算）；os-optics 0.14.0，耗时在共享
 机器上测得。
 

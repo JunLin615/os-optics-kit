@@ -237,3 +237,26 @@ def test_capture_failure_cannot_claim_applied_camera(viewer, monkeypatch, tmp_pa
     assert shot["png"] is None and shot["applied_camera"] is None
     assert shot["error"]["code"] == "PAGE_UNEXPECTED"
     assert not (out / "shot1.png").exists()
+
+
+@pytest.mark.parametrize(("focus", "low", "hidden"), [("optics", -2, {"HOUSING", "DUMP"}), ("scene", -50, set())])
+def test_a_prism_is_an_optic_and_its_mount_is_not(viewer, tmp_path, focus, low, hidden):
+    """The engine gives prisms, gratings, modulators, imported mechanics and beam dumps one class."""
+    def part(part_id, material, corners, part_class="OTHER_OPTICAL"):
+        return SimpleNamespace(part_id=part_id, part_class=part_class,
+                               meshes=[SimpleNamespace(material=material, positions=corners)])
+
+    viewer.parts += [part("PRISM", "optic_glass", [(20, 0, -2), (40, 30, 2)]),
+                     part("GRATING", "grating_face", [(60, 0, -2), (61, 30, 2)]),
+                     part("HOUSING", "stop_plate", [(-50, -50, -50), (90, 90, 90)]),
+                     part("DUMP", "element_marker", [(200, 0, 0), (201, 1, 1)])]
+    out = tmp_path / "shots"
+    assert invoke(out, "--focus", focus) == 0
+    shot = json.loads((out / "shots.json").read_text(encoding="utf-8"))
+    shot = shot["shots"][0]
+    assert shot["box_min"][2] == low
+    if focus == "optics":
+        assert shot["box_max"] == [61, 30, 2]
+    page = next(out.glob("*.html")).read_text(encoding="utf-8")
+    config = json.JSONDecoder().raw_decode(page[page.index("var SHOT = ") + len("var SHOT = "):])[0]
+    assert set(config["hide_parts"]) == hidden and "OTHER_OPTICAL" not in config["hide_classes"]

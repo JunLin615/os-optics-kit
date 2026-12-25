@@ -7,11 +7,12 @@
      - a seat's case name and agents wrap to further lines of the seat (the seats stack in their column as tall as
        their words, and the column scrolls); where the column is the narrow rail (a frame under 640px) a seat shows
        its colour and counts with its case's name under them, the rail's width;
+     - the deck as tall as its instruments' content, up to a share of the frame's height;
      - the result's case and project, the other cases' rows and the deck's command rows wrap instead of cutting;
        the activity lanes name the cases whole (live-panels.js: further lines when one is too short; under 400px
        the commands and the activity each take the deck's width, the deck scrolling); the close-up's caption wraps.
-   The strands, the deck and the close-up stay the presentation's own. Sizes come from the type (em) or the content:
-   no share of the frame. A page of its own (data-os-optics-embedded absent) is untouched. */
+   The strands, the deck and the close-up stay the presentation's own. Sizes come from the type (em) or the content.
+   A page of its own (data-os-optics-embedded absent) is untouched. */
 
 /* ---------------------------------------------------------------- no brand corner */
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] {
@@ -22,6 +23,7 @@
 
 /* ---------------------------------------------------------------- tabs: the whole name */
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab { max-width: none; }
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] :is(.tabw, .tab) { flex-shrink: 0; }
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab :is(.label, .who, .act) {
   max-width: none; overflow: visible; text-overflow: clip;
 }
@@ -35,6 +37,10 @@
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat {
   position: relative; top: auto !important; height: auto !important; flex: 0 0 auto;
 }
+/* the line of the folded seats: at the column's foot, after the seats when they fill the column */
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-idle {
+  position: static; order: 1; flex: none; align-self: flex-start; margin-top: auto;
+}
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-head {
   height: auto; min-height: 22px; flex-wrap: wrap; gap: 2px 8px; padding: 3px 0;
 }
@@ -47,6 +53,10 @@
   line-height: 1.25;
 }
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-act { flex-basis: 100%; }
+/* whose it is, on a seat and on the result: a tag longer than its column takes further lines in it */
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] :is(.seat-org, .f-org) {
+  flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .run {
   height: auto; min-height: 19px; flex-wrap: wrap;
 }
@@ -69,7 +79,14 @@
   white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25;
 }
 
-/* ---------------------------------------------------------------- the deck's command rows: a row grows a line */
+/* ---------------------------------------------------------------- the deck: its height, and its command rows */
+/* what its fullest instrument needs (live-panels.js fitDeck), never more than the broadcast's share of the height; the
+   commands beyond that leave at the bottom, fading, and a list that fits does not fade */
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] {
+  --deck-h: clamp(150px, var(--deck-need, 0px), calc(20.6vh + 30px));
+}
+:root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .log.whole { -webkit-mask-image: none; mask-image: none; }
+/* a row grows a line */
 :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .lr {
   height: auto; min-height: var(--row); flex: 0 0 auto; flex-wrap: wrap; align-items: baseline; gap: 1px 7px;
   white-space: normal; line-height: 1.3;
@@ -96,15 +113,24 @@
     order: 3; flex: 0 0 100%; max-width: 100%; font: 600 10px/1.2 var(--sans); letter-spacing: 0;
     overflow-wrap: break-word;
   }
-  /* a tab at most as wide as the strip (beside its disclosure): a name longer than that takes a second line (the bar
-     a little taller for it) */
+  /* (whose it is under the name, in words without their frame: the longest of them fits the rail) */
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .seat-org {
+    order: 4; flex: 0 0 100%; padding: 0; border: 0; font-size: 8.5px; line-height: 1.2; letter-spacing: 0; overflow-wrap: break-word;
+  }
+  /* a tab at most as wide as the strip (beside its disclosure), but never narrower than a long name in two lines needs
+     (a strip shorter than that scrolls): a longer name takes a second line (the bar a little taller for it), the last */
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tabs { container-type: inline-size; }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab {
-    height: auto; min-height: 32px; max-width: calc(100cqw - 20px); padding-block: 3px 4px;
+    height: auto; min-height: 32px; max-width: max(100cqw - 20px, 230px); padding-block: 3px 4px;
   }
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .label {
-    white-space: normal; overflow-wrap: anywhere; line-height: 1.15;
+    white-space: normal; overflow-wrap: anywhere; line-height: 1.2;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   }
+  /* the small line ends before the tab's mark: what the case is doing gives way first, then its agent, then its tags */
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .sub { overflow-x: clip; }
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab :is(.who, .act) { overflow: hidden; text-overflow: ellipsis; }
+  :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .tab .act { flex-shrink: 1000; }
   /* the deck: the commands and the activity lanes, half the width each (the rate is at each lane's end, the counts
      on the tabs and the seats) */
   :root[data-os-optics-embedded="1"][data-os-optics-layout="presentation"] .status {

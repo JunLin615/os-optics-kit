@@ -1,4 +1,4 @@
-"""Real-browser checks of the Live page's 04 history strip and the thinking pulse (live-history.js, live-panels.js).
+"""Real-browser checks of the Live page's 04 history strip and the pulse between calls (live-history.js, live-panels.js).
 
 A synthetic three-hour session (a script's evaluations in bursts, with a half-hour pause, its best improving; sixty
 commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px, Dark and Light, English and Chinese
@@ -7,8 +7,8 @@ commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px
     its targets, the best so far is a step line, the pause is shaded as waiting;
   - it lies on the instrument deck's top edge, clear of the columns, inside the page, and it is drawn;
   - hovering the run marker names the run, a click on it selects that attempt;
-  - the pulse: "thinking, N s" while nothing runs, "waiting" after three minutes, gone while something runs, back
-    after the next event; the seat of the last call says "thinking".
+  - the pulse: "last call N s ago" while nothing runs, at rest after three minutes, gone while something runs, back
+    after the next event; the seat of the last call says "last call".
 Screenshots go to ``$OS_OPTICS_KIT_SCREENSHOT_DIR/history`` (else the test's own folder)."""
 
 from __future__ import annotations
@@ -233,15 +233,16 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             # the pulse: nothing runs, the last event a few seconds ago
             page.wait_for_function("() => window.__live.panels.debug().thinking.on", timeout=15000)
             th = page.evaluate(_THINK_JS)
-            assert th["shown"] and th["label"].startswith("thinking, ") and th["label"].endswith(" s"), th
-            assert th["seats"] == [["Lens relay", "thinking"]], th  # the run was the last call
+            assert th["shown"] and re.fullmatch(r"last call \d+ s ago", th["label"]), th
+            assert th["seats"] == [["Lens relay", "last call"]], th  # the run was the last call
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_timeout(400)
-            assert page.evaluate(_THINK_JS)["label"].startswith("思考中 "), page.evaluate(_THINK_JS)
+            assert re.fullmatch(r"上次调用 \d+ 秒前", page.evaluate(_THINK_JS)["label"]), page.evaluate(_THINK_JS)
             page.evaluate("() => window.__live.advance(200)")
             page.wait_for_timeout(500)
             th = page.evaluate(_THINK_JS)
-            assert th["waiting"] and th["label"] == "等待中" and th["seats"] == [["Lens relay", "等待中"]], th
+            assert th["waiting"] and re.fullmatch(r"上次调用 \d 分钟前", th["label"]), th
+            assert th["seats"] == [["Lens relay", "上次调用"]], th
             page.evaluate("() => window.OSOPrefs.locale.set('en')")
             # an attempt running: no pulse
             gamma = vb._LiveAttempt(channel, "gamma", vb._live_project(tmp_path / "w3" / "gamma.json", 0.003),
@@ -254,11 +255,14 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                 gamma.end(0)
             finally:
                 gamma.stop()
-            # after its end, a new gap: thinking again, on its seat
+            # after its end, a new gap, on its seat
             page.wait_for_function("() => { const t = window.__live.panels.debug().thinking; "
                                    "return t.on && !t.waiting; }", timeout=15000)
-            assert page.evaluate(_THINK_JS)["seats"] == [["Gamma", "thinking"]]
-            # a command is an event too: it ends the gap at once (the next thinking starts from it)
+            assert page.evaluate(_THINK_JS)["seats"] == [["Gamma", "last call"]]
+            cut = page.evaluate("""() => { const S = document.querySelector('.seat.thinking');
+              return ['.seat-name', '.seat-think'].filter(q => { const e = S.querySelector(q); return e.scrollWidth > e.clientWidth; }); }""")
+            assert cut == []  # the agent's name gives way first
+            # a command is an event too: it ends the gap at once (the next one starts from it)
             from os_optics_kit.live import provider
 
             provider.record_command(channel, "os-optics catalog list", ["catalog", "list"], 0, 0.2, folder=tmp_path)
@@ -472,6 +476,71 @@ def test_a_short_named_scripts_note_reads_whole_in_the_workspace(tmp_path):
                     assert note["shown"] >= note["full"] - 1 and note["hfull"] <= note["h"] + 1, (where, note)
                     assert note["inside"], (where, note)
                     s.shot(f"workspace-short-script-{size[0]}-{locale.split('-')[0]}-{theme}")
+                assert not s.errors, s.errors
+                s.close()
+        finally:
+            browser.close()
+
+
+_WORD_JS = """() => { const S = document.querySelector('.seat'), q = c => S.querySelector(c), box = e => e.getBoundingClientRect();
+  const text = document.createRange(); text.selectNodeContents(q('.seat-name'));
+  const n = box(q('.seat-name')), w = box(q('.seat-think')), run = box(q('.run')), dock = box(document.querySelector('.dock-seats'));
+  return {thinking: S.classList.contains('thinking'), name: q('.seat-name').textContent, title: q('.seat-name').title,
+          shown: Math.min(n.right, box(text).right), cut: n.width < box(text).width - 1 || q('.seat-name').scrollHeight > q('.seat-name').clientHeight + 1,
+          word: q('.seat-think').textContent ? {left: w.left, right: w.right, top: w.top, bottom: w.bottom} : null,
+          dock: dock.width, run: run.top}; }"""
+
+
+def test_the_pulses_word_leaves_the_seat_name_readable_and_the_assistant_follows_the_language(tmp_path):
+    """In a narrow workspace column the seat of the last call says so over the end of its first line: the name
+    ends in an ellipsis before the word, whole again without it, and neither the column nor the rows below move. A
+    command that names no agent is the assistant's, in the page's language, also after it changes."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    from os_optics_kit.live import provider
+    from tests import test_live_workspace_browser as wb
+
+    shots = vb._screenshot_dir(tmp_path) / "history"
+    shots.mkdir(parents=True, exist_ok=True)
+    channel = tmp_path / "ws" / "channel"
+    channel.mkdir(parents=True)
+    now = time.time()
+    _short_script(channel, now)
+    attempt = channel / "designs" / "script-opt-short" / "attempts" / "1.json"   # (no agent beside the name)
+    attempt.write_text(json.dumps({**json.loads(attempt.read_text(encoding="utf-8")), "agent": None}), encoding="utf-8")
+    with open(channel / provider.COMMANDS_FILE, "w", encoding="utf-8") as handle:
+        for k, agent in enumerate((None, "assistant", "agent-a")):   # (an agent may be called that: its name stays)
+            handle.write(json.dumps({"schema": provider.COMMAND_SCHEMA, "t": now - 900 + k, "label": f"kit look {k}",
+                                     "exit_code": 0, "duration_s": 0.2, **({"agent": agent} if agent else {})}) + "\n")
+    with wb._viewer(channel) as (server, instance_id), wb._workbench(server.url) as port, \
+            sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            for theme, locale in (("dark", "en"), ("light", "zh-CN")):
+                s = wb._Session(browser, port, server, instance_id, size=("full-1280", 1280, 792, 0, 1), theme=theme,
+                                locale=locale, shots=shots)
+                s.frame.wait_for_function("() => document.querySelector('.seat.thinking .run') "
+                                          "&& document.querySelector('.dock-seats').clientWidth > 100", timeout=20000)
+                s.frame.wait_for_timeout(400)
+                on = s.frame.evaluate(_WORD_JS)
+                assert on["word"] and on["shown"] <= on["word"]["left"] + 0.5, (locale, on)
+                assert on["name"] == on["title"] == "python opt.py", (locale, on)
+                s.shot(f"workspace-seat-word-{locale.split('-')[0]}-{theme}")
+                # without the word (something runs again): the whole name, everything else where it was
+                s.frame.evaluate("""() => { const P = window.__live.panels, was = P.ctx.lastActivity;
+                                            P.ctx.lastActivity = () => ({...was(), busy: true}); }""")
+                s.frame.wait_for_function("() => !document.querySelector('.seat.thinking')", timeout=5000)
+                off = s.frame.evaluate(_WORD_JS)
+                assert off["word"] is None and not off["cut"], (locale, off)
+                assert off["shown"] > on["word"]["left"], (locale, "the word would lie over the name", on, off)
+                assert abs(off["dock"] - on["dock"]) <= 0.5 and abs(off["run"] - on["run"]) <= 0.5, (locale, on, off)
+
+                names = "() => [...document.querySelectorAll('#cmdlog .lr.cmd .ls')].map(e => e.textContent)"
+                assert s.frame.evaluate(names) == ["agent-a", "assistant", "assistant" if locale == "en" else "助手"]
+                other = "zh-CN" if locale == "en" else "en"
+                s.host(theme, other)
+                assert s.frame.evaluate(names) == ["agent-a", "assistant", "助手" if locale == "en" else "assistant"]
                 assert not s.errors, s.errors
                 s.close()
         finally:

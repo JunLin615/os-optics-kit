@@ -28,28 +28,28 @@
       "file": "images/mtf.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "dcb8af7c8f03b8568a3544eae64b9a947fec6a3b2efe5cff27a04bdead7843fb"
+      "sha256": "6fac7bd0b889f04ae9cb1eb0a643bf53265f4e3b2a5c2758dd5f2eeca12f3dcd"
     },
     {
       "file": "images/strehl.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "b0ea67a308a25eebb7e3a010deb2fc697bf6e656afbd364f70103a0ee29021f4"
+      "sha256": "f6d633de456604caf9f81a1182f408a8f6d317945197cbf51a24909d7cb5027d"
     },
     {
       "file": "images/spot.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "8ea9a96657236b8d7f2430100b619d198f6dca0f2eddcad72c4883a4bc254dd3"
+      "sha256": "fdf334b5b8040106f4b1d5eca1d8057bc6e9ce720400bf069bfb15e9ff67d6d3"
     }
   ],
   "project_sha256": "3a21f17579691051de13eeb4ea3a1d46ac45bb89e40f5a41ee043be2d97c22c8",
   "run": {
     "catalog": null,
     "engine": "0.19.0",
-    "engine_input_hash": "c98aaa6b8d9513635ae2f310fd7fd06a212b87e90228809fed27e3569818bc4a",
+    "engine_input_hash": "ba504d7517e4e2f3244beeabdff7554589c8fb7eaa7d446a0290556decbd5411",
     "project_hash": "96907f9aa16a5bc0dd03c6175743c00dba8e0ea278e81354887692d090cf3e0d",
-    "scene_content_hash": "1a0020b043ae4578027b63a37e139bc8cf35ef1badff234eb254846d1ad9614c"
+    "scene_content_hash": "0db7909cc3aae97debda1cf6c441976d29c6376993e25c8ab4149745dcbe8fa9"
   },
   "schema": "os-optics-kit.case-images",
   "schema_version": 1

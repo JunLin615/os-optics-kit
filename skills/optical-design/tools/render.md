@@ -39,7 +39,7 @@ Use `0 <= AZ <= 180`, `|EL| <= min(AZ,180-AZ)`, `|EL| < 90`, finite degrees. At 
 towards projected up; `ROLL` turns it about the target-to-eye direction (right-hand rule). If the axis
 is parallel to +Z, set `--up-axis`.
 
-`--focus optics` is the default; `element:ID` frames one element. `--shots` is a JSON list of
+`--focus optics` (default) hides sources, receivers, mounts; `element:ID` frames one. `--shots` is a JSON list of
 `{name, azimuth_deg, elevation_deg, roll_deg}` (elevation, roll default 0). `--name` needs one `--camera`
 and no `--shots`. Names: a letter or digit, then letters, digits, `_`, `-`, at most 64 characters, unique ignoring case; reserved
 filenames are refused. Existing outputs require `--overwrite`; all shots are checked first.

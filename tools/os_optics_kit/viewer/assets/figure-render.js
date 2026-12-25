@@ -34,21 +34,21 @@
       edge.sort((x,y) => score(x)-score(y) || x[1]-y[1]);
       return edge[0] || center;
     }
-    if (optic.type === 'prism' || optic.face) {
+    if (optic.type === 'prism' || optic.faces) {
       for (const r of ch.rays) {
         const hits = r.stations?.map((s,i) => s.hits.includes(optic.key) ? r.chief[i] : null).filter(Boolean) || [];
         if (hits.length) return hits.sort((x,y) => P.dist(x,center)-P.dist(y,center))[0];
       }
-      if (optic.face) {
+      if (optic.faces) {
         // Native sections lack the station index. Use a recorded vertex when
         // it actually touches the face, otherwise the closest point on that face.
         for (const ray of ch.rays) {
           for (const p of ray.chief) {
-            const projection = nearest(p,[optic.face]);
+            const projection = nearest(p,optic.faces);
             if (projection && P.dist(projection,p) < 1e-5) return projection;
           }
         }
-        return nearest(center,[optic.face]) || center;
+        return nearest(center,optic.faces) || center;
       }
     }
     const boundaries = optic.profiles.map(ring => ring.concat([ring[0]]));

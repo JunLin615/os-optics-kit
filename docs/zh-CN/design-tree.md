@@ -248,11 +248,43 @@ os-optics-kit node unmark 3f9a2c milestone
 
 - `milestone`（里程碑）：值得人看。用 `node commit` 提交的节点就是里程碑，除非给出 `--no-mark`。套件为完成的运行
   或研究自动记录的节点，在被标记之前不是里程碑。早先套件写下的树里，每个节点都是里程碑。
-- `delivery`（交付）：交出去的那个节点。`node commit --mark delivery` 在提交的同时加上它。
+- `delivery`（交付）：交出去的那个节点。`node commit --mark delivery` 在提交的同时加上它。两者都会给出
+  `criteria_changes`（见下一节）。
 - `unmark` 撤回标记。原来的那一行仍留在文件里；同一个标记以最新的一行为准。`gc` 保留每个里程碑，方案被退回到
   它之前时也一样；`node unmark REF milestone` 解除这种保留。
 - 里程碑的说明（`node status` 里的 `message`，树面板里的注记）取它所带的、写了说明的标记中时间最新的那一条，
   没有就用节点的提交说明。
+
+### 验收标准改了什么
+
+加上 `delivery` 标记时，套件会把交付节点现在的评判标准与该需求最初的评判标准作比较。答案本来就在树里：每个节点保存了
+运行的指标及其界限，节点的 Project 保存了目标，提交说明写明了原因。例如，束腰半径 1 % 以内没有达到，换成了光束半径
+2 % 以内：
+
+```json
+"criteria_changes": {
+  "targets": [{
+    "id": "waist", "change": "absent",
+    "criterion": {"metric": "waist_radius_x_mm", "observation_id": "collimated", "target_value": 1.0,
+                  "tolerance_rel": 0.01, "unit": "mm", "plane": {"...": "..."}},
+    "nodes": [{"node_id": "...", "label": "s1·2", "message": "judge the radius on the plane",
+               "added": [{"id": "expanded_radius", "metric": "beam_radius_mm", "tolerance_rel": 0.02, "...": "..."}]}],
+    "original_result": {"value": 1.5, "unit": "mm", "status": "FAIL", "node_id": "...", "label": "s1·1"}}],
+  "conditions": [], "planes": []}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `targets[].change` | `changed`：标准有改动，`changes` 列出 `path`、`before`、`after`（界限、指标、所在平面、平面孔径）。`absent`：交付的设计不再包含这条标准，或没有为它评估指标文件里的这项指标；`criterion` 是原来的标准 |
+| `targets[].nodes` | 在交付节点所在的线上，改动发生在哪些节点，以及它们的说明。`message` 为 null：该节点只由运行自动记录，没有留下原因。`added`：去掉这条标准的同一步里新增的标准 |
+| `targets[].original_result` | 按原标准的结果：前后测量的是同一个量时，用交付值对照原来的界限；否则取最近一个按原标准评估过的节点。数值不精确时为 `UNKNOWN` |
+| `conditions` | 自首次评估以来，系统孔径和光源的改动 |
+| `planes` | 两个设计都有的目标，其平面移动了多少 |
+| `unread` | 读不出来的节点数；没有则不出现 |
+
+一条标准从该需求任一方案中第一个评估它的节点算起，直到交付节点为止。收紧的标准和放宽的标准一样列出。只用来引导搜索的
+`assumed_...` 目标，以及在原有目标之外新增的目标，不列出。公差研究的良率目标、补偿和方法不作比较。在 Python 中：
+`tree.mark(REF, "delivery")["criteria_changes"]`。
 
 ## 完成的运行自动成为节点
 

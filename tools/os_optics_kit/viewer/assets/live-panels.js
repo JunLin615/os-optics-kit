@@ -47,6 +47,9 @@
   var IDLE_H = 22;            // the line that stands for the folded seats (px)
   var TRACE_LANES = 8;        // activity lanes at most; fewer where the panel is too short (TRACE_LANE_MIN each)
   var TRACE_LANE_MIN = 26;    // a lane's least height (px): its name's line and a trace one can read
+  // what an instrument asks of the deck (fitDeck, px): a lane with its gap, the time axis under the lanes, the rate's
+  // plot under its number, the gap between two counts
+  var TRACE_LANE_H = 48, TRACE_AXIS_H = 14, RATE_PLOT_H = 46, NUM_GAP = 6;
   // A burst's afterglow: each second keeps this share of the trace's height from the second before, so a run of one
   // second (a few pixels wide in the window) leaves a slope the eye finds. The ticks along the lane's base and the
   // rate at its name stay the counted records.
@@ -57,12 +60,13 @@
   var RECENT_FINISHED_S = 50; // an ended attempt stays as a row on its seat this long
   var NEUTRAL = '#a9c3d6';    // the accent of what has no seat (an archived case's attempt)
   // Between two calls of the agent's (nothing runs, nothing reported) the activity panel shows a quiet pulse with the
-  // seconds since the last one, and the seat of that call says so: "thinking, 12 s"; after WAIT_S, "waiting". It
-  // claims no more than it knows: no text of the agent's, no progress, only the time since the last call (D7).
+  // time since the last one, "last call 12 s ago", and the seat of that call says "last call"; after WAIT_S the pulse
+  // rests. It claims no more than it knows: the agent may be thinking or done, which no record says (D7).
   var THINK_S = 3;            // the pulse shows from this many seconds after the last event
-  var WAIT_S = 180;           // and reads "waiting" from this many on
+  var WAIT_S = 180;           // and rests from this many on
   var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
   var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
+  var WORD_ROOM = 28;         // a name shortened before the seat's word keeps this much (px), else it steps aside
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
   var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
 
@@ -423,7 +427,7 @@
     var av = el('span', 'v'), at = el('span', 't');
     act.appendChild(av); act.appendChild(at);
     head.appendChild(act);
-    var think = el('span', 'seat-think');   // "thinking" / "waiting" (renderThink)
+    var think = el('span', 'seat-think');   // "last call" (renderThink)
     head.appendChild(think);
     var n = el('span', 'seat-n');
     head.appendChild(n);
@@ -561,6 +565,11 @@
     });
   };
 
+  // the origin of a seat whose case is another conversation's (scoped), or ''
+  Panels.prototype.seatOrigin = function (seat) {
+    var cases = this.ctx.caseOrigin ? this.seatCases(seat) : [];
+    return cases.length ? this.caseOrigin(cases[cases.length - 1]) : '';
+  };
   Panels.prototype.renderSeat = function (S, t, featuredId) {
     var self = this;
     var runs = this.seatRuns(S.seat, t);
@@ -571,7 +580,7 @@
     if (S.name.textContent !== S.seat.name) { S.name.textContent = S.seat.name; S.name.title = S.head.title = S.seat.name; }
     // another conversation's case (scoped): its seat says so
     var cases = this.seatCases(S.seat), C = cases.length ? cases[cases.length - 1] : null;
-    var org = C ? this.caseOrigin(C) : '';
+    var org = this.seatOrigin(S.seat);
     // (a seat of the scope whose runs are all another conversation's says that, without the look of a reference)
     var orgText = org || (this.ctx.seatNote ? this.ctx.seatNote(S.seat) : '');
     if (S.org.textContent !== orgText) { S.org.textContent = orgText; S.org.classList.toggle('note', !org && !!orgText); }
@@ -965,13 +974,24 @@
     this.logQ.push(row);
     if (this.logQ.length > LOG_MAX) this.logQ.splice(0, this.logQ.length - LOG_MAX);
   };
+  // a run of another conversation or of none says so on its row too, as its tab and seat do (live.js originOf)
+  Panels.prototype.markOrigin = function (row) {
+    var a = this.ctx.live.atts[row.getAttribute('data-sid')], org = a ? this.origin(a) : '';
+    var lo = row.querySelector('.lo');
+    if (lo.textContent !== org) lo.textContent = org;
+  };
   Panels.prototype.logRow = function (r, fresh) {
     var n = el('div', 'lr ' + r.cls + (fresh ? ' new' : ' old'));
     n.style.setProperty('--seat', r.seat.color);
     n.setAttribute('data-seat', r.seat.key);
     if (this.listedSeats && r.seat.key !== CMD_SEAT && !this.listedSeats[r.seat.key]) n.style.display = 'none';
     n.appendChild(el('span', 'lt', clock(r.ms)));
-    n.appendChild(el('span', 'ls', r.seat.name));
+    var ls = el('span', 'ls', r.seat.word ? LT(r.seat.word) : r.seat.name);
+    if (r.seat.word) ls.setAttribute('data-i18n', r.seat.word);
+    n.appendChild(ls);
+    if (r.sid) n.setAttribute('data-sid', r.sid);
+    n.appendChild(el('span', 'lo'));
+    this.markOrigin(n);
     var lv = el('span', 'lv', LT.word(r.verb));
     lv.setAttribute('data-verb', r.verb);
     n.appendChild(lv);
@@ -1171,9 +1191,18 @@
       var room = cw - rw - 8, most = Math.max(1, Math.floor((lh - 1 - 4 - 6) / 13));
       var named = nameLines(sr.seat.name, room, cw, most);
       named.lines.forEach(function (l, i) { g.fillText(l, x0, y0 + 1 + i * 13); });
-      nameHs[li] = named.lines.length * 13 + 1;
+      // another conversation's case says so after its name, on a line of its own where that line is too short
+      var org = self.seatOrigin(sr.seat), nl = named.lines.length;
+      if (org) {
+        var used = g.measureText(named.lines[nl - 1]).width + 8, left = (nl > 1 ? cw : room) - used;
+        g.font = '500 11px ' + nameFont;
+        g.fillStyle = rgba(th.scale, 0.95);
+        var below = g.measureText(org).width > left && nl < most, one = nameLines(org, below ? cw : left, cw, 1);
+        g.fillText(one.lines[0], below ? x0 : x0 + used, y0 + 1 + (below ? nl++ : nl - 1) * 13);
+      }
+      nameHs[li] = nl * 13 + 1;
       var span = Math.max(2, lh - nameHs[li] - (lh > 30 ? 8 : 4));
-      self.traceNames.push({ name: sr.seat.name, whole: named.whole, room: Math.round(room), lines: named.lines.length,
+      self.traceNames.push({ name: sr.seat.name, origin: org, whole: named.whole, room: Math.round(room), lines: named.lines.length,
                              within: named.lines.every(function (l, i) {
                                return g.measureText(l).width <= (i ? cw : room) + 0.5; }) });
       // the trace (fills toward the lane's base), drawn additively so the ticks and the head glow over it
@@ -1454,6 +1483,8 @@
       this.renderRecent(fid);
       this.renderNums();
       this.renderThink();
+      Array.prototype.forEach.call(this.logIn.children, function (row) { self.markOrigin(row); });
+      this.fitDeck(seats.length);
     }
     this.runLog(t);
     // the lanes move a few px per second of history: ten redraws a second are enough; the rate four times a second
@@ -1461,12 +1492,33 @@
     if (t - (this.rateAt || 0) > 0.25) { this.rateAt = t; this.drawRate(t); }
   };
 
-  // ---- the thinking pulse (THINK_S, WAIT_S): beside the activity heading, and the word on the seat of the last call
+  // ---- the deck's height: what its instruments need now (the command rows, the activity lanes, the rate, the counts),
+  // each with its heading. The presentation in the workbench takes it, up to a share of the frame (live-embedded.css)
+  Panels.prototype.fitDeck = function (lanes) {
+    var need = 0, bodies = [
+      [this.logEl, this.logIn.offsetHeight],
+      [this.traceCv.parentNode, Math.max(1, lanes) * TRACE_LANE_H + TRACE_AXIS_H],
+      [this.rateCv.parentNode, this.rateV.offsetHeight + RATE_PLOT_H],
+      [this.numsEl, 0]
+    ];
+    var nums = this.numsEl.children;
+    for (var i = 0; i < nums.length; i++) if (nums[i].offsetHeight) bodies[3][1] += nums[i].offsetHeight + NUM_GAP;
+    bodies.forEach(function (b) {
+      var dp = b[0].closest('.dp');
+      if (dp.offsetHeight) need = Math.max(need, dp.offsetHeight - b[0].offsetHeight + b[1]);
+    });
+    var v = Math.ceil(need) + 'px';
+    if (need && v !== this.deckNeed) document.documentElement.style.setProperty('--deck-need', this.deckNeed = v);
+    this.logEl.classList.toggle('whole', this.logIn.offsetHeight <= this.logEl.clientHeight);
+  };
+
+  // ---- the pulse between calls (THINK_S, WAIT_S): beside the activity heading, and the word on the last call's seat
   Panels.prototype.renderThink = function () {
     var A = this.ctx.lastActivity ? this.ctx.lastActivity() : null, self = this;
     var gap = A && A.t !== null && A.now !== null ? A.now - A.t : null;
     var on = gap !== null && !A.busy && gap >= THINK_S, waiting = on && gap >= WAIT_S;
-    var text = !on ? '' : waiting ? LT('waiting') : LT('thinking, {s} s', { s: Math.floor(gap) });
+    var text = !on ? '' : gap < 120 ? LT('last call {n} s ago', { n: Math.floor(gap) })
+      : gap < 5400 ? LT('last call {n} min ago', { n: Math.round(gap / 60) }) : LT('last call {n} h ago', { n: Math.round(gap / 3600) });
     if (!this.thinkEl && this.traceCv && this.traceCv.parentNode) {
       this.thinkEl = el('div', 'think');
       this.thinkEl.setAttribute('aria-live', 'off');
@@ -1481,15 +1533,39 @@
       this.thinkEl.classList.toggle('on', on);
       this.thinkEl.classList.toggle('waiting', waiting);
     }
-    var seatKey = on ? A.seatKey : null, word = !on ? '' : waiting ? LT.word('waiting') : LT.word('thinking');
+    var seatKey = on ? A.seatKey : null, word = on ? LT('last call') : '';
     Object.keys(this.seatEls).forEach(function (k) {
       var S = self.seatEls[k], w = k === seatKey ? word : '';
+      S.think.classList.toggle('rest', waiting);
       if (S.thinkW === w) return;
       S.thinkW = w;
       S.think.textContent = w;
       S.root.classList.toggle('thinking', !!w);
     });
+    Object.keys(this.seatEls).forEach(function (k) { self.clearWord(self.seatEls[k]); });
     this.thinking = { on: on, waiting: waiting, gap: gap, seat: seatKey, text: text };
+  };
+
+  // The workspace lays the word over the end of the seat's first line (live-workspace.css). While it shows, a name or an
+  // agent under it ends in an ellipsis before it. Each keeps the room and the lines it had, so nothing else moves.
+  Panels.prototype.clearWord = function (S) {
+    var laid = S.thinkW && getComputedStyle(S.think).position === 'absolute';
+    var key = laid ? [S.thinkW, S.head.clientWidth, S.name.textContent, S.who.textContent, S.act.className].join('|') : '';
+    if (key === (S.wordKey || '')) return;
+    S.wordKey = key;
+    var texts = [S.name, S.who];
+    texts.forEach(function (n) { n.classList.remove('cut'); n.style.maxWidth = n.style.marginRight = ''; });
+    if (!key) return;
+    var word = S.think.getBoundingClientRect();
+    texts.map(function (n) { return n.getBoundingClientRect(); }).forEach(function (r, i) {
+      if (!r.width || r.right <= word.left || r.top >= word.bottom) return;
+      var n = texts[i], room = Math.floor(word.left - r.left);
+      if (room < WORD_ROOM) room = 0;
+      n.style.setProperty('--lines', Math.max(1, Math.round(r.height / (parseFloat(getComputedStyle(n).lineHeight) || r.height))));
+      n.style.maxWidth = room + 'px';
+      n.style.marginRight = (r.width - room) + 'px';
+      n.classList.add('cut');
+    });
   };
 
   // at once (an event or a switch): the featured card and the recent list follow their attempts without waiting a frame
