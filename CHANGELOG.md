@@ -43,6 +43,7 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit figure --input-mm N`, also in the figure studio, draws only the last N mm of the incoming light, so that a long object space no longer squeezes the lenses. (#308)
 - The `targets` plot has a `layout`: `panels`, `table`, or `auto` (default), which draws a table when many targets make the panels too small to read. (#308)
 - `dfx geometry PROJECT` prints the thinnest glass and the closest optics of a Project, without a profile. Tilted, decentred and folded lenses and mirrors are measured by the shortest distance between the bodies, with the point on each and the uncertainty (#192).
+- `os-optics-kit edit` takes `transform_member`, which moves or tilts one member of a compound unit in its own axes; it also works as a study parameter. `edit --run` runs every configuration of a Project, and the least favourable outcome decides the exit. (#315)
 
 ### Changed
 
@@ -74,6 +75,7 @@ that are not in a release yet come first, under "Unreleased".
 - `present init` gives a run much smaller than the others a view in its own framing besides the one at the common scale of the comparison. (#308)
 - Labels in renders grow with the image height instead of staying at 11 px. Figures with more than eight elements keep the element names when each fits next to its element. (#308)
 - `min_air_gap_mm` and the optimizer's `best.geometry` measure tilted and decentred neighbours instead of giving loose bounds, count mirrors as neighbours, and find lenses whose rims come close around a smaller lens between them. Bodies that share volume are reported as `BODIES_OVERLAP`; `not_measured` lists the optics that take part in no gap, such as prisms and stops (#192).
+- Tolerance compensation searches with parabolic steps inside a bracket: 5 instead of 18 runs a sample on the expander refocus, 16 instead of 53 on the mirror alignment, for the same or a lower objective. The study records the method; `"line_search": "golden"` keeps the earlier search, and a resumed study keeps its own. The optimization page says, with measurements, to start with `slsqp` for spot objectives and to use `trf` when `rays` limits bind. (#315)
 
 ### Fixed
 
@@ -170,6 +172,7 @@ that are not in a release yet come first, under "Unreleased".
 - `cases copy` into a folder that cannot be written is refused with `WRITE_DENIED` instead of a traceback, and `skills install` uses the same refusal. `figure`, `render` and `present` report a browser that stops with a short reason instead of its whole log. Plots without a theme draw Chinese folder and parameter names instead of empty boxes.
 - Wavelengths that share a path in a figure, or run closer together than a stroke, take turns along it. Before, only the last colour was visible. (#308)
 - When `figure` cannot cut a system in one plane, the error gives the `os-optics-kit render` command that draws it in 3D. (#308)
+- The derived envelope of a lens record follows an `architecture` mutation and a tilted member. The tolerance report binds the surfaces of a unit's members and says that its budget is uncompensated; a zero yield has a lower bound of exactly 0. Refused exports give the reason of each entry (`refused.details`), `compare` on a run with configurations names the runs to compare, and `plot` no longer warns about an empty legend. (#315)
 
 ## 0.10.0
 
