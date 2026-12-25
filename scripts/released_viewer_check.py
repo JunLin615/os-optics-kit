@@ -13,7 +13,8 @@ Builds two virtual environments outside the checkout (in --work-dir, default a n
   harness  Playwright only (no os-optics, no kit), driving the local Chrome/Chromium (no browser download).
 
 Then, with the product commands only, on a public input (default: the detector-measurements case shipped in the kit
-wheel; example:KIND takes 'os-optics project example --kind KIND'):
+wheel, which needs no catalog; example:KIND takes 'os-optics project example --kind KIND', whose catalog products the
+engine gets from the catalog service):
 
   rev 1  'os-optics project run project.json --out-dir run', then 'os-optics-kit view project.json --run run
          --no-open' and one page load: rays, power ledger and status of the saved run;
@@ -479,7 +480,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="the os-optics-kit release from PyPI (with --kit-source: the version the build reports)")
     parser.add_argument("--kit-source", help="build the kit wheel from this source tree instead of PyPI")
     parser.add_argument("--input", default="case:detector-measurements",
-                        help="case:NAME (a case shipped in the kit wheel) or example:KIND (os-optics project example)")
+                        help="case:NAME (a case shipped in the kit wheel) or example:KIND (os-optics project example; its "
+                             "catalog products need the catalog service). The default needs no catalog")
     parser.add_argument("--browser", help="Chrome/Chromium executable (default: a local Chrome or Chromium)")
     parser.add_argument("--python", help="interpreter the environments are created from (default: this one)")
     parser.add_argument("--work-dir", help="new or empty directory for the environments and inputs that neither "
@@ -727,6 +729,7 @@ def _product_env(work: Path) -> dict:
     env = dict(os.environ)
     env["OPENSCI_CATALOG_DIR"] = (work / "catalog").as_posix()  # an isolated catalog store
     env.pop("PYTHONPATH", None)
+    env.pop("OS_OPTICS_KIT_ROOT", None)  # the cases of the kit under test, not of a checkout
     env["PYTHONUTF8"] = "1"
     return env
 
@@ -747,8 +750,8 @@ def _prepare_input(plan: dict, case: Path) -> dict:
     env = _product_env(Path(plan["work"]))
     if kind == "case":
         located = run([plan["product"]["python"], "-I", "-c",
-                       "import os_optics_kit, pathlib, sys; print(pathlib.Path(os_optics_kit.__file__).parent / "
-                       "'_data' / 'cases' / sys.argv[1] / 'project.json')", name], cwd=case, env=env)
+                       "import sys; from os_optics_kit import _resources; "
+                       "print(_resources.cases_dir() / sys.argv[1] / 'project.json')", name], cwd=case, env=env)
         source = Path(located.stdout.strip())
         shutil.copy2(source, case / "project.json")
         origin = {"kind": "kit-wheel-case", "case": name, "path_in_wheel": f"os_optics_kit/_data/cases/{name}/project.json"}

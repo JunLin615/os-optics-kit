@@ -250,7 +250,7 @@ _WS_JS = """() => {
     return null;
   };
   const labels = [];
-  // (a seat that says "thinking" ends its name before the word: test_live_history_browser.py)
+  // (a seat that says "last call" ends its name before the word: test_live_history_browser.py)
   document.querySelectorAll('.tab .label, .tab .who, .seat:not(.thinking) .seat-name, .seat:not(.thinking) .seat-who, '
                             + '.dock-t, .f-label, .f-proj, .f-seat, '
                             + '.top-end > *, .run .rl, .earlier, .hist-n, .hist-span').forEach(e => {

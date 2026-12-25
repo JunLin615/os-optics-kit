@@ -1,4 +1,4 @@
-"""Real-browser checks of the Live page's 04 history strip and the thinking pulse (live-history.js, live-panels.js).
+"""Real-browser checks of the Live page's 04 history strip and the pulse between calls (live-history.js, live-panels.js).
 
 A synthetic three-hour session (a script's evaluations in bursts, with a half-hour pause, its best improving; sixty
 commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px, Dark and Light, English and Chinese
@@ -7,8 +7,8 @@ commands of an agent's lookups) beside one real ``live run``, at 420 and 1280 px
     its targets, the best so far is a step line, the pause is shaded as waiting;
   - it lies on the instrument deck's top edge, clear of the columns, inside the page, and it is drawn;
   - hovering the run marker names the run, a click on it selects that attempt;
-  - the pulse: "thinking, N s" while nothing runs, "waiting" after three minutes, gone while something runs, back
-    after the next event; the seat of the last call says "thinking".
+  - the pulse: "last call N s ago" while nothing runs, at rest after three minutes, gone while something runs, back
+    after the next event; the seat of the last call says "last call".
 Screenshots go to ``$OS_OPTICS_KIT_SCREENSHOT_DIR/history`` (else the test's own folder)."""
 
 from __future__ import annotations
@@ -233,15 +233,16 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
             # the pulse: nothing runs, the last event a few seconds ago
             page.wait_for_function("() => window.__live.panels.debug().thinking.on", timeout=15000)
             th = page.evaluate(_THINK_JS)
-            assert th["shown"] and th["label"].startswith("thinking, ") and th["label"].endswith(" s"), th
-            assert th["seats"] == [["Lens relay", "thinking"]], th  # the run was the last call
+            assert th["shown"] and re.fullmatch(r"last call \d+ s ago", th["label"]), th
+            assert th["seats"] == [["Lens relay", "last call"]], th  # the run was the last call
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_timeout(400)
-            assert page.evaluate(_THINK_JS)["label"].startswith("思考中 "), page.evaluate(_THINK_JS)
+            assert re.fullmatch(r"上次调用 \d+ 秒前", page.evaluate(_THINK_JS)["label"]), page.evaluate(_THINK_JS)
             page.evaluate("() => window.__live.advance(200)")
             page.wait_for_timeout(500)
             th = page.evaluate(_THINK_JS)
-            assert th["waiting"] and th["label"] == "等待中" and th["seats"] == [["Lens relay", "等待中"]], th
+            assert th["waiting"] and re.fullmatch(r"上次调用 \d 分钟前", th["label"]), th
+            assert th["seats"] == [["Lens relay", "上次调用"]], th
             page.evaluate("() => window.OSOPrefs.locale.set('en')")
             # an attempt running: no pulse
             gamma = vb._LiveAttempt(channel, "gamma", vb._live_project(tmp_path / "w3" / "gamma.json", 0.003),
@@ -254,11 +255,14 @@ def test_the_history_strip_shows_the_whole_session_and_the_pulse_the_gaps(tmp_pa
                 gamma.end(0)
             finally:
                 gamma.stop()
-            # after its end, a new gap: thinking again, on its seat
+            # after its end, a new gap, on its seat
             page.wait_for_function("() => { const t = window.__live.panels.debug().thinking; "
                                    "return t.on && !t.waiting; }", timeout=15000)
-            assert page.evaluate(_THINK_JS)["seats"] == [["Gamma", "thinking"]]
-            # a command is an event too: it ends the gap at once (the next thinking starts from it)
+            assert page.evaluate(_THINK_JS)["seats"] == [["Gamma", "last call"]]
+            cut = page.evaluate("""() => { const S = document.querySelector('.seat.thinking');
+              return ['.seat-name', '.seat-think'].filter(q => { const e = S.querySelector(q); return e.scrollWidth > e.clientWidth; }); }""")
+            assert cut == []  # the agent's name gives way first
+            # a command is an event too: it ends the gap at once (the next one starts from it)
             from os_optics_kit.live import provider
 
             provider.record_command(channel, "os-optics catalog list", ["catalog", "list"], 0, 0.2, folder=tmp_path)
@@ -488,7 +492,7 @@ _WORD_JS = """() => { const S = document.querySelector('.seat'), q = c => S.quer
 
 
 def test_the_pulses_word_leaves_the_seat_name_readable_and_the_assistant_follows_the_language(tmp_path):
-    """In a narrow workspace column the seat of the last call says "thinking" over the end of its first line: the name
+    """In a narrow workspace column the seat of the last call says so over the end of its first line: the name
     ends in an ellipsis before the word, whole again without it, and neither the column nor the rows below move. A
     command that names no agent is the assistant's, in the page's language, also after it changes."""
     browser_path = vb._live_browser_path()

@@ -2387,7 +2387,7 @@
   }
 
   // ================================================================================================ panels + flows
-  // the attempts the history strip and the thinking pulse read: those of the cases the page lists (every case under the
+  // the attempts the history strip and the pulse between calls read: those of the cases the page lists (every case under the
   // workspace's cards), the ones that speak for their case
   function historyAttempts() {
     var out = [], all = overviewOn();
@@ -2406,7 +2406,7 @@
     return { key: '~cmd', name: agent || LT('assistant'), word: agent ? null : 'assistant', color: NEUTRAL_ACCENT, order: 1e9 };
   }
   // when the work last moved (server s), on which seat, and whether something runs now: between two calls of the
-  // agent's (nothing runs) the deck shows a thinking pulse with the seconds since (live-panels.js renderThink)
+  // agent's (nothing runs) the deck shows a pulse with the time since (live-panels.js renderThink)
   function lastCall() {
     var best = null, busy = false;
     historyAttempts().forEach(function (a) {
@@ -2472,7 +2472,7 @@
       return G && conversationOfCases(G.cases.filter(listed)) === 'other' ? LT('another conversation') : '';
     },
     attemptNote: conversationText,
-    // the commands of this scope, a command's seat, and when the work last moved (the thinking pulse)
+    // the commands of this scope, a command's seat, and when the work last moved (the pulse)
     commands: function () { return live.commands.filter(ownCommand); }, commandSeat: commandSeat,
     lastActivity: lastCall
   });

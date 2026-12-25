@@ -48,7 +48,6 @@ import argparse
 import json
 import math
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from typing import Any, Callable
@@ -322,12 +321,6 @@ def analyze(paths: list[dict], axes: dict[str, tuple[float, float, float]], efl_
 
 # ------------------------------------------------------------------------------------- engine paraxial EFL
 
-def _engine_command() -> list[str]:
-    # the same engine the ray fans read the rays with
-    engine = shutil.which("os-optics")
-    return [engine] if engine else [sys.executable, "-m", "os_optics"]
-
-
 def axis_components(project: dict, axis_source_id: str, monitor: str, hint: str = EFL_HINT) -> list[str]:
     """Instance ids of the components on the on-axis field's emission line, between its source and the plane, in the
     order light meets them. Refuses (EFL_NOT_STATED, the message ending in ``hint``) when a component ahead of the
@@ -367,14 +360,32 @@ def axis_components(project: dict, axis_source_id: str, monitor: str, hint: str 
     return [instance for _along, instance in sorted(listed)]
 
 
+def _paraxial_reply(project: dict, components: list[str], source_id: str, wavelength_nm: float) -> dict | None:
+    """The document 'os-optics project paraxial' prints, computed in this process; None when the engine refuses it."""
+    try:
+        from os_optics.local import json_api
+
+        reply = json_api.paraxial_analysis(project, {"components": components, "wavelength_nm": float(wavelength_nm),
+                                                     "source_id": source_id})
+        return json.loads(json.dumps(reply)) if reply["ok"] else None
+    except Exception:  # noqa: BLE001 - the command names what went wrong
+        return None
+
+
 def paraxial_reference(project_file: Path, project: dict, axis_source_id: str, monitor: str, wavelength_nm: float,
-                       runner=subprocess.run) -> dict:
+                       runner=None) -> dict:
     """The engine's paraxial EFL of the elements on the on-axis field's line at one wavelength, with its basis, the rear
-    focal point (design frame, mm) and the outgoing axis direction (the last stretch of the paraxial axis path)."""
+    focal point (design frame, mm) and the outgoing axis direction (the last stretch of the paraxial axis path).
+    ``runner`` (called like ``subprocess.run``): ask the engine's command through it instead of in this process."""
     components = axis_components(project, axis_source_id, monitor)
+    if runner is None:
+        computed = _paraxial_reply(project, components, axis_source_id, wavelength_nm)
+        if computed is not None:
+            return paraxial_efl(computed, components, wavelength_nm)
     argv = ["project", "paraxial", str(project_file), "--components", *components, "--wavelength-nm",
             repr(float(wavelength_nm)), "--source", axis_source_id]
-    done = runner(_engine_command() + argv, capture_output=True, text=True, encoding="utf-8")
+    done = (runner or subprocess.run)(ray_fans._engine_command() + argv, capture_output=True, text=True,
+                                      encoding="utf-8")
     try:
         reply = json.loads(done.stdout)
     except (TypeError, ValueError):
@@ -664,7 +675,7 @@ def _read_json(path: Path) -> dict:
 
 def build(run_dir: Path, monitor: str, efl_mm: float | None = None,
           axis_tolerance_mm: float = AXIS_TOLERANCE_MM, stop_tolerance_mm: float = STOP_TOLERANCE_MM,
-          runner=subprocess.run, *, allow_other_paths: bool = False) -> dict:
+          runner=None, *, allow_other_paths: bool = False) -> dict:
     check_arguments(efl_mm, axis_tolerance_mm, stop_tolerance_mm)
     project_file = run_dir / "project.json"
     try:

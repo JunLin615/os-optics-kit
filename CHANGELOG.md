@@ -32,6 +32,7 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit node mark REF delivery` and `node commit --mark delivery` answer `criteria_changes`: every criterion that was changed or dropped since the requirement first evaluated it, with the old and new value, the node and its reason, and the result under the original criterion. Changes of the system aperture, the sources and the measurement planes are listed beside it. (#229)
 - Skill page `workflows/delivery-depth/intake-notes.md`: example notes to the user for a production-yield request, a compact handheld design, a request that grows on the way, and the delivery. (#229)
 - `os-optics-kit dfx check` reads ISO 10110-5 form indications (`3/A(B/C) RMSx < D; λ = E`) from the new `form.indication` of the requirements file. The irregularity B is the PV tolerance: a fringe spacing is half the test wavelength, 546.07 nm unless the text states one. The row shows the conversion, or says why a text gives no number. `form.text` is still never interpreted. The Python module `os_optics_kit.iso10110` reads, converts and writes these indications on its own. (#121, #134)
+- The `figure` manifest lists the parts left out in `omitted`: those without a shape, and observation planes that no drawn ray reaches.
 
 ### Changed
 
@@ -51,6 +52,10 @@ that are not in a release yet come first, under "Unreleased".
 - The audit page words the Engine's notices, power channels, path endings and common target issues in English and Chinese, with the exact code beside each. (#182)
 - In the workbench, the Command Center's deck is as tall as its content, and its command rows and activity lanes say when a run belongs to another conversation or to none. (#183, #189)
 - `dfx check --spec` uses the `3/` form text of the lens spec, which it used to carry without reading. A spec whose form rows were `NOT_EVALUATED` can now get a decision, so a `--fail-on` result can change. (#121)
+- `figure` shows legend wavelengths to 0.01 nm.
+- The published cases' image records name their inputs in the Engine's Project schema 1.15.0. No image changed. `cases verify` with os-optics 0.19.0 reports a different `engine_input_hash` for them, because that release still writes schema 1.14.
+- `os-optics-kit fans` and `os-optics-kit field` read a saved run once instead of starting the Engine for every path, plane and wavelength: a run with ten fields takes well under a second after start-up instead of about 20-40 s, and one with 80 fields a few seconds instead of minutes. Results, refusals and file formats are unchanged. Both now use the Engine installed with the Kit, as the other commands do; an `os-optics` found on the PATH is used only when none is installed.
+- Live: between calls the page states the time since the last one (`last call 12 s ago`, on its seat `last call`) instead of `thinking`, and later `waiting`. It cannot know whether the assistant is thinking or has finished. In the history strip such a gap reads `no calls for 45 s`.
 
 ### Fixed
 
@@ -120,6 +125,18 @@ that are not in a release yet come first, under "Unreleased".
 - Returning to the Command Center, or reloading the page, shows a result the tab has already shown at once instead of replaying its close-ups. (#187)
 - The banner over another conversation's result stays readable in narrow workbench panes instead of breaking into single letters over the stage. (#189)
 - Live page: Diagnostics no longer shows a scrollbar when its content fits, a seat's name stays clear of the word "thinking", and the assistant's name on command rows follows the language. (#183, #220)
+- Case `aspheric-lens` names the aperture of its figures. The Strehl ratios, spots, MTF and targets are computed with 1.6 mm radius beams, which is f/15.6, not at the lens's f/3.5 stop; the title, both pages, the case sheet and the figures now say so. A new section compares both designs with the stop filled (`studies/full-stop-request.json`): the aspheres keep their advantage off axis, and neither version is a corrected f/3.5 lens. No recorded value changed. (#299)
+- The case sheet of `sonnar-telephoto-lens` says that its two spot targets read the 2 mm waist beams (about f/21), not the filled f/2.4 pupil.
+- `render` and `present` show prisms, gratings, SLMs and DMDs in the default `optics` framing. Imported mechanics and beam-dump markers stay hidden.
+- `figure` draws a bench in the XY plane as seen from above (+Z). A bench longer along Y was drawn as its mirror image. A layout saved before keeps its names and frame, and its labels are placed again.
+- `figure` draws gratings, acousto-optic deflectors, Faraday rotators, variable ND filters, mirrors with a hole and off-axis curved mirrors, and accepts systems with a detector marker. These ended in an error.
+- `figure` shows the image plane of a telescope with a central obstruction. It was left out because the chief ray stops at the secondary mirror.
+- `figure` handles very large lenses: a 1 m objective takes seconds where the browser ran out of memory.
+- The power plot keeps the scale of the source when a plane receives nothing, has only an upper bound or has no value, and shows the bound.
+- Live: an attempt marked verified always comes with its result. For a moment, or for good on an older attempt, it could show the running preview or no snapshot instead. A run committed with `node commit --run` in a moved or copied workspace is linked to its Live attempt again.
+- `live run`: Ctrl-Break on Windows now ends the attempt (exit 130) and removes the private copy beside the Project (not yet run on Windows). Engine output in another code page, such as GBK, names your Project file and not that copy.
+- The metasurface example's step 4 counts the 1.5 degree test case in `test_max_abs`, and its field-angle rows state the relative focus error.
+- `modulator place`: light that leaves a DMD along the face normal reads 0 degrees off it. Depending on how the platform rounds, it could read about 1e-6 degrees, which also failed a test on some computers.
 
 ## 0.10.0
 

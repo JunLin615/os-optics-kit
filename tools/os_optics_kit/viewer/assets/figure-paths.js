@@ -77,13 +77,13 @@
         }
       } else {
         for (const [j, profile] of o.profiles.entries()) {
-          const fill = o.type === 'mirror' ? a.mirror : o.face ? a.plate : j%2 ? a.glass2 : a.glass;
+          const fill = o.type === 'mirror' ? a.mirror : o.faces ? a.plate : j%2 ? a.glass2 : a.glass;
           if (profile.length > 2) body += poly(profile.map(map), fill, edge, width);
         }
         if (!o.profiles.length) {
           for (const line of o.lines) body += path(line.map(map), edge, width);
         }
-        if (o.face) body += path(o.face.map(map), o.type === 'mirror' ? ink : face, .44*lw);
+        for (const line of o.faces || []) body += path(line.map(map), o.type === 'mirror' ? ink : face, .44*lw);
       }
       return group(prefix + 'element-' + (i+1), body, attr('data-element', o.key[0]) + attr('data-member', o.key[1]));
     }).join('');
