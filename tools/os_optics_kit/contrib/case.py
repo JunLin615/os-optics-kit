@@ -108,6 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     except C.ContribError as exc:
         C.emit(exc.as_dict())
         return exc.exit_code
+    except PermissionError as exc:  # an input this process may not read: READ_DENIED, not a traceback
+        refused = C.read_denied(exc)
+        if refused is None:
+            raise
+        C.emit(refused.as_dict())
+        return refused.exit_code
     C.emit(result)
     return C.EXIT_VERIFICATION if result["status"] == "INCOMPLETE" else C.EXIT_OK
 
@@ -209,6 +215,7 @@ def engine_env(args, workdir: Path, pins: list[str]) -> dict:
         env["OPENSCI_CATALOG_CHECK_INTERVAL"] = "0"
     if args.catalog:
         catalog_file = Path(args.catalog).resolve()
+        C.refuse_unreadable(catalog_file, kind="file")
         if not catalog_file.is_file():
             raise C.ContribError("CATALOG_FILE_MISSING", f"--catalog {args.catalog} is not a file")
         env["OPENSCI_CATALOG_DIR"] = str(workdir / "catalog")
@@ -712,6 +719,7 @@ def contribute_case(args) -> dict:
         out = Path(args.out or f"contrib-case-{name}").resolve()
         source = Path(args.project)
         C.check_bundle_target(out, "case", name, force=args.force)
+    C.refuse_unreadable(source, kind="file")  # a closed Project is READ_DENIED, not a missing one
     if not source.is_file():
         raise C.ContribError("PROJECT_MISSING", f"{source} is not a file")
     project, normalized = load_and_normalize(source.read_bytes())

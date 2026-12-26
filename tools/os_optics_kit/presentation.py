@@ -724,6 +724,7 @@ def validate_spec(spec):
 
 def load_spec(path):
     path = Path(path)
+    wc.refuse_unreadable(path, kind="file")
     if not path.is_file():
         raise PresentationError("SPEC_NOT_FOUND", f"{path.as_posix()} does not exist",
                                 recovery="create it with 'os-optics-kit present init SOURCE --out DIR'")
@@ -818,6 +819,7 @@ class Source:
 
 def source_kind(path):
     path = Path(path)
+    wc.refuse_unreadable(path)  # a closed folder is READ_DENIED, not "no saved run or study"
     if (path / "manifest.json").is_file() and (path / "simulation_result.json").is_file():
         return "run"
     if (path / "summary.json").is_file() and (path / "study.json").is_file():
@@ -954,6 +956,7 @@ def title_text(asset, theme, automatic):
 
 def read_manifest(out_dir):
     path = Path(out_dir) / MANIFEST_FILE
+    wc.refuse_unreadable(path, kind="file")
     if not path.is_file():
         return None
     document = wc.read_json(path)

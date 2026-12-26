@@ -50,7 +50,7 @@ except ModuleNotFoundError:  # numpy comes with os-optics; only an install witho
 from . import imaging_results
 from ._engine import require_matplotlib
 from .result_summary import ArgumentParser, emit_cli
-from .workflow_common import refuse_denied_output
+from .workflow_common import denied_read, refuse_denied_output
 
 PROG = "os-optics-kit sfr"
 WORKFLOW = "sfr_slanted_edge_v1"
@@ -190,7 +190,7 @@ def read_image(path, data=None):
         except FileNotFoundError:
             raise SfrError("INPUT_NOT_FOUND", f"{path} does not exist") from None
         except OSError as exc:
-            raise SfrError("INPUT_UNREADABLE", f"{path}: {exc}") from None
+            raise denied_read(exc) or SfrError("INPUT_UNREADABLE", f"{path}: {exc}") from None
     suffix = path.suffix.lower()
     if suffix in IMAGE_SUFFIXES:
         return _read_pillow(data, suffix)
@@ -873,7 +873,7 @@ def analyze_sfr(input_path, output_dir, config):
     except FileNotFoundError:
         raise SfrError("INPUT_NOT_FOUND", f"{input_path} does not exist") from None
     except OSError as exc:
-        raise SfrError("INPUT_UNREADABLE", f"{input_path}: {exc}") from None
+        raise denied_read(exc) or SfrError("INPUT_UNREADABLE", f"{input_path}: {exc}") from None
     input_hash = _sha256(data)
     image = read_image(input_path, data)
     height, width = image.values.shape[:2]

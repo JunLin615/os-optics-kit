@@ -158,9 +158,12 @@ def _placed(facts: PlanFacts, item_id: str, lift_mm: float = 0.0) -> list[Any] |
 def _column(facts: PlanFacts, item_id: str) -> Any | None:
     """The column an item's reserved envelope keeps free below it down to the board top (lab z = 0), as the Engine's
     ``ReservedEnvelopeV1.reserve_column`` (default true) reserves it (``assembly_plan.interfaces.envelope_box``): the
-    world-aligned box around the envelope's turned corners, from the board up to its bottom. For a turned envelope
-    (a yaw, a tilt) that box is larger than the envelope's own footprint, and it is the space the Engine keeps.
-    ``None`` without an envelope, with the column not reserved or the envelope on the board."""
+    world-aligned box around the envelope's turned corners, from the board up to the higher of that box's bottom and
+    the bottom of the body the Kit counts for the item (``_placed``). For a turned envelope (a yaw, a tilt) that box is
+    larger than the envelope's own footprint, and it is the space the Engine keeps. For a horizontal cylinder rolled
+    about its own axis the Engine also reserves the corners of its world box beside the round body, above the column;
+    the Kit counts only the round body there, which is the space the part takes. ``None`` without an envelope, with the
+    column not reserved or the envelope on the board."""
 
     from os_optics.assembly_plan.kernel import Pose, YawBox
     from os_optics.assembly_plan.kernel.geometry import rotate

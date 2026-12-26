@@ -111,7 +111,9 @@ def load(source: Any) -> dict[str, Any]:
         try:
             document = _decode(path.read_bytes())
         except OSError as exc:
-            raise ImagingDocumentError(f"{path}: {exc}") from None
+            from . import workflow_common as wc
+
+            raise wc.denied_read(exc) or ImagingDocumentError(f"{path}: {exc}") from None
         except (UnicodeDecodeError, ValueError) as exc:
             raise ImagingDocumentError(f"{path.name} is not JSON: {exc}") from None
     elif isinstance(source, dict):

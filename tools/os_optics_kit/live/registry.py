@@ -564,7 +564,8 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
                    lost_s: float | None = None) -> dict[str, Any]:
     """``{"status", "liveness", "lost_reason"}`` of one attempt.
 
-    Ended: exit 130 "cancelled", 0-3 "finished", else "failed". Not ended, written by this kit: "lost"
+    Ended: exit 130 "cancelled", 0-3 "finished" (also an end that states its exit code is unknown,
+    ``exit_code_known`` false: the process ended on its own), else "failed". Not ended, written by this kit: "lost"
     ("process-gone") when its wrapper ran on this host in this process namespace (``process_namespace``; the
     caller's by default) and is gone; else by the age of its last heartbeat (of its start before the first):
     "running" "alive" ("starting" before any beat) up to LATE_S, "running" "late" up to LOST_S, then "lost"
@@ -577,7 +578,8 @@ def attempt_status(doc: dict[str, Any] | None, end: dict[str, Any] | None, beat:
     if isinstance(end, dict):
         code = end.get("exit_code")
         status = ("cancelled" if code == 130 else
-                  "finished" if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 3 else
+                  "finished" if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 3
+                  or code is None and end.get("exit_code_known") is False else
                   "failed")
         return {"status": status, "liveness": None, "lost_reason": None}
     doc = doc if isinstance(doc, dict) else {}
@@ -1398,14 +1400,17 @@ class AttemptWriter:
         except (OSError, ValueError):
             return False
 
-    def end(self, *, exit_code: int, run_dir: str, execution_outcome: str | None,
+    def end(self, *, exit_code: int | None, run_dir: str, execution_outcome: str | None,
             run_manifest: dict[str, Any] | None = None, run_project_sha256: str | None = None,
-            input_binding: str | None = None, finished_t: float | None = None) -> None:
+            input_binding: str | None = None, finished_t: float | None = None, exit_code_known: bool = True) -> None:
         """Record the attempt's end. ``run_manifest`` is the identity of the run's manifest when this attempt wrote
         one (None when it left the run directory as it was): only that manifest is this attempt's result.
         ``run_project_sha256``: the sha256 of the ``project.json`` that run holds; ``input_binding``: "exact" when it
         is the Engine's form of the registered bytes, "changed" when not (both None without a new manifest).
-        ``finished_t``: when the run ended (default now; ``adopt`` gives the time its manifest was written)."""
+        ``finished_t``: when the run ended (default now; ``adopt`` gives the time its manifest was written).
+        ``exit_code_known`` False: the process ended and its exit code is not known (a script's ``SystemExit`` before
+        Python 3.12, ``provider.exit_code``); the end says so, with ``exit_code`` None, or ``provider.ERROR_EXIT`` when
+        the last evaluation failed (the attempt then reads as failed)."""
         self.close()
         if self.attempt is None:
             return
@@ -1415,6 +1420,8 @@ class AttemptWriter:
                "finished_t": t, "run_dir": run_dir, "execution_outcome": execution_outcome,
                "run_manifest": run_manifest, "run_project_sha256": run_project_sha256,
                "input_binding": input_binding, "events": self.events}
+        if not exit_code_known:  # the code given is None, or ERROR_EXIT for a failed last evaluation
+            doc.update(exit_code_known=False)
         try:
             wc.write_json_atomic(self.folder / f"end-{self.attempt}.json", doc)
         except (OSError, ValueError) as exc:
@@ -1453,6 +1460,7 @@ def _attempt_entry(channel: str | Path, case_key: str, n: int, doc: dict[str, An
             "finished_at": end_doc.get("finished_at"),
             "finished_t": finished_t if finished_t is not None else _iso_t(end_doc.get("finished_at")),
             "beat_t": _number((beat or {}).get("t")), "exit_code": end_doc.get("exit_code"),
+            **({"exit_code_known": False} if end_doc.get("exit_code_known") is False else {}),
             "execution_outcome": end_doc.get("execution_outcome"), "run_dir": run_dir,
             "run_manifest": end_doc.get("run_manifest"), "result": result_state(end, run_dir, doc),
             **_design_of(doc)}
@@ -1569,6 +1577,8 @@ def _brief(entry: dict[str, Any]) -> str:
     text = f"a{entry['attempt']} {entry['status']}"
     if entry["status"] in ("finished", "failed") and entry["exit_code"] is not None:
         text += f" {entry['exit_code']}"
+    if entry.get("exit_code_known") is False:
+        text += " (exit code unknown)"
     if entry["liveness"] == "late":
         text += " late"
     if entry["superseded"]:

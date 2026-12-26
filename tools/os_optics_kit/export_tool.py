@@ -65,6 +65,7 @@ def _catalog(path: Path | None) -> tuple[object, dict]:
             return catalog
 
         return active, identity
+    wc.refuse_unreadable(path, kind="file")  # a closed input is READ_DENIED, not a missing one
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Catalog does not exist or is not a file: {path}")
     from os_optics.local import LocalRunError, load_public_catalog
@@ -85,6 +86,7 @@ def project_file(path: Path) -> Path:
 
 
 def _project(path: Path) -> tuple[dict, bytes]:
+    wc.refuse_unreadable(path, kind="file")
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Project does not exist or is not a file: {path}")
     data = path.read_bytes()

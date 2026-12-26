@@ -110,6 +110,7 @@ from . import _output
 from .live.capture import AGENT_ENV, LiveRunError, clean_name, fitted_name, run_stream
 from .live.registry import ChannelUnavailable
 from .result_summary import ERROR_EXIT, ArgumentParser, error_document, exit_status
+from .workflow_common import WorkflowError
 
 PROG = "os-optics-kit live"
 
@@ -287,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
                           session=args.session, engine_args=engine_args)
     except SystemExit as exc:
         return exit_status(exc)
-    except LiveRunError as exc:
+    except (LiveRunError, WorkflowError) as exc:
         return _error(exc.as_dict())
     except ChannelUnavailable as exc:  # a channel that cannot be written or locked (live case current)
         return _error({"code": "LIVE_CHANNEL_UNWRITABLE", "message": f"{type(exc).__name__}: {exc}"})

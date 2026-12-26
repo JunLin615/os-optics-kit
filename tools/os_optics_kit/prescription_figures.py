@@ -36,7 +36,7 @@ def file_source(source_id, path, entry):
     try:
         identity = {key: wc.sha256_file(file) for key, file in files.items()}
     except OSError as exc:
-        raise pres.PresentationError("SOURCE_MISSING", f"{source_id}: {exc}",
+        raise wc.denied_read(exc) or pres.PresentationError("SOURCE_MISSING", f"{source_id}: {exc}",
                                      recovery=f"check the {kind} source path and its files") from None
     if "sha256" in entry and str(entry["sha256"]).lower() != identity["sha256"]:
         raise pres.PresentationError("SOURCE_HASH_MISMATCH", f"{source_id}: SHA-256 differs from the pinned input",

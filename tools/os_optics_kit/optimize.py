@@ -429,7 +429,8 @@ def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | No
             raw = path.read_bytes()
             document = json.loads(raw)
         except (OSError, ValueError) as exc:
-            raise wc.WorkflowError("SPEC_INVALID", f"cannot read {path.as_posix()}: {exc}", path="") from None
+            raise (wc.denied_read(exc) if isinstance(exc, OSError) else None) or \
+                wc.WorkflowError("SPEC_INVALID", f"cannot read {path.as_posix()}: {exc}", path="") from None
         spec_dir, digest = path.parent, wc.sha256_bytes(raw)
     else:
         document, digest = copy.deepcopy(spec), None

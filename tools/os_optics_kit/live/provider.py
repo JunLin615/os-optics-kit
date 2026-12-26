@@ -81,7 +81,7 @@ _KIT_SILENT = ("view", "live")  # the Viewer and the live channel's own commands
 
 _LOCK = threading.Lock()
 _FEEDS: dict[str, Any] = {}   # (channel, kind) -> the feed of this process
-_STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False}
+_STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False, "root": None}
 #: How long ``provide`` keeps its answer of ``feed_channel`` for one folder and environment (seconds): the Engine asks
 #: at every evaluation, and the answer takes a few ms of file lookups; short enough that a Viewer opened while a
 #: script runs is found within a couple of seconds.
@@ -262,7 +262,7 @@ def _process_fields(pid: int | None = None) -> dict[str, Any]:
 def _hook_exit() -> None:
     """The attempts end when the process exits (``atexit``; a ``multiprocessing`` worker runs its own finalizers and
     may skip those), with its exit code: 1 after an uncaught exception and 130 after Ctrl-C (``sys.excepthook``),
-    that of a ``SystemExit`` (``_watch_exit``), else 0."""
+    that of a ``SystemExit`` (``_watch_exit``), else 0; None where it cannot be known (``exit_code``)."""
     if _worker_parent() is not None and not _STATE.get("finalizer"):
         from multiprocessing import util
 
@@ -284,18 +284,21 @@ def _hook_exit() -> None:
     atexit.register(_close_at_exit)
 
 
-def _watch_exit() -> None:
+def _watch_exit(legacy: bool | None = None) -> None:
     """Note the code of the ``SystemExit`` that ends the process: neither ``atexit`` nor ``sys.excepthook`` sees it.
-    ``sys.monitoring`` tells of an exception that leaves the outermost frame, and costs nothing while none is raised;
-    before Python 3.12, which has none, ``sys.exit`` notes the code it is called with (a ``raise SystemExit``, or a
-    ``sys.exit(main())`` looked up before the first evaluation, stays unseen)."""
+    ``sys.monitoring`` tells of an exception that leaves the outermost frame, and costs nothing while none is raised.
+    Before Python 3.12 (``legacy``), which has none, ``sys.exit`` notes the code it is called with, and the main
+    thread's outermost frame is kept: once it is done, its last instruction tells a return (exit 0, also after a
+    ``SystemExit`` that was caught) from an exception that left it. One no ``sys.exit`` noted (a ``raise SystemExit``,
+    or a ``sys.exit(main())`` looked up before the first evaluation, as console scripts do) leaves the exit code
+    unknown (``exit_code``), never 0 (kit#336)."""
     main = threading.main_thread()
 
     def note(code: Any) -> None:
         if threading.current_thread() is main:
             _STATE["exit_code"] = 0 if code is None else int(code) if isinstance(code, int) else 1
 
-    if sys.version_info < (3, 12):
+    if sys.version_info < (3, 12) if legacy is None else legacy:
         leave = sys.exit
 
         def leaving(code: Any = None, /) -> Any:
@@ -303,19 +306,65 @@ def _watch_exit() -> None:
             leave(code)
 
         sys.exit = leaving
+        frame = sys._current_frames().get(main.ident) if main.ident is not None else None
+        while frame is not None and frame.f_back is not None:
+            frame = frame.f_back
+        _STATE["root"] = frame
         return
-    monitoring = sys.monitoring
+    if sys.version_info >= (3, 12):
+        monitoring = sys.monitoring
 
-    def unwound(_code: Any, _offset: int, exc: BaseException) -> None:
-        if isinstance(exc, SystemExit) and sys._getframe(1).f_back is None:
-            note(exc.code)
+        def unwound(_code: Any, _offset: int, exc: BaseException) -> None:
+            if isinstance(exc, SystemExit) and sys._getframe(1).f_back is None:
+                note(exc.code)
 
-    for tool in (4, 3):  # the ids Python reserves for no kind of tool
-        if monitoring.get_tool(tool) is None:
-            monitoring.use_tool_id(tool, "os-optics-kit live")
-            monitoring.register_callback(tool, monitoring.events.PY_UNWIND, unwound)
-            monitoring.set_events(tool, monitoring.events.PY_UNWIND)
-            return
+        for tool in (4, 3):  # the ids Python reserves for no kind of tool
+            if monitoring.get_tool(tool) is None:
+                monitoring.use_tool_id(tool, "os-optics-kit live")
+                monitoring.register_callback(tool, monitoring.events.PY_UNWIND, unwound)
+                monitoring.set_events(tool, monitoring.events.PY_UNWIND)
+                return
+
+
+def _returned(frame: Any) -> bool | None:
+    """Whether the main thread's outermost ``frame`` returned (True) or an exception left it (False), from its last
+    instruction; None while it still runs, or where that cannot be told. Total."""
+    try:
+        import dis
+
+        main = threading.main_thread().ident
+        current = sys._current_frames().get(main) if main is not None else None
+        while current is not None:
+            if current is frame:
+                return None
+            current = current.f_back
+        if frame.f_lasti < 0:
+            return None
+        return dis.opname[frame.f_code.co_code[frame.f_lasti]] in ("RETURN_VALUE", "RETURN_CONST")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def exit_code() -> int | None:
+    """The exit code the attempts end with (``_hook_exit``): the code noted, 0 when none was; None when the process is
+    known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12)."""
+    code, root = _STATE["exit_code"], _STATE.get("root")
+    if root is not None and _interactive():
+        # In a REPL or under ``python -i`` the frame watched is the statement that ran the first evaluation, which
+        # returns long before the process ends: only a noted code says anything, else the code is unknown.
+        return code if isinstance(code, int) else None
+    if root is not None:
+        returned = _returned(root)
+        if returned:
+            return 0  # the outermost frame returned: whatever ``sys.exit`` was caught on the way, the process exits 0
+        if returned is False and not isinstance(code, int):
+            return None
+    return code if isinstance(code, int) else 0
+
+
+def _interactive() -> bool:
+    """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end."""
+    return bool(getattr(sys.flags, "interactive", 0)) or hasattr(sys, "ps1")
 
 
 def _forked() -> None:
@@ -336,7 +385,7 @@ def close_all() -> None:
     with _LOCK:
         feeds = list(_FEEDS.values())
         _FEEDS.clear()
-    code = _STATE["exit_code"] if isinstance(_STATE["exit_code"], int) else 0
+    code = exit_code()
     for feed in feeds:
         with contextlib.suppress(Exception):
             feed.finish(code)
@@ -561,9 +610,10 @@ class ScriptFeed:
         with self._lock:
             return not self.closed and not self._running and time.monotonic() - self._active[0] >= IDLE_S
 
-    def finish(self, exit_code: int, *, idle: bool = False) -> None:
+    def finish(self, exit_code: int | None, *, idle: bool = False) -> None:
         """Leave the attempt, and end it (class docstring): with ``exit_code``, or ``ERROR_EXIT`` for 0 after a
-        failed last evaluation. ``idle``: as of the last evaluation; a root whose workers still evaluate stays."""
+        failed last evaluation; None: the process's exit code is unknown, and the end says so (``exit_code_known``
+        false). ``idle``: as of the last evaluation; a root whose workers still evaluate stays."""
         from ..study.store import process_state
 
         self.flush(force=True)
@@ -585,9 +635,12 @@ class ScriptFeed:
                         if entry["held"] is not None:  # a worker's last word
                             self._append(entry, None, entry["t"])
                         self.writer.events = entry["events"]
-                        self.writer.end(exit_code=exit_code or (ERROR_EXIT if entry["status"] == "ERROR" else 0),
-                                        run_dir=self.run_dir, execution_outcome=None,
-                                        finished_t=max(self._active[1], entry["t"]) if idle else None)
+                        # a failed last evaluation ends the attempt as failed, also when the exit code is unknown
+                        code = exit_code if exit_code else ERROR_EXIT if entry["status"] == "ERROR" else \
+                            None if exit_code is None else 0
+                        self.writer.end(exit_code=code, run_dir=self.run_dir, execution_outcome=None,
+                                        finished_t=max(self._active[1], entry["t"]) if idle else None,
+                                        exit_code_known=exit_code is not None)
             except OSError:
                 if idle:
                     return  # the case's lock is taken: the next beat tries again
@@ -741,7 +794,7 @@ class RunFeed:
     def flush(self) -> None:
         pass
 
-    def finish(self, _process_code: int) -> None:
+    def finish(self, _process_code: int | None) -> None:
         """The end record when the process exits: the run it wrote (its manifest moved into place), bound to the
         registered bytes; a run of a requirement then becomes a node of its solution (as ``live run`` does)."""
         if self._ended:

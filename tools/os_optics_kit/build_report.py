@@ -53,6 +53,7 @@ def _plot_files(plots):
     files = []
     for item in plots or []:
         item = Path(item)
+        wc.refuse_unreadable(item)  # a closed plot is READ_DENIED, not a missing one
         if item.is_dir():
             files.extend(sorted(p for p in item.iterdir() if p.suffix in (".png", ".svg")))
         elif item.is_file():

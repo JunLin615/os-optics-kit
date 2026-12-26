@@ -129,6 +129,7 @@ def _study(path, kind, option):
     from .study import progress
 
     path = Path(path)
+    wc.refuse_unreadable(path, kind="dir")
     if not path.is_dir():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"{option}: {path.as_posix()} is not a directory",
                                path=path.as_posix())

@@ -158,6 +158,22 @@ that are not in a release yet come first, under "Unreleased".
   world-aligned box around the turned envelope, not under its own yawed footprint. (#338 follow-up)
 - `front` in a lens spec is described as the element model's first surface, which light meets first unless the
   component is mounted reversed; the reference layout of the lens workflow names the image circle its source states.
+- Every command refuses an input inside a folder this process may not look into as `READ_DENIED`, naming that
+  folder, on Python 3.11-3.14: specs, Projects, run, study and jobs directories, catalogs, imaging documents,
+  profiles, prescriptions, CAD parts, requirement statements, team journals, presentation specs and contribution
+  bundles. On 3.14 most of them answered `INPUT_NOT_FOUND`, `STUDY_NOT_PLANNED`, `RUN_UNREADABLE`, `SPEC_NOT_FOUND`,
+  `TEAM_NOT_FOUND` or `PROFILE_UNKNOWN`; on every version `fans` answered `ENGINE_RESULTS_FAILED`, `field`,
+  `field-points`, `modulator place` and `set-pattern` `PROJECT_UNREADABLE`, `mtf --imaging` `IMAGING_INVALID`, `sfr`
+  `INPUT_UNREADABLE`, `optimize` `SPEC_INVALID`, `render` `RUN_UNREADABLE`, `requirement new --statement-file`
+  `INPUT_NOT_FOUND`, and `contrib` printed a traceback. (#354)
+- A file of the wrong kind is refused as such whether this process may read it or not: a regular file `cases` under
+  `cases --root R` is `BAD_ARGUMENT`, a folder `.os-optics/VERSION` is no tree (`TREE_NOT_FOUND`), not
+  `READ_DENIED`. A FIFO or a device given as a run (or as the `manifest.json` beside a file given as one) is refused
+  without being opened; it blocked until a writer came. (#358)
+- Live feed on Python 3.11: a script that ends with a `SystemExit` whose code the Kit cannot see (a console script's
+  `sys.exit(main())`, a `raise SystemExit(64)`) ends its attempt with an unknown exit code (`exit_code` null,
+  `exit_code_known` false) instead of 0; a script that ends normally after catching a `SystemExit` ends with 0 instead
+  of that code. (#336)
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

@@ -251,6 +251,7 @@ def _study(study_dir):
     study_dir = Path(study_dir)
     progress.require_results(study_dir)  # a planned study not executed (or in part) names the command to run
     summary_path = study_dir / "summary.json"
+    wc.refuse_unreadable(summary_path, kind="file")
     if not summary_path.is_file():
         raise wc.WorkflowError("STUDY_NOT_READABLE", f"{study_dir} has no summary.json", path=study_dir.as_posix())
     return summary_path, wc.read_json(summary_path)

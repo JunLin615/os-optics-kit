@@ -214,7 +214,7 @@ def read_input(path: Path) -> tuple[dict, dict]:
     try:
         data = Path(path).read_bytes()
     except OSError as exc:
-        raise FieldPointsError("PROJECT_UNREADABLE", f"{path}: {exc}") from None
+        raise wc.denied_read(exc) or FieldPointsError("PROJECT_UNREADABLE", f"{path}: {exc}") from None
     try:
         import json
 

@@ -96,7 +96,8 @@ def _statement(statement: str | None, statement_file: PathLike | None) -> str | 
     try:
         return path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
-        raise wc.WorkflowError("INPUT_NOT_FOUND", f"cannot read the statement file {path.as_posix()} ({exc}); give "
+        raise (wc.denied_read(exc) if isinstance(exc, OSError) else None) or wc.WorkflowError(
+            "INPUT_NOT_FOUND", f"cannot read the statement file {path.as_posix()} ({exc}); give "
                                "a UTF-8 text file, or --statement TEXT", path=path.as_posix()) from None
 
 

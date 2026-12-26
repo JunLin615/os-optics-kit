@@ -284,6 +284,7 @@ def _base_layer(reference: str | None) -> pf.Layer:
 
 def profile_validate(args: Any) -> dict[str, Any]:
     target = Path(args.target)
+    wc.refuse_unreadable(target)  # a closed profile is READ_DENIED, not an unknown one
     if target.is_dir():
         base = _base_layer(args.base)
         document = table.load_validated(target, base.document)

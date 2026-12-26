@@ -110,7 +110,10 @@ def resolve_target(
     configuration: str | None = None,
 ) -> TargetSpec:
     """Classify ``path`` (Project JSON file or saved run directory) and validate flag pairings."""
+    from .. import workflow_common as wc
+
     target = Path(path).resolve()
+    wc.refuse_unreadable(target, project, run)  # a closed input is READ_DENIED, not a missing one
     if not target.exists():
         raise SnapshotError("INPUT_NOT_FOUND", f"input path does not exist: {target.as_posix()}", path=target.as_posix())
     if target.is_dir():

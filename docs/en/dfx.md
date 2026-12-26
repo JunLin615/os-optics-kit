@@ -241,8 +241,11 @@ plan or mechanical document states that room, so you declare it in the requireme
 ([`access_regions`](#access-regions)). Each region is one row, `plan:r0002/access:ID`: needed `AT_PLACEMENT`, the parts
 set before the region's item count; needed `ASSEMBLED`, every placed part counts. The column a customer envelope keeps
 free below it down to the board (`reserve_column`, which the Engine's layout check reserves: under the world-aligned box
-around the turned envelope, wider than a yawed or tilted envelope's own footprint) is where the customer's own
-support stands, whose shape no input states: a region reaching into it leaves the count open
+around the turned envelope, wider than a yawed or tilted envelope's own footprint, up to the bottom of the part's
+counted body) is where the customer's own support stands, whose shape no input states. For a horizontal cylinder
+rolled about its own axis the Engine also reserves the corners of its world-aligned box beside the round body; the Kit
+counts the round body alone there, the space the part takes, so a region in those corners is not blocked by it. A
+region reaching into the column leaves the count open
 (`CUSTOMER_SUPPORT_NOT_KNOWN`), so it never passes. `DFA.PLAN_ACCESS.ZERO` asks for a review (`MANUAL`) when the count
 is above 0. Every row lists in `details.not_modelled` that an optic is taken as inside its mount's box and that how a
 customer mounts its own part is not modelled. Without a declared region the rule's row has `access_purpose` `NONE`, which

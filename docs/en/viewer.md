@@ -521,8 +521,10 @@ in that folder and the folders directly in it are fed to it.
   strip; while no evaluation has assessed them, the row shows the count alone and its tooltip says the targets were
   not assessed. The attempt ends when the process exits, with its exit code; when the last evaluation failed and the
   process still exits with 0, the attempt shows failed (4). On Python 3.11 only a code given to `sys.exit` after the
-  first evaluation is seen: a command that returns its code to `sys.exit`, or raises `SystemExit`, counts as 0
-  there. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
+  first evaluation is seen: when a command returns its code to a `sys.exit` looked up before that (as console
+  scripts do), or raises `SystemExit`, the attempt ends with an unknown exit code (`exit_code` null,
+  `exit_code_known` false, shown as finished), never 0. A script that ends normally, also after a `SystemExit` it
+  caught, ends with 0. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
   the next evaluation opens a new attempt. The `multiprocessing` workers of a script share its one attempt; when `Pool`
   kills its workers and the script evaluates nothing itself, the attempt shows as lost. It registers no version and
   never becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).

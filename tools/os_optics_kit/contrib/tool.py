@@ -94,6 +94,12 @@ def main(argv: list[str] | None = None) -> int:
     except C.ContribError as exc:
         C.emit(exc.as_dict())
         return exc.exit_code
+    except PermissionError as exc:  # an input this process may not read: READ_DENIED, not a traceback
+        refused = C.read_denied(exc)
+        if refused is None:
+            raise
+        C.emit(refused.as_dict())
+        return refused.exit_code
     C.emit(result)
     return C.EXIT_OK
 
@@ -471,6 +477,7 @@ def contribute_tool(args) -> dict:
                                  hint="pass --module snake_case_name")
         out = Path(args.out or f"contrib-tool-{name}").resolve()
         C.check_bundle_target(out, "tool", name, force=args.force)
+    C.refuse_unreadable(helper_path, kind="file")  # a closed helper is READ_DENIED, not a missing one
     if not helper_path.is_file() or helper_path.suffix != ".py":
         raise C.ContribError("HELPER_MISSING", f"{helper_path} is not a Python file")
 

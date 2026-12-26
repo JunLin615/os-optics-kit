@@ -77,6 +77,7 @@ def engine_refusal(exc: Exception) -> wc.WorkflowError:
 def load_project_file(path: str | os.PathLike) -> LoadedProject:
     """Load and canonicalize a Project file (an Engine refusal keeps the Engine's code)."""
     path = Path(path)
+    wc.refuse_unreadable(path, kind="file")  # a closed input is READ_DENIED, not a missing one
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"no Project file {path.as_posix()}", path=path.as_posix())
     from os_optics.local import LocalRunError, load_project, pinned_catalog_version
@@ -169,6 +170,7 @@ def artifact_blob(role: str, path: str | os.PathLike) -> Blob:
         raise wc.WorkflowError("ARTIFACT_ROLE_INVALID", f"invalid artifact role {role!r}: use 1-64 characters a-z, "
                                "0-9, '_', '.' or '-', starting with a letter", role=role)
     path = Path(path)
+    wc.refuse_unreadable(path, kind="file")
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"no artifact file {path.as_posix()}", path=path.as_posix(),
                                role=role)
@@ -196,7 +198,7 @@ def run_files(run_dir: Path) -> dict[str, bytes]:
     except FileNotFoundError:
         raise unreadable(f"{run_dir.as_posix()} is not a saved run directory (no manifest.json)") from None
     except OSError as exc:
-        raise unreadable(f"cannot read {run_dir.as_posix()}/manifest.json: {exc}") from None
+        raise wc.denied_read(exc) or unreadable(f"cannot read {run_dir.as_posix()}/manifest.json: {exc}") from None
     try:
         document = json.loads(manifest)
     except (ValueError, RecursionError):
@@ -217,7 +219,7 @@ def run_files(run_dir: Path) -> dict[str, bytes]:
         except FileNotFoundError:
             continue  # a listed file that is missing is the integrity check's to report
         except OSError as exc:
-            raise unreadable(f"cannot read {run_dir.as_posix()}/{name}: {exc}") from None
+            raise wc.denied_read(exc) or unreadable(f"cannot read {run_dir.as_posix()}/{name}: {exc}") from None
     return files
 
 
@@ -229,6 +231,7 @@ def run_metrics(project: LoadedProject, run_dir: str | os.PathLike) -> tuple[dic
     bytes all describe that Project and that generation of the run. The run's identity is then checked once more
     from the summary of the same bytes; a disagreement refuses the run (``METRICS_STALE``) rather than mixing them."""
     run_dir = Path(run_dir)
+    wc.refuse_unreadable(run_dir, kind="dir")  # a closed run is READ_DENIED, not a missing one
     if not run_dir.is_dir():
         raise wc.WorkflowError("RUN_NOT_READABLE", f"{run_dir.as_posix()} is not a saved run directory (no "
                                "manifest.json)", run_dir=run_dir.as_posix())
@@ -289,6 +292,7 @@ def run_metrics(project: LoadedProject, run_dir: str | os.PathLike) -> tuple[dic
 def file_metrics(project: LoadedProject, path: str | os.PathLike) -> tuple[dict, Blob]:
     """Metrics of a metrics file (module docstring) computed for this Project (``METRICS_STALE`` otherwise)."""
     path = Path(path)
+    wc.refuse_unreadable(path, kind="file")
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"no metrics file {path.as_posix()}", path=path.as_posix())
     data = path.read_bytes()
