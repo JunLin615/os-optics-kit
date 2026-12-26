@@ -297,6 +297,24 @@
       "sha256": "008b0084f700680922bd2e28f9d56fddb84cb635343da315a7de1c16795247d1"
     },
     {
+      "name": "infrared",
+      "kind": "guide",
+      "description": "Design or review an infrared lens or thermal imager (MWIR/LWIR) — 红外镜头设计、中波红外、长波红外、热成像、冷光阑、材料通光预算. Layout, cold stop, materials, throughput, thermal focus or a supplied prescription.",
+      "version": "0.1.0",
+      "command": "none",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "guides/infrared.md",
+      "pages": [
+        "guides/infrared/budget.md",
+        "guides/infrared/cold-stop.md",
+        "guides/infrared/materials.md",
+        "guides/infrared/prescription.md",
+        "guides/infrared/thermal-focus.md"
+      ],
+      "tokens": 690,
+      "sha256": "2ddf1f5b0a2f59a9f6ce25ce678b911c360da133afb9c92e4297b984c7e2ac9f"
+    },
+    {
       "name": "jobs",
       "kind": "tool",
       "description": "Run Engine tasks and other numerical commands under one cumulative CPU budget, with cancellation, one retry and receipts a host can charge once.",
@@ -691,8 +709,8 @@
     },
     {
       "path": "commands.md",
-      "sha256": "3e75ae3c1994233919a901b1efee19e21e0f57e749d849e018be58624510597e",
-      "tokens": 899
+      "sha256": "12c0001f1b54134ba6bd4afca077ce9b02d1346a7046a2deae7d2df706a9c428",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -723,6 +741,36 @@
       "path": "guides/delivery/imaging.md",
       "sha256": "c4e35e67028a8145b48454fa9f9ac6ffe81de32abfb71d5f5eabdbb282e0d99c",
       "tokens": 566
+    },
+    {
+      "path": "guides/infrared.md",
+      "sha256": "2ddf1f5b0a2f59a9f6ce25ce678b911c360da133afb9c92e4297b984c7e2ac9f",
+      "tokens": 690
+    },
+    {
+      "path": "guides/infrared/budget.md",
+      "sha256": "791ec77a9a36120ae36a13bb0ecec61bdaaacbca49d446a71cbb84ff2627e0ee",
+      "tokens": 771
+    },
+    {
+      "path": "guides/infrared/cold-stop.md",
+      "sha256": "ec32786ec58e957d21a312b0c0d9ce5ea43077c0226ce34a2ff59e601dbfebde",
+      "tokens": 572
+    },
+    {
+      "path": "guides/infrared/materials.md",
+      "sha256": "5f06a6d09dff64e09f24f019cfd618ca5c84273c7438529c92cc901eb4dc1c11",
+      "tokens": 437
+    },
+    {
+      "path": "guides/infrared/prescription.md",
+      "sha256": "2955d7621b23d646d947184e1748f2dca951825c8c0251c86d8b770d6ac8c237",
+      "tokens": 411
+    },
+    {
+      "path": "guides/infrared/thermal-focus.md",
+      "sha256": "4c9d9424d82e99cff512b385e19346aee0a8ec3b870884d41be572244b2d57d7",
+      "tokens": 360
     },
     {
       "path": "guides/knowledge.md",

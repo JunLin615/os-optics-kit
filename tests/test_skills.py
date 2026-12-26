@@ -192,6 +192,16 @@ class RepositorySkillsTests(unittest.TestCase):
         self.assertEqual(by_name["tolerance"]["pages"],
                          ["tools/tolerance/compensation.md", "tools/tolerance/physical-groups.md"])
 
+    def test_redirected_list_and_infrared_guide_are_utf8(self):
+        # The infrared guide's description is bilingual: a legacy-codec stdout still receives it as UTF-8.
+        for args in (["list"], ["show", "infrared"]):
+            with self.subTest(args=args):
+                raw = io.BytesIO()
+                with io.TextIOWrapper(raw, encoding="ascii") as stream, redirect_stdout(stream):
+                    self.assertEqual(skills.main([*args, "--root", str(ROOT)]), 0)
+                    stream.flush()
+                    self.assertIn("红外镜头设计", raw.getvalue().decode("utf-8"))
+
     def test_template_is_well_formed(self):
         self.assertEqual(skills.check_template((ROOT / skills.TEMPLATE).read_text(encoding="utf-8")), [])
 

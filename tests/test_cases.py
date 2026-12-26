@@ -30,11 +30,13 @@ CATALOG_FREE = "ideal-lens-focus"
 INDEX_KEYS = ("name", "title", "summary", "path", "class", "domain", "provenance", "publication", "source", "scale",
               "engine", "catalog", "tools", "tags", "images", "files", "project_sha256")
 LENS_CASES = ("achromatic-imaging", "aspheric-lens", "sonnar-telephoto-lens", "midwave-infrared-imager",
-              "cylindrical-light-sheet", "dfx-review", "ideal-lens-focus", "interop-metasurface", "three-group-zoom")
+              "cooled-mwir-imager", "cylindrical-light-sheet", "dfx-review", "ideal-lens-focus", "interop-metasurface",
+              "three-group-zoom")
 #: derived scale of every case: (band, elements, sources, branches), as the case library rules give it
 EXPECTED_SCALE = {
     "achromatic-imaging": ("small", 1, 1, 0), "aspheric-lens": ("medium", 5, 9, 0),
     "beam-expander": ("small", 2, 1, 0), "bounded-aberration-correction": ("small", 2, 1, 0),
+    "cooled-mwir-imager": ("medium", 6, 9, 0),
     "cylindrical-light-sheet": ("small", 1, 1, 0), "detector-measurements": ("medium", 1, 1, 1),
     "dfx-review": ("small", 2, 1, 0), "dmd-diffraction-orders": ("small", 1, 1, 0),
     "slm-vortex-fourier": ("small", 1, 1, 0),
@@ -350,6 +352,7 @@ class FrontMatterTests(unittest.TestCase):
     def test_the_per_case_tag_rows_are_in_the_vocabulary(self):
         rows = ["achromat, mtf, sensitivity, tolerance", "aspheric, wide-field, design-comparison, mtf",
                 "full-aperture, mtf", "mid-infrared, manufacturability, mtf",
+                "mid-infrared, aperture-stop, detector, full-aperture",
                 "cylindrical-lens, light-sheet, independent-reference", "ideal-lens, focusing, python-api",
                 "metasurface, tabulated-thin-lens, model-validation, rcwa, interop, grcwa",
                 "beam-expander, lens-swap, parameter-sweep, edit-by-id",

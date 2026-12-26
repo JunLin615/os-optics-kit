@@ -401,7 +401,7 @@ class StreamTail:
         self.gaps = 0
         self.malformed = 0
         self.end: dict[str, Any] | None = None
-        self.stream_stat: tuple[int, int] | None = None
+        self.stream_stat: tuple[int, int, int] | None = None
 
     def counters(self) -> dict[str, int]:
         return {"events": self.events, "gaps": self.gaps, "malformed": self.malformed, "last_seq": self.last_seq}
@@ -471,7 +471,9 @@ class ChannelReader:
         stream_path = stream_dir / "stream.json"
         try:
             st = stream_path.stat()
-            stat_key: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+            # the file's identity too: an attempt that replaces stream.json within the same tick of the file clock
+            # (Windows: often 15.6 ms) at the same size has the same time, but always a new file (kit#220)
+            stat_key: tuple[int, int, int] | None = (st.st_ino, st.st_mtime_ns, st.st_size)
         except OSError:
             stat_key = None
         if stat_key is not None and stat_key != tail.stream_stat:

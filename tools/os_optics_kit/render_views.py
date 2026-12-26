@@ -522,12 +522,33 @@ def find_browser(explicit):
     return _windows_program(WINDOWS_EDGE) if windows else None
 
 
+#: The render extra's own requirement (pyproject.toml ``render``).
+PLAYWRIGHT_REQUIREMENT = "playwright>=1.50,<2"
+
+
+def _no_index(environ=None):
+    """Whether pip may not download here: ``PIP_NO_INDEX`` set to a true value (as an offline bundle sets it)."""
+    value = (os.environ if environ is None else environ).get("PIP_NO_INDEX", "").strip().lower()
+    return value not in ("", "0", "false", "no", "off")
+
+
+def capture_install_hint(environ=None):
+    """How to add PNG capture (the render extra) to this Python. Where pip may not use an index (``PIP_NO_INDEX``,
+    kit#197), ``pip install "os-optics-kit[render]"`` cannot work: the wheels are fetched elsewhere and installed from
+    a folder instead."""
+    if not _no_index(environ):
+        return 'python -m pip install "os-optics-kit[render]"'
+    return (f"this Python may not download packages (PIP_NO_INDEX is set), so pip cannot fetch Playwright: on a "
+            f'machine with internet access and the same Python version and system, run python -m pip download '
+            f'"{PLAYWRIGHT_REQUIREMENT}" -d FOLDER, then here python -m pip install --no-index --find-links FOLDER '
+            f'"{PLAYWRIGHT_REQUIREMENT}"')
+
+
 def playwright_api():
     try:
         from playwright import sync_api
     except ImportError:
-        raise RenderError("CAPTURE_NOT_INSTALLED",
-                          'install PNG capture with: python -m pip install "os-optics-kit[render]"') from None
+        raise RenderError("CAPTURE_NOT_INSTALLED", f"install PNG capture with: {capture_install_hint()}") from None
     return sync_api
 
 
