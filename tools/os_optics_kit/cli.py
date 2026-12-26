@@ -59,7 +59,7 @@ def _live_feed(name: str, rest: list[str]):
 #: The commands whose work may import matplotlib, in this process or in the worker processes they start: only these
 #: get a matplotlib folder this process may write (``_mplconfig.prepare``), so that no other command makes one
 #: (``tests/test_mplconfig.py`` checks the list against the modules' imports).
-MATPLOTLIB_COMMANDS = frozenset({"plot", "sensitivity", "tolerance", "measurements", "sfr", "study", "image", "mtf",
+MATPLOTLIB_COMMANDS = frozenset({"plot", "sensitivity", "tolerance", "measurements", "sfr", "study", "image", "mtf", "export",
                                  "present"})
 
 

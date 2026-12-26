@@ -25,7 +25,7 @@ from typing import Any
 
 from .. import project_diff
 from .. import workflow_common as wc
-from ..export_tolerance import wilson
+from .._wilson import wilson
 from . import solutions as sol
 from . import store as st
 
