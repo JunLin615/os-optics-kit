@@ -22,6 +22,7 @@ import math
 from pathlib import Path
 
 from . import _version, tolerance_binds as tb, workflow_common as wc
+from ._wilson import Z95, wilson  # noqa: F401  (re-exported: the report and tree.criteria use it)
 
 TOLERANCE_KIND = "opensci-example.tolerance-study-summary"
 SENSITIVITY_KIND = "opensci-example.sensitivity-summary"
@@ -33,8 +34,6 @@ LOSS_LOG_NAME = "loss-log.json"
 PRODUCED = (REPORT_JSON, REPORT_MD, LOSS_LOG_NAME)
 EXIT_CODES = {"EXPORTED": 0, "REFUSED": 1}
 STATUSES = ("EXACT", "DEGRADED", "REFUSED")
-#: z of the two-sided 95 % normal quantile (Phi^-1(0.975)), used by the Wilson score interval.
-Z95 = 1.959963984540054
 NOMINAL_SAMPLE = "s0000"
 #: Sensitivity flags that make a first-order contribution approximate (sensitivity_analysis).
 FLAGGED = ("NEAR_EXTREMUM", "STEP_DEPENDENT", "ONE_SIDED")
@@ -78,23 +77,6 @@ DEFINITIONS = {
 
 
 # --------------------------------------------------------------------------------------------- numbers
-
-def wilson(passes, n, z=Z95):
-    """``{"low", "high"}`` of the Wilson score interval (``DEFINITIONS``), or None for n = 0; ``passes`` and ``n``
-    must be counts with ``0 <= passes <= n`` (ValueError otherwise)."""
-    if not (_count(passes) and _count(n) and passes <= n):
-        raise ValueError(f"wilson: passes and n must be integer counts with 0 <= passes <= n, got passes={passes!r}, "
-                         f"n={n!r}")
-    if not n:
-        return None
-    p = passes / n
-    z2 = z * z
-    denominator = 1.0 + z2 / n
-    centre = (p + z2 / (2.0 * n)) / denominator
-    half = z * math.sqrt(p * (1.0 - p) / n + z2 / (4.0 * n * n)) / denominator
-    # No pass and no failure end the interval exactly at 0 and 1, where the difference leaves round-off.
-    return {"low": max(0.0, centre - half) if passes else 0.0, "high": min(1.0, centre + half) if passes < n else 1.0}
-
 
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
