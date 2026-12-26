@@ -278,7 +278,13 @@ def _region(facts: PlanFacts, region: Any) -> Measurement:
     tally = _Tally(subject)
     for other_id in sorted(facts.items):
         other = facts.items[other_id]
-        if other_id == item_id or _skipped(facts, other_id):
+        if other_id == item_id:  # its own body is not in the way, but the support kept free below it may be
+            own = _column(facts, item_id)
+            if own is not None and overlap_depth(box, own) > TOUCH_MM:
+                tally.add(OPEN, {"code": "CUSTOMER_SUPPORT_NOT_KNOWN", "item_ids": [item_id],
+                                 "assembly_order": item["order"]})
+            continue
+        if _skipped(facts, other_id):
             continue
         if region.needed == "AT_PLACEMENT" and other["order"] >= item["order"]:
             continue

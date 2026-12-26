@@ -158,6 +158,28 @@ class Regions(unittest.TestCase):
         aside = access(facts(), region(box_mm={"min": ["12", "-5", "0"], "max": ["14", "5", "40"]}))
         self.assertEqual(aside["plan:r0002/access:M1-knobs"].value, Decimal(0))
 
+    def test_a_region_on_a_customer_part_that_reaches_its_own_column_is_open(self) -> None:
+        # a hand region below the customer part itself (x 17 to 23, z 200 to 390) lies in the column its own
+        # support needs: the part's body is not in the way, the support may be
+        def facts(**envelope):
+            return plan(**chain(1, 0.0, 2), **{"cmp-1": component(20.0, 400.0, 1, {**cylinder(10.0, -5.0, 5.0),
+                                                                                   **envelope})}, hardware=HARDWARE)
+
+        below = region("C1-hand", item="cmp-1", purpose="HAND",
+                       box_mm={"min": ["-3", "-3", "-200"], "max": ["3", "3", "-10"]})
+        row = access(facts(), below)["plan:r0002/access:C1-hand"]
+        self.assertEqual((row.state, row.lower, row.upper), (BOUNDED, Decimal(0), Decimal(1)))
+        self.assertEqual([(f["code"], f["item_ids"]) for f in row.details["findings"]],
+                         [("CUSTOMER_SUPPORT_NOT_KNOWN", ["cmp-1"])])
+        (checked,) = [r for r in ev.evaluate(insertion.measure(facts(), regions=regions(below)), pf.load(),
+                                             ev.Selection(families=("DFA",)))["rows"]
+                      if r["rule_id"] == "DFA.PLAN_ACCESS"]
+        self.assertNotEqual(checked["outcome"], "PASS")
+        free = access(facts(reserve_column=False), below)["plan:r0002/access:C1-hand"]
+        self.assertEqual((free.state, free.value), (EXACT, Decimal(0)))
+        above = region("C1-hand", item="cmp-1", purpose="HAND", box_mm={"min": ["-3", "-3", "10"], "max": ["3", "3", "40"]})
+        self.assertEqual(access(facts(), above)["plan:r0002/access:C1-hand"].value, Decimal(0))
+
     def test_without_a_plan_or_for_another_design(self) -> None:
         for facts, reason in ((None, "NO_ASSEMBLY_PLAN"), (replace(self.facts(), project_matches=False),
                                                           "PLAN_PROJECT_MISMATCH")):
