@@ -527,9 +527,14 @@ def exit_code() -> int | None:
     in did not go on (one caught there is none), else the code is unknown (None), also at a plain end of input; an
     exception at the prompt is noted as nothing, since the session goes on after it, and so is a ``SystemExit`` that
     leaves the script of ``python -i``. From Python 3.12 a session that ends right after an interrupted statement at
-    the prompt dies by SIGINT, 130 (``_watch_exit``, kit#367); from Python 3.14 one that ends after any
-    ``KeyboardInterrupt`` CPython showed (``_STICKY``), else unknown where the Kit may not have seen one."""
+    the prompt dies by SIGINT, 130 (``_watch_exit``, kit#367); from Python 3.14, whose patch releases differ there,
+    a session after a ``KeyboardInterrupt`` CPython showed (``_STICKY``), or a ``SystemExit`` at the prompt of the REPL
+    that follows a script, is unknown."""
     code, root = _STATE["exit_code"], _STATE.get("root")
+    if _STICKY and _interactive() and (_STATE.get("interrupted") or _STATE.get("returned")):
+        # Python 3.14's patch releases differ in how such a session ends (after a KeyboardInterrupt CPython showed,
+        # or a SystemExit at the prompt of the REPL that follows a script): unknown, never a wrong number (kit#371)
+        return None
     if root is not None and _interactive():
         # In a REPL or under ``python -i`` the frame watched is the statement that ran the first evaluation, which
         # returns long before the process ends: only a noted code says anything, else the code is unknown.

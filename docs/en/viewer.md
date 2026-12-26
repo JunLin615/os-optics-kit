@@ -530,14 +530,10 @@ in that folder and the folders directly in it are fed to it.
   the session ends with: that of a `SystemExit` at the prompt, else 0 at a plain end of input, or 130 where the
   statement before the end of input was ended by a `KeyboardInterrupt` (Ctrl-C, a typed `raise KeyboardInterrupt`),
   since Python then dies by SIGINT; any later statement undoes that, and the REPL of Python 3.13 exits 0 there. From
-  Python 3.14 nothing but a `SystemExit` undoes it: after a `KeyboardInterrupt` that Python shows itself (one that
-  ends a statement at the basic REPL's prompt or the script of `python -i`, or Ctrl-C at that prompt) the session
-  ends with 130 whatever runs later, and a `KeyboardInterrupt` caught inside the statement counts for nothing; where
-  the Kit cannot see all of that (an exception shown at the prompt before the first evaluation, or a
-  `sys.excepthook` the session put in place) the exit code is unknown, not 0. Also from Python 3.14, a `sys.exit`
-  that leaves a script which sets `PYTHONINSPECT` itself ends the process from a file or `-c`, as before 3.13, and
-  the REPL of Python 3.13 returns on a `sys.exit` at the prompt that follows a script: the session ends with 1 (0 for
-  code 0), or 130 after such a `KeyboardInterrupt`.
+  Python 3.14, whose patch releases differ in how such a session ends, the exit code of an interactive session after a
+  `KeyboardInterrupt` that Python shows itself (one that ends a statement at the prompt or the script of `python
+  -i`, or Ctrl-C at the prompt), or after a `sys.exit` at the prompt of the REPL that follows a script, is unknown,
+  never a wrong number.
   Before Python 3.12 only the code of a `sys.exit` that ends the session is seen, else it is unknown, also at a plain
   end of input. An exception at an interactive prompt, a `sys.exit` caught there, or one that leaves the script of
   `python -i` (also from a file the script runs) is no exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
