@@ -204,19 +204,20 @@
     {
       "name": "export",
       "kind": "tool",
-      "description": "Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.",
-      "version": "0.4.0",
+      "description": "Export a coaxial Project's optics as a sequential .zmx subset or a lens manufacturing table, its glasses as an AGF catalog, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.",
+      "version": "0.5.0",
       "command": "os-optics-kit export",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/export.md",
       "pages": [
+        "tools/export/agf.md",
         "tools/export/compare.md",
         "tools/export/manufacturing.md",
         "tools/export/pieces.md",
         "tools/export/tolerance-report.md"
       ],
-      "tokens": 898,
-      "sha256": "6f5c8055e41df9225fb3376ca6c3ec787565100214382dcee98c997d83b00080"
+      "tokens": 900,
+      "sha256": "84e644c62ddebe3d1695e170e59ed4123b0d45993f5853d2e4b765c821bed181"
     },
     {
       "name": "fans",
@@ -839,8 +840,13 @@
     },
     {
       "path": "tools/export.md",
-      "sha256": "6f5c8055e41df9225fb3376ca6c3ec787565100214382dcee98c997d83b00080",
-      "tokens": 898
+      "sha256": "84e644c62ddebe3d1695e170e59ed4123b0d45993f5853d2e4b765c821bed181",
+      "tokens": 900
+    },
+    {
+      "path": "tools/export/agf.md",
+      "sha256": "6b2c44fb5447862c711eda4009acfc6efa37131e830a2d02463d4a7e761c0e75",
+      "tokens": 494
     },
     {
       "path": "tools/export/compare.md",
@@ -849,8 +855,8 @@
     },
     {
       "path": "tools/export/manufacturing.md",
-      "sha256": "0e80d488315f1c54fa2aaacae92f0792926e68f0d722127336f6a7cdb8c5fc3b",
-      "tokens": 899
+      "sha256": "6805776d618897e303fae1e6fde486f96b39d0f142133bb8c684479a94f91474",
+      "tokens": 897
     },
     {
       "path": "tools/export/pieces.md",

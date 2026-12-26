@@ -9,6 +9,17 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `os-optics-kit export agf PROJECT --out DIR` writes the glasses a Project declares as an AGF glass catalog (`glasses.agf`):
+  a Schott, Sellmeier (up to three terms) or Herzberger law on air wavelengths relative to air at 20 °C, with its band, a
+  Schott dn/dT and internal transmittance rows, read back by the Engine's AGF reader and compared before the file is kept. A
+  glass the format cannot state exactly (vacuum or absolute index convention, another law, a crystal or gradient index) is
+  left out and named in the loss log (exit 1); a band, loss or field the file drops is `DEGRADED`. (#134)
+- `export manufacturing --pdf` writes `manufacturing.pdf`, the Markdown table typeset on A4 landscape pages with
+  matplotlib (the `plot` extra; `PLOT_EXTRA_MISSING` before anything is written without it). A character the font lacks
+  prints as `?` and is listed as `PDF_CHARACTER_REPLACED`. (#134)
+- A lens spec or requirements entry can name a surface by face, `front` or `back`, as well as by its surface id. A face
+  stays with its face when a layer is added to or removed from a cemented lens. `cad spec --from` renames the surfaces of
+  each entry at its lens by face (`renamed`), so the next edit cannot move their values to the other face. (#134)
 - `os-optics-kit tolerance` names a top-level spec key it does not read (a misspelt `yield_target`, a key of
   another tool) in a `SPEC_UNKNOWN_KEYS` warning on stderr and in `spec_warnings` on stdout. Such a key had no effect
   and said nothing; it is still not refused, so specs with notes of their own keep running. (#229)
@@ -58,6 +69,10 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- A lens part ID counts each coating by its performance record (kind, R / T bands, spectrum or table, phase, angles of
+  incidence) as well as its id: two coatings of one id with different data give different part IDs. Names, the basis and
+  the status of a value do not count. Part IDs of coated parts written by a development version before this change
+  differ. (#134)
 - The Viewer words `SOURCE_NOT_DERIVED` as an upper bound ("Possible emission excited by untraced light, not
   derived"), and the issue code `DIFFRACTIVE_ORDER_NONPROPAGATING`, where only some rays' order fails, as "The
   followed diffraction order does not propagate for some or all rays", in English and Chinese.
