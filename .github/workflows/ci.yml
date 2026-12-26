@@ -46,7 +46,7 @@ jobs:
           selections = {
               "full": set(ci_plan.JOBS),
               "unit": {"unit"},
-              "engine": {"engine", "tests", "windows", "tools"},
+              "engine": {"engine", "windows"},
               "browser": {"engine", "browser"},
               "cases": {"engine", "cases"},
               "mains": {"mains"},
@@ -486,8 +486,11 @@ jobs:
           # Paths stay relative to the checkout (the runner's working directory), never Git Bash /d/... paths; the
           # carriage return of Windows console output is dropped.
           PYTEST_ADDOPTS="$(python scripts/ci_plan.py pytest-args --files "$WINDOWS_FILES" | tr -d '\r')"
-          export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml=run-windows/tests.xml"
-          python scripts/check_alignment.py --engine "$ENGINE" --out run-windows --only offline-tests "${options[@]}"
+          export PYTEST_ADDOPTS="$PYTEST_ADDOPTS -rfE --junitxml=run-windows/tests.xml"
+          python scripts/check_alignment.py --engine "$ENGINE" --out run-windows --only offline-tests "${options[@]}" || rc=$?
+          echo "::group::offline-tests stdout (tail)"; tail -n 400 run-windows/logs/offline-tests.stdout.txt || true; echo "::endgroup::"
+          echo "::group::offline-tests stderr (tail)"; tail -n 100 run-windows/logs/offline-tests.stderr.txt || true; echo "::endgroup::"
+          exit ${rc:-0}
       - name: Installed engine (version and wheel SHA-256)
         if: ${{ !cancelled() }}
         env:
