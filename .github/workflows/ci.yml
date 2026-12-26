@@ -401,8 +401,13 @@ jobs:
           selected="$(python scripts/ci_plan.py pytest-args --group "$GROUP" --files "$TEST_FILES" --part parallel)"
           check=offline-tests
           if [[ -z "$selected" ]]; then check=kit-cli; fi  # only tests that run alone: prepare their environment
-          export PYTEST_ADDOPTS="$selected -n 4 --dist loadscope --junitxml=$PWD/run-tests/tests.xml"
+          export PYTEST_ADDOPTS="$selected -n 4 --dist loadscope -vv --durations=40 --junitxml=$PWD/run-tests/tests.xml"
           python scripts/check_alignment.py --engine "$ENGINE" --out run-tests --only "$check" "${options[@]}"
+      - name: Scratch timing
+        if: ${{ !cancelled() }}
+        run: |
+          grep -A45 "slowest" run-tests/logs/offline-tests.stdout.txt || true
+          python3 scripts/_scratch_timing.py run-tests/tests.xml run-tests/logs/offline-tests.stdout.txt || true
       - name: Installed engine (version and wheel SHA-256)
         id: installed
         if: ${{ !cancelled() }}
