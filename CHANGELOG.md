@@ -128,6 +128,9 @@ that are not in a release yet come first, under "Unreleased".
 - The Viewer words every issue code of the Engine's `ErrorCode` (139 on Engine 0.19.0) in English and Chinese, in the
   targets table beside a result's codes; it showed most of them as the bare code. Each phrase follows the code's
   definition in the Engine, and a test fails when the Engine adds a code without words in both languages. (#355)
+  The words of `INCOMPLETE_ENVELOPE` (a bound or not known), `ZERO_POWER` (also a route that receives no power),
+  `CLIPPED` (an aperture or opaque edge) and `TARGET_SELECTION_EMPTY` (nothing of the right kind) cover every case
+  the Engine uses them for. (#362)
 - `dfx check` FAB.AOI: the light beside a lens smaller than the beam is matched to the branch that follows it from the
   first surface after the branch point that is not an observation plane. A monitor plane between that lens and the next
   one hid the branch: the next lens read a lower bound (`RAYS_NOT_FOLLOWED`) and its far face was not evaluated, although
