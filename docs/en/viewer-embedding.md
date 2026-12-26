@@ -189,16 +189,25 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id`, optional `downloads` (`["zip"]` when the workbench saves ZIP files), optional `actions` (`["recompute"]` when the workbench runs recomputations) |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
 | viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
-| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`), `design` and `scope` (Live page, `capabilities: ["design-scope"]`) |
+| workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`), `design` and `scope` (Live page, `capabilities: ["design-scope"]`), `user_choice: true` (Live page, `capabilities: ["scope-choice"]`) |
+| workbench to viewer | `os-optics.context` | `context_id` (`capabilities: ["context"]`); other members are the workbench's and are not read |
 | workbench to viewer | `os-optics.insets` | `top`, `right`, `bottom`, `left` in CSS pixels |
 | workbench to viewer | `os-optics.theme` | `theme`: `"light"` or `"dark"` |
 | workbench to viewer | `os-optics.locale` | `locale`: `"en"` or `"zh-CN"` |
 | workbench to viewer | `os-optics.example.show` | optional `case` (Live page, `capabilities: ["examples"]`) |
 | workbench to viewer | `os-optics.layout` | `layout`: `"workspace"` or `"presentation"` (Live page, `capabilities: ["layout"]`) |
-| viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
+| viewer to workbench | `os-optics.selection` | `instance_id`, `page`, the current selection and, after `os-optics.context`, its `context_id` |
 | viewer to workbench | `os-optics.download` | `instance_id`, `filename`, `mime`, `data` (`capabilities: ["download"]`) |
 | viewer to workbench | `os-optics.recompute` | `instance_id`, `request_id`, `attempt`, `case`, `argv`, `command`, `run_dir` (Live page, `capabilities: ["recompute"]`, a workbench with `actions: ["recompute"]`) |
 | workbench to viewer | `os-optics.recompute.status` | `request_id`, `state`, optional `reason` and `message` |
+
+**Focus context.** Every page of an embedded viewer lists `"context"` in its `capabilities`. A workbench that shares
+one viewer between several conversations may send `os-optics.context` after the proof whenever its focus changes, with
+`context_id` (1 to 128 printable ASCII characters without spaces; another value is ignored). From then on every
+`os-optics.selection` the page sends carries that `context_id`, and the page sends its current selection again at once,
+so the workbench can refuse a selection made for an earlier focus. The id stays across a new challenge by the same
+origin (a workbench re-challenges as its proofs age without a focus change); a proof by another origin, or a restart
+of the server behind the page, starts without it until the workbench sends `os-optics.context` again. A workbench that never sends `os-optics.context` gets selections without `context_id`, as before.
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
 `["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` (`viewer_origin` is the descriptor's `origin`),
@@ -314,6 +323,15 @@ requirement or scope than it did before. The `selection` message echoes what the
 show, since the workbench asked for the workspace; otherwise `"waiting"`, `"own"` or `"reference"` as above. The
 filter is the page's own: it is not part of the protocol, and the echoed state does not change with it.
 
+**Scope chosen in the workbench.** The Live page also lists `"scope-choice"` in its `capabilities`. A workbench with
+its own scope control (for example a header menu with "Browse all designs" and "Back to this design") adds
+`user_choice: true` to the `os-optics.select` it sends when the viewer chooses there, naming the scope as usual
+(`session`, `design`, `scope`). The page then drops its own choices (scope, filter, a requirement opened from the
+cards) and shows what that message asks for, even when it names the same conversation, requirement and scope as
+before. A workbench can therefore follow the echoed `scope` in its own control without its next `select` undoing the
+viewer's choice on the page: it sends `user_choice` only for a choice the viewer made in the workbench. Any other value
+of `user_choice`, and a `select` that names none of `session`, `design` and `scope`, change nothing.
+
 **Layout.** The Live page also lists `"layout"` in its `capabilities`, and its `ready` names the layout in force
 (`layout`). After the proof, a workbench may send `os-optics.layout` with `layout` set to `"workspace"` (the
 embedded engineering workspace, shown when the host names no layout) or `"presentation"` (the broadcast look, the
@@ -386,10 +404,19 @@ workspace. It answers with `os-optics.recompute.status` naming the same `request
 workspace: the page names the restriction and the next step, running the command where the workspace can be written),
 `BUSY`, `DECLINED`, `KIT_UNAVAILABLE`, or another code, which the page reads as a plain refusal. `message` (at most 300
 characters) is shown as text under it. A status for an id the page did not send, after a final state, or with another
-`state` is ignored, and so is every status for a request sent before the latest challenge (a new challenge, or the end
-of the authentication, forgets them). When no answer comes within 10 seconds the page says the app did not answer and
-points to the command; when no new run appears within 120 seconds of `"started"`, it says so and opens the button
-again. A workbench without the action (an earlier one) and a standalone page keep the command alone.
+`state` is ignored.
+
+A workbench that asks the viewer to confirm before it runs anything may first answer `state: "confirming"` (not a
+final state): the page then says to confirm in the app and keeps the button closed, waiting up to 10 minutes for the
+next status instead of saying after 10 seconds that the app did not answer. An earlier page ignores `"confirming"`.
+
+The page keeps its requests across a new challenge and across a passing end of the authentication (a timed-out
+config check): once the same origin has answered the next challenge, its statuses for them are taken again. While a
+challenge waits for its proof nothing is taken, so a workbench should send a status that falls in that moment after
+the proof. The requests are forgotten when the viewer's instance changes or another origin proves itself; the card
+then says that the app may still be recomputing. When no answer comes within 10 seconds the page says the app did not
+answer and points to the command; when no new run appears within 120 seconds of `"started"`, it says so and opens the
+button again. A workbench without the action (an earlier one) and a standalone page keep the command alone.
 
 The new run is a record of its own: the old attempt keeps its record and its missing beam, and never borrows the new
 run's light. Its card names the new run once it starts (it ran into the run directory the command gave) and offers

@@ -140,20 +140,83 @@ def test_a_new_challenge_without_the_action_withdraws_it():
     assert out["result"] == {"first": True, "second": False, "id": None}, out["result"]
 
 
-def test_a_new_authentication_forgets_the_requests_sent_before_it():
-    out = _bridge("""
+#: a message from another approved origin than the harness's workbench (the same window: a reloaded host on another port)
+_OTHER_HOST = """
+  const fromOther = data => listeners.forEach(fn => fn({source: parent, origin: 'http://127.0.0.1:5174',
+                                                         data: {v: 1, ...data}}));
+"""
+
+
+def _recompute_events(out: dict) -> list[tuple[str, str | None]]:
+    return [(e["type"], (e["detail"] or {}).get("state")) for e in out["events"] if "recompute" in e["type"]]
+
+
+def test_a_new_challenge_by_the_same_host_keeps_the_requests_and_their_final_status_is_taken():
+    """#364: the workbench challenges again (an old proof, a focus change) while a recomputation runs. The request
+    stays: its statuses after the new proof reach the page, while none is taken before that proof, and a passing end
+    of the authentication (a failed config check) keeps it too."""
+    out = _bridge(_OTHER_HOST + """
       fromHost({type: 'os-optics.auth.challenge', nonce, instance_id: 'i1', actions: ['recompute']}); await settle();
       const id = await E().recompute('stale/1'); await settle();
+      fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'confirming'});
       fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'started'});
       fromHost({type: 'os-optics.auth.challenge', nonce: 'm'.repeat(43), instance_id: 'i1', actions: ['recompute']});
+      // before the proof is back nothing is taken (the host sends it again after the proof)
+      fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'failed'});
       await settle();
-      // the earlier request's answer, now from a new authentication: not taken
+      // a config check that fails ends the authentication for a moment: still the same host and instance
+      const config = ROUTES['/api/embed/config']; delete ROUTES['/api/embed/config'];
+      E().download({filename: 'a.png', url: 'data:image/png;base64,AAAA'}); await settle();
+      const lapsed = E().authenticated();
+      ROUTES['/api/embed/config'] = config;
+      fromHost({type: 'os-optics.auth.challenge', nonce: 'k'.repeat(43), instance_id: 'i1', actions: ['recompute']});
+      await settle();
       fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'finished'});
+      // after its final state nothing more is taken for it
+      fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'failed'});
       await settle();
-      done({id, again: E().recomputeAvailable()});""")
-    assert out["result"]["again"] is True, out["result"]
-    kinds = [(e["type"], (e["detail"] or {}).get("state")) for e in out["events"] if "recompute" in e["type"]]
-    assert kinds == [("os-optics:recompute-status", "started"), ("os-optics:recompute-reset", None)], kinds
+      done({id, lapsed, again: E().authenticated()});""")
+    assert out["result"]["lapsed"] is False and out["result"]["again"] is True, out["result"]
+    assert _recompute_events(out) == [("os-optics:recompute-status", "confirming"),
+                                      ("os-optics:recompute-status", "started"),
+                                      ("os-optics:recompute-status", "finished")], out["events"]
+
+
+def test_requests_are_forgotten_when_another_host_proves_itself_or_the_instance_changes():
+    out = _bridge(_OTHER_HOST + """
+      fromHost({type: 'os-optics.auth.challenge', nonce, instance_id: 'i1', actions: ['recompute']}); await settle();
+      const first = await E().recompute('stale/1'); await settle();
+      // another origin answers a challenge: the first host's request is not its own
+      fromOther({type: 'os-optics.auth.challenge', nonce: 'm'.repeat(43), instance_id: 'i1', actions: ['recompute']});
+      await settle();
+      fromOther({type: 'os-optics.recompute.status', request_id: first, state: 'finished'});
+      const second = await E().recompute('stale/1'); await settle();
+      // the Viewer restarted behind the page: the request belonged to the old instance
+      ROUTES['/api/embed/config'] = {v: 1, instance_id: 'i2', parent_origins: ['http://127.0.0.1:*']};
+      E().download({filename: 'a.png', url: 'data:image/png;base64,AAAA'}); await settle();
+      fromOther({type: 'os-optics.recompute.status', request_id: second, state: 'finished'});
+      await settle();
+      done({first, second, authed: E().authenticated()});""")
+    assert out["result"]["authed"] is False and out["result"]["second"], out["result"]
+    assert _recompute_events(out) == [("os-optics:recompute-reset", None), ("os-optics:recompute-reset", None)], out["events"]
+    asks = [m["origin"] for m in out["sent"] if m["msg"]["type"] == "os-optics.recompute"]
+    assert asks == ["http://127.0.0.1:5173", "http://127.0.0.1:5174"], asks
+
+
+def test_a_request_asked_for_while_the_same_host_challenges_again_is_still_sent():
+    """The page asks its server for the arguments; a new challenge by the same host that is answered meanwhile does not
+    make the request unsent."""
+    out = _bridge("""
+      fromHost({type: 'os-optics.auth.challenge', nonce, instance_id: 'i1', actions: ['recompute']}); await settle();
+      // the server's answer for the arguments comes after the new proof
+      const plain = win.fetch;
+      win.fetch = url => /[/]recompute$/.test(url) ? new Promise(r => setTimeout(() => r(plain(url)), 15)) : plain(url);
+      const asked = E().recompute('stale/1');
+      fromHost({type: 'os-optics.auth.challenge', nonce: 'm'.repeat(43), instance_id: 'i1', actions: ['recompute']});
+      const id = await asked; await settle();
+      done({id});""")
+    assert out["result"]["id"], out["result"]
+    assert [m["msg"]["request_id"] for m in out["sent"] if m["msg"]["type"] == "os-optics.recompute"] == [out["result"]["id"]]
 
 
 #: live-panels.js with a stand-in DOM: elements as plain objects (tag, className, textContent, children, listeners).
@@ -281,7 +344,7 @@ def test_every_new_text_of_the_card_has_a_chinese_entry():
               "The recomputation {a} has no current result either.",
               "Recompute to see the beam and make a figure: in the app, or with this command in a terminal or from your "
               "assistant. It makes a new run and keeps this record."}
-    assert len(texts) == 19
+    assert len(texts) == 20
     for text in texts:
         assert f"'{text}'" in js, text
         assert f"'{text}':" in i18n, text
@@ -334,3 +397,27 @@ def test_a_reset_connection_keeps_the_button_and_says_the_app_may_still_be_recom
     assert (out["late"], out["later"], out["closed"]) == ("reset", "reset", "finished"), out
     assert out["said"][3:5] == ["p.f-host-said:The connection to the app was reset; it may still be recomputing. "
                                 "Check before pressing again.", "button.f-host:Recompute in the app"], out["said"]
+
+
+def test_a_host_that_asks_the_viewer_to_confirm_first_is_waited_for():
+    """#364: the workbench answers `confirming` while its confirmation dialog is open. The card asks to confirm in the
+    app with the button closed, and does not say that the app did not answer after HOST_ANSWER_S; only after
+    HOST_CONFIRM_S without a further word does it. A reset keeps it as one the app may still run."""
+    out = _panels("""
+      const box = (ask) => flat(P.helpBox('Why.', 'What to do.', {state: 'ready', command: 'c'}, {ask, press() {}}, null));
+      P.askHost(a1); await settle();
+      P.hostAsk(a1, 100, null);
+      P.heard({request_id: 'r1', attempt: 'z/1', state: 'confirming'});
+      const first = P.hostAsk(a1, 101, null).state, said = box(P.hostAsk(a1, 130, null));
+      const waiting = P.hostAsk(a1, 690, null).state, silent = P.hostAsk(a1, 702, null).state;
+      // the dialog answered after all: its word is still taken
+      P.heard({request_id: 'r1', attempt: 'z/1', state: 'started'});
+      const started = P.hostAsk(a1, 703, null).state;
+      hostId = 'r2'; P.askHost(a1); await settle();
+      P.heard({request_id: 'r2', attempt: 'z/1', state: 'confirming'});
+      P.resetAsks();
+      done({first, said, waiting, silent, started, reset: P.asks['z/1'].state});""")
+    assert (out["first"], out["waiting"], out["silent"], out["started"], out["reset"]) == (
+        "confirming", "confirming", "silent", "started", "reset"), out
+    assert out["said"][3:5] == ["p.f-host-said:Confirm the recomputation in the app to start it.",
+                                "button.f-host:Recompute in the app (disabled)"], out["said"]

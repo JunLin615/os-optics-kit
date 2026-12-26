@@ -78,6 +78,7 @@
     'Recomputed as {a}: its result is being checked. This record stays as it is.': '已重新计算为 {a}，结果正在校验，此记录保持不变。',
     'The recomputation {a} has no current result either.': '重新计算的 {a} 同样没有当前结果。',
     'Asking the app to recompute…': '正在请应用重新计算…',
+    'Confirm the recomputation in the app to start it.': '请在应用中确认重新计算以开始。',
     'The app is recomputing. The new run appears here when it starts; this record stays as it is.':
       '应用正在重新计算。新运行开始后会显示在这里，此记录保持不变。',
     'The app has finished recomputing.': '应用已完成重新计算。',

@@ -412,6 +412,57 @@ def test_a_scope_lists_its_own_cases_and_the_viewer_may_choose_another(tmp_path)
             browser.close()
 
 
+def test_a_scope_the_viewer_chose_in_the_host_replaces_the_pages_own_choice(tmp_path):
+    """#329: a host with its own scope control says that the viewer chose there just now (os-optics.select
+    {user_choice: true}, scopeTo {userChoice: true}). The page's own choice then gives way even when the host names the
+    same conversation and scope as before; without that word a repeated select leaves the page's choice as it is."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    channel = tmp_path / "channel"
+    vb._live_run(channel, vb._live_project(tmp_path / "a.json", 0.001), tmp_path / "run-a", case="alpha",
+                 case_title="Alpha", session="conversation-a")
+    vb._live_run(channel, vb._live_project(tmp_path / "b.json", 0.002), tmp_path / "run-b", case="beta",
+                 case_title="Beta", session="conversation-b")
+    scope_to = "s => window.__live.scopeTo(s)"
+    with vb._live_server(channel) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
+        try:
+            page, errors = vb._live_page(browser, server.url)
+            vb._wait_atts(page, "A['alpha/1'] && A['beta/1'] && L.isCurrent(A['beta/1'])")
+            page.evaluate(scope_to, {"session": "conversation-b"})
+            _listing(page, "S.state === 'own' && S.tabs.length === 1")
+            # the viewer chooses the whole workspace on the page; the host's control then says "back to this design"
+            page.select_option("#scopesel", "workspace")
+            w = _listing(page, "S.state === 'workspace' && S.tabs.length === 2")
+            assert (w["listing"]["chosen"], w["listing"]["host"]) == ("workspace", "conversation"), w
+            page.evaluate(scope_to, {"session": "conversation-b", "userChoice": True})
+            b = _listing(page, "S.state === 'own' && S.tabs.length === 1")
+            assert (b["listing"]["mode"], b["listing"]["chosen"], b["listing"]["host"]) == (
+                "conversation", None, "conversation"), b
+            assert b["control"]["value"] == "conversation", b
+
+            # the host's control chose the workspace; the viewer then goes back on the page
+            page.evaluate(scope_to, {"session": "conversation-b", "scope": "workspace", "userChoice": True})
+            w = _listing(page, "S.state === 'workspace' && S.tabs.length === 2")
+            assert (w["listing"]["chosen"], w["listing"]["host"]) == (None, "workspace"), w
+            page.select_option("#scopesel", "conversation")
+            c = _listing(page, "S.state === 'own' && S.tabs.length === 1")
+            assert (c["listing"]["chosen"], c["listing"]["host"]) == ("conversation", "workspace"), c
+            # the host repeats its select: the page keeps the viewer's choice
+            page.evaluate(scope_to, {"session": "conversation-b", "scope": "workspace"})
+            page.wait_for_timeout(500)
+            assert page.evaluate(_LISTING_JS)["listing"]["chosen"] == "conversation"
+            # the viewer chooses the same scope again in the host: the host's word decides, though nothing else changed
+            page.evaluate(scope_to, {"session": "conversation-b", "scope": "workspace", "userChoice": True})
+            w = _listing(page, "S.state === 'workspace' && S.tabs.length === 2")
+            assert (w["listing"]["chosen"], w["listing"]["host"]) == (None, "workspace"), w
+            assert w["control"]["value"] == "workspace", w
+            assert errors == [], errors
+        finally:
+            browser.close()
+
+
 #: the command rows on show: the case, what happened, whose it is; and the activity lanes' names with theirs
 _ORIGIN_ROWS_JS = """() => ({
   rows: Array.from(document.querySelectorAll('#cmdlog-in .lr')).filter(r => getComputedStyle(r).display !== 'none')
