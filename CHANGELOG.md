@@ -191,10 +191,19 @@ that are not in a release yet come first, under "Unreleased".
 - Live feed: three more exit codes of a script's attempt are the process's own. On Python 3.13 a `SyntaxError` typed in
   a console the script opens (`code.interact`) no longer gives exit code 1 when the script then ends with 0. On Python
   3.11 an uncaught `KeyboardInterrupt` lets the process die by SIGINT again (130 in a shell): a module the Kit
-  imported at exit made it exit with 1. Under `python -i` a `sys.exit` that leaves the script is no exit code, since
+  imported at exit made it exit with 1 (as it did under the Kit's exit watch of Python 3.11 on any Python). Under `python -i` a `sys.exit` that leaves the script is no exit code, since
   the session goes on to its prompt: the attempt ends with what the session ends with (a later `sys.exit`, 0 at a
   plain end of input, unknown before Python 3.12); before Python 3.12 a `sys.exit` caught at the prompt is none
   either. (#365)
+- Live feed: more exit codes of a script's attempt are the process's own (#367). Under `python -i` or in a REPL on
+  Python 3.12 and later, a session whose input ends right after a statement that a `KeyboardInterrupt` ended (Ctrl-C,
+  a typed `raise KeyboardInterrupt`) ends with 130, as Python dies by SIGINT there, instead of 0; a later statement
+  undoes that, as in Python. Before Python 3.12: a `sys.exit(4)` in a file that the script of `python -i` runs with
+  `runpy.run_path` is no exit code (the session goes on), nor is a `sys.exit` caught by a statement at the prompt
+  that then fails; a script that caught a `sys.exit(3)` and then ends by a `raise SystemExit(0)` ends with an unknown
+  exit code instead of 3. With `PYTHONINSPECT` and a terminal for input, which opens the prompt after the script as
+  `-i` does (also when the script sets it), a `sys.exit` that leaves the script or an exception there no longer gives
+  exit code 1 when the session then exits 0.
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

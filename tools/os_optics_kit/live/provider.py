@@ -81,7 +81,8 @@ _KIT_SILENT = ("view", "live")  # the Viewer and the live channel's own commands
 
 _LOCK = threading.Lock()
 _FEEDS: dict[str, Any] = {}   # (channel, kind) -> the feed of this process
-_STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False, "root": None, "leaving": None}
+_STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False, "root": None, "leaving": None,
+                         "path": None, "interrupted": False}
 #: How long ``provide`` keeps its answer of ``feed_channel`` for one folder and environment (seconds): the Engine asks
 #: at every evaluation, and the answer takes a few ms of file lookups; short enough that a Viewer opened while a
 #: script runs is found within a couple of seconds.
@@ -279,7 +280,23 @@ def _hook_exit() -> None:
         with contextlib.suppress(Exception):
             if not _at_a_prompt(traceback):
                 _STATE["exit_code"] = 130 if isinstance(value, KeyboardInterrupt) else 1
-        previous(kind, value, traceback)
+                _STATE.update(leaving=None, path=None)
+            elif _STATE.get("root") is not None and _interactive():
+                # before Python 3.12: the session goes on after this exception, so a ``sys.exit`` noted earlier (and
+                # caught, also in this very statement) is no exit code (kit#367)
+                _STATE.update(exit_code=None, leaving=None, path=None)
+        if previous is not sys.__excepthook__:
+            previous(kind, value, traceback)
+            return
+        # CPython's own display of an exception keeps its note of an interrupted statement, though on Python 3.13
+        # it imports ``traceback``, which evaluates strings (``_watch_exit``)
+        interrupted = _STATE.get("interrupted")
+        try:
+            previous(kind, value, traceback)
+        finally:
+            with contextlib.suppress(Exception):
+                if _STATE.get("interrupted") != interrupted:
+                    _interrupted(bool(interrupted))
 
     sys.excepthook = hook
     with contextlib.suppress(Exception):
@@ -294,20 +311,28 @@ def _watch_exit(legacy: bool | None = None) -> None:
     thread's outermost frame is kept: once it is done, its last instruction tells a return (exit 0, also after a
     ``SystemExit`` that was caught) from an exception that left it. One no ``sys.exit`` noted (a ``raise SystemExit``,
     or a ``sys.exit(main())`` looked up before the first evaluation, as console scripts do) leaves the exit code
-    unknown (``exit_code``), never 0 (kit#336). Under ``python -i`` a ``SystemExit`` that leaves the script (a file,
+    unknown (``exit_code``), never 0 (kit#336). ``sys.exit`` also keeps the frames it was called from, each with the
+    instruction it was at, until the next call: a code it noted counts only where its ``SystemExit`` left them all
+    (``_left``), not after it was caught (kit#367). Under ``python -i`` a ``SystemExit`` that leaves the script (a file,
     ``-c`` or ``-m``: ``_the_script``) ends no process: the session goes on to its prompt, and only how the session
-    ends counts (kit#365)."""
+    ends counts (kit#365), also with ``PYTHONINSPECT`` (``_inspected``, kit#367). From Python 3.12 an interrupted
+    statement at the prompt is followed too (``_interrupted``): CPython dies by SIGINT when the session ends before
+    another statement runs (``_STATE["interrupted"]``, kit#367)."""
     main = threading.main_thread()
 
-    def note(code: Any, frame: Any) -> None:
-        """``frame``: the main thread's outermost frame, which the ``SystemExit`` leaves (or is raised in)."""
-        if threading.current_thread() is main and not (sys.flags.interactive and _the_script(frame)):
-            _STATE["exit_code"] = 0 if code is None else int(code) if isinstance(code, int) else 1
-            _STATE["leaving"] = frame
+    def note(code: Any, frame: Any) -> bool:
+        """``frame``: the main thread's outermost frame, which the ``SystemExit`` leaves (or is raised in). Whether the
+        code was noted."""
+        if threading.current_thread() is not main or _inspected() and _the_script(frame):
+            return False
+        _STATE["exit_code"] = 0 if code is None else int(code) if isinstance(code, int) else 1
+        _STATE.update(leaving=frame, path=None)
+        return True
 
     if sys.version_info < (3, 12) if legacy is None else legacy:
-        # (imported now: on Python 3.11 and 3.12 a module imported afresh at exit, after an uncaught
-        # KeyboardInterrupt, makes the process exit with 1 instead of dying by SIGINT, kit#365)
+        # (imported now, for ``_returned``: on any Python, after an uncaught KeyboardInterrupt, a module imported
+        # afresh at exit that evaluates a string as ``dis`` does makes the process exit with 1 instead of dying by
+        # SIGINT, kit#365)
         import dis  # noqa: F401
 
         leave = sys.exit
@@ -315,9 +340,12 @@ def _watch_exit(legacy: bool | None = None) -> None:
         def leaving(code: Any = None, /) -> Any:
             with contextlib.suppress(Exception):
                 outer = sys._getframe(1)
+                path = [(outer, outer.f_lasti)]
                 while outer.f_back is not None:
                     outer = outer.f_back
-                note(code, outer)
+                    path.append((outer, outer.f_lasti))
+                if note(code, outer):
+                    _STATE["path"] = path
             leave(code)
 
         sys.exit = leaving
@@ -328,19 +356,58 @@ def _watch_exit(legacy: bool | None = None) -> None:
         return
     if sys.version_info >= (3, 12):
         monitoring = sys.monitoring
+        events = monitoring.events
 
         def unwound(_code: Any, _offset: int, exc: BaseException) -> None:
             if isinstance(exc, SystemExit):
                 frame = sys._getframe(1)
                 if frame.f_back is None:
                     note(exc.code, frame)
+            elif type(exc) is KeyboardInterrupt and _interactive():
+                # CPython dies by SIGINT at the end when the last code it evaluated itself (``_evaluated``; ``-m``:
+                # ``runpy``) ended by exactly this exception, and every later such code (a statement, also an empty
+                # one, an ``exec``/``eval`` of a string) undoes that: a statement at the prompt that fails or exits
+                # after it, or the import of ``rlcompleter`` before the first prompt (kit#367)
+                with contextlib.suppress(Exception):
+                    frame = sys._getframe(1)
+                    runpy = sys.modules.get("runpy")
+                    if _evaluated(frame) or frame.f_back is None and runpy is not None \
+                            and frame.f_code is runpy._run_module_as_main.__code__:
+                        _interrupted(True)
+
+        def started(code: Any, _offset: int) -> Any:
+            """Only while ``_STATE["interrupted"]``: the next code CPython evaluates itself undoes it."""
+            if code.co_name != "<module>":
+                return monitoring.DISABLE
+            if _evaluated(sys._getframe(1)):
+                _interrupted(False)
+            return None
 
         for tool in (4, 3):  # the ids Python reserves for no kind of tool
             if monitoring.get_tool(tool) is None:
                 monitoring.use_tool_id(tool, "os-optics-kit live")
-                monitoring.register_callback(tool, monitoring.events.PY_UNWIND, unwound)
-                monitoring.set_events(tool, monitoring.events.PY_UNWIND)
+                monitoring.register_callback(tool, events.PY_UNWIND, unwound)
+                monitoring.register_callback(tool, events.PY_START, started)
+                monitoring.set_events(tool, events.PY_UNWIND)
+                _STATE["tool"] = tool
                 return
+
+
+def _evaluated(frame: Any) -> bool:
+    """Whether ``frame`` runs code that CPython evaluates itself, and after which it notes whether a
+    ``KeyboardInterrupt`` ended it: module code with no caller (a statement at the prompt, the script of a file or
+    ``-c``) or compiled from a string (``exec``, ``eval``)."""
+    code = frame.f_code
+    return code.co_name == "<module>" and (frame.f_back is None or code.co_filename == "<string>")
+
+
+def _interrupted(on: bool) -> None:
+    """Note (``on``) or undo a statement that a ``KeyboardInterrupt`` ended (``_watch_exit``, from Python 3.12): while
+    one is noted, the start of any module code is watched too."""
+    _STATE["interrupted"] = on
+    if sys.version_info >= (3, 12):
+        events = sys.monitoring.events
+        sys.monitoring.set_events(_STATE["tool"], events.PY_UNWIND | (events.PY_START if on else 0))
 
 
 def _returned(frame: Any) -> bool | None:
@@ -362,27 +429,59 @@ def _returned(frame: Any) -> bool | None:
         return None
 
 
+def _left(frame: Any) -> bool:
+    """Whether the ``SystemExit`` of the ``sys.exit`` that noted the code (``_watch_exit``, before Python 3.12) left the
+    main thread's outermost ``frame``: every frame it was called from, up to ``frame``, ended by an exception at the
+    instruction it was at then, or at a bare ``raise`` (or a ``RERAISE``), which re-raises the exception at hand. Not
+    where it was caught and another exception (a ``raise SystemExit(0)``, an error typed in the same statement) ended
+    a frame later (kit#367). True where no frames were kept (a code noted from Python 3.12, which only a
+    ``SystemExit`` that leaves the frame notes). Total."""
+    path = _STATE.get("path")
+    if path is None:
+        return True
+    try:
+        import dis
+
+        if path[-1][0] is not frame:
+            return False
+        for each, lasti in path:
+            if _returned(each) is not False:
+                return False
+            if each.f_lasti != lasti:
+                code = each.f_code.co_code
+                name = dis.opname[code[each.f_lasti]]
+                if not (name == "RERAISE" or name == "RAISE_VARARGS" and code[each.f_lasti + 1] == 0):
+                    return False
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def exit_code() -> int | None:
     """The exit code the attempts end with (``_hook_exit``): the code noted, 0 when none was; None when the process is
-    known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12). In a REPL or under
-    ``python -i`` before Python 3.12 only a code ``sys.exit`` noted counts, and only when the statement it was called
-    in did not go on (one caught there is none), else the code is unknown (None), also at a plain end of input; an
-    exception at the prompt is noted as nothing, since the session goes on after it, and so is a ``SystemExit`` that
-    leaves the script of ``python -i``."""
+    known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12), or by one after the
+    ``sys.exit`` that noted a code was caught (``_left``). In a REPL or under ``python -i`` before Python 3.12 only a
+    code ``sys.exit`` noted counts, and only when its ``SystemExit`` left the statement it was called in (one caught
+    there is none, also when the statement then failed), else the code is unknown (None), also at a plain end of
+    input; an exception at the prompt is noted as nothing, since the session goes on after it, and so is a
+    ``SystemExit`` that leaves the script of ``python -i``. From Python 3.12 a session that ends right after an
+    interrupted statement at the prompt dies by SIGINT, 130 (``_watch_exit``, kit#367)."""
     code, root = _STATE["exit_code"], _STATE.get("root")
     if root is not None and _interactive():
         # In a REPL or under ``python -i`` the frame watched is the statement that ran the first evaluation, which
         # returns long before the process ends: only a noted code says anything, else the code is unknown.
         leaving = _STATE.get("leaving")
-        if not isinstance(code, int) or leaving is not None and _returned(leaving) is not False:
+        if not isinstance(code, int) or leaving is not None and not _left(leaving):
             return None
         return code
     if root is not None:
         returned = _returned(root)
         if returned:
             return 0  # the outermost frame returned: whatever ``sys.exit`` was caught on the way, the process exits 0
-        if returned is False and not isinstance(code, int):
+        if returned is False and (not isinstance(code, int) or _STATE.get("leaving") is root and not _left(root)):
             return None
+    if not isinstance(code, int) and _STATE.get("interrupted"):
+        return 130
     return code if isinstance(code, int) else 0
 
 
@@ -401,14 +500,15 @@ def _at_a_prompt(traceback: Any) -> bool:
 
 def _the_script(frame: Any) -> bool:
     """Whether the main thread's outermost ``frame`` runs the script itself, which ``python -i`` runs before its
-    prompt: a file (the ``__main__`` module's own code), ``-c`` (``<string>``) or ``-m`` (``runpy``'s, unless it runs
-    the prompt, ``_pyrepl``); not a statement typed at the prompt (``<stdin>``, ``<python-input-0>``) or the
-    prompt's own code. Total: False where it cannot tell."""
+    prompt: a file (the code of the ``__main__`` module it runs in), ``-c`` (``<string>``) or ``-m`` (``runpy``'s,
+    unless it runs the prompt, ``_pyrepl``); not a statement typed at the prompt (``<stdin>``, ``<python-input-0>``)
+    or the prompt's own code. Total: False where it cannot tell."""
     try:
         code = frame.f_code
         if code.co_name == "<module>":
-            return code.co_filename == "<string>" \
-                or code.co_filename == getattr(sys.modules.get("__main__"), "__file__", None)
+            # the frame's own ``__file__``, not that of the ``__main__`` module at the time, which ``runpy.run_path``
+            # replaces while it runs another file (kit#367)
+            return code.co_filename == "<string>" or code.co_filename == frame.f_globals.get("__file__")
         runpy = sys.modules.get("runpy")
         return runpy is not None and code is runpy._run_module_as_main.__code__ \
             and frame.f_locals.get("mod_name") != "_pyrepl"
@@ -419,8 +519,35 @@ def _the_script(frame: Any) -> bool:
 def _interactive() -> bool:
     """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end. A
     console a script opened (``code.interact``, also from ``-c`` or ``-m``) leaves ``sys.ps1`` set, but the script
-    goes on to its own end; a REPL's ``sys.argv[0]`` is empty."""
-    return bool(getattr(sys.flags, "interactive", 0)) or (hasattr(sys, "ps1") and sys.argv[:1] in ([], [""]))
+    goes on to its own end; a REPL's ``sys.argv[0]`` is empty. ``PYTHONINSPECT`` also opens the prompt after the
+    script, as ``-i`` does, where the input is a terminal: set from the start, or by the script, which Python reads
+    once the script is done (kit#367)."""
+    if _inspected() or hasattr(sys, "ps1") and sys.argv[:1] in ([], [""]):
+        return True
+    return _inspect_set() and _a_terminal()
+
+
+def _inspected() -> bool:
+    """Whether a ``SystemExit`` that leaves the script goes on to the prompt instead of ending the process
+    (``_watch_exit``): under ``-i``, or with ``PYTHONINSPECT`` and a terminal for input, set from the start or, from
+    Python 3.13, by the script (kit#367)."""
+    if getattr(sys.flags, "interactive", 0):
+        return True
+    inspect = getattr(sys.flags, "inspect", 0) or sys.version_info >= (3, 13) and _inspect_set()
+    return bool(inspect) and _a_terminal()
+
+
+def _inspect_set() -> bool:
+    """Whether ``PYTHONINSPECT`` is set now, as Python reads it (not under ``-E``)."""
+    return bool(os.environ.get("PYTHONINSPECT")) and not sys.flags.ignore_environment
+
+
+def _a_terminal() -> bool:
+    """Whether the standard input Python reads its prompt from is a terminal. Total."""
+    try:
+        return os.isatty(0)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _forked() -> None:
