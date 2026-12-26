@@ -67,6 +67,7 @@
   var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
   var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
   var HOST_ANSWER_S = 10;     // a workbench asked to recompute says within this many seconds whether it started
+  var HOST_RUN_S = 120;       // and a run it started appears within this many seconds, else the button opens again
   var WORD_ROOM = 28;         // a name shortened before the seat's word keeps this much (px), else it steps aside
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
   var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
@@ -170,6 +171,7 @@
     'finished': 'The app has finished recomputing.',
     'failed': 'The recomputation failed in the app. This record stays as it is: try again, or copy the command.',
     'silent': 'The app did not answer. Copy the command instead.',
+    'lost': 'The app said it started, but no new run has appeared. Try again, or copy the command.',
     'unsent': 'The app could not be asked. Copy the command instead.',
     'refused': 'The app did not start the recomputation. Copy the command instead.',
     'WORKSPACE_READ_ONLY': 'The app may not write to this workspace, so it cannot start a new run here. Copy the command and run it where the workspace can be written.',
@@ -394,6 +396,8 @@
     this.asks = Object.create(null);
     var self = this;
     window.addEventListener('os-optics:recompute-status', function (e) { self.heard(e.detail); });
+    // a new authentication (or its end): the workbench answers nothing asked before it, so every ask is forgotten
+    window.addEventListener('os-optics:recompute-reset', function () { self.asks = Object.create(null); self.feat.key = ''; });
     this.recentKey = '';
     this.numsKey = '';
     this.slotH = 0;
@@ -743,18 +747,21 @@
     C.attList.forEach(function (x) { if (x.n > a.n && recomputes(a.runDir, x.runDir) && (!found || x.n > found.n)) found = x; });
     return found;
   };
-  // the workbench's word on a recomputation it was asked for (embed-bridge.js): only for the request it was asked last
+  // the workbench's word on a recomputation it was asked for (embed-bridge.js): only for the request it was asked last,
+  // once its id is known (the bridge gives it before the request is posted, so no answer to it comes earlier: one that
+  // does is an earlier request's)
   Panels.prototype.heard = function (d) {
     var ask = d && typeof d.attempt === 'string' ? this.asks[d.attempt] : null;
-    if (!ask || (ask.id && ask.id !== d.request_id)) return;
-    ask.id = d.request_id; ask.state = d.state; ask.reason = d.reason || null; ask.message = d.message || '';
+    if (!ask || !ask.id || ask.id !== d.request_id) return;
+    ask.state = d.state; ask.reason = d.reason || null; ask.message = d.message || ''; ask.since = null;
   };
   // asks the workbench to recompute `a` (the viewer's press): the card says what came of it
   Panels.prototype.askHost = function (a) {
     var C = this.ctx.caseOf(a), last = 0;
     if (C && C.attList) C.attList.forEach(function (x) { last = Math.max(last, x.n); });
     // `after`: the case's newest attempt when asked, so that a recomputation that ended since closes the ask
-    var self = this, ask = this.asks[a.id] = { id: null, state: 'sent', at: null, reason: null, message: '', after: last };
+    var self = this, ask = this.asks[a.id] = { id: null, state: 'sent', at: null, since: null, reason: null, message: '',
+      after: last };
     this.ctx.hostRecompute.request(a).then(function (id) {
       if (self.asks[a.id] !== ask) return;
       if (id) { if (!ask.id) ask.id = id; } else if (ask.state === 'sent') ask.state = 'unsent';
@@ -768,9 +775,13 @@
     var ask = this.asks[a.id];
     if (!ask) return null;
     if (ask.at === null) ask.at = t;
+    if (ask.since === null) ask.since = t;   // when its last word was heard
     var open = ask.state === 'sent' || ask.state === 'started';
-    if (open && again && again.n > ask.after && !this.ctx.isRunning(again)) ask.state = 'finished';
+    var newer = !!again && again.n > ask.after;
+    if (open && newer && !this.ctx.isRunning(again)) ask.state = 'finished';
     else if (ask.state === 'sent' && t - ask.at > HOST_ANSWER_S) ask.state = 'silent';
+    // started, and no run of it in all that time: the button opens again
+    else if (ask.state === 'started' && !newer && t - ask.since > HOST_RUN_S) ask.state = 'lost';
     return ask;
   };
   // beside a finished attempt without a current result: why its beam is missing, and how to get it back: the

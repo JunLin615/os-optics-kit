@@ -384,8 +384,10 @@ workspace. It answers with `os-optics.recompute.status` naming the same `request
 workspace: the page names the restriction and the next step, running the command where the workspace can be written),
 `BUSY`, `DECLINED`, `KIT_UNAVAILABLE`, or another code, which the page reads as a plain refusal. `message` (at most 300
 characters) is shown as text under it. A status for an id the page did not send, after a final state, or with another
-`state` is ignored. When no answer comes within 10 seconds the page says the app did not answer and points to the
-command. A workbench without the action (an earlier one) and a standalone page keep the command alone.
+`state` is ignored, and so is every status for a request sent before the latest challenge (a new challenge, or the end
+of the authentication, forgets them). When no answer comes within 10 seconds the page says the app did not answer and
+points to the command; when no new run appears within 120 seconds of `"started"`, it says so and opens the button
+again. A workbench without the action (an earlier one) and a standalone page keep the command alone.
 
 The new run is a record of its own: the old attempt keeps its record and its missing beam, and never borrows the new
 run's light. Its card names the new run once it starts (it ran into the run directory the command gave) and offers

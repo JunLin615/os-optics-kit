@@ -87,7 +87,8 @@
  * start it), "failed" (it began and did not finish) or "finished"; an optional `reason` code ([A-Z][A-Z0-9_]{0,63}:
  * WORKSPACE_READ_ONLY, BUSY, DECLINED, KIT_UNAVAILABLE or another) and `message` (at most 300 characters, shown as
  * text). A status for an id this page did not send (or after its final state) is ignored, and so is one with another
- * state; the page hears the rest as the window event "os-optics:recompute-status" {detail: {request_id, attempt,
+ * state or for a request sent before the latest challenge (a new challenge, or the end of the authentication, forgets
+ * them: the window event "os-optics:recompute-reset"); the page hears the rest as the window event "os-optics:recompute-status" {detail: {request_id, attempt,
  * state, reason, message}}. Without the host action (an older host, a standalone page) the page offers the copyable
  * command only, as before.
  *
@@ -125,7 +126,7 @@
     for (var i = 0; i < cfg.parent_origins.length; i++) if (matches(origin, cfg.parent_origins[i])) return true;
     return false;
   }
-  function deauth() { authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; }
+  function deauth() { authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; dropAsks(); }
   // the authentication of this page holds only while its server is still the instance that proved itself
   // `fresh`: only an answer to a request started after this call counts (a message re-checks the instance after it
   // was queued, never on an answer that was already on its way). A config that names another instance always ends
@@ -202,7 +203,7 @@
   // ------------------------------------------------------------------------------------------- authentication
   function onChallenge(e, d) {
     if (d.v !== V || typeof d.nonce !== 'string' || !NONCE.test(d.nonce) || d.instance_id !== cfg.instance_id) return;
-    authed = false; parentOrigin = null;
+    authed = false; parentOrigin = null; dropAsks();   // a new authentication: nothing earlier is answered in it
     var seq = ++challengeSeq, origin = e.origin, nonce = d.nonce;
     var zip = Array.isArray(d.downloads) && d.downloads.indexOf('zip') >= 0;
     var rerun = Array.isArray(d.actions) && d.actions.indexOf('recompute') >= 0;
@@ -453,6 +454,13 @@
                                      run_dir: doc.run_dir});
         return id;
       }, function () { return null; });
+  }
+  // an authentication ended or began again: the requests sent in it are answered no more, and the page forgets them
+  function dropAsks() {
+    var had = false;
+    for (var k in asks) { had = true; break; }
+    asks = Object.create(null);
+    if (had) emit('os-optics:recompute-reset', {});
   }
   function onRecomputeStatus(d) {
     var id = d.request_id;

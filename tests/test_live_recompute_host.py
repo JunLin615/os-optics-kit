@@ -140,6 +140,22 @@ def test_a_new_challenge_without_the_action_withdraws_it():
     assert out["result"] == {"first": True, "second": False, "id": None}, out["result"]
 
 
+def test_a_new_authentication_forgets_the_requests_sent_before_it():
+    out = _bridge("""
+      fromHost({type: 'os-optics.auth.challenge', nonce, instance_id: 'i1', actions: ['recompute']}); await settle();
+      const id = await E().recompute('stale/1'); await settle();
+      fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'started'});
+      fromHost({type: 'os-optics.auth.challenge', nonce: 'm'.repeat(43), instance_id: 'i1', actions: ['recompute']});
+      await settle();
+      // the earlier request's answer, now from a new authentication: not taken
+      fromHost({type: 'os-optics.recompute.status', request_id: id, state: 'finished'});
+      await settle();
+      done({id, again: E().recomputeAvailable()});""")
+    assert out["result"]["again"] is True, out["result"]
+    kinds = [(e["type"], (e["detail"] or {}).get("state")) for e in out["events"] if "recompute" in e["type"]]
+    assert kinds == [("os-optics:recompute-status", "started"), ("os-optics:recompute-reset", None)], kinds
+
+
 #: live-panels.js with a stand-in DOM: elements as plain objects (tag, className, textContent, children, listeners).
 #: `run(script)` loads the panels and the scenario, which ends with `done(result)`.
 _PANELS_HARNESS = r"""
@@ -265,7 +281,30 @@ def test_every_new_text_of_the_card_has_a_chinese_entry():
               "The recomputation {a} has no current result either.",
               "Recompute to see the beam and make a figure: in the app, or with this command in a terminal or from your "
               "assistant. It makes a new run and keeps this record."}
-    assert len(texts) == 17
+    assert len(texts) == 18
     for text in texts:
         assert f"'{text}'" in js, text
         assert f"'{text}':" in i18n, text
+
+
+def test_an_answer_before_the_request_is_known_is_an_earlier_ones_and_a_started_run_that_never_shows_reopens():
+    out = _panels("""
+      // a request that went silent, then another whose id is not known yet: the first one's late word is not its answer
+      P.askHost(a1); await settle(); P.hostAsk(a1, 0, null); P.hostAsk(a1, 11, null);
+      let give; ctx.hostRecompute.request = a => new Promise(r => { give = r; });
+      P.askHost(a1);
+      P.heard({request_id: 'r1', attempt: 'z/1', state: 'started'});
+      const early = P.asks['z/1'].state;
+      give('r2'); await settle();
+      P.heard({request_id: 'r1', attempt: 'z/1', state: 'refused'});
+      const late = P.asks['z/1'].state;
+      // its own start: the button stays closed while a run may still appear, then opens again
+      P.heard({request_id: 'r2', attempt: 'z/1', state: 'started'});
+      const started = P.hostAsk(a1, 20, null).state, waiting = P.hostAsk(a1, 139, null).state;
+      const lost = P.hostAsk(a1, 141, null);
+      const said = flat(P.helpBox('Why.', 'What to do.', {state: 'ready', command: 'c'}, {ask: lost, press() {}}, null));
+      done({early, late, started, waiting, lost: lost.state, said});""")
+    assert (out["early"], out["late"], out["started"], out["waiting"], out["lost"]) == (
+        "sent", "sent", "started", "started", "lost"), out
+    assert out["said"][3:5] == ["p.f-host-said:The app said it started, but no new run has appeared. Try again, or copy "
+                                "the command.", "button.f-host:Recompute in the app"], out["said"]

@@ -84,6 +84,8 @@
     'The recomputation failed in the app. This record stays as it is: try again, or copy the command.':
       '应用中的重新计算失败。此记录保持不变：可重试，或复制命令。',
     'The app did not answer. Copy the command instead.': '应用没有响应，请改为复制命令。',
+    'The app said it started, but no new run has appeared. Try again, or copy the command.':
+      '应用表示已开始，但没有出现新的运行。可重试，或复制命令。',
     'The app could not be asked. Copy the command instead.': '无法向应用发出请求，请改为复制命令。',
     'The app did not start the recomputation. Copy the command instead.': '应用没有开始重新计算，请改为复制命令。',
     'The app may not write to this workspace, so it cannot start a new run here. Copy the command and run it where the workspace can be written.':

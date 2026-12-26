@@ -268,9 +268,12 @@ def test_a_workbench_that_runs_recomputations_is_asked_and_its_answer_shown(brow
         s.page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer && m.data.type === 'os-optics.recompute')"
                                  ".length === 2", timeout=10000)
         ask = _host_asks(s)[1]
-        s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "started"})
         card = _card(frame, "stale/1", "c.host && c.host[0]")
-        assert card["host"][1].startswith("The app is recomputing."), card
+        assert card["host"] == [True, "Asking the app to recompute…", None], card
+        s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "started"})
+        # (the card is drawn again on the next frame: waited for by its words, as the closed button held before too)
+        card = _card(frame, "stale/1", "c.host && c.host[1] && c.host[1].startsWith('The app is recomputing.')")
+        assert card["host"][0] is True, card
         done = subprocess.run([sys.executable, *KIT, *ask["argv"]], capture_output=True, text=True, timeout=300)
         assert done.returncode in (0, 1, 2, 3), done.stderr
         s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "finished"})
