@@ -404,9 +404,17 @@ def test_an_attempt_ends_with_the_exit_code_of_its_process(tmp_path, ending, cod
     assert_exit_code(attempt, code)
 
 
+#: The expectation of a failed last evaluation whose real exit code is unknown (kit#361 review).
+UNKNOWN_FAILED = "failed, exit code unknown"
+
+
 def assert_exit_code(attempt, code):
-    """``code`` an int, or None: the attempt states that its exit code is unknown, and is finished."""
-    if code is None:
+    """``code`` an int, or None: the attempt states that its exit code is unknown, and is finished; or ``UNKNOWN_FAILED``:
+    a failed attempt keeps its error exit code and states that the real one is unknown."""
+    if code == UNKNOWN_FAILED:
+        assert (attempt["exit_code"], attempt.get("exit_code_known"), attempt["status"]) == (4, False, "failed")
+        assert "(exit code unknown)" in registry._brief({**attempt, "liveness": None, "superseded": False})
+    elif code is None:
         assert (attempt["exit_code"], attempt.get("exit_code_known"), attempt["status"]) == (None, False, "finished")
         assert "(exit code unknown)" in registry._brief({**attempt, "liveness": None, "superseded": False})
     else:
@@ -427,11 +435,11 @@ _LEGACY = textwrap.dedent("""
     ("main('ERROR'); sys.exit(5)", 5), ("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0),
     ("main(); raise RuntimeError('the script failed')", 1),
     ("sys.exit(main())", None),  # the issue's example: a console script's sys.exit(main()) on Python 3.11
-    ("main(); raise SystemExit(64)", None), ("main('ERROR'); raise SystemExit(64)", None),
+    ("main(); raise SystemExit(64)", None), ("main('ERROR'); raise SystemExit(64)", UNKNOWN_FAILED),
 ])
 def test_before_python_3_12_an_attempt_ends_with_its_exit_code_or_says_it_is_unknown(tmp_path, ending, code):
     """kit#336: on Python 3.11 (here on any Python) a ``SystemExit`` whose code the wrapped ``sys.exit`` did not note
-    ends the attempt with an unknown exit code; before, 0 (4 after a failed last evaluation)."""
+    ends the attempt with an unknown exit code; before, 0. After a failed last evaluation the attempt stays failed."""
     pytest.importorskip("os_optics")
     ws, channel = _workspace(tmp_path)
     _script(ws, _LEGACY + _LEAVING + ending + "\n")
@@ -461,6 +469,20 @@ def test_the_exit_code_watched_as_before_python_3_12(tmp_path, ending, code):
     """``provider.exit_code`` as the attempts end with it, without the Engine (kit#336)."""
     ws, _ = _workspace(tmp_path, viewer=False)
     done = _script(ws, _EXIT_SEEN + ending + "\n")
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("typed, code", [("main()\nsys.exit(5)\n", 5), ("main()\n", None)])
+def test_the_exit_code_watched_in_an_interactive_session(tmp_path, typed, code):
+    """kit#361 review. Failed before: under ``python -i`` (or a REPL) the frame watched is the statement that ran the
+    first evaluation, which returns at once, so a later ``sys.exit(5)`` at the prompt was recorded as 0. Only a noted
+    code counts there; without one the code is unknown."""
+    ws, _ = _workspace(tmp_path, viewer=False)
+    (ws / "s.py").write_text(_EXIT_SEEN, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV)}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    done = subprocess.run([sys.executable, "-i", "-q", "s.py"], cwd=ws, env=env, input=typed, capture_output=True,
+                          text=True, timeout=600)
     assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
 
 

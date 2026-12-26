@@ -1408,8 +1408,9 @@ class AttemptWriter:
         ``run_project_sha256``: the sha256 of the ``project.json`` that run holds; ``input_binding``: "exact" when it
         is the Engine's form of the registered bytes, "changed" when not (both None without a new manifest).
         ``finished_t``: when the run ended (default now; ``adopt`` gives the time its manifest was written).
-        ``exit_code_known`` False: the process ended and its exit code is not known (``exit_code`` None; a script's
-        ``SystemExit`` before Python 3.12, ``provider.exit_code``); the end says so."""
+        ``exit_code_known`` False: the process ended and its exit code is not known (a script's ``SystemExit`` before
+        Python 3.12, ``provider.exit_code``); the end says so, with ``exit_code`` None, or ``provider.ERROR_EXIT`` when
+        the last evaluation failed (the attempt then reads as failed)."""
         self.close()
         if self.attempt is None:
             return
@@ -1419,8 +1420,8 @@ class AttemptWriter:
                "finished_t": t, "run_dir": run_dir, "execution_outcome": execution_outcome,
                "run_manifest": run_manifest, "run_project_sha256": run_project_sha256,
                "input_binding": input_binding, "events": self.events}
-        if not exit_code_known:
-            doc.update(exit_code=None, exit_code_known=False)
+        if not exit_code_known:  # the code given is None, or ERROR_EXIT for a failed last evaluation
+            doc.update(exit_code_known=False)
         try:
             wc.write_json_atomic(self.folder / f"end-{self.attempt}.json", doc)
         except (OSError, ValueError) as exc:
@@ -1576,7 +1577,7 @@ def _brief(entry: dict[str, Any]) -> str:
     text = f"a{entry['attempt']} {entry['status']}"
     if entry["status"] in ("finished", "failed") and entry["exit_code"] is not None:
         text += f" {entry['exit_code']}"
-    elif entry.get("exit_code_known") is False:
+    if entry.get("exit_code_known") is False:
         text += " (exit code unknown)"
     if entry["liveness"] == "late":
         text += " late"

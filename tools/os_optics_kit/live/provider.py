@@ -349,6 +349,10 @@ def exit_code() -> int | None:
     """The exit code the attempts end with (``_hook_exit``): the code noted, 0 when none was; None when the process is
     known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12)."""
     code, root = _STATE["exit_code"], _STATE.get("root")
+    if root is not None and _interactive():
+        # In a REPL or under ``python -i`` the frame watched is the statement that ran the first evaluation, which
+        # returns long before the process ends: only a noted code says anything, else the code is unknown.
+        return code if isinstance(code, int) else None
     if root is not None:
         returned = _returned(root)
         if returned:
@@ -356,6 +360,11 @@ def exit_code() -> int | None:
         if returned is False and not isinstance(code, int):
             return None
     return code if isinstance(code, int) else 0
+
+
+def _interactive() -> bool:
+    """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end."""
+    return bool(getattr(sys.flags, "interactive", 0)) or hasattr(sys, "ps1")
 
 
 def _forked() -> None:
@@ -626,11 +635,12 @@ class ScriptFeed:
                         if entry["held"] is not None:  # a worker's last word
                             self._append(entry, None, entry["t"])
                         self.writer.events = entry["events"]
-                        code = exit_code if exit_code is None or exit_code else \
-                            ERROR_EXIT if entry["status"] == "ERROR" else 0
+                        # a failed last evaluation ends the attempt as failed, also when the exit code is unknown
+                        code = exit_code if exit_code else ERROR_EXIT if entry["status"] == "ERROR" else \
+                            None if exit_code is None else 0
                         self.writer.end(exit_code=code, run_dir=self.run_dir, execution_outcome=None,
                                         finished_t=max(self._active[1], entry["t"]) if idle else None,
-                                        exit_code_known=code is not None)
+                                        exit_code_known=exit_code is not None)
             except OSError:
                 if idle:
                     return  # the case's lock is taken: the next beat tries again
