@@ -525,9 +525,11 @@ in that folder and the folders directly in it are fed to it.
   scripts do), or raises `SystemExit`, the attempt ends with an unknown exit code (`exit_code` null,
   `exit_code_known` false, shown as finished), never 0; after a failed last evaluation it stays failed (exit code 4,
   `exit_code_known` false, `failed 4 (exit code unknown)` in the tree of `live case show`). A script that ends
-  normally, also after a `SystemExit` it caught, ends with 0. Under `python -i` or in a REPL before Python 3.12 the
-  exit code is the one `sys.exit` noted, else unknown, also at a plain end of input. An exception at an interactive
-  prompt is no exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
+  normally, also after a `SystemExit` it caught, ends with 0. Under `python -i` or in a REPL the exit code is the
+  one the session ends with: that of a `SystemExit` at the prompt, else 0 at a plain end of input; before Python 3.12
+  only the code of a `sys.exit` that ends the session is seen, else it is unknown, also at a plain end of input. An
+  exception at an interactive prompt, a `sys.exit` caught there, or one that leaves the script of `python -i` is no
+  exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
   the next evaluation opens a new attempt. The `multiprocessing` workers of a script share its one attempt; when `Pool`
   kills its workers and the script evaluates nothing itself, the attempt shows as lost. It registers no version and
   never becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).
