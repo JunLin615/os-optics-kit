@@ -1044,7 +1044,7 @@ def capture_views(ctx, asset_id, jobs, view_size, background, beams, visible, pr
                     progress(done, total)
     except rv.RenderError as error:
         recovery = {"BROWSER_NOT_FOUND": BROWSER_RECOVERY,
-                    "CAPTURE_NOT_INSTALLED": 'python -m pip install "os-optics-kit[render]"'}.get(
+                    "CAPTURE_NOT_INSTALLED": rv.capture_install_hint()}.get(
                         error.code, "open the run with 'os-optics view RUN' to check it, then build again")
         raise pr.PresentationError(error.code, str(error), recovery=recovery) from None
     return paths, total, len(jobs) - total

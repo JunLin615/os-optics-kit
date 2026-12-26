@@ -407,8 +407,10 @@ def _geometry(loaded: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]
         block = loaded["spec"].get("geometry") or {}
         return clearance.check(project, profile=loaded.get("geometry_profile"), process=block.get("process"))
     except Exception as exc:
-        return {"status": "UNRESOLVED", "error": {"code": getattr(exc, "code", type(exc).__name__),
-                                                  "message": str(exc)}}
+        from .result_summary import located
+
+        return {"status": "UNRESOLVED", "error": located({"code": getattr(exc, "code", type(exc).__name__),
+                                                          "message": str(exc)}, exc)}
 
 
 def load_spec(spec: Any, *, spec_dir: str | Path | None = None, method: str | None = None,

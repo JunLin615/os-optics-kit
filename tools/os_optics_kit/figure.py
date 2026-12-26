@@ -219,13 +219,13 @@ def portable_page(payload: dict) -> str:
 
 
 def _browser(args, stack):
-    from .render_views import browser_failure, find_browser
+    from .render_views import browser_failure, capture_install_hint, find_browser
 
     try:
         from playwright.sync_api import Error, sync_playwright
     except ImportError:
-        raise wc.WorkflowError("CAPTURE_NOT_INSTALLED", "SVG and PNG figures need the render extra: python -m pip "
-                               'install "os-optics-kit[render]"; or use --format html') from None
+        raise wc.WorkflowError("CAPTURE_NOT_INSTALLED", "SVG and PNG figures need the render extra: "
+                               f"{capture_install_hint()}; or use --format html") from None
     pw = stack.enter_context(sync_playwright())
     path = find_browser(args.browser)
     if not path and (args.browser or not Path(pw.chromium.executable_path).is_file()):

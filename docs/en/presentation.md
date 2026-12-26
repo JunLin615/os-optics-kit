@@ -325,7 +325,7 @@ refused, with a JSON error on stderr.
 | `SOURCE_MISSING` | point `sources.<id>.path` at a run directory (holds `manifest.json`) or a study directory (holds `summary.json`), relative to `presentation.json` |
 | `FONT_MISSING` | install Noto Sans CJK SC, Microsoft YaHei or PingFang SC, or set `theme.font_family` |
 | `BROWSER_NOT_FOUND` | install Chrome or Chromium, or pass `--browser PATH` |
-| `CAPTURE_NOT_INSTALLED` | `python -m pip install "os-optics-kit[render]"` |
+| `CAPTURE_NOT_INSTALLED` | `python -m pip install "os-optics-kit[render]"`; where `PIP_NO_INDEX` is set (an offline installation), `python -m pip download "playwright>=1.50,<2" -d FOLDER` on a machine with internet access and the same Python and system, then `python -m pip install --no-index --find-links FOLDER "playwright>=1.50,<2"` |
 | `PLOT_EXTRA_MISSING` | `python -m pip install "os-optics-kit[plot]"` |
 | `MEDIA_EXTRA_MISSING` | `python -m pip install "os-optics-kit[media]"`, or set `"formats": ["gif"]` |
 | `OUTPUT_EXISTS` | choose a new `--out`; `bundle --overwrite` replaces an earlier bundle |

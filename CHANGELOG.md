@@ -84,6 +84,19 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Windows: a `live run` that is killed (Task Manager, `TerminateProcess`) now takes its Engine with it, through a
+  job object that ends the Engine with its wrapper, so no Engine is left writing a run directory whose lock is
+  released (#148).
+- A tree Viewer that was ended without its own cleanup leaves its `os-optics-kit-view-tree-*` preview folder to the
+  next tree Viewer, which removes the folders of Viewers that have ended (#197).
+- Where pip may not download (`PIP_NO_INDEX`, as in an offline installation), `CAPTURE_NOT_INSTALLED` says how to
+  install Playwright from a folder of wheels instead of advising a `pip install` that cannot work (#197).
+- An unexpected error (an exception without a code of its own) says where it was raised (`where`: the innermost frame
+  and the innermost frame of the Kit), so that a report that shows only the JSON error can be located (#197).
+- The Live feed sees a new attempt whose `stream.json` was written within the same tick of the file clock as the
+  previous one (on Windows often 15.6 ms) at the same size: a replaced record is told by its file identity too (#220).
+- On Windows, an embedded Viewer for a workspace on a drive that keeps no access control (exFAT, FAT32, many network
+  shares) is refused with the way round in its message: `--endpoint-file` in a new folder on an NTFS drive (#197).
 - `field`, `fans` and `mtf` compare each chief ray's surfaces with the on-axis field's (`chief_ray_path`). A ray that
   passes beside a lens and still reaches the plane is named with the surfaces it missed (`CHIEF_RAY_PATH_DIFFERS`), and
   `field` gives it no distortion or focus. `field --allow-other-paths` keeps the values for a system whose fields take
