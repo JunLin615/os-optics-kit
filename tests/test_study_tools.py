@@ -262,6 +262,38 @@ class ToolResumeTests(unittest.TestCase):
     """--resume of the planning tools: a changed spec runs exactly the changed samples; a larger tolerance
     --samples with the same seed keeps the samples already run; --draw-only writes the sample set only."""
 
+    def test_sweep_and_sensitivity_report_unknown_spec_keys(self):
+        """As tolerance (SPEC_UNKNOWN_KEYS): a top-level key the tool does not read has no effect, so it is named in
+        one warning line on stderr and in ``spec_warnings``, never refused; a spec of known keys has none."""
+        ops = [{"op": "set_component_pose", "instance_id": "L2", "position_mm": ["$value", 0, 0]}]
+        specs = {
+            "sweep": (sp, {"base_project": "base.json", "description": "notes",
+                           "parameters": [{"name": "l2_x", "unit": "mm", "values": [199.0, 200.0], "ops": ops}]},
+                      {"objectve": {}, "Targets": []}, "objective"),
+            "sensitivity": (sa, {"base_project": "base.json", "description": "notes", "targets": ["spot_radius"],
+                                 "parameters": [{"name": "l2_x", "unit": "mm", "nominal": 200.0, "steps": [0.01],
+                                                 "ops": ops}]},
+                            {"resolutoin": {}, "samples": 3}, "resolution"),
+        }
+        with TempDir() as tmp:
+            wc.write_json(tmp / "base.json", expander())
+            for tool, (module, spec, extra, known) in specs.items():
+                for name, keys in (("known", {}), ("unknown", extra)):
+                    with self.subTest(tool=tool, spec=name):
+                        wc.write_json(tmp / f"{tool}-{name}.json", {**spec, **keys})
+                        code, out, err = invoke(module.main, [str(tmp / f"{tool}-{name}.json"), "--out",
+                                                              str(tmp / f"{tool}-{name}"), "--plan-only"])
+                        self.assertEqual((code, out["status"]), (0, "PLANNED"), err)
+                        warnings = [json.loads(line)["warning"] for line in err.splitlines() if line.startswith("{")
+                                    and "warning" in json.loads(line)]
+                        if not keys:
+                            self.assertEqual((warnings, "spec_warnings" in out), ([], False))
+                            continue
+                        self.assertEqual([w["code"] for w in warnings], ["SPEC_UNKNOWN_KEYS"])
+                        self.assertEqual(warnings[0]["unknown"], sorted(keys))
+                        self.assertIn(known, warnings[0]["known"])
+                        self.assertEqual(out["spec_warnings"], warnings)
+
     def test_sweep_resume_with_a_changed_value_runs_only_that_sample(self):
         with TempDir() as tmp:
             wc.write_json(tmp / "base.json", expander())

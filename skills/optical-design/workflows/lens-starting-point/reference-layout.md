@@ -51,7 +51,7 @@ Filled for the worked example (`workflows/lens-starting-point/example.md`):
  "brief": "35 mm (33-37), f/2 or faster, F-d-C sampled, image circle >= 43.27 mm",
  "differences": ["samples 587.72 nm only, not F-d-C",
    "back focus without cover glass; the chosen 18.77 mm has it: not comparable"],
- "unknowns": ["image circle: no record fact"]}
+ "unknowns": ["image circle: source states 43.26 mm (< 43.27), no computed fact; check by a run"]}
 ```
 
 Never copy a reference's numbers into a design without its attribution and license terms. A structural idea

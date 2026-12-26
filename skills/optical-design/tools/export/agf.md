@@ -13,7 +13,8 @@ whose index AGF states exactly. Not requested: offer it beside `export zmx` when
   `AGF_MEDIUM_UNREPRESENTABLE` (crystal, gradient index).
 - `DEGRADED`: `AGF_BAND_ROUNDED` (a band narrower than its law's, rounded inward to 1e-6 um),
   `AGF_FIELD_NOT_WRITTEN` (scalar or extinction loss, scattering, dn/dT temperatures), `AGF_ED_NOT_STATED` (`ED 0 0 0 0
-  1`: no expansion, density, partial dispersion).
+  1`: no expansion, density, partial dispersion), `AGF_TD_REFERENCE_AIR` (a dn/dT referred to another
+  temperature than 20 C: AGF reads `CD` relative to air at `TD`'s temperature, a few 1e-6 off).
 
 ## Outputs
 

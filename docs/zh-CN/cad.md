@@ -236,7 +236,7 @@ Project 给出名义几何、玻璃、通光孔径和膜层的光学性能，但
 | `material` | 牌号文本，或 `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`、`centre_thickness_tolerance` | 一个数（± mm）或 `{"plus": , "minus": }`（mm）；矩形的公差适用于两个宽度 |
 | `centering` | ISO 10110-6 的 `4/` 文本 |
-| `surfaces.S1` ……、`surfaces.front`、`surfaces.back` | 每个曲面，用 Project 的曲面 ID 或按面指定（`front`：光先到达的面；`back`：另一面；同一个曲面只能用一个键）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness`、`diffractive_tolerance`（文本，如 `depth ±5 %, zone radii ±2 µm`，仅用于衍射面） |
+| `surfaces.S1` ……、`surfaces.front`、`surfaces.back` | 每个曲面，用 Project 的曲面 ID 或按面指定（`front`：元件模型的第一个面，除非元件反向安装，光先到达该面；`back`：另一面；同一个曲面只能用一个键）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness`、`diffractive_tolerance`（文本，如 `depth ±5 %, zone radii ±2 µm`，仅用于衍射面） |
 | `notes` | 打印在注释中的文本 |
 
 ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）。文本只能使用图纸能打印的字符：Windows-1252、希腊字母
@@ -369,7 +369,8 @@ d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波�
 [镜头记录](lens-starts.md)（一个复合单元，`COMPOUND_UNSUPPORTED`）同样如此：离轴系统和镜头记录中的元件可用 `cad export` 绘制。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它，零件 ID 则不变。加 `--xlsx` 会把这些表和
 损失日志另存为 `manufacturing.xlsx`。加 `--pdf` 会把 `manufacturing.md` 排版在 A4 横向页面上，写为 `manufacturing.pdf`。
 它需要 matplotlib（`pip install "os-optics-kit[plot]"`，在写出任何文件之前检查）。所有文字使用同一种等宽字体：每列宽度等于其最长的
-单元格，过长则换行；跨页的表格重复表头。字体中没有的字符（例如中文名称）打印为 `?`，并在损失日志中记为 `PDF_CHARACTER_REPLACED`。
+单元格，过长则换行；跨页的表格重复表头。列数多到一页放不下的表格分成几部分打印，每部分都带第一列和一行说明其列号；
+高于一页的段落或表格行续排到下一页。字体中没有的字符（例如中文名称）打印为 `?`，并在损失日志中记为 `PDF_CHARACTER_REPLACED`。
 
 加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的
 [公差研究](studies.md#公差报告)中扰动它的参数：采样的偏移范围、对每个目标的贡献，以及在预算中的占比。同样的行写在
@@ -393,6 +394,7 @@ Project 自己的系数、波段（`LD`）、Schott dn/dT（`TD`）和内透射�
 | `AGF_LAW_UNREPRESENTABLE`（拒绝） | 常数折射率、数据表、温度 Sellmeier 公式、多于三项的 Sellmeier 公式，或指数不同的幂级数 |
 | `AGF_MEDIUM_UNREPRESENTABLE`（拒绝） | 晶体或梯度折射率 |
 | `AGF_BAND_ROUNDED` | 玻璃的波段窄于其公式的来源波段：`LD` 写出向内舍入到 1e-6 µm 的波段 |
+| `AGF_TD_REFERENCE_AIR` | dn/dT 的参考温度不是 20 °C：AGF 读取器把 `CD` 视为相对于 `TD` 参考温度下空气的折射率，而公式相对于 20 °C 的空气，因此读出的折射率相差空气折射率的变化（5 °C 约为几个 1e-6）；系数不重新拟合 |
 | `AGF_FIELD_NOT_WRITTEN` | 标量或消光系数损耗、散射，或 dn/dT 适用的温度范围，AGF 不表达这些 |
 | `AGF_ED_NOT_STATED` | Project 没有给出热膨胀、密度或部分色散：`ED 0 0 0 0 1`，忽略热膨胀 |
 

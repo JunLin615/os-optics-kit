@@ -951,6 +951,19 @@ def _summary(status: str, out_dir: Path, files: dict, loss_log: dict, model: dic
     }
 
 
+def _pdf_module() -> Any:
+    """``export_pdf``, imported after ``_mplconfig.prepare`` has given matplotlib a folder this process may write: of the
+    ``export`` commands only ``manufacturing --pdf`` draws, so only it prepares (``cli.MATPLOTLIB_COMMANDS`` leaves
+    ``export`` out, kit#213)."""
+
+    from . import _mplconfig
+
+    _mplconfig.prepare()
+    from . import export_pdf
+
+    return export_pdf
+
+
 def export_manufacturing(args) -> dict:
     from .cad import lens_source, lens_spec, part_ids
     from .dfx import requirements as reqs
@@ -963,9 +976,7 @@ def export_manufacturing(args) -> dict:
         raise wc.WorkflowError("BAD_ARGUMENT", "--sensitivity weighs the parameters of a tolerance study: give --tolerance")
     wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
     if args.pdf:
-        from . import export_pdf
-
-        export_pdf.check_available()
+        _pdf_module().check_available()
     spec_doc = None if args.spec is None else lens_spec.load_spec(args.spec)
     requirements_doc = None if args.requirements is None else reqs.load_requirements(args.requirements)
     study = None
@@ -1041,8 +1052,7 @@ def export_manufacturing(args) -> dict:
         wc.write_text_atomic(out / name, text)
         files[key] = zmx._file(out / name, text.encode("utf-8"))
     if args.pdf:
-        from . import export_pdf
-
+        export_pdf = _pdf_module()
         data, replaced = export_pdf.pdf_bytes(texts["md"][1], f"{PDF_NAME}: {project_path.name}")
         with wc.atomic_output(out / PDF_NAME) as staged:
             staged.write_bytes(data)

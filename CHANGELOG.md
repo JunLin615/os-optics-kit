@@ -125,6 +125,33 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- `export agf` no longer marks a glass `EXACT` when its Schott dn/dT is referred to another temperature than 20 °C: an
+  AGF reader takes `CD` relative to air at `TD`'s reference temperature, while the law is relative to air at 20 °C, so the
+  glass is `DEGRADED` (`AGF_TD_REFERENCE_AIR`, the index read differs by the change of the index of air, a few 1e-6 for
+  5 °C). (#346 follow-up)
+- `export manufacturing --pdf` no longer runs a block taller than a page off its bottom (a long paragraph or table row
+  goes on on the next page, after the table's header) or a table with more columns than the page holds off its edge
+  (it is printed in parts, each with the first column and a line naming its columns). The font is loaded from
+  matplotlib's own files, not looked up by name, and text with `$` signs is printed as written. (#134 follow-up)
+- Only `export manufacturing --pdf` prepares a matplotlib folder among the `export` commands: `export zmx`,
+  `export tolerance-report` and the others no longer make `.os-optics/cache/matplotlib` in a bound workspace (kit#213,
+  #350 follow-up).
+- `os-optics-kit sweep` and `os-optics-kit sensitivity` name a top-level spec key they do not read in a
+  `SPEC_UNKNOWN_KEYS` warning on stderr and in `spec_warnings`, as `tolerance` does; such a key had no effect and said
+  nothing. (#345 follow-up)
+- A tree Viewer whose process namespace is unknown (no `/proc`) no longer records `"process_namespace": null`, whose
+  preview folder no later Viewer removed; a folder of an older Kit, or with an unknown namespace, is removed after a week
+  unchanged only when the process it names has ended, so an idle older Viewer keeps its folder. (#345 follow-up)
+- An error's `where` never names a folder of the user's: a Kit or Engine frame is named relative to its package, another
+  frame relative to its import root only when that root holds its package, else by its bare file name (an import root
+  of `/home` gave `someuser/proj/bug.py`).
+- The Live result card no longer reopens "Recompute in the app" silently when the connection to the app was reset (a
+  timed-out config check too) while it may still be recomputing: it says so ("Check before pressing again") and keeps
+  the button. (#331 follow-up)
+- `dfx check`'s access count takes the column below a turned customer envelope as the Engine reserves it, under the
+  world-aligned box around the turned envelope, not under its own yawed footprint. (#338 follow-up)
+- `front` in a lens spec is described as the element model's first surface, which light meets first unless the
+  component is mounted reversed; the reference layout of the lens workflow names the image circle its source states.
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

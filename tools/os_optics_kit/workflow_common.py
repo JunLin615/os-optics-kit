@@ -200,6 +200,26 @@ def refuse_directory(path):
                             out=Path(path).as_posix())
 
 
+def unknown_keys_warning(spec, known) -> dict | None:
+    """``{"code": "SPEC_UNKNOWN_KEYS", ...}`` for a study spec with top-level keys its tool does not read (``known``):
+    a misspelt key, or a key of another tool (``yield_target`` for ``yield_goal``), has no effect, so it is reported,
+    never refused (a spec may carry notes of its own). None when every key is known or the spec is not an object."""
+    unknown = sorted(str(key) for key in spec if key not in known) if isinstance(spec, dict) else []
+    if not unknown:
+        return None
+    return {"code": "SPEC_UNKNOWN_KEYS", "message": f"the spec has key(s) this tool does not read, which have no "
+            f"effect: {', '.join(unknown)}; known: {', '.join(known)}", "unknown": unknown, "known": list(known)}
+
+
+def report_unknown_keys(spec, known) -> dict | None:
+    """``unknown_keys_warning``, printed as one ``{"warning": ...}`` line on stderr when there is one; the caller adds
+    it to its stdout as ``spec_warnings``."""
+    warning = unknown_keys_warning(spec, known)
+    if warning is not None:
+        _output.print_json({"warning": warning}, sys.stderr)
+    return warning
+
+
 def evaluation_cap(spec, count, what):
     """The optional ``max_evaluations`` of a study spec: ``None`` (absent or null: no cap) or a positive integer;
     a stated cap smaller than the ``count`` planned Engine runs refuses the request (``BUDGET_EXCEEDED``) before

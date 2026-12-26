@@ -239,7 +239,8 @@ os-optics-kit study run refocus-plan --evaluator os_optics_kit.study.compensatio
 
 工具不读取的顶层规格键（例如拼错的 `"yield_target"`，或其他工具的键）不起任何作用。它不会被拒绝，因此带有自己注释的规格仍能运行，
 但 `os-optics-kit tolerance` 会在标准错误输出的一行 `{"warning": {"code": "SPEC_UNKNOWN_KEYS", "unknown": [...], "known": [...]}}`
-和标准输出的 `spec_warnings` 中列出它。读取研究结果之前请先检查这一警告。
+和标准输出的 `spec_warnings` 中列出它。`os-optics-kit sweep` 和 `os-optics-kit sensitivity` 对各自的键也这样处理（`sensitivity`
+的 `--intervene` 规格则拒绝未知键）。读取研究结果之前请先检查这一警告。
 
 若要为每件产品在各物距上分别锁焦，见[分工况锁焦与逐件验收](locked-focus.md)。
 可选的 `conditions` 模式将光学与装配结论分列，并按工况分别计算运行预算。

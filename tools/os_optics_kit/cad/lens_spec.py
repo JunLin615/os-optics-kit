@@ -44,7 +44,8 @@ Part fields: ``part_number`` (default: the element ID with ``/`` and ``:`` as ``
 (2/)}``), ``centre_thickness_tolerance`` and ``outline_tolerance`` (the diameter, or both widths of a rectangle; a
 number is ``±`` mm, or ``{"plus": , "minus": }`` mm), ``centering`` (ISO 10110-6 ``4/σ``, applied to each surface
 relative to the outline's axis), ``surfaces`` keyed by the model's surface IDs (``S1``, ``S2``, ... as in the part) or by
-face (``front``: the surface light meets first, ``back``: the other; one surface under one key only), ``notes`` (texts).
+face (``front``: the element model's first surface, at its lower z, which light meets first unless the component is
+mounted reversed; ``back``: the other; one surface under one key only), ``notes`` (texts).
 A face key stays with its face when a layer added to or removed from a cemented lens numbers the model's surfaces
 otherwise; ``cad spec`` writes them. Surface fields: ``radius_tolerance`` (a number or ``{"mm": }`` for ``±`` mm, ``{"plus": , "minus":
 }`` mm, ``{"percent": }`` ``±`` % of the radius), ``form`` (ISO 10110-5 ``3/A(B/C)``), ``imperfections`` (ISO 10110-7
@@ -105,7 +106,6 @@ WILDCARD = "*"
 #: Surface keys that name a face of the part, not a model surface: they stay with the face when the model's surfaces are
 #: numbered otherwise (a layer added to or removed from a cemented lens).
 FRONT, BACK = "front", "back"
-FACES = (FRONT, BACK)
 
 _GAP = re.compile(r"^(?P<base>.+):G(?P<index>\d+)$")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -398,7 +398,8 @@ def default_part_number(element_id: str) -> str:
 
 
 def face_keys(part: lm.LensPart) -> dict[str, str]:
-    """The model surface ID each face key names: ``front`` (the surface light meets first, along +Z) and ``back``."""
+    """The model surface ID each face key names: ``front`` (the element model's first surface, at its lower z along +Z;
+    light meets it first unless the component is mounted reversed) and ``back``."""
 
     return {FRONT: part.front.surface_id, BACK: part.back.surface_id}
 
@@ -429,15 +430,6 @@ def own_surface_entries(part: lm.LensPart, own: dict, field: str, invalid: Any) 
                           surface_ids)
         found[sid] = (entry, key)
     return found
-
-
-def face_entries(part: lm.LensPart, surfaces: dict) -> tuple[dict, dict[str, str]]:
-    """``surfaces`` (an entry's ``surfaces`` object, valid for ``part``) with each model surface ID replaced by its face
-    key, and what was replaced (model ID -> face key)."""
-
-    faces = {sid: key for key, sid in face_keys(part).items()}
-    renamed = {key: faces[key] for key in surfaces if key in faces and key not in FACES}
-    return {renamed.get(key, key): value for key, value in surfaces.items()}, renamed
 
 
 def cemented_surfaces(part: lm.LensPart) -> tuple[str, ...]:

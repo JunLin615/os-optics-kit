@@ -845,8 +845,8 @@
     },
     {
       "path": "tools/export/agf.md",
-      "sha256": "6b2c44fb5447862c711eda4009acfc6efa37131e830a2d02463d4a7e761c0e75",
-      "tokens": 494
+      "sha256": "f0154cc264cdd75f5af1351e254347350d711c1354934c2092322d18c2ed9d7a",
+      "tokens": 531
     },
     {
       "path": "tools/export/compare.md",
@@ -1185,8 +1185,8 @@
     },
     {
       "path": "workflows/lens-starting-point/reference-layout.md",
-      "sha256": "17d0845113943f05da9165b3d1bfcad1e83ec977becdd0c8f1a5060e0305d6a4",
-      "tokens": 886
+      "sha256": "566a2625e1f4b0e861e704439be01bb2502c011966c97ac2817a6c496a8dc83b",
+      "tokens": 899
     },
     {
       "path": "workflows/lens-starting-point/start-design.md",

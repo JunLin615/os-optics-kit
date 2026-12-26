@@ -585,7 +585,7 @@ class TreeReadTests(unittest.TestCase):
 
             host = ts.socket.gethostname()
             here = ts._preview_owner()
-            space = here["process_namespace"]
+            space = here.get("process_namespace")
             dead = folder(ts.PREVIEW_PREFIX + "dead", {"pid": ended.pid, "started": None, "host": host,
                                                        "process_namespace": space})
             # another container's (same host name, same temporary folder): its ids are not this one's
@@ -595,6 +595,14 @@ class TreeReadTests(unittest.TestCase):
             unnamed = {"pid": ended.pid, "started": None, "host": host}
             unnamed_old = folder(ts.PREVIEW_PREFIX + "unnamed-old", unnamed, age=ts.LEGACY_PREVIEW_AGE_S + 60)
             unnamed_fresh = folder(ts.PREVIEW_PREFIX + "unnamed-fresh", unnamed, age=60)
+            # an idle older-Kit Viewer that still runs keeps its folder, however old (its id is known and running)
+            idle = folder(ts.PREVIEW_PREFIX + "idle", {k: v for k, v in here.items() if k != "process_namespace"},
+                          age=ts.LEGACY_PREVIEW_AGE_S + 60)
+            # a namespace this Kit could not read (no /proc): null, judged as an older Kit's (age, process gone)
+            null_old = folder(ts.PREVIEW_PREFIX + "null-old", {**unnamed, "process_namespace": None},
+                              age=ts.LEGACY_PREVIEW_AGE_S + 60)
+            null_running = folder(ts.PREVIEW_PREFIX + "null-running", {**here, "process_namespace": None},
+                                  age=ts.LEGACY_PREVIEW_AGE_S + 60)
             reused = folder(ts.PREVIEW_PREFIX + "reused", {**here, "started": -1})  # this id, another process
             live = folder(ts.PREVIEW_PREFIX + "live", here)
             remote = folder(ts.PREVIEW_PREFIX + "remote", {"pid": ended.pid, "started": None, "host": host + "-x"},
@@ -605,12 +613,20 @@ class TreeReadTests(unittest.TestCase):
             broken = folder(ts.PREVIEW_PREFIX + "broken")
             (broken / ts.PREVIEW_OWNER).write_text("{", encoding="utf-8")
             removed = ts.sweep_previews(tmp)
-            gone = ({dead, old, unnamed_old} if space is not None else {old, unnamed_old}) \
+            gone = ({dead, old, unnamed_old, null_old} if space is not None else {old, unnamed_old, null_old}) \
                 | ({reused} if here["started"] is not None and space is not None else set())
             self.assertEqual(set(removed), gone)
-            for path in (dead, neighbour, unnamed_old, unnamed_fresh, reused, live, remote, old, fresh, other, broken):
+            for path in (dead, neighbour, unnamed_old, unnamed_fresh, idle, null_old, null_running, reused, live, remote,
+                         old, fresh, other, broken):
                 self.assertEqual(path.exists(), path not in gone, path.name)
             self.assertEqual(ts.sweep_previews(tmp / "missing"), [])
+
+    def test_an_unknown_namespace_is_left_out_of_the_owner_record(self):
+        """Failed before: without /proc the record said ``"process_namespace": null`` and its folder was never swept."""
+        with mock.patch("os_optics_kit.live.registry.process_namespace", return_value=None):
+            owner = ts._preview_owner()
+        self.assertNotIn("process_namespace", owner)
+        self.assertEqual(owner["pid"], os.getpid())
 
     def test_a_killed_viewer_leaves_its_preview_folder_to_the_next_one(self):
         """kit#197 item 6, end to end: a process ended by TerminateProcess (SIGKILL elsewhere) after it showed a
