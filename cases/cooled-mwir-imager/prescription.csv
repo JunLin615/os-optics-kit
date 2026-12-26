@@ -13,7 +13,7 @@
 #         -> STO cold stop -> 20.0 mm -> focal plane (320 x 256, 15 um pixels)
 #
 # Semi-diameters carry every traced ray of the 0, 1.232 and 1.760 deg fields at 3, 4 and 5 um plus
-# a 1.5 mm mounting margin. The dispersion of the four materials is the Sellmeier formula of the
+# a 1.5 mm mounting margin (the case evaluates 0, 1.25 and 1.76 deg; 1.25 deg lies between the two). The dispersion of the four materials is the Sellmeier formula of the
 # public optical catalog 2026-10-28.1, copied here so that the import needs no catalog.
 
 [materials]

@@ -48,14 +48,17 @@ at 12.6 mm, so L1 is Ø73 mm for a Ø50 mm beam. This is the price of a direct c
 wider field uses a relay that puts a real pupil image on the cold stop.
 
 **The window is warm, the filter is cold.** The window is the vacuum boundary of the dewar and lies in front of
-the cold stop; the cold-filter substrate sits inside the cold shield. Both are flat Si plates in the converging
+the cold stop; the cold-filter substrate is modelled 0.5 mm in front of the cold-stop plate. Both are flat Si plates in the converging
 beam, so they are in the traced path and the design focuses through them.
 
 ## What the engine reports
 
 Each source is aimed along its chief ray through the pupil centre, with a 25.9 mm waist: the engine's
 equal-power pupil rings then reach the rim of the real pupil and the outermost ring falls on the stop plate. The
-spot targets therefore measure the whole F/2 cone at every field, not a paraxial core.
+spot targets therefore measure the whole F/2 cone at every field, not a paraxial core. Each ray carries an equal
+share of the source power, so the rays are denser where the Gaussian beam is brighter (at the pupil rim its
+intensity is about 16 % of the centre's): the spot RMS values weight the pupil by source power and read roughly
+10-20 % below those of a uniformly filled pupil.
 
 | field | 3 µm | 4 µm | 5 µm |
 | --- | --- | --- | --- |

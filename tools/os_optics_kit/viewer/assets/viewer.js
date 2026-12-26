@@ -249,7 +249,7 @@
         SOURCE_NOT_TRACED: "Source line not traced",
         UNMODELLED_RESPONSE: "Not covered by the element's model",
         UNTRACED_DIFFRACTION_ORDERS: "Other diffraction orders or reflection at a diffractive face, not traced",
-        SOURCE_NOT_DERIVED: "Emission excited by untraced light, not derived",
+        SOURCE_NOT_DERIVED: "Possible emission excited by untraced light, not derived",
         SURFACE_SCATTER: "Scattered at a surface",
         BULK_SCATTER: "Scattered in a material",
         NONLINEAR_CONVERSION: "Converted to a second harmonic",
@@ -284,7 +284,8 @@
         GAUSSIAN_SEVERE_TRUNCATION: "An aperture cuts the beam too much for a Gaussian model",
         PHASE_UNDEFINED: "The phase is not defined",
         NUMERICAL_FAILURE: "The calculation did not converge",
-        GRATING_RESPONSE_UNAVAILABLE: "No grating data for this case"
+        GRATING_RESPONSE_UNAVAILABLE: "No grating data for this case",
+        DIFFRACTIVE_ORDER_NONPROPAGATING: "The followed diffraction order does not propagate for some or all rays"
       },
       assessments: {
         MET: "Met",
@@ -497,7 +498,7 @@
         SOURCE_NOT_TRACED: "光源谱线未追迹",
         UNMODELLED_RESPONSE: "元件模型未涵盖",
         UNTRACED_DIFFRACTION_ORDERS: "衍射面上其他衍射级次或反射光，未追迹",
-        SOURCE_NOT_DERIVED: "未追迹光激发的发射，未推导",
+        SOURCE_NOT_DERIVED: "未追迹光可能激发的发射，未推导",
         SURFACE_SCATTER: "表面散射",
         BULK_SCATTER: "材料内散射",
         NONLINEAR_CONVERSION: "转换为二次谐波",
@@ -532,7 +533,8 @@
         GAUSSIAN_SEVERE_TRUNCATION: "孔径截断过多，高斯模型不适用",
         PHASE_UNDEFINED: "相位无定义",
         NUMERICAL_FAILURE: "计算未收敛",
-        GRATING_RESPONSE_UNAVAILABLE: "缺少此情形的光栅数据"
+        GRATING_RESPONSE_UNAVAILABLE: "缺少此情形的光栅数据",
+        DIFFRACTIVE_ORDER_NONPROPAGATING: "所追迹的衍射级次对部分或全部光线不传播"
       },
       assessments: {
         MET: "达成",
