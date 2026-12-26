@@ -234,10 +234,10 @@ def paginate(items: list[Any], height: float) -> list[list[Line]]:
             pages[-1].extend(header)
             used = sum(_height(line) for line in header)
 
-    def place(block: list[Line], header: list[Line]) -> None:
+    def place(block: list[Line], header: list[Line], starts_with_header: bool = False) -> None:
         nonlocal used
         if used and used + sum(_height(line) for line in block) > height:
-            new_page(header)
+            new_page([] if starts_with_header else header)  # a block that brings the header needs it only once
         for line in block:
             if pages[-1] and used + _height(line) > height:  # a block taller than a page goes on on the next
                 new_page(header)
@@ -251,7 +251,7 @@ def paginate(items: list[Any], height: float) -> list[list[Line]]:
             _, space, blocks = item
             header = blocks[0]
             first = [Line(header[0].text, header[0].style, space), *header[1:]]
-            place(first + (blocks[1] if len(blocks) > 1 else []), header)
+            place(first + (blocks[1] if len(blocks) > 1 else []), header, starts_with_header=True)
             for block in blocks[2:]:
                 place(block, header)
         else:

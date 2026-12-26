@@ -72,6 +72,11 @@ class LayoutTests(unittest.TestCase):
         pages = ep.paginate(ep.layout(f"| Element | Value |\n| --- | --- |\n{row}\n", 60), height)
         for page in pages[1:]:  # the row's later pages start with the header again
             self.assertEqual(page[0].style, "bold")
+        # a table that starts low on a page moves to the next with its header once, not twice
+        pages = ep.paginate(ep.layout("text\n" * 25 + f"\n| Element | Value |\n| --- | --- |\n{row}\n", 60), height)
+        headers = [sum(1 for line in page if line.style == "bold") for page in pages]
+        self.assertEqual(headers[0], 0)
+        self.assertTrue(all(count == 1 for count in headers[1:]), headers)
 
     def test_a_table_wider_than_the_page_is_printed_in_parts(self):
         """Too many columns to fit at their narrowest: parts that each repeat the first column and name their columns,
