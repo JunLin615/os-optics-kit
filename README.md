@@ -48,6 +48,7 @@ environments and upgrades.
 
 ```bash
 os-optics-kit skills list
+os-optics-kit skills show infrared             # MWIR/LWIR lens design
 os-optics-kit skills install --dest SKILLS_DIR
 os-optics-kit cases list
 os-optics-kit cases copy ideal-lens-focus --dest .
