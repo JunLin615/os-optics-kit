@@ -287,8 +287,10 @@ os-optics-kit node unmark 3f9a2c milestone
 `assumed_...` 目标，以及在原有目标之外新增的目标，不列出。在 Python 中：`tree.mark(REF, "delivery")["criteria_changes"]`。
 
 公差研究评判设计的不只是目标：还有良率目标（规格中的 `yield_goal`）、所求解的补偿，以及方法（被扰动的参数及其分布、样本数、
-所选目标、生成器、取值方式、物理误差分组）。其节点存档了研究的 `summary.json`，因此这些也会比较。随机种子不比较：换一个种子
-只是从同样的分布中抽取另一组样本。例如良率目标从 95 % 变为 85 %：
+所选目标、生成器、取值方式、物理误差分组）。其节点存档了研究的 `summary.json`，因此这些也会比较，连同样本在所研究的 Project
+中依据的标准：该 Project 所写的所选目标（`method.acceptance`，因此在后一次研究之前放宽的界限也会列出，例如
+`method.acceptance.spot_radius.maximum`），以及系统孔径和光源（`method.conditions`）。随机种子不比较：换一个种子只是从同样的
+分布中抽取另一组样本。未写 `stage` 的良率目标即 `as_built` 目标。例如良率目标从 95 % 变为 85 %：
 
 ```json
 "studies": [{
@@ -296,7 +298,7 @@ os-optics-kit node unmark 3f9a2c milestone
   "changes": [{"path": "yield_goal.pass_fraction", "before": 0.95, "after": 0.85}],
   "nodes": [{"node_id": "...", "label": "s1·3", "message": "95 % is out of reach without a focus adjustment"}],
   "study": {"node_id": "...", "label": "s1·3", "message": "...", "same_project": true},
-  "original_result": {"node_id": "...", "label": "s1·3", "same_project": true, "yields": {"as_built": {
+  "original_result": {"node_id": "...", "label": "s1·3", "same_project": true, "samples": 20, "yields": {"as_built": {
     "passes": 18, "samples": 20, "fraction": 0.9, "wilson_95": {"low": 0.699, "high": 0.972}, "status": "UNKNOWN"}}}}]
 ```
 
@@ -305,7 +307,8 @@ os-optics-kit node unmark 3f9a2c milestone
 | `studies[].change` | `changed`：`changes` 列出 `path`（位于 `yield_goal`、`compensation` 或 `method` 之下）、`before` 和 `after`；`absent`：交付节点所在线上没有公差研究，`criterion` 是第一个研究的标准 |
 | `studies[].study` | 线上最新的研究，以及它研究的是否就是交付的 Project（`same_project`） |
 | `studies[].nodes` | 线上标准发生变化的研究节点及其消息 |
-| `studies[].original_result` | 补偿和方法与原来相同的最新研究（没有则为第一个研究本身）的良率，按阶段给出：`as_built`（所有请求样本中的 PASS）或 `compensated`（已求解样本取补偿后的结果，其余取装配结果；锁定焦点研究取联合判定），取原良率目标的阶段，没有目标时两者都给。有目标时，Wilson 95 % 区间整体不低于目标为 `PASS`，整体低于目标为 `FAIL`，否则为 `UNKNOWN`。以 `--zero-tolerance` 运行的研究没有良率（`reason`） |
+| `studies[].original_result` | 补偿和方法（含验收标准和条件）与原来相同、样本数不限（`samples`）的研究中样本最多者（样本数相同时取最新的；至少是第一个研究本身）的良率，按阶段给出：`as_built`（所有请求样本中的 PASS）或 `compensated`（已求解样本取补偿后的结果，其余取装配结果；锁定焦点研究取联合判定），取原良率目标的阶段，没有目标时两者都给。有目标时，Wilson 95 % 区间整体不低于目标为 `PASS`，整体低于目标为 `FAIL`，否则为 `UNKNOWN`。以 `--zero-tolerance` 运行的研究没有良率（`reason`） |
+| `studies_unread` | 无法读取的研究结果（文件缺失或损坏），仅当另有可读的公差研究时出现；历史中没有可读公差研究时，回答与没有研究结果时相同（`node verify` 会报告该文件） |
 
 ## 完成的运行自动成为节点
 

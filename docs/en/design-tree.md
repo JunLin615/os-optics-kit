@@ -320,8 +320,11 @@ to the ones there were, are not listed. From Python: `tree.mark(REF, "delivery")
 A tolerance study judges a design by more than its targets: its yield goal (`yield_goal` in the spec), the
 compensation it solves, and its method (the perturbed parameters with their distributions, the samples, the selected
 targets, the generator, the value use, physical groups). Its node archives the study's `summary.json`, so these are
-compared too. The seed is not: another seed draws other samples of the same distributions. For example, a goal of
-95 % that became 85 %:
+compared too, with what the samples were judged by in the studied Project: the selected targets as it states them
+(`method.acceptance`, so a bound loosened before a later study is listed, for example
+`method.acceptance.spot_radius.maximum`) and the system aperture and sources (`method.conditions`). The seed is not
+compared: another seed draws other samples of the same distributions. A goal without a `stage` is the `as_built` one.
+For example, a goal of 95 % that became 85 %:
 
 ```json
 "studies": [{
@@ -329,7 +332,7 @@ compared too. The seed is not: another seed draws other samples of the same dist
   "changes": [{"path": "yield_goal.pass_fraction", "before": 0.95, "after": 0.85}],
   "nodes": [{"node_id": "...", "label": "s1·3", "message": "95 % is out of reach without a focus adjustment"}],
   "study": {"node_id": "...", "label": "s1·3", "message": "...", "same_project": true},
-  "original_result": {"node_id": "...", "label": "s1·3", "same_project": true, "yields": {"as_built": {
+  "original_result": {"node_id": "...", "label": "s1·3", "same_project": true, "samples": 20, "yields": {"as_built": {
     "passes": 18, "samples": 20, "fraction": 0.9, "wilson_95": {"low": 0.699, "high": 0.972}, "status": "UNKNOWN"}}}}]
 ```
 
@@ -338,7 +341,8 @@ compared too. The seed is not: another seed draws other samples of the same dist
 | `studies[].change` | `changed`: `changes` lists `path` (under `yield_goal`, `compensation` or `method`), `before` and `after`; `absent`: the delivered node's line has no tolerance study, `criterion` is the first one's |
 | `studies[].study` | the newest study on the line, and whether it studied the delivered Project (`same_project`) |
 | `studies[].nodes` | the study nodes on the line where the criteria changed, with their messages |
-| `studies[].original_result` | the yield of the newest study with the original compensation and method (the first study itself if no later one), per stage: `as_built` (PASS of all requested samples) or `compensated` (the compensated outcome of a solved sample, the as-built one of any other; a locked-focus study's joint decisions), for the stage of the original goal, both without one. With a goal, `status` is `PASS` when the Wilson 95 % interval lies at or above it, `FAIL` when below, else `UNKNOWN`. A study run with `--zero-tolerance` has no yield (`reason`) |
+| `studies[].original_result` | the yield of a study with the original compensation and method, its acceptance and conditions included, but any sample count (`samples`): of those, the one with the most samples, the newest among equals (at least the first study itself), per stage: `as_built` (PASS of all requested samples) or `compensated` (the compensated outcome of a solved sample, the as-built one of any other; a locked-focus study's joint decisions), for the stage of the original goal, both without one. With a goal, `status` is `PASS` when the Wilson 95 % interval lies at or above it, `FAIL` when below, else `UNKNOWN`. A study run with `--zero-tolerance` has no yield (`reason`) |
+| `studies_unread` | study results that could not be read (a missing or corrupt file), only beside a readable tolerance study; a history without one answers as if it had no study results (`node verify` reports the file) |
 
 ## Finished runs become nodes
 

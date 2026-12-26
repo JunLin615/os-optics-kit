@@ -5,8 +5,10 @@ original. Real runs of the catalog-free expander Project."""
 from __future__ import annotations
 
 from pathlib import Path
+import unittest
 
 from os_optics_kit import tree
+from os_optics_kit.tree import criteria
 from os_optics_kit.tree import store as st
 from tests import tree_fixtures as tf
 from tests.test_tree_solutions import DOT, SolutionCase
@@ -245,3 +247,94 @@ class DeliveryStudyCriteriaTests(SolutionCase):
     def test_a_tree_without_studies_answers_as_before(self):
         tree.commit(str(self.project), message="baseline", workspace=self.ws)
         self.assertNotIn("studies", self.delivered())
+
+    def loosen(self, name: str = "loose.json") -> None:
+        """The Project from now on: ``spot_radius`` allowed 50 um instead of 20 um."""
+        loose = tf.radius_project()
+        by_id(loose["targets"], "target_id", "spot_radius")["maximum"] = 0.05
+        self.project = tf.write_json(self.tmp / "in" / name, loose)
+
+    def test_a_target_loosened_before_a_later_study_is_a_change_of_its_criteria(self):
+        """Review of #339: a study run after its selected target was loosened is no result under the original."""
+        first = self.study(tolerance_summary(passes=10, goal={"pass_fraction": 0.6, "stage": "as_built"}), "first study")
+        self.loosen()
+        later = self.study(tolerance_summary(passes=20, goal={"pass_fraction": 0.5, "stage": "as_built"}),
+                           "loosened spot, lowered goal")
+        (row,) = self.delivered()["studies"]
+        self.assertEqual(row["changes"], [
+            {"path": "yield_goal.pass_fraction", "before": 0.6, "after": 0.5},
+            {"path": "method.acceptance.spot_radius.maximum", "before": 0.02, "after": 0.05}])
+        self.assertEqual([s["node_id"] for s in row["nodes"]], [later["node_id"]])
+        original = row["original_result"]
+        result = original["yields"]["as_built"]
+        # 10 / 20 under the 20 um bound: the Wilson 95 % interval (0.299, 0.701) holds 0.6
+        self.assertEqual((original["node_id"], original["same_project"], result["passes"], result["status"]),
+                         (first["node_id"], False, 10, "UNKNOWN"))
+        # the goal kept: the loosened bound alone is the change
+        tree.solution_start("kept", workspace=self.ws)
+        self.project = tf.write_json(self.tmp / "in" / "p2.json", tf.radius_project())
+        kept = self.study(tolerance_summary(passes=10, goal={"pass_fraction": 0.6, "stage": "as_built"}), branch="kept")
+        self.loosen("loose2.json")
+        self.study(tolerance_summary(passes=20, goal={"pass_fraction": 0.6, "stage": "as_built"}), "loosened spot",
+                   branch="kept")
+        (row,) = tree.mark("kept", "delivery", workspace=self.ws)["criteria_changes"]["studies"]
+        self.assertEqual(row["changes"], [{"path": "method.acceptance.spot_radius.maximum", "before": 0.02,
+                                           "after": 0.05}])
+        # the newest study under the original bound is this line's own first: 10 of 20 again, not the 20 of 20
+        self.assertEqual((row["original_result"]["node_id"], row["original_result"]["same_project"]),
+                         (kept["node_id"], False))
+        self.assertEqual(row["original_result"]["yields"]["as_built"]["passes"], 10)
+
+    def test_changed_light_is_a_change_of_a_study_criteria(self):
+        self.study(tolerance_summary(goal={"pass_fraction": 0.8}))
+        red = tf.radius_project()
+        by_id(red["components"], "instance_id", "SRC")["source_model"]["wavelength_nm"] = 633.0
+        self.project = tf.write_json(self.tmp / "in" / "red.json", red)
+        self.study(tolerance_summary(passes=20, goal={"pass_fraction": 0.8}), "another laser")
+        (row,) = self.delivered()["studies"]
+        self.assertEqual(row["changes"], [{"path": "method.conditions.sources.SRC.wavelength_nm", "before": 780.0,
+                                           "after": 633.0}])
+        self.assertEqual(row["original_result"]["yields"]["as_built"]["passes"], 18)
+
+    def test_the_original_result_is_the_study_with_the_most_samples(self):
+        self.study(tolerance_summary(passes=18, samples=20, goal={"pass_fraction": 0.8}), "first")
+        more = self.study(tolerance_summary(passes=190, samples=200, goal={"pass_fraction": 0.8}), "more samples")
+        self.study(tolerance_summary(passes=19, samples=20, goal={"pass_fraction": 0.7}), "goal lowered")
+        (row,) = self.delivered()["studies"]
+        self.assertEqual([c["path"] for c in row["changes"]], ["yield_goal.pass_fraction"])
+        original = row["original_result"]
+        self.assertEqual((original["node_id"], original["samples"]), (more["node_id"], 200))
+        # 190 / 200: the Wilson 95 % interval (0.910, 0.973) lies above the original goal 0.8
+        self.assertEqual(original["yields"]["as_built"]["status"], "PASS")
+
+    def test_a_goal_without_a_stage_is_the_as_built_one(self):
+        self.study(tolerance_summary(goal={"pass_fraction": 0.9}))
+        self.study(tolerance_summary(passes=17, goal={"pass_fraction": 0.9, "stage": "as_built"}))
+        self.assertEqual(self.delivered()["studies"], [])
+
+    def test_an_unreadable_study_result(self):
+        """A study result that is no tolerance summary is another study's; a missing one is counted only beside a
+        tolerance study, so a tree without one answers as before."""
+        text = self.tmp / "notes.txt"
+        text.write_text("not JSON", encoding="utf-8")
+        tree.commit(str(self.project), artifacts=[f"study.result={text}"], message="sweep notes", workspace=self.ws)
+        missing = self.study({"kind": "opensci-example.sweep-summary"}, "another study")
+        tree.commit(str(self.project), message="delivered", workspace=self.ws)  # a marked node's artifacts must exist
+        before = self.delivered()
+        store = st.open_tree(self.ws)
+        (ref,) = store.read_node(missing["node_id"])["identity"]["artifacts"]
+        store.artifact_path(ref["sha256"], ref["ext"]).unlink()
+        self.assertEqual(self.delivered(), before)
+        self.assertEqual(set(before), {"targets", "conditions", "planes"})
+        self.study(tolerance_summary())
+        found = self.delivered()
+        self.assertEqual((found["studies"], found["studies_unread"]), ([], 1))
+        self.assertNotIn("unread", found)
+
+
+class StudyCriteriaPartsTests(unittest.TestCase):
+    def test_a_repeated_name_keeps_the_list(self):
+        """A compensation objective may name a target twice (study/compensation.py): neither term is dropped."""
+        terms = [{"target": "spot_radius", "goal": 0, "scale": 0.02}, {"target": "spot_radius", "goal": 0, "scale": 1}]
+        self.assertEqual(criteria._by(terms, "target"), terms)
+        self.assertEqual(criteria._by(terms[:1], "target"), {"spot_radius": {"goal": 0, "scale": 0.02}})

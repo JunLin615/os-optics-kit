@@ -10,9 +10,11 @@ states bounds. It counts from the first node that evaluated it. Nothing is judge
 listed like a loosened one.
 
 A tolerance study judges a design by more than its targets: a yield goal (the spec's ``yield_goal``), the compensation
-it solves and its method (the perturbed parameters with their distributions, the samples, the selected targets, the
-generator and the value use). Its node archives the study's summary (``study.result``), so these too are compared:
-the first tolerance study of the requirement against the newest one on the delivered node's line (``studies``).
+it solves and its method (the perturbed parameters with their distributions, the samples, the selected targets with
+their bounds as the studied Project states them, the system aperture and sources it was run with, the generator and the
+value use). Its node archives the study's summary (``study.result``), so these too are compared: the first tolerance
+study of the requirement against the newest one on the delivered node's line (``studies``). A sample count is compared
+too, but the result under the original criteria may come from a study with more samples.
 """
 
 from __future__ import annotations
@@ -84,8 +86,10 @@ def _items(node: dict) -> dict[str, dict]:
 
 
 def _by(items: Any, key: str) -> Any:
-    """A list of objects keyed by their ``key`` member, so that a change is labelled by name, not by place."""
-    if isinstance(items, list) and items and all(isinstance(i, dict) and isinstance(i.get(key), str) for i in items):
+    """A list of objects keyed by their ``key`` member, so that a change is labelled by name, not by place; the list
+    itself where a name is missing or repeated (a compensation objective may name a target twice)."""
+    if isinstance(items, list) and items and all(isinstance(i, dict) and isinstance(i.get(key), str) for i in items) \
+            and len({i[key] for i in items}) == len(items):
         return {i[key]: {k: v for k, v in i.items() if k != key} for i in items}
     return items
 
@@ -112,7 +116,9 @@ def _study_criteria(summary: dict) -> dict:
     for key in ("physical_groups", "cohort"):
         if sampling.get(key) is not None:
             method[key] = sampling[key]
-    return {"yield_goal": None if not isinstance(goal, dict) else {k: goal.get(k) for k in ("pass_fraction", "stage")},
+    if isinstance(goal, dict):  # a goal that names no stage is the as-built one, as a spec's (tolerance_inputs)
+        goal = {"pass_fraction": goal.get("pass_fraction"), "stage": goal.get("stage") or "as_built"}
+    return {"yield_goal": goal if isinstance(goal, dict) else None,
             "compensation": compensation, "method": method, "yields": _yields(summary, block)}
 
 
@@ -145,23 +151,51 @@ def _counts(passes: Any, samples: Any) -> bool:
     return all(isinstance(v, int) and not isinstance(v, bool) for v in (passes, samples)) and 0 <= passes <= samples
 
 
-def _read_study(store: st.TreeStore, node: dict) -> dict | None:
-    """The criteria of the tolerance study a node archives, None when it archives none."""
+def _read_study(store: st.TreeStore, node: dict) -> tuple[dict | None, int]:
+    """The criteria of the tolerance study a node archives (None: none) and how many of its study results could not be
+    read: a missing or corrupt file, or a tolerance summary that is not one. A study result that is no JSON object of
+    that kind is another study's, not an unread one."""
+    unread = 0
     for ref in node["identity"].get("artifacts") or ():
-        if ref.get("role") != STUDY_RESULT:
+        if not isinstance(ref, dict) or ref.get("role") != STUDY_RESULT:
             continue
-        summary = json.loads(store.read_artifact(ref))
+        try:
+            data = store.read_artifact(ref)
+        except (wc.WorkflowError, OSError, KeyError, TypeError):
+            unread += 1
+            continue
+        try:
+            summary = json.loads(data)
+        except (ValueError, RecursionError):  # a text or binary result of another study
+            continue
         if isinstance(summary, dict) and summary.get("kind") == TOLERANCE_SUMMARY:
-            return _study_criteria(summary)
-    return None
+            try:
+                return _study_criteria(summary), unread
+            except (KeyError, TypeError, AttributeError, ValueError):
+                unread += 1
+    return None, unread
 
 
-def _history(store: st.TreeStore, found: sol.Lines, node_ids: list[str]) -> tuple[dict[str, _Entry], int]:
-    """The readable nodes among ``node_ids`` (oldest first) and how many could not be read. A Project is opened only
-    where the node says it changed something a criterion depends on; else it states what its parent's states."""
+def _acceptance(study: dict, stated: _Stated, criteria: dict[str, dict]) -> None:
+    """Add to a study's method what its samples were judged by in the studied Project: the selected targets as it states
+    them (``acceptance``; every target when the summary names none) and the light (``conditions``: the system aperture
+    and the sources). A bound loosened before a later study is so a change of that study's criteria too."""
+    method = study["method"]
+    selected = method.get("selected_targets")
+    names = ([name for name in selected if isinstance(name, str)] if isinstance(selected, list)
+             else list(stated.targets))
+    method["acceptance"] = {name: criteria.get(name) for name in names}
+    method["conditions"] = {"system_aperture": stated.conditions.get("system_aperture"),
+                            "sources": _by(stated.conditions.get("sources"), "source_id")}
+
+
+def _history(store: st.TreeStore, found: sol.Lines, node_ids: list[str]) -> tuple[dict[str, _Entry], int, int]:
+    """The readable nodes among ``node_ids`` (oldest first), how many could not be read and how many of their study
+    results could not be (``_read_study``). A Project is opened only where the node says it changed something a
+    criterion depends on; else it states what its parent's states."""
     marks, provenance = sol.read_marks(store), store.read_provenance()
     out: dict[str, _Entry] = {}
-    unread = 0
+    unread = studies_unread = 0
     for node_id in node_ids:
         try:
             node = store.read_node(node_id)
@@ -174,10 +208,8 @@ def _history(store: st.TreeStore, found: sol.Lines, node_ids: list[str]) -> tupl
         except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError, AttributeError):
             unread += 1
             continue
-        try:
-            study = _read_study(store, node)
-        except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError, AttributeError):
-            study, unread = None, unread + 1  # the node's targets still count; its study is not read
+        study, broken = _read_study(store, node)  # the node's targets count whether or not its study is read
+        studies_unread += broken
         text = edit.get("message")
         if (provenance.get(node_id) or [{}])[0].get("auto") is True:
             # a run recorded it: its label is no reason; a commit that took the node over left one on the milestone
@@ -187,9 +219,12 @@ def _history(store: st.TreeStore, found: sol.Lines, node_ids: list[str]) -> tupl
                     for name, item in items.items()}
         # another node of the same Project: what a metrics file judged there still holds for this one
         kept = parent.criteria if parent is not None and not edit["changes"] else {}
-        out[node_id] = _Entry(node_id, stated, items, {**kept, **reported, **stated.targets}, message,
+        criteria = {**kept, **reported, **stated.targets}
+        if study is not None:
+            _acceptance(study, stated, criteria)
+        out[node_id] = _Entry(node_id, stated, items, criteria, message,
                               (node["identity"].get("project") or {}).get("hash"), study)
-    return out, unread
+    return out, unread, studies_unread
 
 
 def _concerns(pointer: str) -> bool:
@@ -237,7 +272,9 @@ def _study_result(entry: _Entry, goal: dict | None, label: Any) -> dict:
     below, else UNKNOWN (also when some decisions are unknown)."""
     assert entry.study is not None
     stages = [goal["stage"]] if goal else list(entry.study["yields"])
-    out: dict[str, Any] = {"node_id": entry.node_id, "label": label(entry.node_id), "yields": {}}
+    out: dict[str, Any] = {"node_id": entry.node_id, "label": label(entry.node_id),
+                           "samples": entry.study["method"]["samples"], "yields": {}}
+    aim = goal["pass_fraction"] if goal and sol._number(goal["pass_fraction"]) else None
     for stage in stages:
         found = entry.study["yields"].get(stage)
         if found is None:
@@ -247,9 +284,8 @@ def _study_result(entry: _Entry, goal: dict | None, label: Any) -> dict:
         interval = None if found.get("unknown") else wilson(passes, n)
         result = {**found, "fraction": passes / n if n else None, "wilson_95": interval}
         if goal:
-            low, high = (None, None) if interval is None else (interval["low"], interval["high"])
-            result["status"] = ("UNKNOWN" if low is None else "PASS" if low >= goal["pass_fraction"]
-                                else "FAIL" if high < goal["pass_fraction"] else "UNKNOWN")
+            result["status"] = ("UNKNOWN" if interval is None or aim is None else "PASS" if interval["low"] >= aim
+                                else "FAIL" if interval["high"] < aim else "UNKNOWN")
         out["yields"][stage] = result
     if not entry.study["yields"]:
         out["reason"] = "the study ran with zero tolerance: its samples are the nominal design, not a yield"
@@ -288,13 +324,25 @@ def _study_changes(history: dict[str, _Entry], chain: list[_Entry], delivered: _
             {key: entry[key] for key in ("path", "before", "after")}
             for part in STUDY_PARTS for entry in project_diff.diff(original[part], judged_now[part], path=part)])
         row["study"] = {**step(now), "same_project": now.project == delivered.project}
-    # the result under the original: the newest study judged as the first one was, else the first itself
+    # the result under the original: of the studies judged as the first one was (but for the goal and the sample
+    # count), the one with the most samples, the newest on the line among equals; at least the first itself
     same = [entry for entry in [*reversed(line), *reversed(studied)]
-            if {k: v for k, v in _judged(entry.study).items() if k != "yield_goal"}  # type: ignore[arg-type]
-            == {k: v for k, v in original.items() if k != "yield_goal"}]
-    row["original_result"] = {**_study_result(same[0], original["yield_goal"], label),
-                              "same_project": same[0].project == delivered.project}
+            if _like(entry.study) == _like(first.study)]  # type: ignore[arg-type]
+    best = max(same, key=lambda entry: _sample_count(entry.study))  # type: ignore[arg-type]
+    row["original_result"] = {**_study_result(best, original["yield_goal"], label),
+                              "same_project": best.project == delivered.project}
     return [row]
+
+
+def _like(study: dict) -> dict:
+    """What a study judged by, but for its goal and its sample count: two such studies estimate the same yield."""
+    return {"compensation": study["compensation"],
+            "method": {k: v for k, v in study["method"].items() if k != "samples"}}
+
+
+def _sample_count(study: dict) -> int:
+    samples = study["method"]["samples"]
+    return samples if isinstance(samples, int) and not isinstance(samples, bool) else 0
 
 
 def changes(store: st.TreeStore, node_id: str) -> dict:
@@ -309,8 +357,11 @@ def changes(store: st.TreeStore, node_id: str) -> dict:
     ``studies``: only when the history holds a tolerance study (``_study_changes``): its yield goal, compensation
     or method changed (``changes`` with ``path`` under ``yield_goal``, ``compensation`` or ``method``; ``study``: the
     delivered line's study and whether it studied the delivered Project) or the line has no study (``absent``), with
-    the ``nodes`` where that happened and the ``original_result``: the yield of the newest study with the original
-    compensation and method, against the original goal (``_study_result``).
+    the ``nodes`` where that happened and the ``original_result``: the yield of a study with the original
+    compensation and method (its ``acceptance`` and ``conditions`` included) and the most samples, the newest among
+    equals, against the original goal (``_study_result``). ``studies_unread``: study results that could not be read,
+    only when there are any and the history holds a readable tolerance study; a history without one answers as if
+    there were no study results (``node verify`` reports a missing or corrupt artifact).
 
     The history is every node of the requirement up to this one, so a criterion loosened by starting over is found
     too; the workspace-wide tree of an earlier kit may hold unrelated designs, so there it is the node's own line."""
@@ -320,7 +371,7 @@ def changes(store: st.TreeStore, node_id: str) -> dict:
     if not store.design:
         line = sol.line_of(store, found, node_id) or set()
         order = [other for other in order if other in line]
-    history, unread = _history(store, found, [*order, node_id])
+    history, unread, studies_unread = _history(store, found, [*order, node_id])
     result: dict = {"targets": [], "conditions": [], "planes": []}
     if unread:
         result["unread"] = unread
@@ -376,4 +427,6 @@ def changes(store: st.TreeStore, node_id: str) -> dict:
                                 {plane: pair[1] for plane, pair in poses.items()})
     if any(entry.study is not None for entry in entries):
         result["studies"] = _study_changes(history, chain, delivered, found.label)
+        if studies_unread:
+            result["studies_unread"] = studies_unread
     return result
