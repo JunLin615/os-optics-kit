@@ -367,6 +367,23 @@ class ViewerCodeWordingTests(unittest.TestCase):
                 self.assertNotEqual(words[code], code, (locale, code))
                 self.assertEqual(bool(re.search(r"[\u4e00-\u9fff]", words[code])), locale == "zh", (locale, code))
 
+    def test_every_engine_issue_code_is_worded_in_both_languages(self):
+        """Every member of the Engine's ``ErrorCode`` has its own words in the ``issues`` table, which the targets table
+        shows beside a result's issue codes. No code is left out: one the Engine only raises as an input refusal, or does
+        not raise today, is worded too, so a code the Engine adds fails here until it has words in both languages."""
+        import re
+
+        from os_optics.contracts import ErrorCode
+
+        codes = {code.value for code in ErrorCode}
+        for locale in ("en", "zh"):
+            words = _viewer_word_table(locale, "issues")
+            self.assertEqual(sorted(codes - set(words)), [], locale)
+            for code in codes:
+                self.assertNotEqual(words[code], code, (locale, code))
+                self.assertEqual(bool(re.search(r"[\u4e00-\u9fff]", words[code])), locale == "zh", (locale, code))
+        self.assertEqual(set(_viewer_word_table("en", "issues")), set(_viewer_word_table("zh", "issues")))
+
     def test_a_partly_nonpropagating_diffraction_order_is_worded_as_an_issue(self):
         """DIFFRACTIVE_ORDER_NONPROPAGATING is also an issue code (some rays' order fails, not only a path ending),
         and SOURCE_NOT_DERIVED bounds an emission that may not occur."""

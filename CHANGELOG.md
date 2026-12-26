@@ -125,6 +125,13 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- The Viewer words every issue code of the Engine's `ErrorCode` (139 on Engine 0.19.0) in English and Chinese, in the
+  targets table beside a result's codes; it showed most of them as the bare code. Each phrase follows the code's
+  definition in the Engine, and a test fails when the Engine adds a code without words in both languages. (#355)
+- `dfx check` FAB.AOI: the light beside a lens smaller than the beam is matched to the branch that follows it from the
+  first surface after the branch point that is not an observation plane. A monitor plane between that lens and the next
+  one hid the branch: the next lens read a lower bound (`RAYS_NOT_FOLLOWED`) and its far face was not evaluated, although
+  every ray was recorded. (#334)
 - A serving Viewer (`view`) no longer hangs, now and then on a busy machine, when it is sent SIGTERM, Ctrl-C or
   Ctrl-Break: the stop signal's handler could wait forever for a lock the Viewer's own main thread held while it waited
   to be stopped, and the Viewer was then killed with its `--embed` endpoint descriptor left behind. (#337)
