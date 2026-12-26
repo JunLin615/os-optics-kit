@@ -322,6 +322,35 @@ class RaysThatPartFromTheChief(unittest.TestCase):
             self.assertEqual(rows["FAB.AOI.MAX", "B/S2"]["metric"]["state"], EXACT)
             self.assertEqual(rows["FAB.AOI.MAX", "A/S1"]["outcome"], "PASS")  # they never meet the small plate
 
+    def test_an_observation_plane_before_the_lens_does_not_hide_the_branch(self) -> None:
+        """A monitor plane between the bypassed plate and the large lens (issue 334): the branch that follows the light
+        beside the plate records the plane first and the lens behind it, so it is matched from the first surface after
+        the branch point that is not an observation plane, and the lens is measured over every ray."""
+
+        document = bypassed_project()
+        document["observations"].append(lx.observation("monitor", -4.0))
+        with TempDir() as tmp:
+            run_dir = run(document, tmp)
+            rays = json.loads((run_dir / "ray_data.json").read_text(encoding="utf-8"))
+            parted = [r for p in rays["paths"] if p.get("parent_path_id") is None for r in p["pupil"]["rays"]
+                      if r["end"] == "NOT_FOLLOWED"]
+            self.assertEqual({r["next_surface_id"] for r in parted}, {"B/S1"})
+            branch_firsts = {r["surface_ids"][1] for p in rays["paths"] if p.get("parent_path_id")
+                             for r in p["pupil"]["rays"] if len(r["surface_ids"]) > 1}
+            if not branch_firsts:
+                self.skipTest("this Engine does not follow the light beside a lens (before os-optics d1a2aeb)")
+            self.assertIn("observation/monitor", branch_firsts)  # the case of the issue: the plane comes first
+            rows = check(run_dir, tmp / "out")
+            steepest = max(math.degrees(math.asin(math.hypot(*r["points_mm"][0][:2]) / 16.0)) for r in parted)
+            for rule, value in (("FAB.AOI.MAX", steepest), ("FAB.AOI.RANGE", steepest - 20.0)):
+                row = rows[rule, "B/S1"]
+                self.assertEqual((row["metric"]["state"], row["outcome"], row["reason"]),
+                                 (EXACT, "ADVISORY", "LIMIT_NOT_MET"), rule)
+                self.assertAlmostEqual(float(row["metric"]["value"]), value, places=6)
+            self.assertAlmostEqual(float(rows["FAB.AOI.MAX", "B/S1"]["metric"]["value"]), 31.005, places=3)
+            self.assertEqual(rows["FAB.AOI.MAX", "B/S2"]["metric"]["state"], EXACT)
+            self.assertNotEqual(rows["FAB.AOI.MAX", "B/S2"]["outcome"], "NOT_EVALUATED")
+
     def test_a_branch_lacks_what_its_parent_lost(self) -> None:
         def path(path_id: str, parent: str | None, ids: list, rays: tuple = ()) -> dict:
             return {"path_id": path_id, "parent_path_id": parent, "chief": {"surface_ids": ids}, "pupil": {"rays": rays}}
@@ -342,6 +371,13 @@ class RaysThatPartFromTheChief(unittest.TestCase):
         root = path("s", None, [None, "A/S1", "A/S2", "B/S1", "B/S2"], (parted,))
         beside = path("s.0", "s", ["A/S1", "B/S1", "B/S2"], ({"ray_index": 7, "surface_ids": ["A/S1", "B/S1", "B/S2"]},))
         self.assertEqual(incidence._unfollowed(root, faces, set(), incidence._continued([beside])), set())
+        monitored = path("s.0", "s", ["A/S1", "observation/m", "B/S1"],
+                         ({"ray_index": 7, "surface_ids": ["A/S1", "observation/m", "B/S1", "B/S2"]},))
+        self.assertEqual(incidence._unfollowed(root, faces, set(), incidence._continued([monitored])), set())
+        for other in ({"ray_index": 7, "surface_ids": ["A/S1", "observation/m"]},  # only a plane after the branch point
+                      {"ray_index": 7, "surface_ids": ["A/S1", "observation/m", "B/S2"]},):  # then another surface
+            continued = incidence._continued([path("s.0", "s", ["A/S1", "B/S1"], (other,))])
+            self.assertEqual(incidence._unfollowed(root, faces, set(), continued), {"B/S1", "B/S2"}, other)
         for other in ({"ray_index": 8, "surface_ids": ["A/S1", "B/S1"]},  # another pupil sample
                       {"ray_index": 7, "surface_ids": ["A/S1", "B/S2"]},  # not from the surface it was to meet
                       {"ray_index": 7, "surface_ids": ["A/S1"]}):  # ended at the branch point

@@ -42,6 +42,8 @@ ANGLE_ROUNDING_DEG = 1e-9
 _STOPPED = "STOPPED_AT_SURFACE"
 #: The end of a pupil ray that would next reach another surface than its chief ray: the Engine records it no further.
 _PARTED = "NOT_FOLLOWED"
+#: The surface ids the ray document gives an observation plane: ``observation/<observation id>``.
+OBSERVATION_PREFIX = "observation/"
 
 _CONTEXT = ("surface_shape", "material", "element_shape", "outline_diameter_mm", "clear_diameter_mm", "coating_kind")
 _RAYS = ("Rays: the chief ray and the pupil rays of every path in the saved run's ray_data.json, all sources and "
@@ -204,15 +206,23 @@ def air_faces(bodies: Sequence[GlassBody]) -> set[tuple[str, str]]:
     return {(b.element_id, face.surface_id) for b in bodies for face in (b.front, b.back)}
 
 
+def _first_met(surface_ids: Sequence[str | None]) -> str | None:
+    """The surface a branch's ray meets first after the branch point (step 0): the first step that is not an observation
+    plane, which samples the light where it crosses and leaves it unchanged (a monitor between the lens the light passes
+    beside and the next one is recorded before that lens)."""
+
+    return next((i for i in surface_ids[1:] if i and not i.startswith(OBSERVATION_PREFIX)), None)
+
+
 def _continued(branches: Sequence[Mapping[str, Any]]) -> set[tuple[Any, str]]:
     """``(ray index, surface)`` of the pupil rays the ``branches`` of a path record from the surface they meet first after
-    the branch point (step 0 of a branch is that point, its parent's). A ray its path does not follow because it parts
-    from the chief ray -- the light beside a lens smaller than the beam -- goes on in such a branch when the Engine
-    traces that light as a beam of its own: the same pupil sample (``ray_index``), meeting the surface the parent named
-    as the one it would reach next."""
+    the branch point (step 0 of a branch is that point, its parent's; ``_first_met``). A ray its path does not follow
+    because it parts from the chief ray -- the light beside a lens smaller than the beam -- goes on in such a branch when
+    the Engine traces that light as a beam of its own: the same pupil sample (``ray_index``), meeting the surface the
+    parent named as the one it would reach next."""
 
-    return {(ray.get("ray_index"), ray["surface_ids"][1]) for branch in branches
-            for ray in (branch.get("pupil") or {}).get("rays") or () if len(ray.get("surface_ids") or ()) > 1}
+    return {(ray.get("ray_index"), met) for branch in branches for ray in (branch.get("pupil") or {}).get("rays") or ()
+            if (met := _first_met(ray.get("surface_ids") or ())) is not None}
 
 
 def _unfollowed(path: Mapping[str, Any], faces: Mapping[str, _Face], parent: set[str],

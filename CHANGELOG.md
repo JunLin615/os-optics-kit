@@ -125,6 +125,13 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- The Viewer words every issue code of the Engine's `ErrorCode` (139 on Engine 0.19.0) in English and Chinese, in the
+  targets table beside a result's codes; it showed most of them as the bare code. Each phrase follows the code's
+  definition in the Engine, and a test fails when the Engine adds a code without words in both languages. (#355)
+- `dfx check` FAB.AOI: the light beside a lens smaller than the beam is matched to the branch that follows it from the
+  first surface after the branch point that is not an observation plane. A monitor plane between that lens and the next
+  one hid the branch: the next lens read a lower bound (`RAYS_NOT_FOLLOWED`) and its far face was not evaluated, although
+  every ray was recorded. (#334)
 - `export agf` no longer marks a glass `EXACT` when its Schott dn/dT is referred to another temperature than 20 °C: an
   AGF reader takes `CD` relative to air at `TD`'s reference temperature, while the law is relative to air at 20 °C, so the
   glass is `DEGRADED` (`AGF_TD_REFERENCE_AIR`, the index read differs by the change of the index of air, a few 1e-6 for
