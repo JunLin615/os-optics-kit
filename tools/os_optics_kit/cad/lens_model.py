@@ -33,7 +33,8 @@ from typing import Any
 #: ``Outline.shape``: a round part (``half_widths`` = (radius, radius)) or a rectangular part (half widths along X, Y).
 CIRCLE = "CIRCLE"
 RECTANGLE = "RECTANGLE"
-#: ``LensSurface.role``: the surface the light meets first (lower z) and the other one.
+#: ``LensSurface.role``: the element model's first surface (lower z; light meets it first unless the component is mounted
+#: reversed) and the other one.
 FRONT = "FRONT"
 BACK = "BACK"
 #: ``LensPart.status`` of the selected element in the result (set by ``lens_export``).

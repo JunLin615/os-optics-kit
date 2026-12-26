@@ -87,8 +87,9 @@
  * start it), "failed" (it began and did not finish) or "finished"; an optional `reason` code ([A-Z][A-Z0-9_]{0,63}:
  * WORKSPACE_READ_ONLY, BUSY, DECLINED, KIT_UNAVAILABLE or another) and `message` (at most 300 characters, shown as
  * text). A status for an id this page did not send (or after its final state) is ignored, and so is one with another
- * state or for a request sent before the latest challenge (a new challenge, or the end of the authentication, forgets
- * them: the window event "os-optics:recompute-reset"); the page hears the rest as the window event "os-optics:recompute-status" {detail: {request_id, attempt,
+ * state or for a request sent before the latest challenge (a new challenge, or the end of the authentication, which a
+ * timed-out config check also brings, forgets them: the window event "os-optics:recompute-reset"; the card then says
+ * the app may still be recomputing and keeps its button, live-panels.js resetAsks); the page hears the rest as the window event "os-optics:recompute-status" {detail: {request_id, attempt,
  * state, reason, message}}. Without the host action (an older host, a standalone page) the page offers the copyable
  * command only, as before.
  *

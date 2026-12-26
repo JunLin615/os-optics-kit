@@ -127,23 +127,38 @@ def located(error: dict, exc: BaseException) -> dict:
 
 #: This Kit's package: ``exception_where`` names its innermost frame too.
 _KIT_PACKAGE = __name__.split(".")[0]
+#: Packages whose frames are named relative to the package folder, wherever it is installed.
+_FRAME_PACKAGES = frozenset({_KIT_PACKAGE, "os_optics"})
 
 
 def _frame_name(frame) -> str:
-    """``package/module.py:LINE in FUNCTION``: the file relative to the import root it was loaded from (never a
-    folder of the user's), else its bare name. A drive root (``/``, ``C:\\``: the current folder of a program
-    started there) is no import root: relative to it, the name would be the whole path."""
+    """``package/module.py:LINE in FUNCTION``, never a path that names a folder of the user's: a frame of this Kit or
+    of the Engine relative to its package (``os_optics_kit/...``, ``os_optics/...``); another frame relative to the
+    import root it was loaded from when the first folder below that root is a package (``numpy/...``); else its bare
+    file name. An import root that only holds the user's folders (``/home``, ``C:\\Users``, the drive root, the
+    current folder of a script) gives no package, and a name that would contain the home folder's own name is not
+    used."""
     path = Path(frame.filename)
-    roots = []
+    parts = path.parts
+    try:
+        home = Path.home().name
+    except (RuntimeError, KeyError):
+        home = None
+    for index in range(len(parts) - 2, -1, -1):  # the innermost Kit or Engine package folder
+        if parts[index] in _FRAME_PACKAGES:
+            return f"{Path(*parts[index:]).as_posix()}:{frame.lineno} in {frame.name}"
+    names = []
     for entry in sys.path:
         try:
             root = Path(entry or ".").resolve()
             if root.parent == root:
                 continue
-            roots.append(path.resolve().relative_to(root))
+            rel = path.resolve().relative_to(root)
+            if len(rel.parts) > 1 and (root / rel.parts[0] / "__init__.py").is_file() and home not in rel.parts[:-1]:
+                names.append(rel)
         except (OSError, ValueError, RuntimeError):
             continue
-    name = min(roots, key=lambda rel: len(rel.parts)).as_posix() if roots else path.name
+    name = min(names, key=lambda rel: len(rel.parts)).as_posix() if names else path.name
     return f"{name}:{frame.lineno} in {frame.name}"
 
 

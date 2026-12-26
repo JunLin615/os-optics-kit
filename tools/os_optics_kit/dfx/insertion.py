@@ -157,11 +157,13 @@ def _placed(facts: PlanFacts, item_id: str, lift_mm: float = 0.0) -> list[Any] |
 
 def _column(facts: PlanFacts, item_id: str) -> Any | None:
     """The column an item's reserved envelope keeps free below it down to the board top (lab z = 0), as the Engine's
-    ``ReservedEnvelopeV1.reserve_column`` (default true) reserves it: the box around the envelope (``_turned``), from
-    the board up to its bottom. ``None`` without an envelope, with the column not reserved or the envelope on the
-    board. Every ``_turned`` frame keeps the local z axis vertical, so a local z is the lab z less the centre's."""
+    ``ReservedEnvelopeV1.reserve_column`` (default true) reserves it (``assembly_plan.interfaces.envelope_box``): the
+    world-aligned box around the envelope's turned corners, from the board up to its bottom. For a turned envelope
+    (a yaw, a tilt) that box is larger than the envelope's own footprint, and it is the space the Engine keeps.
+    ``None`` without an envelope, with the column not reserved or the envelope on the board."""
 
-    from os_optics.assembly_plan.kernel import YawBox
+    from os_optics.assembly_plan.kernel import Pose, YawBox
+    from os_optics.assembly_plan.kernel.geometry import rotate
 
     item = facts.items[item_id]
     envelope = item.get("envelope")
@@ -169,12 +171,23 @@ def _column(facts: PlanFacts, item_id: str) -> Any | None:
             or not envelope.get("reserve_column", True):
         return None
     lo, hi = _envelope_box(envelope)
-    box = _turned(item_id, lo, hi, item["position_mm"], item["quaternion_wxyz"],
-                  cylinder=envelope["shape"] == "CYLINDER")[0]
-    floor = -float(item["position_mm"][2])
-    if box.lo[2] - floor <= TOUCH_MM:
+    w, x, y, z = (float(v) for v in item["quaternion_wxyz"])
+    q = (w, x, y, z)
+    corners = [rotate(q, (cx, cy, cz)) for cx in (lo[0], hi[0]) for cy in (lo[1], hi[1]) for cz in (lo[2], hi[2])]
+    low = [min(c[k] for c in corners) for k in range(3)]
+    high = [max(c[k] for c in corners) for k in range(3)]
+    px, py, pz = (float(v) for v in item["position_mm"])
+    centre, floor = (px, py, pz), -pz
+    # The column reaches up to the body the Kit counts (``_placed``), never stopping below it: a horizontal cylinder
+    # rolled about its own axis has a box around its turned corners that reaches lower than its exact round body, and
+    # the slab between the two is where the customer's support stands. Every ``_turned`` frame keeps local z vertical.
+    body = _turned(item_id, lo, hi, item["position_mm"], item["quaternion_wxyz"],
+                   cylinder=envelope["shape"] == "CYLINDER")[0]
+    top = max(low[2], float(body.lo[2]))
+    if top - floor <= TOUCH_MM:
         return None
-    return YawBox(f"column:{item_id}", (box.lo[0], box.lo[1], floor), (box.hi[0], box.hi[1], box.lo[2]), box.pose)
+    return YawBox(f"column:{item_id}", (low[0], low[1], floor), (high[0], high[1], top),
+                  Pose(centre, (1.0, 0.0, 0.0, 0.0)))
 
 
 def _skipped(facts: PlanFacts, other_id: str) -> bool:

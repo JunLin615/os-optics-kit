@@ -115,6 +115,10 @@ INTERVENTION_KIND = "os-optics-kit.sensitivity-interventions"
 NOMINAL_ID = "s0000"
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "INCOMPLETE": 2, **opts.EXIT_CODES}
 DEFAULT_THRESHOLD = 0.01
+#: The top-level keys a sensitivity spec may hold (module docstring, ``description`` for notes); any other is reported
+#: (``workflow_common.unknown_keys_warning``), never refused. A --intervene spec has its own keys and refuses others.
+SPEC_KEYS = ("description", "base_project", "design", "configuration", "targets", "parameters",
+             "consistency_threshold", "resolution", "max_evaluations", "value_use")
 #: target changes at or below this fraction of the target's magnitude are treated as floating-point round-off
 ROUNDOFF_RELATIVE = 64 * 2.220446049250313e-16
 STUDY_FILES = ("study.json", "table.csv", "summary.json", "sensitivity.csv", "samples.csv", "sampling.json")
@@ -902,15 +906,16 @@ def main(argv=None):
             if result["status"] in opts.EXIT_CODES:
                 return result
             return node.record_planned(args.out, interventions.compact(result))
+        warning = wc.report_unknown_keys(spec, SPEC_KEYS)
         base = wc.read_json(args.base) if args.base else None
         summary = run_sensitivity(spec, args.out, base=base, base_path=args.base, spec_dir=args.spec.parent,
                                   overwrite=args.overwrite, plots=not args.no_plots, report=not args.no_report,
                                   **opts.execution_arguments(args))
-        if summary["status"] in opts.EXIT_CODES:
-            return summary
-        from .study import node as study_node
+        if summary["status"] not in opts.EXIT_CODES:
+            from .study import node as study_node
 
-        return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
+            summary = study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
+        return {**summary, "spec_warnings": [warning]} if warning is not None else summary
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 

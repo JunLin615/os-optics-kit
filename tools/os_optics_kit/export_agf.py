@@ -22,7 +22,9 @@ micrometres) and ``IT`` (internal transmittance rows). The Project states no the
 dispersion, so ``ED`` is ``0 0 0 0 1``: thermal expansion ignored (``AGF_ED_NOT_STATED``). What a written glass states and
 the file does not (a scalar or extinction loss, scattering, the temperatures its dn/dT holds for) is ``DEGRADED`` and
 named in the loss log; a band narrower than its law's source band is written rounded inward to 1e-6 um
-(``AGF_BAND_ROUNDED``).
+(``AGF_BAND_ROUNDED``). An AGF reader takes CD as the index relative to air at TD's reference temperature, so a dn/dT
+whose reference temperature is not 20 C (the law's reference air) makes the glass ``DEGRADED`` (``AGF_TD_REFERENCE_AIR``):
+the index read differs by the change of the index of air, a few 1e-6 for 5 C.
 
 A Project with a refused glass still gets the file of the others and exits 1; with no glass written, only the loss log
 is written. The file is ASCII with CRLF line ends, the same bytes on every platform.
@@ -161,6 +163,18 @@ def _convention(material: Any) -> str | None:
     return None
 
 
+def _td_reference_shift(reference_temperature_c: Any, nd: str) -> float | None:
+    """About how much the relative index an AGF reader takes from CD differs from the Project's when TD's reference
+    temperature is not the law's reference air (20 C): the reader takes the index relative to air at TD's temperature.
+    ``None`` when the two agree. Air's refractivity (about 2.7e-4 at 20 C) scales with 1/T at a fixed pressure."""
+
+    t0 = Decimal(reference_temperature_c)
+    if t0 == REFERENCE_AIR[0]:
+        return None
+    n = float(nd) if Decimal(nd) > 1 else 1.0
+    return abs(n * 2.7e-4 * float(t0 - REFERENCE_AIR[0]) / (273.15 + float(t0)))
+
+
 def _nominal(material: Any, codes: dict) -> tuple[str, str, str, bool]:
     """n_d, V_d and the glass code of the NM line (the law at the d, F and C air lines), and whether the lines are
     inside the law's source band."""
@@ -239,6 +253,14 @@ def _record(material: Any, name: str, codes: dict) -> tuple[list[str] | None, li
         if thermo.kind == "SCHOTT_DN_DT":
             lines.append("TD " + " ".join(_text(getattr(thermo, k)) for k in ("d0", "d1", "d2", "e0", "e1", "lambda_tk_um",
                                                                               "reference_temperature_c")))
+            shift = _td_reference_shift(thermo.reference_temperature_c, nd)
+            if shift is not None:
+                entries.append(_entry("AGF_TD_REFERENCE_AIR", "DEGRADED", mid, "thermo_optic.reference_temperature_c",
+                                      f"{name}: TD states the reference temperature {thermo.reference_temperature_c} C, "
+                                      "and an AGF reader takes CD as the index at that temperature relative to air at "
+                                      f"that temperature, while the Project's law is relative to air at 20 C; the index "
+                                      f"it reads differs by about {shift:.1e} (the change of the index of air), and the "
+                                      "coefficients are not refitted"))
             if thermo.valid_temperature_c is not None:
                 entries.append(_entry("AGF_FIELD_NOT_WRITTEN", "DEGRADED", mid, "thermo_optic.valid_temperature_c",
                                       f"{name}: TD states no temperature interval; the Project's dn/dT holds for "

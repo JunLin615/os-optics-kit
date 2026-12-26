@@ -263,7 +263,7 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 | `material` | a designation text, or `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`, `centre_thickness_tolerance` | a number (± mm) or `{"plus": , "minus": }` (mm); a rectangle's applies to both widths |
 | `centering` | ISO 10110-6 `4/` text |
-| `surfaces.S1` ..., `surfaces.front`, `surfaces.back` | per surface, by the Project's surface id or by face (`front`: the surface light meets first; `back`: the other; one surface under one key only): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness`, `diffractive_tolerance` (a text such as `depth ±5 %, zone radii ±2 µm`, for a diffractive surface only) |
+| `surfaces.S1` ..., `surfaces.front`, `surfaces.back` | per surface, by the Project's surface id or by face (`front`: the element model's first surface, which light meets first unless the component is mounted reversed; `back`: the other; one surface under one key only): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness`, `diffractive_tolerance` (a text such as `depth ±5 %, zone radii ±2 µm`, for a diffractive surface only) |
 | `notes` | texts printed under the notes |
 
 ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
@@ -424,7 +424,9 @@ system or a lens record with `cad export`. The rows are keyed by component insta
 components changes; the part ID stays. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`.
 `--pdf` writes `manufacturing.md` typeset on A4 landscape pages as `manufacturing.pdf`. It needs matplotlib (`pip install
 "os-optics-kit[plot]"`, checked before anything is written). Every text is in one monospaced font: a column is as wide as its
-longest cell or wraps, and a table that runs over a page repeats its header. A character the font does not hold, such as a
+longest cell or wraps, and a table that runs over a page repeats its header. A table with more columns than a
+page holds is printed in parts, each with the first column and a line naming its columns; a paragraph or row taller
+than a page goes on on the next. A character the font does not hold, such as a
 Chinese name, prints as `?` and is listed in the loss log as `PDF_CHARACTER_REPLACED`.
 
 With `--tolerance STUDY_DIR`, and optionally `--sensitivity STUDY_DIR`, each element also lists the parameters of a
@@ -452,6 +454,7 @@ written. `loss-log.json` lists each glass with its AGF name and formula:
 | `AGF_LAW_UNREPRESENTABLE` (refused) | a constant index, a table, a temperature Sellmeier law, a Sellmeier law of more than three terms or a power series with other exponents |
 | `AGF_MEDIUM_UNREPRESENTABLE` (refused) | a crystal or a gradient index |
 | `AGF_BAND_ROUNDED` | the glass's band is narrower than its law's source band: `LD` states it rounded inward to 1e-6 µm |
+| `AGF_TD_REFERENCE_AIR` | the dn/dT's reference temperature is not 20 °C: an AGF reader takes `CD` relative to air at `TD`'s temperature, while the law is relative to air at 20 °C, so the index read differs by the change of the index of air (a few 1e-6 for 5 °C); the coefficients are not refitted |
 | `AGF_FIELD_NOT_WRITTEN` | a scalar or extinction loss, scattering, or the temperatures a dn/dT holds for, which AGF does not state |
 | `AGF_ED_NOT_STATED` | the Project states no thermal expansion, density or partial dispersion: `ED 0 0 0 0 1`, thermal expansion ignored |
 

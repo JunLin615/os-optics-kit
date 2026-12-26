@@ -87,6 +87,10 @@ from .study import aggregate as agg, execute as ex, keep, options as opts, reque
 PROG = "os-optics-kit sweep"
 KIND = "opensci-example.parameter-sweep"
 PLACEHOLDER = "$value"
+#: The top-level keys a sweep spec may hold (module docstring, ``description`` for notes); any other is reported
+#: (``workflow_common.unknown_keys_warning``), never refused.
+SPEC_KEYS = ("description", "base_project", "configuration", "parameters", "max_evaluations", "targets", "constraints",
+             "objective", "derived", "stop_on", "value_use")
 KNOWN_UNITS = ("nm", "um", "µm", "mm", "m", "deg", "rad", "mrad", "urad", "W", "mW", "uW")
 DERIVED_OPS = ("add", "sub", "mul", "div", "abs", "abs_diff")
 TOP_ROWS = 5
@@ -566,16 +570,17 @@ def main(argv=None):
         opts.add_execution_options(parser)
         args = parser.parse_args(argv)
         spec = wc.read_json(args.spec)
+        warning = wc.report_unknown_keys(spec, SPEC_KEYS)
         base_path = args.base or (args.spec.parent / spec["base_project"] if spec.get("base_project") else None)
         if base_path is None:
             raise wc.WorkflowError("SPEC_INVALID", "give base_project in the spec or --base")
         summary = run_sweep(spec, args.out, base=wc.read_json(base_path), base_path=base_path,
                             overwrite=args.overwrite, **opts.execution_arguments(args))
-        if summary["status"] in opts.EXIT_CODES:
-            return summary
-        from .study import node as study_node
+        if summary["status"] not in opts.EXIT_CODES:
+            from .study import node as study_node
 
-        return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
+            summary = study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
+        return {**summary, "spec_warnings": [warning]} if warning is not None else summary
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 

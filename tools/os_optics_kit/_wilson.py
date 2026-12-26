@@ -16,8 +16,8 @@ def _count(value):
 
 
 def wilson(passes, n, z=Z95):
-    """``{"low", "high"}`` of the Wilson score interval (``DEFINITIONS``), or None for n = 0; ``passes`` and ``n``
-    must be counts with ``0 <= passes <= n`` (ValueError otherwise)."""
+    """``{"low", "high"}`` of the Wilson score interval (as ``export_tolerance.DEFINITIONS["wilson_95"]`` states it), or
+    None for n = 0; ``passes`` and ``n`` must be counts with ``0 <= passes <= n`` (ValueError otherwise)."""
     if not (_count(passes) and _count(n) and passes <= n):
         raise ValueError(f"wilson: passes and n must be integer counts with 0 <= passes <= n, got passes={passes!r}, "
                          f"n={n!r}")

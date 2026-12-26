@@ -281,7 +281,7 @@ def test_every_new_text_of_the_card_has_a_chinese_entry():
               "The recomputation {a} has no current result either.",
               "Recompute to see the beam and make a figure: in the app, or with this command in a terminal or from your "
               "assistant. It makes a new run and keeps this record."}
-    assert len(texts) == 18
+    assert len(texts) == 19
     for text in texts:
         assert f"'{text}'" in js, text
         assert f"'{text}':" in i18n, text
@@ -308,3 +308,29 @@ def test_an_answer_before_the_request_is_known_is_an_earlier_ones_and_a_started_
         "sent", "sent", "started", "started", "lost"), out
     assert out["said"][3:5] == ["p.f-host-said:The app said it started, but no new run has appeared. Try again, or copy "
                                 "the command.", "button.f-host:Recompute in the app"], out["said"]
+
+
+def test_a_reset_connection_keeps_the_button_and_says_the_app_may_still_be_recomputing():
+    """PR #331 follow-up. The bridge forgets its requests on any end of the authentication, a transient
+    /api/embed/config timeout too, while the workbench may still be running the recomputation: the card says so and
+    keeps the button available (the viewer decides), an answer to the forgotten request is not taken, the asks that
+    had ended are forgotten as before, and a recomputation that then appears and ends still closes the ask."""
+    out = _panels("""
+      const b = att(2, '/w/b');
+      const box = (ask) => flat(P.helpBox('Why.', 'What to do.', {state: 'ready', command: 'c'}, {ask, press() {}}, null));
+      P.askHost(a1); await settle();
+      P.heard({request_id: 'r1', attempt: 'z/1', state: 'started'});
+      hostId = 'r2'; P.askHost(b); await settle();
+      P.heard({request_id: 'r2', attempt: 'z/2', state: 'refused'});   // ended: forgotten at the reset
+      P.resetAsks();
+      const kept = Object.keys(P.asks), state = P.asks['z/1'].state, featKey = P.feat.key;
+      P.heard({request_id: 'r1', attempt: 'z/1', state: 'failed'});  // the forgotten request's late word
+      const late = P.hostAsk(a1, 500, null).state, later = P.hostAsk(a1, 5000, null).state;
+      const said = box(P.hostAsk(a1, 5001, null));
+      const again = att(3, '/w/old-recomputed');
+      const closed = P.hostAsk(a1, 5002, again).state;
+      done({kept, state, featKey, late, later, said, closed});""")
+    assert (out["kept"], out["state"], out["featKey"]) == (["z/1"], "reset", ""), out
+    assert (out["late"], out["later"], out["closed"]) == ("reset", "reset", "finished"), out
+    assert out["said"][3:5] == ["p.f-host-said:The connection to the app was reset; it may still be recomputing. "
+                                "Check before pressing again.", "button.f-host:Recompute in the app"], out["said"]

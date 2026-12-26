@@ -58,9 +58,10 @@ def _live_feed(name: str, rest: list[str]):
 
 #: The commands whose work may import matplotlib, in this process or in the worker processes they start: only these
 #: get a matplotlib folder this process may write (``_mplconfig.prepare``), so that no other command makes one
-#: (``tests/test_mplconfig.py`` checks the list against the modules' imports).
+#: (``tests/test_mplconfig.py`` checks the list against the modules' imports). ``export`` is not one: of its
+#: subcommands only ``manufacturing --pdf`` draws, and it prepares itself (``export_manufacturing._pdf_module``).
 MATPLOTLIB_COMMANDS = frozenset({"plot", "sensitivity", "tolerance", "measurements", "sfr", "study", "image", "mtf",
-                                 "export", "present"})
+                                 "present"})
 
 
 # subcommand: (module, one-line summary). Keep in step with skills.json (each tool has a reference page

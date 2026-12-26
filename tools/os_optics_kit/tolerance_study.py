@@ -119,10 +119,8 @@ from copy import deepcopy
 import csv
 import io
 from pathlib import Path
-import sys
 import time
 
-from . import _output
 from . import workflow_common as wc
 from . import sweep_parameters as sweep
 from . import sensitivity_analysis as sa
@@ -744,11 +742,7 @@ def compact(summary, limit=5):
 def spec_warning(spec):
     """``{"code": "SPEC_UNKNOWN_KEYS", ...}`` for a spec with top-level keys the tool does not read (a misspelt key,
     or a key of another tool, such as ``yield_target`` for ``yield_goal``: it has no effect), else None."""
-    unknown = sorted(str(key) for key in spec if key not in SPEC_KEYS) if isinstance(spec, dict) else []
-    if not unknown:
-        return None
-    return {"code": "SPEC_UNKNOWN_KEYS", "message": f"the spec has key(s) this tool does not read, which have no "
-            f"effect: {', '.join(unknown)}; known: {', '.join(SPEC_KEYS)}", "unknown": unknown, "known": list(SPEC_KEYS)}
+    return wc.unknown_keys_warning(spec, SPEC_KEYS)
 
 
 def main(argv=None):
@@ -781,9 +775,7 @@ def main(argv=None):
         if args.spec is None or args.out is None:
             raise wc.WorkflowError("BAD_ARGUMENT", "give SPEC.json and --out STUDY_DIR, or --verify-seed STUDY_DIR")
         spec = wc.read_json(args.spec)
-        warning = spec_warning(spec)
-        if warning is not None:
-            _output.print_json({"warning": warning}, sys.stderr)
+        warning = wc.report_unknown_keys(spec, SPEC_KEYS)
         base = wc.read_json(args.base) if args.base else None
         summary = run_tolerance(spec, args.out, base=base, base_path=args.base, spec_dir=args.spec.parent,
                                 overwrite=args.overwrite, seed=args.seed, samples=args.samples,

@@ -172,6 +172,23 @@ class ExportAgfTests(unittest.TestCase):
         # the display name CAF2 is taken by the fixture's glass: the second one is named by its material id
         self.assertEqual({m["material_id"]: m["name"] for m in log["materials"] if m["written"]}["THERMO"], "THERMO")
 
+    def test_a_dn_dt_at_another_reference_temperature_is_degraded(self):
+        """AGF takes CD relative to air at TD's reference temperature: a dn/dT referred to 25 C on a law relative to air
+        at 20 C states another index there, so the glass is DEGRADED, not EXACT; at 20 C nothing is said."""
+        warm = glass("WARM_TD", thermo_optic={**THERMO, "reference_temperature_c": "25", "valid_temperature_c": None})
+        cool = glass("COOL_TD", thermo_optic={**THERMO, "valid_temperature_c": None})
+        code, reply, err = _export(self.write("td.json", project_with(warm, cool)), self.temp / "td")
+        self.assertEqual((code, err, reply["status"], reply["export_status"]), (0, "", "EXPORTED", "DEGRADED"))
+        self.assertIn("AGF_TD_REFERENCE_AIR", reply["degraded"])
+        log = json.loads((self.temp / "td" / "loss-log.json").read_text(encoding="utf-8"))
+        flagged = [e for e in log["entries"] if e["code"] == "AGF_TD_REFERENCE_AIR"]
+        self.assertEqual([(e["status"], e["where"], e["field"]) for e in flagged],
+                         [("DEGRADED", "WARM_TD", "thermo_optic.reference_temperature_c")])
+        shift = float(flagged[0]["detail"].split("about ")[1].split()[0])
+        self.assertTrue(4e-6 < shift < 9e-6, shift)  # n ~ 1.43, air's refractivity ~ 2.7e-4 x 5 / 298
+        found = records((self.temp / "td" / ea.AGF_NAME).read_bytes().decode("ascii"))
+        self.assertEqual((found["WARM_TD"]["TD"][-1], found["COOL_TD"]["TD"][-1]), ("25", "20"))
+
     def test_without_a_glass_to_write_only_the_loss_log_is_written(self):
         document = project_with()
         for material in document["model_materials"]:  # vacuum wavelengths and absolute indices: not the AGF convention

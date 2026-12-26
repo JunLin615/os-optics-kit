@@ -276,7 +276,9 @@ Marking a design delivered compares it with the goal of the requirement's first 
 A top-level spec key that the tool does not read (a misspelt `"yield_target"`, or a key of another tool) has no
 effect. It is not refused, so a spec that carries notes of its own still runs, but `os-optics-kit tolerance` names it
 in one `{"warning": {"code": "SPEC_UNKNOWN_KEYS", "unknown": [...], "known": [...]}}` line on stderr and in
-`spec_warnings` on stdout. Check that warning before reading the study's results.
+`spec_warnings` on stdout. `os-optics-kit sweep` and `os-optics-kit sensitivity` do the same for their own keys (a
+`--intervene` spec of `sensitivity` refuses an unknown key instead). Check that warning before reading the study's
+results.
 
 To select focus once per unit and object distance, see [Focus and acceptance by condition](locked-focus.md).
 The optional `conditions` mode keeps optical and assembly verdicts separate and uses a separate run budget per

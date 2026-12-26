@@ -391,8 +391,34 @@ class FrameNameTests(unittest.TestCase):
             drive = Path(Path(tmp).resolve().anchor)
             with patch.object(sys, "path", ["", str(drive)]), patch("os.getcwd", return_value=str(drive)):
                 self.assertEqual(result_summary._frame_name(frame), "bug.py:2 in main")
-            with patch.object(sys, "path", [str(drive), str(user.parent)]):
+            with patch.object(sys, "path", [str(drive), str(user.parent)]):  # proj is no package: its bare name
+                self.assertEqual(result_summary._frame_name(frame), "bug.py:2 in main")
+            (user / "__init__.py").write_text("", encoding="utf-8")
+            with patch.object(sys, "path", [str(drive), str(user.parent)]):  # a package: relative to its root
                 self.assertEqual(result_summary._frame_name(frame), "proj/bug.py:2 in main")
+
+    def test_a_root_above_the_users_folder_names_no_user(self):
+        """Failed before: an import root that is a parent of a user's folder (``/home``, ``C:\\Users``) named the frame
+        ``someuser/proj/bug.py``. A Kit or Engine frame is named relative to its package, wherever it is."""
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            homes = Path(tmp).resolve() / "home"
+            user = homes / "someuser" / "proj"
+            user.mkdir(parents=True)
+            (user / "bug.py").write_text("x = 1\n", encoding="utf-8")
+            (user / "__init__.py").write_text("", encoding="utf-8")
+            frame = SimpleNamespace(filename=str(user / "bug.py"), lineno=2, name="main")
+            with patch.object(sys, "path", [str(homes)]):
+                self.assertEqual(result_summary._frame_name(frame), "bug.py:2 in main")
+            with patch.object(sys, "path", [str(homes / "someuser")]), \
+                    patch.object(Path, "home", return_value=Path("/elsewhere/proj")):  # the home folder's own name
+                self.assertEqual(result_summary._frame_name(frame), "bug.py:2 in main")
+            for package in ("os_optics_kit", "os_optics"):
+                inside = homes / "someuser" / "venv" / package / "viewer" / "x.py"
+                frame = SimpleNamespace(filename=str(inside), lineno=7, name="f")
+                with self.subTest(package), patch.object(sys, "path", [str(homes)]):
+                    self.assertEqual(result_summary._frame_name(frame), f"{package}/viewer/x.py:7 in f")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ import math
 from pathlib import Path
 
 from . import _version, tolerance_binds as tb, workflow_common as wc
-from ._wilson import Z95, wilson  # noqa: F401  (re-exported: the report and tree.criteria use it)
+from ._wilson import wilson
 
 TOLERANCE_KIND = "opensci-example.tolerance-study-summary"
 SENSITIVITY_KIND = "opensci-example.sensitivity-summary"

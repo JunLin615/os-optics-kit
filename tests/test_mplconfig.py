@@ -215,16 +215,52 @@ def _imports(path: Path, module: str) -> tuple[set[str], bool]:
     return names, matplotlib
 
 
-def matplotlib_commands() -> set[str]:
-    """The commands whose module imports matplotlib, itself or through the Kit modules it imports. ``_engine`` is left
-    out: its ``require_matplotlib`` only checks the plot extra for a command that draws."""
+def _module_paths() -> dict[str, Path]:
     root = TOOLS / "os_optics_kit"
-    modules = {}
+    out = {}
     for path in root.rglob("*.py"):
         parts = path.relative_to(TOOLS).with_suffix("").parts
-        modules[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = path
-    graph = {name: _imports(path, name) for name, path in modules.items()}
+        out[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = path
+    return out
+
+
+#: Modules that draw but that each Kit module importing them imports only after its own ``_mplconfig.prepare()``
+#: (``prepares_before_importing`` checks it): a command reaching matplotlib only through them prepares where it draws,
+#: so it is not in ``cli.MATPLOTLIB_COMMANDS`` (kit#213: ``export`` draws only for ``manufacturing --pdf``).
+PREPARED_WHERE_IMPORTED = {"os_optics_kit.export_pdf": "os_optics_kit.export_manufacturing"}
+
+
+def prepares_before_importing(path: Path, target: str) -> bool:
+    """Whether every import of ``target`` (``from . import name``) in the module at ``path`` comes after a call of
+    ``_mplconfig.prepare()`` in the same function, and there is at least one such import."""
+    import ast
+
+    name = target.rpartition(".")[2]
+    found = False
+    for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+            continue
+        prepared = False
+        for node in function.body:
+            for inner in ast.walk(node):
+                if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute) and inner.func.attr == "prepare"
+                        and isinstance(inner.func.value, ast.Name) and inner.func.value.id == "_mplconfig"):
+                    prepared = True
+            if isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names):
+                if not prepared:
+                    return False
+                found = True
+    return found
+
+
+def matplotlib_commands() -> set[str]:
+    """The commands whose module imports matplotlib, itself or through the Kit modules it imports. ``_engine`` is left
+    out: its ``require_matplotlib`` only checks the plot extra for a command that draws; so are the modules of
+    ``PREPARED_WHERE_IMPORTED``, whose importers prepare first."""
+    graph = {name: _imports(path, name) for name, path in _module_paths().items()}
     graph["os_optics_kit._engine"] = (graph["os_optics_kit._engine"][0], False)
+    for module in PREPARED_WHERE_IMPORTED:
+        graph[module] = (graph[module][0], False)
 
     def draws(name: str, seen: set[str]) -> bool:
         if name in seen:
@@ -234,6 +270,24 @@ def matplotlib_commands() -> set[str]:
         return matplotlib or any(draws(other, seen) for other in names if other in graph)
 
     return {command for command, (module, _) in cli.COMMANDS.items() if draws(f"os_optics_kit.{module}", set())}
+
+
+class PreparedWhereImportedTests(unittest.TestCase):
+    def test_the_listed_modules_are_imported_only_after_prepare(self):
+        """Each module of ``PREPARED_WHERE_IMPORTED`` is imported by its listed importer only, after ``prepare``."""
+        for module, importer in PREPARED_WHERE_IMPORTED.items():
+            path = TOOLS.joinpath(*importer.split(".")).with_suffix(".py")
+            self.assertTrue(prepares_before_importing(path, module), f"{importer} imports {module} before prepare")
+            importers = {name for name, path in _module_paths().items() if module in _imports(path, name)[0]}
+            self.assertEqual(importers, {importer})
+
+    def test_manufacturing_pdf_prepares_before_it_draws(self):
+        from os_optics_kit import export_manufacturing
+
+        calls = []
+        with mock.patch.object(_mplconfig, "prepare", lambda: calls.append("prepare")):
+            module = export_manufacturing._pdf_module()
+        self.assertEqual((calls, module.__name__), (["prepare"], "os_optics_kit.export_pdf"))
 
 
 class CliTests(unittest.TestCase):
@@ -258,7 +312,8 @@ class CliTests(unittest.TestCase):
         """kit#213. Failed before: every command ran ``prepare``, so where no default matplotlib folder could be made
         a host-bound ``mode show`` or ``requirement list`` made ``<workspace>/.os-optics/cache/matplotlib``."""
         self.assertEqual(set(cli.MATPLOTLIB_COMMANDS), matplotlib_commands())
-        for argv in (["mode", "show"], ["skills", "list"], ["fans", "--help"]):
+        for argv in (["mode", "show"], ["skills", "list"], ["fans", "--help"], ["export", "zmx", "--help"],
+                     ["export", "tolerance-report", "--help"]):
             with self.subTest(argv[0]):
                 self.assertNotIn("prepare", self.order(argv))
 

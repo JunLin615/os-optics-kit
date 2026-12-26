@@ -160,6 +160,47 @@ class Regions(unittest.TestCase):
         self.assertEqual(aside["plan:r0002/access:M1-knobs"].value, Decimal(0))
 
     @requires_engine
+    def test_the_column_below_a_turned_envelope_is_the_engines_world_aligned_box(self) -> None:
+        """PR #338 follow-up. Failed before: the column below a yawed envelope was its exact yawed footprint, while the
+        Engine (``assembly_plan.interfaces.envelope_box``) reserves the world-aligned box around the turned corners. A
+        10 mm cube at x 20 turned 45 degrees: its footprint is a diamond (half diagonal 7.07 mm), the column the square
+        x 12.93 to 27.07, y -7.07 to 7.07; a region in the square's corner, outside the diamond, reaches into it."""
+        half = math.radians(45.0) / 2.0
+        yaw = (math.cos(half), 0.0, 0.0, math.sin(half))
+        cube = {"shape": "BOX", "frame": "COMPONENT_LOCAL", "basis": "CATALOG_DESIGN_GEOMETRY", "reserve_column": True,
+                "min_mm": [-5.0, -5.0, -5.0], "max_mm": [5.0, 5.0, 5.0]}
+
+        def facts(rotation):
+            return plan(**chain(1, 0.0, 2), **{"cmp-1": component(20.0, 400.0, 1, cube, rotation)}, hardware=HARDWARE)
+
+        column = insertion._column(facts(yaw), "cmp-1")
+        self.assertEqual([round(v, 6) for v in (*column.lo[:2], *column.hi[:2])],
+                         [round(v, 6) for v in (-5 * math.sqrt(2), -5 * math.sqrt(2), 5 * math.sqrt(2), 5 * math.sqrt(2))])
+        self.assertEqual((column.pose.rotation, column.lo[2], column.hi[2]), ((1.0, 0.0, 0.0, 0.0), -400.0, -5.0))
+        corner = region(box_mm={"min": ["13", "4", "0"], "max": ["14", "5", "40"]})
+        row = access(facts(yaw), corner)["plan:r0002/access:M1-knobs"]
+        self.assertEqual([f["code"] for f in row.details["findings"]], ["CUSTOMER_SUPPORT_NOT_KNOWN"])
+        self.assertEqual(access(facts(IDENTITY), corner)["plan:r0002/access:M1-knobs"].value, Decimal(0))  # x 15 to 25
+
+    @requires_engine
+    def test_the_column_reaches_up_to_a_rolled_horizontal_cylinder(self) -> None:
+        """PR #351 review. Failed before: a 20 mm cylinder with its axis turned to lab +x and rolled 45 degrees about
+        it has a box around its turned corners reaching 14.14 mm below its axis, while its round body (the box the Kit
+        counts) reaches 10 mm: the column stopped at -14.14 mm and left the slab under the body unreserved."""
+        a, b = AXIS_ALONG_X, (math.cos(math.pi / 8), 0.0, 0.0, math.sin(math.pi / 8))
+        rolled = (a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+                  a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+                  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+                  a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0])
+        facts = plan(**chain(1, 0.0, 2), **{"cmp-1": component(20.0, 400.0, 1, cylinder(20.0, -5.0, 5.0), rolled)},
+                     hardware=HARDWARE)
+        column = insertion._column(facts, "cmp-1")
+        body = insertion._placed(facts, "cmp-1")[0]
+        self.assertAlmostEqual(column.hi[2], body.lo[2], places=9)
+        self.assertAlmostEqual(column.hi[2], -10.0, places=6)
+        self.assertEqual(column.lo[2], -400.0)
+
+    @requires_engine
     def test_a_region_on_a_customer_part_that_reaches_its_own_column_is_open(self) -> None:
         # a hand region below the customer part itself (x 17 to 23, z 200 to 390) lies in the column its own
         # support needs: the part's body is not in the way, the support may be

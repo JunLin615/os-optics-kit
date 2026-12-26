@@ -177,7 +177,8 @@
     'WORKSPACE_READ_ONLY': 'The app may not write to this workspace, so it cannot start a new run here. Copy the command and run it where the workspace can be written.',
     'BUSY': 'The app is busy with another run. Try again when it is done, or copy the command.',
     'DECLINED': 'The recomputation was not started.',
-    'KIT_UNAVAILABLE': 'The app has no Kit to run it with. Copy the command instead.'
+    'KIT_UNAVAILABLE': 'The app has no Kit to run it with. Copy the command instead.',
+    'reset': 'The connection to the app was reset; it may still be recomputing. Check before pressing again.'
   };
   function hostSaid(ask) {
     if (!ask) return '';
@@ -396,8 +397,8 @@
     this.asks = Object.create(null);
     var self = this;
     window.addEventListener('os-optics:recompute-status', function (e) { self.heard(e.detail); });
-    // a new authentication (or its end): the workbench answers nothing asked before it, so every ask is forgotten
-    window.addEventListener('os-optics:recompute-reset', function () { self.asks = Object.create(null); self.feat.key = ''; });
+    // a new authentication (or its end): the workbench answers nothing asked before it (resetAsks)
+    window.addEventListener('os-optics:recompute-reset', function () { self.resetAsks(); });
     this.recentKey = '';
     this.numsKey = '';
     this.slotH = 0;
@@ -755,6 +756,20 @@
     if (!ask || !ask.id || ask.id !== d.request_id) return;
     ask.state = d.state; ask.reason = d.reason || null; ask.message = d.message || ''; ask.since = null;
   };
+  // the bridge forgot every request it sent (a new authentication or its end, which a timed-out config check also
+  // brings): no answer to them comes any more. An ask the workbench may still be running ('sent', 'started') becomes
+  // 'reset': the card says the app may still be recomputing and keeps the button, so that a press is the viewer's
+  // informed choice; the asks that had ended are forgotten
+  Panels.prototype.resetAsks = function () {
+    var asks = this.asks, kept = Object.create(null);
+    Object.keys(asks).forEach(function (k) {
+      var ask = asks[k];
+      if (ask.state === 'sent' || ask.state === 'started')
+        kept[k] = { id: null, state: 'reset', at: ask.at, since: null, reason: null, message: '', after: ask.after };
+    });
+    this.asks = kept;
+    this.feat.key = '';
+  };
   // asks the workbench to recompute `a` (the viewer's press): the card says what came of it
   Panels.prototype.askHost = function (a) {
     var C = this.ctx.caseOf(a), last = 0;
@@ -776,7 +791,7 @@
     if (!ask) return null;
     if (ask.at === null) ask.at = t;
     if (ask.since === null) ask.since = t;   // when its last word was heard
-    var open = ask.state === 'sent' || ask.state === 'started';
+    var open = ask.state === 'sent' || ask.state === 'started' || ask.state === 'reset';
     var newer = !!again && again.n > ask.after;
     if (open && newer && !this.ctx.isRunning(again)) ask.state = 'finished';
     else if (ask.state === 'sent' && t - ask.at > HOST_ANSWER_S) ask.state = 'silent';

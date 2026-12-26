@@ -656,8 +656,11 @@ def _preview_owner() -> dict[str, Any]:
     from ..live.registry import process_namespace
     from ..study.store import process_state
 
-    return {"pid": os.getpid(), "started": process_state(os.getpid())[1], "host": socket.gethostname(),
-            "process_namespace": process_namespace()}
+    owner = {"pid": os.getpid(), "started": process_state(os.getpid())[1], "host": socket.gethostname()}
+    namespace = process_namespace()
+    if namespace is not None:  # unknown (no /proc): left out, and the folder is judged as an older Kit's
+        owner["process_namespace"] = namespace
+    return owner
 
 
 def _owner_ended(owner: Any) -> bool:
@@ -680,12 +683,27 @@ def _owner_ended(owner: Any) -> bool:
     return not alive or (token is not None and started is not None and token != started)
 
 
+def _owner_running(owner: Any) -> bool:
+    """Whether the process a record of this machine that names no namespace names may still be its Viewer: its id is
+    a running process with the recorded start (or one that cannot be compared). False when no id is recorded."""
+    from ..study.store import process_state
+
+    pid = owner.get("pid") if isinstance(owner, dict) else None
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        return False
+    alive, token = process_state(pid)
+    started = owner.get("started")
+    return alive and (token is None or started is None or token == started)
+
+
 def sweep_previews(temp_dir: str | os.PathLike | None = None, *, now: float | None = None) -> list[Path]:
     """Remove the preview folders of tree Viewers that have ended (module docstring) from ``temp_dir`` (default: the
     temporary folder previews are made in): one whose owner record names a Viewer process of this machine and process
-    namespace that is gone, and one of an older Kit, with no owner record or one of this machine that names no
-    namespace, when neither it nor anything directly in it changed for LEGACY_PREVIEW_AGE_S. A folder of a running Viewer, of another machine
-    or namespace or of another user (unreadable) is left. Never raises; returns the folders removed."""
+    namespace that is gone, and one of an older Kit or of a Viewer whose namespace was unknown (no owner record, or one
+    of this machine that names no namespace or ``null``) when neither it nor anything directly in it changed for
+    LEGACY_PREVIEW_AGE_S and the process the record names, if any, is not running (an idle Viewer of an older Kit
+    keeps its folder). A folder of a running Viewer, of another machine or namespace or of another user (unreadable)
+    is left. Never raises; returns the folders removed."""
     removed: list[Path] = []
     now = time.time() if now is None else now
     try:
@@ -702,12 +720,12 @@ def sweep_previews(temp_dir: str | os.PathLike | None = None, *, now: float | No
             owner = json.loads(owner_file.read_text(encoding="utf-8")) if owner_file.is_file() else None
             if owner_file.is_file() and (not isinstance(owner, dict) or owner.get("host") != socket.gethostname()):
                 ended = False  # another machine's, or no record of this Kit's: left
-            elif isinstance(owner, dict) and "process_namespace" in owner:
+            elif isinstance(owner, dict) and isinstance(owner.get("process_namespace"), str):
                 ended = _owner_ended(owner)
-            else:  # an older Kit's: no record, or one that names no namespace (its process id may be another's)
+            else:  # an older Kit's or an unknown namespace: no record, or one that names none (its id may be another's)
                 newest = max([entry.stat(follow_symlinks=False).st_mtime,
                               *(child.stat(follow_symlinks=False).st_mtime for child in os.scandir(folder))])
-                ended = now - newest > LEGACY_PREVIEW_AGE_S
+                ended = now - newest > LEGACY_PREVIEW_AGE_S and not _owner_running(owner)
             if ended:
                 shutil.rmtree(folder, ignore_errors=True)
                 if not folder.exists():

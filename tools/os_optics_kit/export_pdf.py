@@ -2,9 +2,12 @@
 
 The document is the export's own Markdown, read line by line: ``#`` and ``##`` headings, paragraphs, ``- `` items and
 tables (``| a | b |`` rows; the ``| --- |`` rule is dropped). Every text is set in one monospaced font, DejaVu Sans Mono,
-which matplotlib ships, on A4 landscape pages: a column is as wide as its longest cell, the widest ones are narrowed
-until the table fits the page, and a cell that is too long wraps inside its column. A table that runs over a page goes
-on with its header repeated. Nothing is left out: every character of the Markdown, less its markup, is on a page.
+which matplotlib ships (loaded from its own files, not looked up by name), on A4 landscape pages: a column is as wide
+as its longest cell, the widest ones are narrowed until the table fits the page, and a cell that is too long wraps inside
+its column. A table with more columns than the page holds at ``MIN_COLUMN`` characters each is printed in parts, each
+with the table's first column and a line naming its columns. A table that runs over a page goes on with its header
+repeated, and a block taller than a page (a paragraph, a table row) goes on on the next page. Nothing is left out:
+every character of the Markdown, less its markup, is on a page.
 
 A character the font does not hold (a Chinese glass name, say) is printed as ``?`` and returned in ``replaced``; the
 export lists it in its loss log. The same document gives the same bytes on every platform: the PDF has no creation
@@ -18,11 +21,14 @@ import io
 import re
 import textwrap
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterable
 
 from . import _engine, workflow_common as wc
 
 FONT = "DejaVu Sans Mono"
+#: The font's files in matplotlib's ``mpl-data/fonts/ttf`` (regular, bold): the same bytes wherever matplotlib is.
+FONT_FILES = {False: "DejaVuSansMono.ttf", True: "DejaVuSansMono-Bold.ttf"}
 #: A4 landscape, in inches, and the margins in points.
 PAGE_IN = (11.69, 8.27)
 MARGIN_PT = 36.0
@@ -97,6 +103,38 @@ def _widths(rows: list[list[str]], width: int) -> list[int]:
     return widths
 
 
+def _column_parts(rows: list[list[str]], width: int) -> list[list[int]]:
+    """The columns of each part a table is printed in: all of them where they fit ``width`` at their narrowest
+    (``MIN_COLUMN``, or a shorter column's own width); otherwise the first column with as many of the next ones as fit,
+    part after part."""
+
+    count = max(len(r) for r in rows)
+    narrowest = [min(max(max((len(r[i]) for r in rows if i < len(r)), default=0), 1), MIN_COLUMN) for i in range(count)]
+    if sum(narrowest) + len(GAP) * (count - 1) <= width:
+        return [list(range(count))]
+    parts, column = [], 1
+    while column < count:
+        part, used = [0], narrowest[0]
+        while column < count and (len(part) == 1 or used + len(GAP) + narrowest[column] <= width):
+            part.append(column)
+            used += len(GAP) + narrowest[column]
+            column += 1
+        parts.append(part)
+    return parts
+
+
+def _columns_text(part: list[int]) -> str:
+    """Column numbers (from 1) as runs: ``1, 5-9``."""
+
+    runs: list[list[int]] = []
+    for column in part:
+        if runs and column == runs[-1][-1] + 1:
+            runs[-1].append(column)
+        else:
+            runs.append([column])
+    return ", ".join(f"{r[0] + 1}" if len(r) == 1 else f"{r[0] + 1}-{r[-1] + 1}" for r in runs)
+
+
 def _table_lines(rows: list[list[str]], width: int) -> list[list[Line]]:
     """A table as blocks of lines, one per row (a row's lines stay on one page); the first block is the header and
     its rule."""
@@ -131,7 +169,19 @@ def layout(markdown: str, width: int) -> list[Any]:
             paragraph.clear()
             space = 0.0
         if table:
-            items.append(("table", space, _table_lines(table, width)))
+            parts = _column_parts(table, width)
+            if len(parts) == 1:
+                items.append(("table", space, _table_lines(table, width)))
+            else:
+                count = max(len(r) for r in table)
+                for number, part in enumerate(parts, start=1):
+                    note = (f"Table part {number} of {len(parts)}: columns {_columns_text(part)} of {count} (the table "
+                            "is wider than the page)")
+                    items.append([Line(text, space_before=space if i == 0 else 0)
+                                  for i, text in enumerate(_wrap(note, width))])
+                    items.append(("table", 0.0, _table_lines([[r[i] if i < len(r) else "" for i in part] for r in table],
+                                                             width)))
+                    space = 0.6
             table.clear()
             space = 0.0
 
@@ -170,19 +220,27 @@ def _height(line: Line) -> float:
 
 
 def paginate(items: list[Any], height: float) -> list[list[Line]]:
-    """Lines on pages of ``height`` points: a block stays on one page where it fits; a table's header comes again on
-    each page it runs onto."""
+    """Lines on pages of ``height`` points: a block stays on one page where it fits, and one taller than a page goes on
+    on the next; a table's header comes again on each page it runs onto (unless it takes half a page itself)."""
 
     pages: list[list[Line]] = [[]]
     used = 0.0
 
-    def place(block: list[Line]) -> None:
+    def new_page(header: list[Line]) -> None:
         nonlocal used
-        needed = sum(_height(line) for line in block)
-        if used and used + needed > height:
-            pages.append([])
-            used = 0.0
+        pages.append([])
+        used = 0.0
+        if header and sum(_height(line) for line in header) < height / 2:
+            pages[-1].extend(header)
+            used = sum(_height(line) for line in header)
+
+    def place(block: list[Line], header: list[Line], starts_with_header: bool = False) -> None:
+        nonlocal used
+        if used and used + sum(_height(line) for line in block) > height:
+            new_page([] if starts_with_header else header)  # a block that brings the header needs it only once
         for line in block:
+            if pages[-1] and used + _height(line) > height:  # a block taller than a page goes on on the next
+                new_page(header)
             if not pages[-1] and line.space_before:  # no space at the top of a page
                 line = Line(line.text, line.style)
             pages[-1].append(line)
@@ -193,24 +251,27 @@ def paginate(items: list[Any], height: float) -> list[list[Line]]:
             _, space, blocks = item
             header = blocks[0]
             first = [Line(header[0].text, header[0].style, space), *header[1:]]
-            place(first + (blocks[1] if len(blocks) > 1 else []))
+            place(first + (blocks[1] if len(blocks) > 1 else []), header, starts_with_header=True)
             for block in blocks[2:]:
-                before = len(pages)
-                place(block)
-                if len(pages) != before:  # the row went to a new page: the header comes first
-                    pages[-1][:0] = header
-                    used += sum(_height(line) for line in header)
+                place(block, header)
         else:
-            place(item)
+            place(item, [])
     return [page for page in pages if page]
 
 
-def _charmap(bold: bool) -> frozenset[int]:
-    from matplotlib import font_manager, ft2font
+def font_path(bold: bool) -> str:
+    """The font's file in matplotlib's own data (``FONT_FILES``): not looked up by name, so another installed DejaVu
+    Sans Mono (or a font cache) cannot change the bytes."""
 
-    path = font_manager.findfont(font_manager.FontProperties(family=FONT, weight="bold" if bold else "normal"),
-                                 fallback_to_default=False)
-    return frozenset(ft2font.FT2Font(path).get_charmap())
+    import matplotlib
+
+    return str(Path(matplotlib.get_data_path(), "fonts", "ttf", FONT_FILES[bold]))
+
+
+def _charmap(bold: bool) -> frozenset[int]:
+    from matplotlib import ft2font
+
+    return frozenset(ft2font.FT2Font(font_path(bold)).get_charmap())
 
 
 def _printable(text: str, held: frozenset[int], replaced: set[str]) -> str:
@@ -227,9 +288,9 @@ def _printable(text: str, held: frozenset[int], replaced: set[str]) -> str:
 def _advance() -> float:
     """The advance of one character of the font, in ems (every glyph of a monospaced font has the same)."""
 
-    from matplotlib import font_manager, ft2font
+    from matplotlib import ft2font
 
-    font = ft2font.FT2Font(font_manager.findfont(font_manager.FontProperties(family=FONT), fallback_to_default=False))
+    font = ft2font.FT2Font(font_path(False))
     font.set_size(1000, 72)
     return font.load_char(ord("M")).linearHoriAdvance / 65536 / 1000
 
@@ -240,6 +301,7 @@ def pdf_bytes(markdown: str, title: str) -> tuple[bytes, list[str]]:
     import matplotlib
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.figure import Figure
+    from matplotlib.font_manager import FontProperties
 
     width_pt, height_pt = PAGE_IN[0] * 72, PAGE_IN[1] * 72
     columns = int((width_pt - 2 * MARGIN_PT) / (SIZES["body"] * _advance()))
@@ -248,7 +310,9 @@ def pdf_bytes(markdown: str, title: str) -> tuple[bytes, list[str]]:
     held = {False: _charmap(False), True: _charmap(True)}
     replaced: set[str] = set()
     buffer = io.BytesIO()
-    with matplotlib.rc_context({"pdf.fonttype": 42, "pdf.compression": 6, "font.family": FONT}):
+    fonts = {bold: {size: FontProperties(fname=font_path(bold), size=size) for size in SIZES.values()}
+             for bold in (False, True)}
+    with matplotlib.rc_context({"pdf.fonttype": 42, "pdf.compression": 6}):
         with PdfPages(buffer, metadata={"Creator": None, "Producer": None, "CreationDate": None}) as document:
             for number, lines in enumerate(pages, start=1):
                 figure = Figure(figsize=PAGE_IN)
@@ -258,12 +322,12 @@ def pdf_bytes(markdown: str, title: str) -> tuple[bytes, list[str]]:
                     size = SIZES.get(line.style, SIZES["body"])
                     y -= line.space_before * SIZES["body"] * LEADING
                     figure.text(MARGIN_PT / width_pt, y / height_pt, _printable(line.text, held[bold], replaced),
-                                fontsize=size, fontweight="bold" if bold else "normal", va="top", ha="left")
+                                fontproperties=fonts[bold][size], va="top", ha="left", parse_math=False)
                     y -= size * LEADING
                 for text, x, align in ((_printable(title, held[False], replaced), MARGIN_PT, "left"),
                                        (f"{number} / {len(pages)}", width_pt - MARGIN_PT, "right")):
-                    figure.text(x / width_pt, MARGIN_PT / height_pt, text, fontsize=SIZES["footer"], va="bottom",
-                                ha=align)
+                    figure.text(x / width_pt, MARGIN_PT / height_pt, text, fontproperties=fonts[False][SIZES["footer"]],
+                                va="bottom", ha=align, parse_math=False)
                 document.savefig(figure)
     return buffer.getvalue(), sorted(replaced)
 
