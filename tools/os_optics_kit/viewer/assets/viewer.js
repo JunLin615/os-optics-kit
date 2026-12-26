@@ -248,6 +248,8 @@
         BELOW_POWER_FLOOR: "Too weak to follow",
         SOURCE_NOT_TRACED: "Source line not traced",
         UNMODELLED_RESPONSE: "Not covered by the element's model",
+        UNTRACED_DIFFRACTION_ORDERS: "Other diffraction orders or reflection at a diffractive face, not traced",
+        SOURCE_NOT_DERIVED: "Emission excited by untraced light, not derived",
         SURFACE_SCATTER: "Scattered at a surface",
         BULK_SCATTER: "Scattered in a material",
         NONLINEAR_CONVERSION: "Converted to a second harmonic",
@@ -267,7 +269,9 @@
         TRUNCATED_BEAM_NOT_FOLLOWED: "Truncated beam not followed",
         ND_UNCOATED_REGION: "Met the attenuator's uncoated region",
         FARADAY_RESPONSE_UNAVAILABLE: "No Faraday rotator data",
-        RETARDANCE_UNAVAILABLE: "No retardance data"
+        RETARDANCE_UNAVAILABLE: "No retardance data",
+        DIFFRACTIVE_ORDER_NONPROPAGATING: "The followed diffraction order does not propagate",
+        LEFT_THROUGH_SIDE: "Left an element through its side"
       },
       issues: {
         BULK_LOSS_NOT_ESTABLISHED: "The loss in a material is not known",
@@ -492,6 +496,8 @@
         BELOW_POWER_FLOOR: "功率过低，不再追迹",
         SOURCE_NOT_TRACED: "光源谱线未追迹",
         UNMODELLED_RESPONSE: "元件模型未涵盖",
+        UNTRACED_DIFFRACTION_ORDERS: "衍射面上其他衍射级次或反射光，未追迹",
+        SOURCE_NOT_DERIVED: "未追迹光激发的发射，未推导",
         SURFACE_SCATTER: "表面散射",
         BULK_SCATTER: "材料内散射",
         NONLINEAR_CONVERSION: "转换为二次谐波",
@@ -511,7 +517,9 @@
         TRUNCATED_BEAM_NOT_FOLLOWED: "截断光束未继续追迹",
         ND_UNCOATED_REGION: "落在衰减片未镀膜区",
         FARADAY_RESPONSE_UNAVAILABLE: "缺少法拉第旋转器数据",
-        RETARDANCE_UNAVAILABLE: "缺少相位延迟数据"
+        RETARDANCE_UNAVAILABLE: "缺少相位延迟数据",
+        DIFFRACTIVE_ORDER_NONPROPAGATING: "所追迹的衍射级次不传播",
+        LEFT_THROUGH_SIDE: "从元件侧面射出"
       },
       issues: {
         BULK_LOSS_NOT_ESTABLISHED: "材料内的损耗未知",

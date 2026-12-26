@@ -337,6 +337,37 @@ class ViewerCLIOfflineTests(unittest.TestCase):
             self.assertEqual(err["code"], "ENGINE_NOT_INSTALLED")
 
 
+def _viewer_word_table(locale: str, table: str) -> dict[str, str]:
+    """One of the Viewer page's tables of words for the Engine's codes (``STRINGS.<locale>.<table>`` in viewer.js)."""
+    import re
+
+    text = (ROOT / "tools" / "os_optics_kit" / "viewer" / "assets" / "viewer.js").read_text(encoding="utf-8")
+    start = text.index("\n    zh: {")
+    block = text[:start] if locale == "en" else text[start:]
+    body = re.search(r"\n      " + table + r": \{\n(.*?)\n      \}", block, re.S)
+    assert body, (locale, table)
+    return dict(re.findall(r'^\s+([A-Z][A-Z0-9_]+): "([^"]+)"', body.group(1), re.M))
+
+
+@requires_engine
+class ViewerCodeWordingTests(unittest.TestCase):
+    """Every sink and path ending the Engine can record has words on the Viewer's page in English and in Chinese (the
+    hosted browser suite checks the rendered page; this check needs no browser)."""
+
+    def test_every_engine_sink_and_path_ending_is_worded_in_both_languages(self):
+        import re
+
+        from os_optics.optics.rays import records
+
+        codes = set(records.SINK_KINDS) | set(records.TERMINATION_SINKS)
+        for locale in ("en", "zh"):
+            words = _viewer_word_table(locale, "channels")
+            self.assertEqual(sorted(codes - set(words)), [], locale)
+            for code in codes:
+                self.assertNotEqual(words[code], code, (locale, code))
+                self.assertEqual(bool(re.search(r"[\u4e00-\u9fff]", words[code])), locale == "zh", (locale, code))
+
+
 @requires_engine
 class ViewerSnapshotAccuracyTests(unittest.TestCase):
     @classmethod
