@@ -186,7 +186,8 @@ that are not in a release yet come first, under "Unreleased".
   evaluation; a script that ends normally after catching a `SystemExit` ends with 0 instead of that code. Under
   `python -i` or in a REPL the code is the one `sys.exit` noted, else unknown. (#336)
 - Live feed: an exception typed at the prompt of `python -i` or a REPL no longer gives the attempt exit code 1 when
-  the session goes on and exits 0; the Kit's `sys.excepthook` notes no code in an interactive session. A console the script opens (`code.interact`) leaves the script's own exception and exit code as they were. (#362)
+  the session goes on and exits 0; the Kit's `sys.excepthook` notes no code in an interactive session. A console
+  the script opens (`code.interact`) leaves the script's own exception and exit code as they were. (#362)
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14
