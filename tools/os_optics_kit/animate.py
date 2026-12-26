@@ -1044,7 +1044,7 @@ def capture_views(ctx, asset_id, jobs, view_size, background, beams, visible, pr
                     progress(done, total)
     except rv.RenderError as error:
         recovery = {"BROWSER_NOT_FOUND": BROWSER_RECOVERY,
-                    "CAPTURE_NOT_INSTALLED": 'python -m pip install "os-optics-kit[render]"'}.get(
+                    "CAPTURE_NOT_INSTALLED": rv.capture_install_hint()}.get(
                         error.code, "open the run with 'os-optics view RUN' to check it, then build again")
         raise pr.PresentationError(error.code, str(error), recovery=recovery) from None
     return paths, total, len(jobs) - total
@@ -1084,9 +1084,12 @@ class _Mp4:
 
 
 def _quantize(rgb):
+    """The GIF palette frame. Median cut splits the most populated colours finest, so the colours near a plain
+    background (the light-grey rims of elements on white) keep entries of their own; a fast octree merges them into
+    the background once a shaded scene fills its 256 entries."""
     from PIL import Image
 
-    return rgb.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    return rgb.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
 
 
 def _write_gif(path, frames, durations):

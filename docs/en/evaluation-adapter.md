@@ -65,15 +65,15 @@ even when a sum is requested. If that exact sum is missing, selection fails with
 
 The imaging analysis states one MTF curve per source and wavelength: `SRC#0`, `SRC#1`, `SRC#2` for one source at
 three wavelengths, `SRC0_0#0` … `SRC2_2#0` for three field points at three wavelengths. An MTF constraint covers
-every single-line curve of its direction unless it narrows them with `source_id`, `wavelength_nm` (matched within 0.05 nm) or
-`quantity_id`. It holds when it holds on every selected curve. Its result names the binding curve
-(`quantity_id`, `source_id`, `field_id`, `wavelength_nm`, `value`, `margin`) and lists every curve under
-`members`. A selection that matches no curve is the reason `MTF_SOURCE_NOT_FOUND`, which lists the curves the
-analysis states. When the Engine declines a selected field before producing its curves, the constraint
-returns `QUANTITY_UNAVAILABLE`. Its `members` include the Engine's `.field` record and reason, such as
-`PUPIL_UNDERSAMPLED`. Passing curves from other fields cannot establish that constraint. An `EXACT` curve that
-violates it does decide it: the constraint is then `satisfied: false` with the margin of the used curves, and a curve
-that is not used is listed under `members` with a null `margin`.
+every single-line curve of its direction unless it narrows them with `source_id`, `wavelength_nm` (matched within
+0.05 nm) or `quantity_id`. It holds when it holds on every selected curve. Its result names the binding curve
+(`quantity_id`, `source_id`, `field_id`, `wavelength_nm`, `value`, `margin`) and lists every curve under `members`. A
+selection that matches no curve is the reason `MTF_SOURCE_NOT_FOUND`, which lists the curves the analysis states. When
+the Engine declines a selected field before producing its curves, the constraint returns `QUANTITY_UNAVAILABLE`. Its
+`members` include the Engine's `.field` record and reason, such as `PUPIL_UNDERSAMPLED`. Passing curves from other
+fields cannot establish that constraint. An `EXACT` curve that violates it does decide it: the constraint is then
+`satisfied: false` with the margin of the used curves, and a curve that is not used is listed under `members` with a
+null `margin`.
 
 `Problem.imaging` is the imaging request (`launch_grid`, `psf_half_width_um`, `psf_samples`, ...). Without it
 the adapter uses `launch_grid` 24, which undersamples many pupils: the curves then read `OUT_OF_MODEL_SCOPE`.
@@ -103,9 +103,10 @@ also carry the Engine's `status` and `assessment`; MTF readings carry the curve'
 `value_basis` or `basis_note`.
 
 With `value_use="exact"` (the default) only `EXACT` values are used; any other reading makes the candidate invalid
-with `QUANTITY_UNAVAILABLE`, except beside an exact curve that already violates its MTF constraint (above). With `value_use="reported"` every finite value is used for the residuals and its kind
-is recorded; a constraint read from a value that is not exact has `satisfied: null` unless an exact value violates
-it, and `feasible` is `null` when a constraint is not established.
+with `QUANTITY_UNAVAILABLE`, except beside an exact curve that already violates its MTF constraint (above). With
+`value_use="reported"` every finite value is used for the residuals and its kind is recorded; a constraint read from a
+value that is not exact has `satisfied: null` unless an exact value violates it, and `feasible` is `null` when a
+constraint is not established.
 
 ## The result
 
@@ -125,10 +126,10 @@ it, and `feasible` is `null` when a constraint is not established.
 
 An invalid candidate keeps the residual length: each entry is `invalid_residual` (1000 by default; choose it above
 any residual a valid candidate reaches), and for `OUT_OF_BOUNDS` it grows with the distance outside the bounds, up
-to `sqrt(sys.float_info.max / (2 * len(residuals)))` so that the sum of the squared residuals stays within half the float range (`violation`
-is `null` when the distance itself overflows). `residuals`, `objective` and `residual_objective` are finite or
-`null` in every result, so `json.dumps(result.as_dict(), allow_nan=False)` accepts them. `evaluate` never raises
-for a candidate. Reason codes:
+to `sqrt(sys.float_info.max / (2 * len(residuals)))` so that the sum of the squared residuals stays within half the
+float range (`violation` is `null` when the distance itself overflows). `residuals`, `objective` and
+`residual_objective` are finite or `null` in every result, so `json.dumps(result.as_dict(), allow_nan=False)` accepts
+them. `evaluate` never raises for a candidate. Reason codes:
 
 | Code | When |
 | --- | --- |

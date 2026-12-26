@@ -309,7 +309,7 @@ os-optics-kit report nominal --project project.json --plots talk-report/assets/t
 | `SOURCE_MISSING` | 把 `sources.<id>.path` 指向运行目录（含 `manifest.json`）或研究目录（含 `summary.json`），路径相对于 `presentation.json` |
 | `FONT_MISSING` | 安装 Noto Sans CJK SC、Microsoft YaHei 或 PingFang SC，或设置 `theme.font_family` |
 | `BROWSER_NOT_FOUND` | 安装 Chrome 或 Chromium，或传入 `--browser PATH` |
-| `CAPTURE_NOT_INSTALLED` | `python -m pip install "os-optics-kit[render]"` |
+| `CAPTURE_NOT_INSTALLED` | `python -m pip install "os-optics-kit[render]"`；若设置了 `PIP_NO_INDEX`（离线安装），先在一台联网且 Python 版本与系统相同的机器上运行 `python -m pip download "playwright>=1.50,<2" -d FOLDER`，再在本机运行 `python -m pip install --no-index --find-links FOLDER "playwright>=1.50,<2"` |
 | `PLOT_EXTRA_MISSING` | `python -m pip install "os-optics-kit[plot]"` |
 | `MEDIA_EXTRA_MISSING` | `python -m pip install "os-optics-kit[media]"`，或设置 `"formats": ["gif"]` |
 | `OUTPUT_EXISTS` | 换一个 `--out`；`bundle --overwrite` 可替换之前的材料包 |

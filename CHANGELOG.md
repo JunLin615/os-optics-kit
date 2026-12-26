@@ -47,9 +47,16 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit edit` takes `transform_member`, which moves or tilts one member of a compound unit in its own axes; it also works as a study parameter. `edit --run` runs every configuration of a Project, and the least favourable outcome decides the exit. (#315)
 - A lens spec or requirements entry can state the `part_id` of the lens it was written for. `cad export` and `export manufacturing` refuse a file whose entry now stands at another lens (`SPEC_PART_MISMATCH`), and `dfx check` reports it in its notices. `os-optics-kit cad spec` writes the part IDs and, with `--from`, moves the entries of an existing file to their lenses after an edit.
 - `dfx check` states the ISO 10110 texts `0/`, `1/`, `2/`, `4/`, `5/` and `6/` of the lens spec in fixed units (`spec_texts`). A profile of your own can limit the centring tilt (`centring_tilt_arcsec`) and the imperfection size (`imperfection_size_mm`).
+- Case `cooled-mwir-imager`: a four-element 3-5 µm F/2 imager whose aperture stop is the 10 mm cold stop of a
+  320 × 256, 15 µm detector, CSH 20 mm before the focal plane, behind a warm Si window and a cold-filter substrate.
+  The entrance pupil is the stop's image (`system_aperture` `FLOAT_BY_STOP`, Ø49.8 mm), every field fills the stop,
+  and `results imaging` measures the full cone (image-space NA 0.239-0.242). Supersedes #49 (#47).
 
 ### Changed
 
+- Case `midwave-infrared-imager` states that it is not a cooled-detector design (front stop, no window, cold
+  filter or detector) and that its numbers are at the evaluated image-space NA 0.060 (about F/8.3), not at F/2;
+  its summary no longer calls it an F/2 imager and points cooled designs to `cooled-mwir-imager` (#47).
 - `field-points`, `optimize` and `mtf` refuse a missing configuration with `CONFIGURATION_REQUIRED` and an unknown one
   with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
   open from the working directory.
@@ -88,6 +95,19 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Windows: a `live run` that is killed (Task Manager, `TerminateProcess`) now takes its Engine with it, through a
+  job object that ends the Engine with its wrapper, so no Engine is left writing a run directory whose lock is
+  released (#148).
+- A tree Viewer that was ended without its own cleanup leaves its `os-optics-kit-view-tree-*` preview folder to the
+  next tree Viewer, which removes the folders of Viewers that have ended (#197).
+- Where pip may not download (`PIP_NO_INDEX`, as in an offline installation), `CAPTURE_NOT_INSTALLED` says how to
+  install Playwright from a folder of wheels instead of advising a `pip install` that cannot work (#197).
+- An unexpected error (an exception without a code of its own) says where it was raised (`where`: the innermost frame
+  and the innermost frame of the Kit), so that a report that shows only the JSON error can be located (#197).
+- The Live feed sees a new attempt whose `stream.json` was written within the same tick of the file clock as the
+  previous one (on Windows often 15.6 ms) at the same size: a replaced record is told by its file identity too (#220).
+- On Windows, an embedded Viewer for a workspace on a drive that keeps no access control (exFAT, FAT32, many network
+  shares) is refused with the way round in its message: `--endpoint-file` in a new folder on an NTFS drive (#197).
 - `field`, `fans` and `mtf` compare each chief ray's surfaces with the on-axis field's (`chief_ray_path`). A ray that
   passes beside a lens and still reaches the plane is named with the surfaces it missed (`CHIEF_RAY_PATH_DIFFERS`), and
   `field` gives it no distortion or focus. `field --allow-other-paths` keeps the values for a system whose fields take
@@ -143,6 +163,7 @@ that are not in a release yet come first, under "Unreleased".
 - `fans --imaging` keeps the fans when the run cannot be described, `NO_FANS` carries the refused and unreached paths, and `field` tells a path that left the system from one that ended before the plane. (#45)
 - A compensated tolerance study refuses an evaluator that would skip the compensation before it writes a plan, an integer beyond the float range is `SPEC_INVALID`, and an exact curve below an MTF floor decides the constraint. (#45)
 - `compare --project` and `edit --run` treat a run whose edited record cannot be read as `HISTORICAL` with `RUN_UNVERIFIED`. (#45)
+- A GIF of `present` keeps the light-grey rims of elements on a white background: its frames take a median-cut palette, which no longer merges those rims into the background. (#45)
 - Live: a workspace that was moved or imported keeps its results. Its runs are found where the workspace lies now, a run that was really replaced still shows as replaced, and the older folder is only read. (#184)
 - Live feed: a script's attempt ends after a minute without an evaluation, or with the exit code of its process. The `multiprocessing` workers of a script share its one attempt, which counts their evaluations also when a `Pool` stops them. A folder's channel takes the work of that folder and the folders directly in it only, and `commands.jsonl` is bounded: at 1 MiB it becomes `commands.1.jsonl`. (#220)
 - The `interop-quantum` case runs again. Its window glass now states that it is assumed lossless in bulk, which the Engine's network export needs; its four layouts with a window were refused as `OUT_OF_MODEL_SCOPE`. (#86)

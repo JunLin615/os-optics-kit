@@ -273,8 +273,10 @@ def _axis_text(value):
 
 
 def _render_recovery(code):
+    from .render_views import capture_install_hint
+
     return {"BROWSER_NOT_FOUND": "install Chrome or Chromium, or pass --browser PATH",
-            "CAPTURE_NOT_INSTALLED": 'python -m pip install "os-optics-kit[render]"',
+            "CAPTURE_NOT_INSTALLED": capture_install_hint(),
             "PART_UNKNOWN": "list ids of parts in the run under the asset's hide and cut",
             "FOCUS_UNKNOWN": "set the asset's focus to optics, scene or element:<id> of a part in the run",
             "CAMERA_INVALID": "use |elevation| <= min(angle, 180 - angle) with 0 <= angle <= 180",

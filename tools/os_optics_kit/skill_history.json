@@ -286,6 +286,7 @@
     "commands.md": [
       "07d44128797d4fc20d9ef12b619e0f0cb9dbe20d8cf46dd045406e5a5763d79d",
       "11db9ccc840d01379f85abd1c6ff53299a0de48259168564f7bd6f051704c4ba",
+      "12c0001f1b54134ba6bd4afca077ce9b02d1346a7046a2deae7d2df706a9c428",
       "1823d226ec3bc75a3c7345e5387b1f1896bcfbdcee4cb2c33b009a5d137f9940",
       "1cd6853cf1320e4647441643f9811e2369e1b5c3e5043ef5afea8e56718d74f2",
       "1d3a6dbd87d0cf60da2e4e007049dd1a4ece8c1b1748f1afb197feca549bda49",
@@ -348,6 +349,24 @@
       "6a6b684d3064576e10bb186a4cfedb82efbd329053e365601fcc58f5b0254225",
       "c4e35e67028a8145b48454fa9f9ac6ffe81de32abfb71d5f5eabdbb282e0d99c",
       "f36ae0eb0a1bad9925bbe9baba9a0364da9e9fc243fc965a5f8d2af187c539ba"
+    ],
+    "guides/infrared.md": [
+      "2ddf1f5b0a2f59a9f6ce25ce678b911c360da133afb9c92e4297b984c7e2ac9f"
+    ],
+    "guides/infrared/budget.md": [
+      "791ec77a9a36120ae36a13bb0ecec61bdaaacbca49d446a71cbb84ff2627e0ee"
+    ],
+    "guides/infrared/cold-stop.md": [
+      "ec32786ec58e957d21a312b0c0d9ce5ea43077c0226ce34a2ff59e601dbfebde"
+    ],
+    "guides/infrared/materials.md": [
+      "5f06a6d09dff64e09f24f019cfd618ca5c84273c7438529c92cc901eb4dc1c11"
+    ],
+    "guides/infrared/prescription.md": [
+      "2955d7621b23d646d947184e1748f2dca951825c8c0251c86d8b770d6ac8c237"
+    ],
+    "guides/infrared/thermal-focus.md": [
+      "4c9d9424d82e99cff512b385e19346aee0a8ec3b870884d41be572244b2d57d7"
     ],
     "guides/knowledge.md": [
       "a54be2a406d6d8a3cc9196dd8534258c105bf6c7fdbd0f4fd56fccdcfabfbeea",
