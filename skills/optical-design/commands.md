@@ -43,9 +43,9 @@ Prefix commands with `os-optics-kit`.
 
 ## Imaging analysis
 
-- `tools/zos.md` — `zos` — OpticStudio reports and local jobs.
+- `tools/zos.md` — `zos` — OpticStudio reports, jobs.
 - `tools/mtf.md` — `mtf RUN --monitor PLANE` — per line, polychromatic.
-- `tools/field.md` — `field RUN` — field curvature and distortion.
+- `tools/field.md` — `field RUN` — curvature, distortion.
 - `tools/field-points.md` — `field-points P.json` — field points, MTF.
 - `tools/fans.md` — `fans RUN` — ray fans and OPD.
 - `tools/image.md` — `image simulate RUN IMG` — field PSFs.
@@ -53,7 +53,7 @@ Prefix commands with `os-optics-kit`.
 
 ## Results and presentation
 
-- `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — plot saved results.
+- `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown, JSON.
 - `tools/figure.md` — `figure SOURCE` — editable optical sections.
 - `tools/render.md` — `render RUN` — 3D figures (Chrome).
@@ -61,13 +61,13 @@ Prefix commands with `os-optics-kit`.
 
 ## Measurements and devices
 
-- `tools/measurements.md` — `measurements DATA.csv` — fit detector data.
+- `tools/measurements.md` — `measurements DATA.csv` — detector data.
 - `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS, DMD;
   which package: `tools/modulator/lcos-dmd.md`.
 
 ## Domain guides
 
-- `guides/delivery.md` — portfolios, imaging.
+- `guides/delivery.md` — portfolios, imaging. `guides/infrared.md` — infrared.
 
 ## Contribute
 

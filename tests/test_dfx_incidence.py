@@ -221,24 +221,82 @@ def bypassed_project() -> dict:
                       [lx.observation("image", 60.0)], coatings=[coating("AR-RANGE", "0", "20")])
 
 
+def skirted_project() -> dict:
+    """The same beam and lenses with ``A`` moved 8 mm off the axis: the chief ray goes past it to ``B`` while the edge
+    of the beam on the +x side meets ``A`` first, rays the Engine does not follow past their launch."""
+
+    document = bypassed_project()
+    document["components"][1]["nominal_pose"]["position_mm"][0] = 8.0
+    return document
+
+
+def parted_and_continued(document: dict) -> tuple[list, list]:
+    """The pupil rays of root paths that part from their chief ray (``NOT_FOLLOWED``), and those of them a branch of the
+    same path records again from the surface they were to meet next (same pupil sample)."""
+
+    branch_rays = {(p["parent_path_id"], r["ray_index"], r["surface_ids"][1]) for p in document["paths"]
+                   if p.get("parent_path_id") for r in p["pupil"]["rays"] if len(r["surface_ids"]) > 1}
+    parted = [(p["path_id"], r) for p in document["paths"] if p.get("parent_path_id") is None
+              for r in p["pupil"]["rays"] if r["end"] == "NOT_FOLLOWED"]
+    return [r for _, r in parted], [r for path_id, r in parted
+                                    if (path_id, r["ray_index"], r["next_surface_id"]) in branch_rays]
+
+
+def check(run_dir: Path, out: Path) -> dict:
+    code, _, err = invoke(dfx_tool.main, ["check", str(run_dir), "--rule", "FAB.AOI.MAX,FAB.AOI.RANGE", "--out",
+                                          str(out)])
+    assert code == 0, err
+    return {(r["rule_id"], r["subject"]["id"]): r for r in
+            json.loads((out / "dfx.json").read_text(encoding="utf-8"))["rows"]}
+
+
 @requires_engine
 class RaysThatPartFromTheChief(unittest.TestCase):
     def test_a_lens_they_reach_unrecorded_never_meets_a_limit(self) -> None:
         with TempDir() as tmp:
-            run_dir = run(bypassed_project(), tmp)
+            run_dir = run(skirted_project(), tmp)
             document = json.loads((run_dir / "ray_data.json").read_text(encoding="utf-8"))
-            ends = {(r["end"], r["next_surface_id"]) for p in document["paths"] for r in p["pupil"]["rays"]}
-            self.assertIn(("NOT_FOLLOWED", "B/S1"), ends)
-            code, _, err = invoke(dfx_tool.main, ["check", str(run_dir), "--rule", "FAB.AOI.MAX,FAB.AOI.RANGE", "--out",
-                                                  str(tmp / "out")])
-            self.assertEqual(code, 0, err)
-            rows = {(r["rule_id"], r["subject"]["id"]): r for r in
-                    json.loads((tmp / "out" / "dfx.json").read_text(encoding="utf-8"))["rows"]}
+            parted, continued = parted_and_continued(document)
+            self.assertIn("A/S1", {r["next_surface_id"] for r in parted})
+            self.assertEqual(continued, [])  # no branch follows the light that meets a lens the chief ray passes
+            rows = check(run_dir, tmp / "out")
+            for face in ("A/S1", "A/S2"):  # no recorded ray crosses the plate: no outcome, not a PASS
+                row = rows["FAB.AOI.MAX", face]
+                self.assertEqual((row["metric"]["state"], row["metric"]["reason"], row["outcome"]),
+                                 (MISSING_INPUT, "RAYS_NOT_FOLLOWED", "NOT_EVALUATED"), face)
+            # behind the plate B's faces miss the rays it turned: lower bounds, under the limit not a PASS ...
+            row = rows["FAB.AOI.MAX", "B/S2"]
+            self.assertEqual((row["metric"]["state"], row["metric"]["reason"], row["outcome"]),
+                             (BOUNDED, "RAYS_NOT_FOLLOWED", "NOT_EVALUATED"))
+            # ... and over it a finding: the rays on the other side already pass B/S1 at asin(r / 16 mm) > 30 deg
             for rule in ("FAB.AOI.MAX", "FAB.AOI.RANGE"):
                 row = rows[rule, "B/S1"]
                 self.assertEqual((row["metric"]["state"], row["metric"]["reason"], row["outcome"]),
-                                 (BOUNDED, "RAYS_NOT_FOLLOWED", "NOT_EVALUATED"))
-            self.assertEqual(rows["FAB.AOI.MAX", "B/S2"]["outcome"], "NOT_EVALUATED")
+                                 (BOUNDED, "RAYS_NOT_FOLLOWED", "ADVISORY"), rule)
+
+    def test_light_beside_a_lens_is_measured_in_the_branch_that_follows_it(self) -> None:
+        """An Engine that traces the light beside a lens smaller than the beam as a branch of its own (os-optics
+        d1a2aeb, issue 28) records the rays that part from the chief ray there again: the large lens is measured
+        over every ray, the steepest at the beam's edge -- asin(h / R) of a ray parallel to the axis at height h on a
+        sphere of radius R = 16 mm."""
+
+        with TempDir() as tmp:
+            run_dir = run(bypassed_project(), tmp)
+            document = json.loads((run_dir / "ray_data.json").read_text(encoding="utf-8"))
+            parted, continued = parted_and_continued(document)
+            self.assertEqual({r["next_surface_id"] for r in parted}, {"B/S1"})
+            if not continued:
+                self.skipTest("this Engine does not follow the light beside a lens (before os-optics d1a2aeb)")
+            self.assertEqual(len(continued), len(parted))
+            rows = check(run_dir, tmp / "out")
+            steepest = max(math.degrees(math.asin(math.hypot(*r["points_mm"][0][:2]) / 16.0)) for r in parted)
+            self.assertGreater(steepest, 30.0)
+            for rule, value in (("FAB.AOI.MAX", steepest), ("FAB.AOI.RANGE", steepest - 20.0)):
+                row = rows[rule, "B/S1"]
+                self.assertEqual((row["metric"]["state"], row["outcome"], row["reason"]),
+                                 (EXACT, "ADVISORY", "LIMIT_NOT_MET"), rule)
+                self.assertAlmostEqual(float(row["metric"]["value"]), value, places=6)
+            self.assertEqual(rows["FAB.AOI.MAX", "B/S2"]["metric"]["state"], EXACT)
             self.assertEqual(rows["FAB.AOI.MAX", "A/S1"]["outcome"], "PASS")  # they never meet the small plate
 
     def test_a_branch_lacks_what_its_parent_lost(self) -> None:
@@ -251,6 +309,21 @@ class RaysThatPartFromTheChief(unittest.TestCase):
         self.assertEqual(lost, {"B/S1", "B/S2", "C/S1"})
         self.assertEqual(incidence._unfollowed(path("s.0", "s", ["B/S2", "D/S1"]), faces, lost), {"B/S2", "D/S1"})
         self.assertEqual(incidence._unfollowed(path("s.1", "s", ["A/S1", "D/S1"]), faces, lost), set())
+
+    def test_a_branch_that_records_a_parted_ray_again_follows_it(self) -> None:
+        def path(path_id: str, parent: str | None, ids: list, rays: tuple = ()) -> dict:
+            return {"path_id": path_id, "parent_path_id": parent, "chief": {"surface_ids": ids}, "pupil": {"rays": rays}}
+
+        faces = {f"{name}/S{n}": incidence._Face(name, None, n == 1) for name in "AB" for n in (1, 2)}
+        parted = {"ray_index": 7, "end": "NOT_FOLLOWED", "end_surface_id": None, "next_surface_id": "B/S1"}
+        root = path("s", None, [None, "A/S1", "A/S2", "B/S1", "B/S2"], (parted,))
+        beside = path("s.0", "s", ["A/S1", "B/S1", "B/S2"], ({"ray_index": 7, "surface_ids": ["A/S1", "B/S1", "B/S2"]},))
+        self.assertEqual(incidence._unfollowed(root, faces, set(), incidence._continued([beside])), set())
+        for other in ({"ray_index": 8, "surface_ids": ["A/S1", "B/S1"]},  # another pupil sample
+                      {"ray_index": 7, "surface_ids": ["A/S1", "B/S2"]},  # not from the surface it was to meet
+                      {"ray_index": 7, "surface_ids": ["A/S1"]}):  # ended at the branch point
+            continued = incidence._continued([path("s.0", "s", ["A/S1", "B/S1"], (other,))])
+            self.assertEqual(incidence._unfollowed(root, faces, set(), continued), {"B/S1", "B/S2"}, other)
 
 
 @requires_engine

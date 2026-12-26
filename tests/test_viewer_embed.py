@@ -1147,6 +1147,20 @@ runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
 """
 
 
+# A Viewer whose main thread is held up for a second after each line it prints, as when another of its threads holds
+# the interpreter lock: a host that stops it as soon as it reads the startup line stops it in that second.
+_HELD_AFTER_PRINT_VIEWER = """
+import runpy, time
+from os_optics_kit import _output
+_print = _output.print_json
+def print_json(*args, **kwargs):
+    _print(*args, **kwargs)
+    time.sleep(1.0)
+_output.print_json = print_json
+runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
+"""
+
+
 class _Viewer:
     """A ``view`` process in ``cwd`` and its startup record."""
 
@@ -1274,6 +1288,42 @@ class EmbedCLITests(unittest.TestCase):
         viewer.ready()
         self.assertTrue(self.descriptor_path.exists())
         viewer.proc.send_signal(signal.SIGUSR1)
+        self.assertEqual(viewer.proc.wait(20), 0)
+        self.assertFalse(self.descriptor_path.exists())
+
+    @unittest.skipIf(POSIX, "Windows' own Ctrl-Break")
+    def test_a_real_ctrl_break_is_a_clean_stop_on_windows(self):
+        """kit#197 item 2 on Windows itself: a Viewer in a process group of its own is sent Ctrl-Break (the only
+        console signal it can be sent there) and stops cleanly, removing its descriptor."""
+        python, env = _child_python(ENV)
+        proc = subprocess.Popen([python, "-m", "os_optics_kit", "view", str(self.ws / "p.json"), "--no-open", "--embed"],
+                                cwd=self.ws, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)  # type: ignore[attr-defined]
+        try:
+            line = proc.stdout.readline() if proc.stdout else ""
+            self.assertTrue(line, "the viewer did not start")
+            self.assertTrue(self.descriptor_path.exists())
+            try:
+                os.kill(proc.pid, signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined]
+            except OSError as exc:  # no console to send it through (a service without one)
+                self.skipTest(f"no console for Ctrl-Break: {exc}")
+            code = proc.wait(30)
+            self.assertEqual(code, 0, proc.stderr.read() if proc.stderr else "")
+            self.assertFalse(self.descriptor_path.exists())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=30)
+
+    @requires_posix
+    def test_a_stop_as_soon_as_the_startup_line_is_read_is_clean(self):
+        """The stop signals are the Viewer's before it prints its startup line: a SIGTERM that follows the line at
+        once ended the process with the signal's default action, leaving its descriptor behind."""
+        viewer = _Viewer(self.ws, code=_HELD_AFTER_PRINT_VIEWER)
+        self.viewers.append(viewer)
+        viewer.ready()
+        self.assertTrue(self.descriptor_path.exists())
+        viewer.proc.terminate()
         self.assertEqual(viewer.proc.wait(20), 0)
         self.assertFalse(self.descriptor_path.exists())
 
@@ -1595,6 +1645,39 @@ class ExampleRouteTests(unittest.TestCase):
                          [])
         logs = viewer.stop()
         self.assertNotIn("Traceback", logs)
+
+
+@requires_engine
+@unittest.skipUnless(os.environ.get("OS_OPTICS_KIT_TEST_NO_ACL_DIR") and not POSIX,
+                     "no Windows drive without access control on this machine")
+class DriveWithoutAccessControlTests(unittest.TestCase):
+    """kit#197 item 4, end to end: an embedded Viewer for a workspace on a drive that keeps no ACL (exFAT) is refused
+    with the way round in its message, and starts with --endpoint-file in a new folder on NTFS."""
+
+    def test_endpoint_file_on_ntfs_is_the_way_round(self):
+        drive = Path(os.environ["OS_OPTICS_KIT_TEST_NO_ACL_DIR"])
+        ws = drive / f"ws-{secrets.token_hex(4)}"
+        ws.mkdir()
+        shutil.copyfile(PROJECT, ws / "p.json")
+        done = _view(ws, str(ws / "p.json"), "--no-open", "--embed")
+        self.assertEqual(done.returncode, 4, done.stderr)
+        error = json.loads(done.stderr)["error"]
+        self.assertEqual(error["code"], "EMBED_ENDPOINT_UNPROTECTED")
+        self.assertIn("--endpoint-file", error["message"])
+        with TempDir() as tmp:
+            descriptor = tmp / "endpoint" / "viewer.json"  # a new folder: created and protected by the Viewer
+            viewer = _Viewer(ws, "--endpoint-file", str(descriptor), path=ws / "p.json")
+            try:
+                record = viewer.ready()
+                self.assertEqual(record["embed"]["endpoint_file"], descriptor.as_posix())
+                doc = endpoint.read_descriptor(descriptor)
+                self.assertIsNotNone(doc)
+                assert doc is not None
+                self.assertEqual((doc["workspace"], doc["instance_id"]), (str(ws), record["embed"]["instance_id"]))
+                status, _, _ = _get(doc["port"], "/api/health")
+                self.assertEqual(status, 200)
+            finally:
+                viewer.stop()
 
 
 if __name__ == "__main__":

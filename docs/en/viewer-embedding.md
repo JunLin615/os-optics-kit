@@ -150,7 +150,9 @@ viewer is inside that boundary.
   default or given with `--endpoint-file`, is then read back and must be owned by the user (or SYSTEM or
   Administrators) with a protected DACL that grants access to no one else (SYSTEM and Administrators, which can read
   any file anyway, aside); a directory that is not is refused, never changed. Every file written or read is checked
-  the same way through its handle.
+  the same way through its handle. A drive that keeps no access control (FAT32 or exFAT, as on most USB drives, and
+  many network shares) is refused at once: for a workspace there, give `--endpoint-file` a file in a new folder on an
+  NTFS drive (for example under `%LOCALAPPDATA%`), which the Viewer creates and protects as it does the default one.
 - When protection cannot be established the viewer exits with `EMBED_ENDPOINT_UNPROTECTED` and publishes nothing.
 
 The run directory holds a `.gitignore` of `*`, so the descriptor and its lock are never committed; case listings and

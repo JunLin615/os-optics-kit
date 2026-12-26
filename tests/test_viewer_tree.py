@@ -556,11 +556,77 @@ class TreeReadTests(unittest.TestCase):
             self.assertEqual(view.render()["source"], "preview")
             root, folder = made
             self.assertEqual(folder.resolve().parent, root.resolve())
+            owner = json.loads((root / ts.PREVIEW_OWNER).read_text(encoding="utf-8"))  # whose it is (sweep_previews)
+            self.assertEqual(owner["pid"], os.getpid())
+            self.assertFalse(ts._owner_ended(owner))
             source.close()
             self.assertFalse(root.exists())
             with self.assertRaises(ts.TreeSourceError) as caught:
                 source._preview_folder(_id("m02"))
             self.assertEqual((caught.exception.code, len(made)), ("VIEWER_CLOSING", 2))
+
+    def test_the_preview_folders_of_viewers_that_ended_are_swept(self):
+        """kit#197 item 6: a Viewer ended without its close() (TerminateProcess, SIGKILL) leaves its folder for the next
+        tree Viewer to remove; a running Viewer's, another machine's and an unrelated folder stay, and an older Kit's
+        folder (no owner record) goes only when it has not changed for a week."""
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait(timeout=30)
+        with TempDir() as tmp:
+            def folder(name: str, owner: dict | None = None, age: float = 0.0) -> Path:
+                path = tmp / name
+                (path / "abc-1").mkdir(parents=True)
+                if owner is not None:
+                    (path / ts.PREVIEW_OWNER).write_text(json.dumps(owner), encoding="utf-8")
+                stamp = time.time() - age
+                for item in (path / "abc-1", *( [path / ts.PREVIEW_OWNER] if owner is not None else []), path):
+                    os.utime(item, (stamp, stamp))
+                return path
+
+            host = ts.socket.gethostname()
+            here = ts._preview_owner()
+            dead = folder(ts.PREVIEW_PREFIX + "dead", {"pid": ended.pid, "started": None, "host": host})
+            reused = folder(ts.PREVIEW_PREFIX + "reused", {**here, "started": -1})  # this id, another process
+            live = folder(ts.PREVIEW_PREFIX + "live", here)
+            remote = folder(ts.PREVIEW_PREFIX + "remote", {"pid": ended.pid, "started": None, "host": host + "-x"},
+                            age=30 * 86400)
+            old = folder(ts.PREVIEW_PREFIX + "old", age=ts.LEGACY_PREVIEW_AGE_S + 60)
+            fresh = folder(ts.PREVIEW_PREFIX + "fresh", age=60)
+            other = folder("someone-else-old", age=30 * 86400)
+            broken = folder(ts.PREVIEW_PREFIX + "broken")
+            (broken / ts.PREVIEW_OWNER).write_text("{", encoding="utf-8")
+            removed = ts.sweep_previews(tmp)
+            gone = {dead, old} | ({reused} if here["started"] is not None else set())
+            self.assertEqual(set(removed), gone)
+            for path in (dead, reused, live, remote, old, fresh, other, broken):
+                self.assertEqual(path.exists(), path not in gone, path.name)
+            self.assertEqual(ts.sweep_previews(tmp / "missing"), [])
+
+    def test_a_killed_viewer_leaves_its_preview_folder_to_the_next_one(self):
+        """kit#197 item 6, end to end: a process ended by TerminateProcess (SIGKILL elsewhere) after it showed a
+        preview; the next tree Viewer to start removes the folder."""
+        code = ("import sys, time\nfrom os_optics_kit.viewer import tree_source as ts\n"
+                "source = ts.TreeSource(sys.argv[1], poll_interval=60)\nsource.view(sys.argv[2])\n"
+                "print(source._temp_root, flush=True)\ntime.sleep(120)\n")
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "tools"), os.environ.get("PYTHONPATH", "")])}
+        proc = subprocess.Popen([sys.executable, "-c", code, str(FIXTURE), _id("m02")], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=env)
+        try:
+            line = proc.stdout.readline().strip() if proc.stdout else ""
+            if not line:
+                proc.kill()
+                self.fail(proc.communicate(timeout=30)[1])
+            root = Path(line)
+            self.assertTrue((root / ts.PREVIEW_OWNER).is_file())
+            self.assertNotIn(root, ts.sweep_previews(root.parent))  # running: kept
+            self.assertTrue(root.is_dir())
+        finally:
+            proc.kill()
+            proc.communicate(timeout=30)
+        deadline = time.monotonic() + 15
+        while root.exists() and time.monotonic() < deadline:  # the process may take a moment to be gone
+            ts.sweep_previews(root.parent)
+            time.sleep(0.1)
+        self.assertFalse(root.exists())
 
     def test_malformed_nodes_are_refused_before_any_path_is_built(self):
         """Nodes whose identity passes the digest check but breaks the fields read here: TREE_OBJECT_CORRUPT (422),

@@ -1,0 +1,41 @@
+#! format=csv-surface-table/1
+#! units=mm
+#! name=cooled-mwir-imager
+#! wavelength_min_nm=3000
+#! wavelength_max_nm=5000
+
+# A cooled 3-5 um imager whose aperture stop is the cold stop of the detector: a 10.0 mm opening
+# 20.0 mm (CSH) in front of the focal plane, so F# = CSH / D = 2.0 and the entrance pupil, the image of
+# the cold stop through the lens, is EFL / F# = 50 mm across.
+#
+# Layout: object -> L1 (Si) -> L2 (ZnSe) -> L3 (CaF2) -> L4 (Sapphire)
+#         -> W1-W2 dewar window (Si, warm) -> F1-F2 cold filter substrate (Si)
+#         -> STO cold stop -> 20.0 mm -> focal plane (320 x 256, 15 um pixels)
+#
+# Semi-diameters carry every traced ray of the 0, 1.232 and 1.760 deg fields at 3, 4 and 5 um plus
+# a 1.5 mm mounting margin. The dispersion of the four materials is the Sellmeier formula of the
+# public optical catalog 2026-10-28.1, copied here so that the import needs no catalog.
+
+[materials]
+name,kind,b1,b2,b3,c1,c2,c3,min_nm,max_nm,display_name,basis
+SILICON,SELLMEIER,10.6684293,0.003043475,1.54133408,0.0909121907,1.28766017,1218816,1360,11000,Silicon,Sellmeier dispersion formula of SILICON; copied from public optical catalog 2026-10-28.1
+ZNSE,SELLMEIER,4.2980149,0.62776557,2.8955633,0.036888196,0.143476258,2208.49196,550,18000,Zinc selenide (ZnSe),Sellmeier dispersion formula of ZNSE; copied from public optical catalog 2026-10-28.1
+CAF2,SELLMEIER,0.5675888,0.4710914,3.8484723,0.00252643,0.010078333,1200.556,230,9700,Calcium fluoride (CaF2),Sellmeier dispersion formula of CAF2; copied from public optical catalog 2026-10-28.1
+SAPPHIRE,SELLMEIER,1.023798,1.058264,5.280792,0.00377588,0.0122544,321.3616,200,5500,Sapphire,Sellmeier dispersion formula of SAPPHIRE; copied from public optical catalog 2026-10-28.1
+
+[surfaces]
+surface,radius,thickness,material,semi_diameter,edge_semi_diameter
+S1,294.4797,10.8499,SILICON,36.6,36.6
+S2,370.4614,15.1542,,36.6,36.6
+S3,84.4079,9.3033,ZNSE,33.7,33.7
+S4,166.7534,11.2783,,33.7,33.7
+S5,-88.6955,11.9996,CAF2,30.7,30.7
+S6,-83.7175,4.9685,,30.7,30.7
+S7,281.3530,3.2401,SAPPHIRE,24.3,24.3
+S8,228.0079,32.7433,,24.3,24.3
+W1,,1.0,SILICON,12.0,12.0
+W2,,9.0,,12.0,12.0
+F1,,0.5,SILICON,8.0,8.0
+F2,,0.5,,8.0,8.0
+STO,,20.0,,5.0,12.0
+IMG,,,,4.0,4.0

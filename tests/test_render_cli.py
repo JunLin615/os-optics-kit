@@ -53,6 +53,51 @@ def test_only_the_render_command_suggests_its_own_option_without_playwright(monk
     assert caught.value.code == "CAPTURE_NOT_INSTALLED" and "--html-only" not in str(caught.value)
 
 
+@pytest.mark.parametrize("value", ["1", "true", "YES", "on"])
+def test_where_pip_may_not_download_the_advice_says_how_to_install_from_a_folder(monkeypatch, value):
+    """kit#197 item 7: an offline installation (PIP_NO_INDEX, as the OS Optics bundle sets) cannot pip install the
+    render extra; the message says how to install Playwright from a folder of wheels instead."""
+    monkeypatch.setitem(sys.modules, "playwright", None)
+    monkeypatch.setenv("PIP_NO_INDEX", value)
+    with pytest.raises(render.RenderError) as caught:
+        render.playwright_api()
+    message = str(caught.value)
+    assert "PIP_NO_INDEX" in message and 'pip install "os-optics-kit[render]"' not in message
+    assert f'pip download "{render.PLAYWRIGHT_REQUIREMENT}" -d FOLDER' in message
+    assert f'pip install --no-index --find-links FOLDER "{render.PLAYWRIGHT_REQUIREMENT}"' in message
+    for off in ("", "0", "false", "no", "off"):
+        monkeypatch.setenv("PIP_NO_INDEX", off)
+        assert render.capture_install_hint() == 'python -m pip install "os-optics-kit[render]"'
+
+
+def test_the_render_extra_requirement_is_the_one_the_advice_names():
+    import tomllib
+
+    from tests.workflow_fixtures import ROOT
+
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    assert extras["render"] == [render.PLAYWRIGHT_REQUIREMENT]
+
+
+def test_a_per_user_browser_is_found_on_windows(monkeypatch, tmp_path):
+    """kit#197 item 7: Chrome installed for one user (under %LOCALAPPDATA%), else a per-user Edge."""
+    monkeypatch.setattr(render.sys, "platform", "win32")
+    monkeypatch.setattr(render, "CHROME_CANDIDATES", ())
+    monkeypatch.setattr(render.shutil, "which", lambda _name: None)
+    for name in ("PROGRAMFILES", "PROGRAMFILES(X86)"):
+        monkeypatch.setenv(name, str(tmp_path / "none"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    assert render.find_browser(None) is None
+    edge = tmp_path.joinpath("local", *render.WINDOWS_EDGE)
+    edge.parent.mkdir(parents=True)
+    edge.write_bytes(b"")
+    assert render.find_browser(None) == str(edge)
+    chrome = tmp_path.joinpath("local", *render.WINDOWS_CHROME)
+    chrome.parent.mkdir(parents=True)
+    chrome.write_bytes(b"")
+    assert render.find_browser(None) == str(chrome)
+
+
 def test_a_browser_that_stops_is_reported_with_its_reason_not_its_log():
     log = ["Browser.new_page: Target page, context or browser has been closed", "Browser logs:", "",
            "<launching> /opt/chrome " + "--disable-something " * 100, "<launched> pid=7",
