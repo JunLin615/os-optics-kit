@@ -431,6 +431,22 @@ jobs:
           if [[ -z "$selected" ]]; then exit 0; fi
           read -r -a tests <<< "$selected"
           run-tests/.venv/bin/python -m pytest -q -p no:cacheprovider --junitxml=run-tests/tests-alone.xml "${tests[@]}"
+      - name: Scratch failures
+        if: ${{ !cancelled() && matrix.group == 2 }}
+        env:
+          OS_OPTICS_KIT_REQUIRE_CJK_FONT: "1"
+          OPENSCI_CATALOG_DIR: ${{ github.workspace }}/run-tests/.catalog
+          OPENSCI_CATALOG_CHECK_INTERVAL: "0"
+          MPLBACKEND: Agg
+          PYTHONNOUSERSITE: "1"
+          PYTHONIOENCODING: utf-8
+        run: |
+          unset PYTHONPATH PYTHONHOME
+          id; ls run-tests/logs
+          sed -n '/= FAILURES =/,/short test summary/p' run-tests/logs/offline-tests.stdout.txt | head -700 || true
+          run-tests/.venv/bin/python -m pytest -p no:cacheprovider -vv -x "tests/test_modulator_place.py::DmdCaseDocumentedAnalyzeTests" "tests/test_output_write_denied.py::DeniedOutputTests::test_an_input_this_process_may_not_read_is_no_refused_write" 2>&1 | tail -250 || true
+          run-tests/.venv/bin/python -c "import os_optics, os_optics_kit; print(os_optics.__file__, os_optics_kit.__file__)" || true
+          find run-tests/.catalog -maxdepth 3 | head -30 || true
       - name: Preserve the report, logs and test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
