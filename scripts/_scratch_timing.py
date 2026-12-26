@@ -2,9 +2,12 @@
 import collections, re, sys, xml.etree.ElementTree as ET
 xml_path, log_path = sys.argv[1], sys.argv[2]
 times = {}
+bad = []
 for case in ET.parse(xml_path).iter("testcase"):
     cls, name = case.get("classname", ""), case.get("name", "")
     times[(cls, name)] = float(case.get("time") or 0)
+    if case.find("failure") is not None or case.find("error") is not None:
+        bad.append((times[(cls, name)], cls, name))
 def key(nodeid):
     parts = nodeid.split("::")
     mod = parts[0][:-3].replace("/", ".")
@@ -26,3 +29,4 @@ print("TOTAL", round(sum(times.values()), 1), "tests", len(times), "mapped to wo
 print("== per worker"); [print(f"{t:8.1f} {w}") for w, t in sorted(per_worker.items())]
 print("== per file (top 60)"); [print(f"{t:8.1f} {f}") for f, t in per_file.most_common(60)]
 print("== per scope (top 40)"); [print(f"{t:8.1f} {s}") for s, t in per_scope.most_common(40)]
+print("== failed or errored"); [print(f"{t:8.1f} {c}::{n}") for t, c, n in sorted(bad, reverse=True)]
