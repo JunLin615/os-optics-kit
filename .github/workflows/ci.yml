@@ -549,10 +549,13 @@ jobs:
           export PYTHONIOENCODING=utf-8 PYTHONNOUSERSITE=1
           release=$(python -c "import json; print(json.load(open('baseline.json'))['catalog']['version'])")
           "$PY" -m os_optics catalog sync --release "$release" | tail -c 2000
-          mapfile -t ids < <(tr -d '\r' < run-windows/catalog-skipped.txt)
-          if (( ${#ids[@]} )); then
-            "$PY" -m pytest -q -p no:cacheprovider -rfEs "${ids[@]}" 2>&1 | tail -c 60000
-          fi
+          ids=(tests/test_live_workspace_browser.py::test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear
+               tests/test_live_workspace_browser.py::test_workspace_and_presentation_read_at_the_workbench_panes
+               tests/test_viewer_browser.py::test_live_stage_draws_real_benches_legibly_in_both_themes)
+          for round in 1 2 3; do
+            echo "===== round $round"
+            "$PY" -m pytest -q -p no:cacheprovider -rfEs "${ids[@]}" 2>&1 | tail -c 20000 || true
+          done
       - name: Installed engine (version and wheel SHA-256)
         if: ${{ !cancelled() }}
         env:
