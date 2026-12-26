@@ -684,13 +684,18 @@ def retract(path: Path, instance_id: str, *, wait_s: float = RETRACT_WAIT_S) -> 
     path = Path(path)
     try:
         with locked(path, wait_s):
-            current = read_descriptor(path)
-            if current is None or current.get("instance_id") != instance_id:
-                return False
-            _unlink_descriptor(path)
-            return True
+            return _retract_held(path, instance_id)
     except (SnapshotError, OSError):
         return False
+
+
+def _retract_held(path: Path, instance_id: str) -> bool:
+    """``retract`` with the start lock already held."""
+    current = read_descriptor(path)
+    if current is None or current.get("instance_id") != instance_id:
+        return False
+    _unlink_descriptor(path)
+    return True
 
 
 def retract_dead(path: Path, *, refused: set[str] | None = None) -> bool:
@@ -808,7 +813,8 @@ class EmbeddedLaunch:
     @contextlib.contextmanager
     def locked(self, *, channel: Path | None, input_spec: dict | None = None) -> Iterator[None]:
         """Protect the descriptor's directory (fail closed), draw this start's identity and hold the start lock. A
-        start that fails before it publishes retracts, still under the lock, a descriptor whose Viewer is dead."""
+        start that fails before it publishes retracts, still under the lock, a descriptor whose Viewer is dead; one
+        that fails after it published (opening its live channel, a stop) retracts its own descriptor (kit#335)."""
         if self.workspace is None or self.endpoint_file is None:
             raise RuntimeError("EmbeddedLaunch.resolve() must run before locked()")
         self.channel = str(Path(channel).resolve()) if channel is not None else None
@@ -821,7 +827,11 @@ class EmbeddedLaunch:
             try:
                 yield
             except BaseException:
-                if not self.published:
+                if self.published:
+                    with contextlib.suppress(SnapshotError, OSError):
+                        _retract_held(self.endpoint_file, instance_id)
+                    self.published = False
+                else:
                     retract_dead(self.endpoint_file, refused=self._refused)
                 raise
 

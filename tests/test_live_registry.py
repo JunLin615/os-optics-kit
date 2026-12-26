@@ -539,6 +539,17 @@ class LivenessTests(unittest.TestCase):
                         os.kill(doc["pid"], signal.SIGKILL)  # its Engine child, in its own session, is not left
                     except OSError:
                         pass
+            # The Engine holds the run directory's lock it inherited (kit#148): SIGKILL is sent, not waited for, and
+            # that Engine is no child of this process to wait on, so the retry waits for the lock to be free.
+            with mock.patch.dict(os.environ, fake_env(tmp, "ok")):
+                deadline = time.monotonic() + 30
+                while True:
+                    try:
+                        capture._release(capture._run_dir_lock(tmp / "run"))
+                        break
+                    except capture.LiveRunError:
+                        self.assertLess(time.monotonic(), deadline, "the killed run's Engine kept the directory busy")
+                        time.sleep(0.05)
             [entry] = registry.case_attempts(channel, "lens")
             self.assertEqual((entry["status"], entry["lost_reason"]), ("lost", "process-gone"))
             self.assertIsNone(registry.read_end(channel, "lens", 1))

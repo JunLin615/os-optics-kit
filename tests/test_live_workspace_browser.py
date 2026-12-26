@@ -517,7 +517,7 @@ class _Session:
         self.first_paint = self.frame.evaluate("() => window.__firstPaint")
         self.page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
         self.page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
-                                    timeout=10000)
+                                    timeout=vb.READY_TIMEOUT_MS)
         self.ready = self.page.evaluate("() => window.__msgs.find(m => m.fromViewer "
                                         "&& m.data.type === 'os-optics.ready').data")
         self.shots = shots
@@ -812,6 +812,19 @@ def test_theme_switch_keeps_the_deck_and_the_colours_of_overlapping_spot_rays(tm
             browser.close()
 
 
+def _wait_layout(frame, layout: str) -> None:
+    """The host's layout message has taken effect (it is applied as it arrives: no animation to wait for). A page that
+    never takes it is reported with its authentication, which a failed or slow config check ends (embed-bridge.js
+    stillSameInstance): the one cause of an ignored message that the page knows of (kit#353)."""
+    try:
+        frame.wait_for_function("l => window.__live.workspace.state().layout === l", arg=layout, timeout=15000,
+                                polling=100)
+    except Exception as exc:  # noqa: BLE001 - Playwright's TimeoutError, reported with the page's state
+        state = frame.evaluate("() => ({layout: window.__live.workspace.state().layout, "
+                               "authenticated: window.__osOpticsEmbed.authenticated()})")
+        raise AssertionError(f"the layout never became {layout!r}: {state}") from exc
+
+
 def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_path):
     """The layout is the host's, after its proof only: os-optics.layout before the proof is ignored; after it the
     presentation (the instrument deck and the strands back, the brand corner without its links) and the workspace
@@ -847,11 +860,11 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
                                    "&& m.data.type === 'os-optics.auth.proof')", timeout=10000)
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
-            frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+            _wait_layout(frame, "presentation")
             assert held and not page.evaluate("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')")
             for route in held:
                 route.continue_()
-            page.wait_for_function("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')", timeout=10000)
+            page.wait_for_function("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')", timeout=vb.READY_TIMEOUT_MS)
             assert page.evaluate("() => window.__msgs.find(m => m.data.type === 'os-optics.ready').data.layout"
                                  ) == "presentation"
             ctx.close()
@@ -875,7 +888,7 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             assert s.state()["layout"] == "workspace"
             # the presentation: the deck and the strands back, no link out (the brand corner keeps only its name)
             s.send({"type": "os-optics.layout", "layout": "presentation"})
-            s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'presentation'", timeout=5000)
+            _wait_layout(s.frame, "presentation")
             s.settle("lens")
             pr = s.state()
             assert pr["deck"] and pr["regions"]["history"] and pr["flows"] and pr["ws"]["flows"] and not pr["diagBtn"], pr
@@ -885,7 +898,7 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             # back to the workspace, by the DOM event the bridge dispatches
             s.frame.evaluate("() => window.dispatchEvent(new CustomEvent('os-optics:layout', "
                              "{detail: {layout: 'workspace'}}))")
-            s.frame.wait_for_function("() => window.__live.workspace.state().layout === 'workspace'", timeout=5000)
+            _wait_layout(s.frame, "workspace")
             s.settle("lens")
             again = s.state()
             _assert_workspace(again, "workspace again")
@@ -1015,7 +1028,7 @@ def test_first_reveal_waits_for_the_hosts_layout(tmp_path):
                 frame.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
                 page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
-                                       "&& m.data.type === 'os-optics.ready')", timeout=10000)
+                                       "&& m.data.type === 'os-optics.ready')", timeout=vb.READY_TIMEOUT_MS)
                 # the host's theme, and its layout a beat later (inside the grace), as the workbench sends them
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "dark"})
                 page.wait_for_timeout(80)
