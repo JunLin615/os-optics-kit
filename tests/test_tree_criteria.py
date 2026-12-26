@@ -307,6 +307,25 @@ class DeliveryStudyCriteriaTests(SolutionCase):
         # 190 / 200: the Wilson 95 % interval (0.910, 0.973) lies above the original goal 0.8
         self.assertEqual(original["yields"]["as_built"]["status"], "PASS")
 
+    def test_another_designs_larger_study_does_not_stand_for_the_delivered_one(self):
+        # a study of another design on an abandoned branch has more samples, but the delivered Project's own
+        # studies under the original criteria are what the original result reports
+        first = self.study(tolerance_summary(passes=10, samples=20, goal={"pass_fraction": 0.8}), "first")
+        tree.solution_start("other", workspace=self.ws)
+        self.project = tf.write_json(self.tmp / "in" / "other.json", tf.radius_project(f2=151.0))
+        self.study(tolerance_summary(passes=190, samples=200, goal={"pass_fraction": 0.8}), "other design",
+                   branch="other")
+        self.project = tf.write_json(self.tmp / "in" / "again.json", tf.radius_project())
+        low = self.study(tolerance_summary(passes=10, samples=20, goal={"pass_fraction": 0.4}), "goal lowered",
+                         branch="s1")
+        (row,) = self.delivered()["studies"]
+        original = row["original_result"]
+        self.assertIn(original["node_id"], (first["node_id"], low["node_id"]))
+        self.assertTrue(original["same_project"])
+        self.assertEqual(original["samples"], 20)
+        # 10 / 20: the Wilson 95 % interval (0.30, 0.70) lies below the original goal 0.8
+        self.assertEqual(original["yields"]["as_built"]["status"], "FAIL")
+
     def test_a_goal_without_a_stage_is_the_as_built_one(self):
         self.study(tolerance_summary(goal={"pass_fraction": 0.9}))
         self.study(tolerance_summary(passes=17, goal={"pass_fraction": 0.9, "stage": "as_built"}))

@@ -307,7 +307,7 @@ os-optics-kit node unmark 3f9a2c milestone
 | `studies[].change` | `changed`：`changes` 列出 `path`（位于 `yield_goal`、`compensation` 或 `method` 之下）、`before` 和 `after`；`absent`：交付节点所在线上没有公差研究，`criterion` 是第一个研究的标准 |
 | `studies[].study` | 线上最新的研究，以及它研究的是否就是交付的 Project（`same_project`） |
 | `studies[].nodes` | 线上标准发生变化的研究节点及其消息 |
-| `studies[].original_result` | 补偿和方法（含验收标准和条件）与原来相同、样本数不限（`samples`）的研究中样本最多者（样本数相同时取最新的；至少是第一个研究本身）的良率，按阶段给出：`as_built`（所有请求样本中的 PASS）或 `compensated`（已求解样本取补偿后的结果，其余取装配结果；锁定焦点研究取联合判定），取原良率目标的阶段，没有目标时两者都给。有目标时，Wilson 95 % 区间整体不低于目标为 `PASS`，整体低于目标为 `FAIL`，否则为 `UNKNOWN`。以 `--zero-tolerance` 运行的研究没有良率（`reason`） |
+| `studies[].original_result` | 补偿和方法（含验收标准和条件）与原来相同、样本数不限（`samples`）的研究中，先取交付工程本身的研究，再取交付路线上的研究，然后取样本最多者（样本数相同时取最新的；至少是第一个研究本身）的良率，按阶段给出：`as_built`（所有请求样本中的 PASS）或 `compensated`（已求解样本取补偿后的结果，其余取装配结果；锁定焦点研究取联合判定），取原良率目标的阶段，没有目标时两者都给。有目标时，Wilson 95 % 区间整体不低于目标为 `PASS`，整体低于目标为 `FAIL`，否则为 `UNKNOWN`。以 `--zero-tolerance` 运行的研究没有良率（`reason`） |
 | `studies_unread` | 无法读取的研究结果（文件缺失或损坏），仅当另有可读的公差研究时出现；历史中没有可读公差研究时，回答与没有研究结果时相同（`node verify` 会报告该文件） |
 
 ## 完成的运行自动成为节点

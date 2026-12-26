@@ -325,10 +325,12 @@ def _study_changes(history: dict[str, _Entry], chain: list[_Entry], delivered: _
             for part in STUDY_PARTS for entry in project_diff.diff(original[part], judged_now[part], path=part)])
         row["study"] = {**step(now), "same_project": now.project == delivered.project}
     # the result under the original: of the studies judged as the first one was (but for the goal and the sample
-    # count), the one with the most samples, the newest on the line among equals; at least the first itself
+    # count), a study of the delivered Project before any other, then one on the delivered line, then the one with
+    # the most samples, the newest on the line among equals; at least the first itself
     same = [entry for entry in [*reversed(line), *reversed(studied)]
             if _like(entry.study) == _like(first.study)]  # type: ignore[arg-type]
-    best = max(same, key=lambda entry: _sample_count(entry.study))  # type: ignore[arg-type]
+    best = max(same, key=lambda entry: (entry.project == delivered.project, entry in line,
+                                        _sample_count(entry.study)))  # type: ignore[arg-type]
     row["original_result"] = {**_study_result(best, original["yield_goal"], label),
                               "same_project": best.project == delivered.project}
     return [row]
