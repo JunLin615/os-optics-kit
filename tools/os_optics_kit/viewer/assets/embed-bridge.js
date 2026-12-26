@@ -26,9 +26,9 @@
  * Every page announces "context": a host that shares one Viewer between several focused conversations sends
  * os-optics.context {context_id} (a string of 1 to 128 printable ASCII characters, no spaces; anything else in the
  * message is the host's and not read) whenever its focus changes, and every os-optics.selection after it carries that
- * `context_id`, so the host can refuse a selection made for an earlier focus. The id belongs to the authentication it
- * was received in: a new challenge, or the end of the authentication, forgets it (the host sends it again after the
- * proof). A host that never sends os-optics.context gets selections without `context_id`, as before.
+ * `context_id`, so the host can refuse a selection made for an earlier focus. The id stays across a new challenge by
+ * the same origin (a host re-challenges as its proofs age, with no focus change); a proof by another origin, or a lost
+ * instance, forgets it. A host that never sends os-optics.context gets selections without `context_id`, as before.
  *
  * Capabilities: the Live page announces "examples" in `capabilities` in its ready (sent once the page's scripts have
  * run): it then shows a bundled, catalog-free example design on os-optics.example.show (`case`: a bundled case name;
@@ -126,7 +126,7 @@
   try { if (window.parent.location.origin === location.origin) return; } catch (e) { /* cross-origin: the workbench */ }
   var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
   var cfg = null, queue = [], parentOrigin = null, authed = false, hostZip = false, hostRecompute = false, challengeSeq = 0,
-    lastSelection = '', contextId = null, asksOrigin = null;
+    lastSelection = '', contextId = null, contextOrigin = null, asksOrigin = null;
   var outbox = Promise.resolve();
   function pageKind() { return window.__live ? 'live' : (location.pathname === '/audit' ? 'audit' : 'classic'); }
 
@@ -147,8 +147,8 @@
   // no more. Any other end (a failed or timed-out config check) keeps them for the next authentication by the same
   // origin (onChallenge)
   function deauth(lost) {
-    authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; contextId = null;
-    if (lost) dropAsks();
+    authed = false; parentOrigin = null; challengeSeq++; lastSelection = '';
+    if (lost) { dropAsks(); contextId = null; contextOrigin = null; }
   }
   // the authentication of this page holds only while its server is still the instance that proved itself
   // `fresh`: only an answer to a request started after this call counts (a message re-checks the instance after it
@@ -227,8 +227,9 @@
   function onChallenge(e, d) {
     if (d.v !== V || typeof d.nonce !== 'string' || !NONCE.test(d.nonce) || d.instance_id !== cfg.instance_id) return;
     // a new authentication: until its proof nothing is taken. The recompute requests sent in an earlier one stay while
-    // the same origin proves itself again (the instance is this page's own: a challenge naming another is ignored above)
-    authed = false; parentOrigin = null; contextId = null;
+    // the same origin proves itself again (the instance is this page's own: a challenge naming another is ignored above).
+    // So does the focus context: a host re-challenges without a focus change (its proofs age) and sends no new one
+    authed = false; parentOrigin = null;
     var seq = ++challengeSeq, origin = e.origin, nonce = d.nonce;
     var zip = Array.isArray(d.downloads) && d.downloads.indexOf('zip') >= 0;
     var rerun = Array.isArray(d.actions) && d.actions.indexOf('recompute') >= 0;
@@ -238,6 +239,7 @@
       .then(function (p) {
         if (!p || seq !== challengeSeq || p.nonce !== nonce || p.instance_id !== cfg.instance_id) return;
         if (asksOrigin !== null && asksOrigin !== origin) dropAsks();   // another host: it never had them
+        if (contextOrigin !== origin) { contextId = null; contextOrigin = null; }
         window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
                                    proof: p.proof}, origin);
         parentOrigin = origin; authed = true; hostZip = zip; hostRecompute = rerun; lastSelection = '';  // after the proof: this seq's authentication
@@ -341,7 +343,7 @@
   function onContext(d) {
     if (typeof d.context_id !== 'string' || !CONTEXT_ID.test(d.context_id)) return;
     if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
-    contextId = d.context_id;
+    contextId = d.context_id; contextOrigin = parentOrigin;   // only an authenticated host reaches here
     emit('os-optics:context', {context_id: contextId});
     pollSelection();   // the current selection, for this context, at once
   }

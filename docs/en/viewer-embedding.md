@@ -205,9 +205,9 @@ window with `postMessage`; every message has `type` and `v: 1`.
 one viewer between several conversations may send `os-optics.context` after the proof whenever its focus changes, with
 `context_id` (1 to 128 printable ASCII characters without spaces; another value is ignored). From then on every
 `os-optics.selection` the page sends carries that `context_id`, and the page sends its current selection again at once,
-so the workbench can refuse a selection made for an earlier focus. The id belongs to the authentication it arrived
-in: after a new challenge the page sends selections without it until the workbench sends `os-optics.context` again. A
-workbench that never sends `os-optics.context` gets selections without `context_id`, as before.
+so the workbench can refuse a selection made for an earlier focus. The id stays across a new challenge by the same
+origin (a workbench re-challenges as its proofs age without a focus change); a proof by another origin, or a restart
+of the server behind the page, starts without it until the workbench sends `os-optics.context` again. A workbench that never sends `os-optics.context` gets selections without `context_id`, as before.
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
 `["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` (`viewer_origin` is the descriptor's `origin`),

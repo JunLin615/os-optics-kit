@@ -4,8 +4,8 @@ scope control (#329).
 The bridge runs in Node with the stand-in browser of tests/test_live_recompute_host.py (no real Chromium needed):
 
   - every page announces ``context``; after ``os-optics.context {context_id}`` every ``os-optics.selection`` carries that
-    id (sent again at once), a page part cannot set its own, a new challenge forgets it, and a host that never sends it
-    gets selections without it, as before;
+    id (sent again at once), a page part cannot set its own, a new challenge by the same host keeps it, another host's
+    proof forgets it, and a host that never sends it gets selections without it, as before;
   - the Live page announces ``scope-choice``; ``user_choice: true`` on an ``os-optics.select`` that names the scope
     reaches the page's ``scopeTo`` as ``userChoice``. What the Live page does with it is covered in a real browser by
     tests/test_live_scope_browser.py."""
@@ -88,19 +88,42 @@ def test_a_selection_after_the_hosts_context_carries_its_context_id():
     assert heard == [{"context_id": "ctx-1"}, {"context_id": "ctx-2"}], heard
 
 
-def test_the_context_belongs_to_its_authentication_and_a_host_without_it_sees_no_change():
-    out = _bridge("""
+def test_the_context_stays_across_a_new_challenge_by_the_same_host_and_another_host_starts_without_it():
+    """#369 review: the workbench challenges again about every 5 s as its proofs age, with no focus change, and sends
+    no new context then: the id stays. A proof by another origin starts without it."""
+    out = _bridge(rh._OTHER_HOST + """
       challenge('n'); await settle();
       fromPage({node_id: 'n1'}); await settle();
       fromHost({type: 'os-optics.context', context_id: 'ctx-1'}); await settle();
-      // a new challenge: selections go without the id until the host sends its context again
       challenge('m'); await settle();
       fromPage({node_id: 'n2'}); await settle();
-      fromHost({type: 'os-optics.context', context_id: 'ctx-1'}); await settle();
+      fromOther({type: 'os-optics.auth.challenge', nonce: 'k'.repeat(43), instance_id: 'i1'}); await settle();
+      fromPage({node_id: 'n3'}); await settle();
       done({});""")
     sel = _selections(out)
-    assert [s.get("context_id") for s in sel] == [None, None, "ctx-1", None, None, "ctx-1"], sel
-    assert [s.get("node_id") for s in sel] == [None, "n1", None, None, "n2", None], sel
+    by_node = {s.get("node_id"): s.get("context_id") for s in sel if s.get("node_id")}
+    assert by_node == {"n1": None, "n2": "ctx-1", "n3": None}, sel
+
+
+def test_a_host_without_the_context_sees_no_change():
+    out = _bridge("""
+      challenge('n'); await settle();
+      fromPage({node_id: 'n1'}); await settle();
+      challenge('m'); await settle();
+      fromPage({node_id: 'n2'}); await settle();
+      done({});""")
+    assert all("context_id" not in s for s in _selections(out)), _selections(out)
+
+
+def test_a_page_part_cannot_set_its_own_context():
+    out = _bridge("""
+      challenge('n'); await settle();
+      fromPage({node_id: 'n1', context_id: 'forged'}); await settle();
+      fromHost({type: 'os-optics.context', context_id: 'ctx-1'}); await settle();
+      fromPage({node_id: 'n2', context_id: 'forged'}); await settle();
+      done({});""")
+    by_node = {s.get("node_id"): s.get("context_id") for s in _selections(out) if s.get("node_id")}
+    assert by_node == {"n1": None, "n2": "ctx-1"}, _selections(out)
 
 
 def test_every_page_announces_the_context_and_echoes_it():
