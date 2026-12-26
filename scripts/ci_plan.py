@@ -73,7 +73,11 @@ ENGINE_JOBS = frozenset({"tests", "windows", "tools", "cases", "browser", "dist"
 # (--dist loadscope: a class, with its setUpClass, stays on one worker): one job per tuple and a last one with every other
 # test file, so each test runs in exactly one group and a new test file joins the last. An entry FILE::CLASS runs that class
 # there and the rest of the file in the group that lists the file (else the last group). The files below hold about half
-# of the suite's test time in runs 51449040001 and 51493835924 (tests.xml); the long ones that are left run in the last group.
+# of the suite's test time. In run 51888091363 (test seconds summed over a job's four workers) this group held 2298 s and
+# the last 2676 s, and the last group's job ran 12 to 24 % longer in that run and in 51890669314 (more tests, and more
+# that run alone). Four files of short classes (217 s) then moved here: test_field_points_engine, test_cad_export_drawing,
+# test_cad_export_step and test_study. Its classes of 100 to 270 s (a class, or a file's tests outside classes, stays on
+# one worker) already leave its workers less even than the last group's. No file holds more than a fifth of either group.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
     (
         "tests/test_ray_fans_engine.py",
@@ -81,11 +85,15 @@ TEST_GROUPS: tuple[tuple[str, ...], ...] = (
         "tests/test_field_aberrations_known_mapping_engine.py",
         "tests/test_field_aberrations_refractive_engine.py",
         "tests/test_field_aberrations_stop_engine.py",
+        "tests/test_field_points_engine.py",
         "tests/test_cad_export.py",
+        "tests/test_cad_export_drawing.py",
+        "tests/test_cad_export_step.py",
         "tests/test_contrib_engine.py",
         "tests/test_live_demo.py",
         "tests/test_live_run_node.py",
         "tests/test_optimize.py",
+        "tests/test_study.py",
         "tests/test_study_session.py",
         "tests/test_tolerance_compensation.py",
         "tests/test_tree_commands.py",
@@ -157,7 +165,9 @@ BROWSER_SMOKE = {
 }
 # Hosted seconds of the browser files (run 51391358330; the sweeps at their ordinary states), to pack the selected
 # tests into jobs of about SHARD_SECONDS. A long file is split by the tests listed as FILE::TEST; FILE alone is the rest of
-# it. A file missing here counts UNMEASURED_SECONDS.
+# it. A file missing here counts UNMEASURED_SECONDS. The full sweep (OS_OPTICS_KIT_VIEWER_SWEEP=full, which every
+# requested `full` or `browser` run sets) packed from these took 415 to 577 s of pytest per job in run 51884165853, the
+# longest job 812 s with the demo: well inside the 40-minute job timeout, so it needs no table of its own.
 SHARD_SECONDS = 540
 UNMEASURED_SECONDS = 30
 BROWSER_SECONDS = {
