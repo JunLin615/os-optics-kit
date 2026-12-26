@@ -178,9 +178,15 @@ def _column(facts: PlanFacts, item_id: str) -> Any | None:
     high = [max(c[k] for c in corners) for k in range(3)]
     px, py, pz = (float(v) for v in item["position_mm"])
     centre, floor = (px, py, pz), -pz
-    if low[2] - floor <= TOUCH_MM:
+    # The column reaches up to the body the Kit counts (``_placed``), never stopping below it: a horizontal cylinder
+    # rolled about its own axis has a box around its turned corners that reaches lower than its exact round body, and
+    # the slab between the two is where the customer's support stands. Every ``_turned`` frame keeps local z vertical.
+    body = _turned(item_id, lo, hi, item["position_mm"], item["quaternion_wxyz"],
+                   cylinder=envelope["shape"] == "CYLINDER")[0]
+    top = max(low[2], float(body.lo[2]))
+    if top - floor <= TOUCH_MM:
         return None
-    return YawBox(f"column:{item_id}", (low[0], low[1], floor), (high[0], high[1], low[2]),
+    return YawBox(f"column:{item_id}", (low[0], low[1], floor), (high[0], high[1], top),
                   Pose(centre, (1.0, 0.0, 0.0, 0.0)))
 
 
