@@ -213,6 +213,11 @@ that are not in a release yet come first, under "Unreleased".
   `runpy.run_path` is no exit code (the session goes on). With `PYTHONINSPECT` and a terminal for input, which opens
   the prompt after the script as `-i` does (also when the script sets it), a `sys.exit` that leaves the script or an
   exception there no longer gives exit code 1 when the session then exits 0.
+- Live feed: on Python 3.14 an interactive session's attempt no longer gets a wrong exit code (#367). Python 3.14's
+  patch releases differ in how a session ends after a `KeyboardInterrupt` it shows itself, or after a `sys.exit` at
+  the prompt of the REPL that follows a script (3.14.6 and 3.14.11 do not agree), so the Kit records the code as
+  unknown there; it noted 0 after a later statement, 130 after a caught one, and 5 for a `sys.exit(5)` the REPL ended
+  with 1.
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

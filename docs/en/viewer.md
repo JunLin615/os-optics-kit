@@ -529,7 +529,11 @@ in that folder and the folders directly in it are fed to it.
   terminal for input, which opens the prompt after the script in the same way) or in a REPL the exit code is the one
   the session ends with: that of a `SystemExit` at the prompt, else 0 at a plain end of input, or 130 where the
   statement before the end of input was ended by a `KeyboardInterrupt` (Ctrl-C, a typed `raise KeyboardInterrupt`),
-  since Python then dies by SIGINT; any later statement undoes that, and the REPL of Python 3.13 exits 0 there.
+  since Python then dies by SIGINT; any later statement undoes that, and the REPL of Python 3.13 exits 0 there. From
+  Python 3.14, whose patch releases differ in how such a session ends, the exit code of an interactive session after a
+  `KeyboardInterrupt` that Python shows itself (one that ends a statement at the prompt or the script of `python
+  -i`, or Ctrl-C at the prompt), or after a `sys.exit` at the prompt of the REPL that follows a script, is unknown,
+  never a wrong number.
   Before Python 3.12 only the code of a `sys.exit` that ends the session is seen, else it is unknown, also at a plain
   end of input. An exception at an interactive prompt, a `sys.exit` caught there, or one that leaves the script of
   `python -i` (also from a file the script runs) is no exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and

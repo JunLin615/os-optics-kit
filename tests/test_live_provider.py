@@ -752,22 +752,43 @@ def _sigint_code(returncode: int) -> int:
     return 128 + signal.SIGINT if os.name == "posix" and returncode == -signal.SIGINT else returncode
 
 
+#: From Python 3.14 the end of an interactive session after a KeyboardInterrupt CPython showed, or after a SystemExit at
+#: the prompt of the REPL that follows a script, differs between patch releases (3.14.6 and 3.14.11 do not agree): the
+#: Kit records it as unknown or as the real code, never another number (kit#371).
+STICKY = sys.version_info >= (3, 14)
+
+
+def _unknown_or_real(recorded, real) -> bool:
+    return recorded is None or recorded == real
+
+
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
-@pytest.mark.parametrize("typed, code", [
-    ("raise KeyboardInterrupt\n", 130), ("raise KeyboardInterrupt\n1 +\n", 130),
-    ("def f():\n    raise KeyboardInterrupt\n\nf()\n", 130),
-    ("try:\n    exec('raise KeyboardInterrupt')\nexcept KeyboardInterrupt:\n    pass\n\n", 130),
-    # what undoes it: any later statement, also an empty one; or another exit
-    ("raise KeyboardInterrupt\npass\n", 0), ("raise KeyboardInterrupt\n\n", 0), ("raise KeyboardInterrupt\n1/0\n", 0),
-    ("raise KeyboardInterrupt\nsys.exit(5)\n", 5), ("class K(KeyboardInterrupt): pass\n\nraise K\n", 0),
-    ("1/0\n", 0),
+@pytest.mark.parametrize("typed, code, code_from_3_14", [
+    ("raise KeyboardInterrupt\n", 130, 130), ("raise KeyboardInterrupt\n1 +\n", 130, 130),
+    ("def f():\n    raise KeyboardInterrupt\n\nf()\n", 130, 130),
+    ("exec('raise KeyboardInterrupt')\n", 130, 130),
+    # before Python 3.14 a KeyboardInterrupt that ends an ``exec`` of a string counts, also where it is caught
+    ("try:\n    exec('raise KeyboardInterrupt')\nexcept KeyboardInterrupt:\n    pass\n\n", 130, 0),
+    # what undoes it: any later statement before Python 3.14, also an empty one; from 3.14 nothing but an exit
+    ("raise KeyboardInterrupt\npass\n", 0, 130), ("raise KeyboardInterrupt\n\n", 0, 130),
+    ("raise KeyboardInterrupt\n1/0\n", 0, 130), ("raise KeyboardInterrupt\nsys.exit(5)\n", 5, 5),
+    ("raise KeyboardInterrupt\nsys.exit(0)\n", 0, 0),
+    # a subclass counts from Python 3.14 (CPython shows it); before, the statement that defines it undoes it
+    ("class K(KeyboardInterrupt): pass\n\nraise K\n", 0, 130),
+    ("1/0\n", 0, 0), ("try:\n    raise KeyboardInterrupt\nexcept KeyboardInterrupt:\n    pass\n\n", 0, 0),
 ])
 @pytest.mark.parametrize("how", ["file", "-m"])
-def test_an_interrupted_statement_at_the_prompt_ends_the_session_by_sigint(tmp_path, how, typed, code):
+def test_an_interrupted_statement_at_the_prompt_ends_the_session_by_sigint(tmp_path, how, typed, code,
+                                                                          code_from_3_14):
     """kit#367, 2. Failed before on Python 3.12 and later: when the last statement typed at the prompt of
     ``python -i`` (or a REPL) was ended by a ``KeyboardInterrupt``, CPython dies by SIGINT at the end of input (130
-    in a shell), but the Kit noted 0. A later statement, also an empty one, undoes it; a syntax error does not."""
+    in a shell), but the Kit noted 0. Before Python 3.14 a later statement, also an empty one, undoes it (a syntax
+    error does not); from 3.14 only an exit does, and only a ``KeyboardInterrupt`` that CPython shows counts."""
     done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\n", typed, "-i", "-q")
+    if STICKY:
+        assert _unknown_or_real(recorded, _sigint_code(done.returncode) if os.name == "posix" else code_from_3_14), \
+            done.stderr[-2000:]
+        return
     if os.name == "posix":
         assert _sigint_code(done.returncode) == code, done.stderr[-2000:]
     assert recorded == code, done.stderr[-2000:]
@@ -778,17 +799,48 @@ def test_an_interrupted_statement_at_the_prompt_ends_the_session_by_sigint(tmp_p
 @pytest.mark.parametrize("site", [True, False])
 def test_an_interrupted_script_of_python_i_is_the_exit_code_unless_the_prompt_undoes_it(tmp_path, how, site):
     """kit#367, 2. The script of ``python -i`` ended by a ``KeyboardInterrupt`` counts as an interrupted statement
-    too, and what CPython does before the first prompt decides: the readline set-up of ``site`` evaluates strings as it
-    imports ``rlcompleter``, which undoes it (exit 0); without ``site`` (``-S``) the process dies by SIGINT, which the
-    Kit noted as 0 before."""
+    too, and what CPython does before the first prompt decides: before Python 3.14 the readline set-up of ``site``
+    evaluates strings as it imports ``rlcompleter``, which undoes it (exit 0); without ``site`` (``-S``), or from
+    Python 3.14, where nothing undoes it, the process dies by SIGINT, which the Kit noted as 0 before."""
     options = ("-i", "-q") if site else ("-S", "-i", "-q")
     done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\nraise KeyboardInterrupt\n", "", *options)
     assert "KeyboardInterrupt" in done.stderr
+    if STICKY:
+        assert _unknown_or_real(recorded, _sigint_code(done.returncode) if os.name == "posix" else 130), \
+            done.stderr[-2000:]
+        return
     if not site:
         assert recorded == 130, done.stderr[-2000:]
     assert recorded in (0, 130), done.stderr[-2000:]
     if os.name == "posix":
         assert recorded == _sigint_code(done.returncode), done.stderr[-2000:]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
+@pytest.mark.parametrize("typed, code_from_3_14, recorded_from_3_14", [
+    # shown before the exit is first watched: what CPython noted then cannot be told on Python 3.14
+    ("1/0\nmain()\n", 0, None), ("raise KeyboardInterrupt\nmain()\n", 130, None),
+    # a sys.excepthook of the session's own: a Ctrl-C at the basic prompt would reach it alone
+    ("main()\nsys.excepthook = lambda *args: None\n", 0, None),
+    ("main()\ndef h(*args):\n    raise KeyboardInterrupt\n\nsys.excepthook = h\n1/0\n", 130, 130),
+    # a console of ``code`` shows its own, which CPython does not note
+    ("main()\nimport code\ncode.InteractiveConsole().push('raise KeyboardInterrupt')\n", 0, 0),
+])
+def test_what_the_kit_cannot_see_of_an_interrupted_session_is_unknown(tmp_path, typed, code_from_3_14,
+                                                                      recorded_from_3_14):
+    """kit#367, 2, on Python 3.14, where nothing but an exit undoes a ``KeyboardInterrupt`` that CPython showed: one
+    shown before the Kit watched the exit, or while a ``sys.excepthook`` of the session's own was in place, leaves
+    the exit code unknown, never a wrong 0. Before Python 3.14 the later statements undo it, as the Kit notes."""
+    sticky = sys.version_info >= (3, 14)
+    done, recorded = _run_script(tmp_path, "file", _EXCEPT_SEEN, typed, "-i", "-q")
+    code = code_from_3_14 if sticky else 0
+    if sticky:
+        assert _unknown_or_real(recorded, _sigint_code(done.returncode) if os.name == "posix" else code), \
+            done.stderr[-2000:]
+        return
+    if os.name == "posix":
+        assert _sigint_code(done.returncode) == code, done.stderr[-2000:]
+    assert recorded == (recorded_from_3_14 if sticky else code), done.stderr[-2000:]
 
 
 #: A script that hooks the exit watch as the first evaluation does, and writes the exit code the Kit noted to the file
@@ -869,18 +921,48 @@ def _on_a_terminal(tmp_path: Path, steps: list, *, basic: bool, tail: str = "", 
 @pytest.mark.skipif(os.name != "posix", reason="a pseudo-terminal")
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
 @pytest.mark.parametrize("repl", ["basic", "3.13"])
-@pytest.mark.parametrize("steps, basic_code", [
-    (["raise KeyboardInterrupt"], 130), (["import time; time.sleep(60)", "SIGINT"], 130),
-    (["import time; time.sleep(60)", "SIGINT", "pass"], 0), (["raise KeyboardInterrupt", "1/0"], 0),
+@pytest.mark.parametrize("steps, basic_code, basic_code_from_3_14", [
+    (["raise KeyboardInterrupt"], 130, 130), (["import time; time.sleep(60)", "SIGINT"], 130, 130),
+    (["import time; time.sleep(60)", "SIGINT", "pass"], 0, 130), (["raise KeyboardInterrupt", "1/0"], 0, 130),
+    # Ctrl-C at the prompt itself, while no statement runs
+    (["SIGINT"], 0, 130), (["SIGINT", "sys.exit(0)"], 0, 0),
 ])
-def test_an_interrupted_statement_at_the_prompt_of_a_terminal(tmp_path, repl, steps, basic_code):
+def test_an_interrupted_statement_at_the_prompt_of_a_terminal(tmp_path, repl, steps, basic_code,
+                                                              basic_code_from_3_14):
     """kit#367, 2, on a terminal: the basic REPL dies by SIGINT when the input ends right after a statement that a
-    typed ``raise KeyboardInterrupt`` or a real Ctrl-C (SIGINT) ended, and the Kit noted 0 before. The REPL of Python
-    3.13 runs each statement itself and exits 0 then, as the Kit notes."""
+    typed ``raise KeyboardInterrupt`` or a real Ctrl-C (SIGINT) ended, and the Kit noted 0 before; from Python 3.14
+    also after a Ctrl-C at the prompt, and whatever ran since, unless an exit. The REPL of Python 3.13 runs each
+    statement itself and exits 0 then, as the Kit notes."""
     if repl == "3.13" and sys.version_info < (3, 13):
         pytest.skip("no such REPL before Python 3.13")
-    code, recorded = _on_a_terminal(tmp_path, steps, basic=repl == "basic")
+    code, recorded = _on_a_terminal(tmp_path, steps, basic=repl == "basic", tail="import sys\n")
+    if STICKY:
+        assert _unknown_or_real(recorded, code)
+        return
     assert code == (basic_code if repl == "basic" else 0)
+    assert recorded == code
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a pseudo-terminal")
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
+@pytest.mark.parametrize("repl", ["basic", "3.13"])
+@pytest.mark.parametrize("tail, step, code, repl_code_from_3_14", [
+    ("", "sys.exit(5)", 5, 1), ("", "sys.exit('no')", 1, 1), ("", "sys.exit(0)", 0, 0),
+    ("raise KeyboardInterrupt\n", "sys.exit(5)", 5, 130),
+])
+def test_a_system_exit_at_the_prompt_after_the_script_of_python_i(tmp_path, repl, tail, step, code,
+                                                                  repl_code_from_3_14):
+    """kit#367, 2, on a terminal: a ``SystemExit`` at the prompt that follows the script of ``python -i`` ends the
+    session with its code, but from Python 3.14 the REPL of Python 3.13 returns on it: the process exits 1 (0 for
+    code 0), or dies by SIGINT after a ``KeyboardInterrupt`` that CPython showed, such as one that left the script;
+    the Kit noted the ``SystemExit``'s code before."""
+    if repl == "3.13" and sys.version_info < (3, 13):
+        pytest.skip("no such REPL before Python 3.13")
+    real, recorded = _on_a_terminal(tmp_path, [step], basic=repl == "basic", tail="import sys\n" + tail)
+    if STICKY:
+        assert _unknown_or_real(recorded, real)
+        return
+    assert real == code
     assert recorded == code
 
 
@@ -890,7 +972,10 @@ def test_an_interrupted_statement_at_the_prompt_of_a_terminal(tmp_path, repl, st
     (True, "pass\n", ["raise KeyboardInterrupt"], 130, None),
     (False, "os.environ['PYTHONINSPECT'] = '1'\n1/0\n", [], 0, None),
     # set by the script, it opens the prompt once the script is done; from Python 3.13 a SystemExit goes on to it too
-    (False, "os.environ['PYTHONINSPECT'] = '1'\nsys.exit(4)\n", [], 0 if sys.version_info >= (3, 13) else 4, 4),
+    (False, "os.environ['PYTHONINSPECT'] = '1'\nsys.exit(4)\n", [], 0 if (3, 13) <= sys.version_info < (3, 14) else 4, 4),
+    # from Python 3.14 that SystemExit ends the process from a file, as before 3.13, but not after the prompt opened
+    (False, "os.environ['PYTHONINSPECT'] = '1'\n", ["sys.exit(6)"], 6, 6),
+    (False, "os.environ['PYTHONINSPECT'] = '1'\n", [], 0, None),
 ])
 def test_pythoninspect_opens_the_prompt_after_the_script_as_python_i_does(tmp_path, inspect, tail, steps, code,
                                                                           code_before_3_12):
@@ -900,6 +985,9 @@ def test_pythoninspect_opens_the_prompt_after_the_script_as_python_i_does(tmp_pa
     recorded_code = code if sys.version_info >= (3, 12) else code_before_3_12
     real, recorded = _on_a_terminal(tmp_path, steps, basic=True, tail="import os, sys\n" + tail, options=(),
                                     inspect=inspect)
+    if STICKY:
+        assert _unknown_or_real(recorded, real)
+        return
     assert real == code
     assert recorded == recorded_code
 
