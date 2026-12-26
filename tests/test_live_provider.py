@@ -596,8 +596,8 @@ _INTERRUPTED = textwrap.dedent("""
 @pytest.mark.parametrize("legacy", [False, True])
 def test_an_interrupted_script_still_dies_by_sigint(tmp_path, monkeypatch, legacy, feed):
     """kit#365. Failed before on Python 3.11 (and with the exit watch of 3.11 on 3.12 and 3.13): a module imported
-    afresh at exit after an uncaught ``KeyboardInterrupt`` makes Python 3.11 and 3.12 exit with 1 instead of dying by
-    SIGINT (130 in a shell), and the Kit imported ``dis`` there. Now the process dies by SIGINT, the Kit notes 130,
+    afresh at exit after an uncaught ``KeyboardInterrupt`` (one that evaluates a string, as ``dis`` does) makes Python
+    exit with 1 instead of dying by SIGINT (130 in a shell), and the Kit imported ``dis`` there. Now the process dies by SIGINT, the Kit notes 130,
     and nothing is imported afresh while the attempts end, on any Python (the Engine is not needed)."""
     ws, channel = _workspace(tmp_path)
     for name, on in (("LEGACY", legacy), ("FEED", feed)):
@@ -631,6 +631,277 @@ def test_a_sys_exit_that_leaves_the_script_of_python_i_is_not_the_exit_code(tmp_
                                  legacy=legacy)
     assert done.returncode == code, done.stderr[-2000:]
     assert recorded == (code_before_3_12 if legacy or sys.version_info < (3, 12) else code), done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_sys_exit_in_a_file_the_script_of_python_i_runs_is_not_the_exit_code(tmp_path, legacy):
+    """kit#367, 1(a). Failed before Python 3.12 (and with its exit watch on 3.12 and 3.13): under ``python -i`` a
+    ``sys.exit(4)`` in a file that the script runs with ``runpy.run_path(..., run_name="__main__")`` was noted as the
+    exit code, since ``__main__`` was runpy's module while it ran; it leaves the script, and the session exits 0."""
+    source = _EXCEPT_SEEN + "main()\nimport runpy\nrunpy.run_path('inner.py', run_name='__main__')\n"
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "ws" / "inner.py").write_text("import sys\nsys.exit(4)\n", encoding="utf-8")
+    done, recorded = _run_script(tmp_path, "file", source, "", "-i", "-q", legacy=legacy)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert recorded == (None if legacy or sys.version_info < (3, 12) else 0), done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("ending", [
+    "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e\n",
+    "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e from None\n",
+    "def f():\n    try:\n        sys.exit(3)\n    except SystemExit as e:\n        raise e\nf()\n",
+    "def g():\n    sys.exit(3)\ntry:\n    g()\nexcept BaseException as exc:\n    raise exc\n",
+    "for i in range(2):\n    try:\n        sys.exit(3)\n    except SystemExit as e:\n        if i:\n            raise e\n",
+    "try:\n    sys.exit(3)\nexcept SystemExit:\n    raise\n",
+    "def f():\n    try:\n        sys.exit(3)\n    except SystemExit:\n        raise\nf()\n",
+    "try:\n    sys.exit(3)\nfinally:\n    x = 1\n",
+    "import contextlib\nwith contextlib.suppress(ValueError):\n    sys.exit(3)\n",
+])
+def test_a_caught_system_exit_raised_again_keeps_its_code(tmp_path, how, legacy, ending):
+    """kit#367 (review of its first fix): a ``SystemExit`` of ``sys.exit(3)`` that the script catches and raises
+    again, by name (``raise e``, ``raise e from None``, also in a loop or a function), bare, or past a ``finally`` or
+    a ``with``, ends the process with 3, and the Kit notes 3 on any Python and with the exit watch of Python 3.11."""
+    done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\n" + ending, "", legacy=legacy)
+    assert done.returncode == 3, done.stderr[-2000:]
+    assert recorded == 3, done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_caught_system_exit_raised_again_by_name_at_the_prompt_keeps_its_code(tmp_path, legacy):
+    """kit#367 (review of its first fix): the same at the prompt of ``python -i``: the session ends with 3."""
+    typed = "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e\n\n"
+    done, recorded = _run_script(tmp_path, "file", _EXCEPT_SEEN + "main()\n", typed, "-i", "-q", legacy=legacy)
+    assert done.returncode == 3, done.stderr[-2000:]
+    assert recorded == 3, done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_caught_sys_exit_keeps_no_locals_of_its_caller_alive(tmp_path, legacy):
+    """kit#367 (review of its first fix): once the ``SystemExit`` of a ``sys.exit`` is caught, the Kit keeps nothing
+    of the function that called it (also with the exit watch of Python 3.11, which wraps ``sys.exit``): an object local
+    to that function is freed."""
+    source = _EXCEPT_SEEN + "main()\n" + textwrap.dedent("""
+        import gc, weakref
+
+        class Design:
+            pass
+
+        refs = []
+
+        def run_one():
+            design = Design()
+            refs.append(weakref.ref(design))
+            sys.exit(1)
+
+        for _ in range(3):
+            try:
+                run_one()
+            except SystemExit:
+                pass
+        gc.collect()
+        print("ALIVE", any(ref() is not None for ref in refs))
+    """)
+    done, recorded = _run_script(tmp_path, "file", source, "", legacy=legacy)
+    assert done.returncode == 0 and "ALIVE False" in done.stdout, (done.stdout, done.stderr[-2000:])
+    assert recorded == 0, done.stderr[-2000:]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring is new in Python 3.12")
+def test_the_exit_watch_never_lets_an_error_of_its_own_reach_the_script(tmp_path):
+    """kit#367 (review of its first fix): the ``sys.monitoring`` callbacks are total: an error inside them (here made
+    by breaking the helpers they call) is never raised into the code being run, and an id another tool took over since
+    keeps that tool's events."""
+    source = _EXCEPT_SEEN + "main()\n" + textwrap.dedent("""
+        def broken(*_args):
+            raise RuntimeError("the Kit's own error")
+
+        def interrupted():
+            raise KeyboardInterrupt
+
+        helpers = provider._interactive, provider._evaluated
+        provider._interactive = provider._evaluated = broken
+        try:
+            interrupted()
+        except KeyboardInterrupt:
+            print("UNWIND ok")
+        provider._interrupted(True)
+        exec("x = 1")
+        print("START ok")
+        provider._interactive, provider._evaluated = helpers
+        monitoring = sys.monitoring
+        tool = provider._STATE["tool"]
+        monitoring.set_events(tool, 0)
+        monitoring.free_tool_id(tool)
+        monitoring.use_tool_id(tool, "another tool")
+        monitoring.set_events(tool, monitoring.events.CALL)
+        provider._interrupted(False)
+        print("EVENTS", monitoring.get_events(tool) == monitoring.events.CALL)
+        monitoring.set_events(tool, 0)
+    """)
+    done, recorded = _run_script(tmp_path, "file", source, "")
+    assert done.returncode == 0, done.stderr[-2000:]
+    for line in ("UNWIND ok", "START ok", "EVENTS True"):
+        assert line in done.stdout, (done.stdout, done.stderr[-2000:])
+    assert recorded == 0, done.stderr[-2000:]
+
+
+def _sigint_code(returncode: int) -> int:
+    """A process's exit code as a shell gives it: 130 where it died by SIGINT."""
+    return 128 + signal.SIGINT if os.name == "posix" and returncode == -signal.SIGINT else returncode
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
+@pytest.mark.parametrize("typed, code", [
+    ("raise KeyboardInterrupt\n", 130), ("raise KeyboardInterrupt\n1 +\n", 130),
+    ("def f():\n    raise KeyboardInterrupt\n\nf()\n", 130),
+    ("try:\n    exec('raise KeyboardInterrupt')\nexcept KeyboardInterrupt:\n    pass\n\n", 130),
+    # what undoes it: any later statement, also an empty one; or another exit
+    ("raise KeyboardInterrupt\npass\n", 0), ("raise KeyboardInterrupt\n\n", 0), ("raise KeyboardInterrupt\n1/0\n", 0),
+    ("raise KeyboardInterrupt\nsys.exit(5)\n", 5), ("class K(KeyboardInterrupt): pass\n\nraise K\n", 0),
+    ("1/0\n", 0),
+])
+@pytest.mark.parametrize("how", ["file", "-m"])
+def test_an_interrupted_statement_at_the_prompt_ends_the_session_by_sigint(tmp_path, how, typed, code):
+    """kit#367, 2. Failed before on Python 3.12 and later: when the last statement typed at the prompt of
+    ``python -i`` (or a REPL) was ended by a ``KeyboardInterrupt``, CPython dies by SIGINT at the end of input (130
+    in a shell), but the Kit noted 0. A later statement, also an empty one, undoes it; a syntax error does not."""
+    done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\n", typed, "-i", "-q")
+    if os.name == "posix":
+        assert _sigint_code(done.returncode) == code, done.stderr[-2000:]
+    assert recorded == code, done.stderr[-2000:]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
+@pytest.mark.parametrize("site", [True, False])
+def test_an_interrupted_script_of_python_i_is_the_exit_code_unless_the_prompt_undoes_it(tmp_path, how, site):
+    """kit#367, 2. The script of ``python -i`` ended by a ``KeyboardInterrupt`` counts as an interrupted statement
+    too, and what CPython does before the first prompt decides: the readline set-up of ``site`` evaluates strings as it
+    imports ``rlcompleter``, which undoes it (exit 0); without ``site`` (``-S``) the process dies by SIGINT, which the
+    Kit noted as 0 before."""
+    options = ("-i", "-q") if site else ("-S", "-i", "-q")
+    done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\nraise KeyboardInterrupt\n", "", *options)
+    assert "KeyboardInterrupt" in done.stderr
+    if not site:
+        assert recorded == 130, done.stderr[-2000:]
+    assert recorded in (0, 130), done.stderr[-2000:]
+    if os.name == "posix":
+        assert recorded == _sigint_code(done.returncode), done.stderr[-2000:]
+
+
+#: A script that hooks the exit watch as the first evaluation does, and writes the exit code the Kit noted to the file
+#: ``OUT`` names when the process exits (a terminal holds no clean output to read it from).
+_EXIT_TO_FILE = textwrap.dedent("""
+    import atexit, json, os, sys
+    from os_optics_kit.live import provider
+
+    atexit.register(lambda: open(os.environ["OUT"], "w").write(json.dumps(provider.exit_code())))
+    provider._hook_exit()
+""")
+
+
+def _on_a_terminal(tmp_path: Path, steps: list, *, basic: bool, tail: str = "", options: tuple = ("-i",),
+                   inspect: bool = False) -> tuple[int, int | None]:
+    """Run ``_EXIT_TO_FILE`` and ``tail`` under ``python -i`` (``options``, ``PYTHONINSPECT`` where ``inspect``) on a
+    pseudo-terminal, its basic REPL (``basic``) or the one of Python 3.13: type each step, a line, at the prompt, or
+    send SIGINT (``"SIGINT"``) to the line before as it runs; then end the input (Ctrl-D). The exit code as a shell
+    gives it, and the one the Kit noted."""
+    import pty
+    import select
+
+    try:
+        leader, follower = pty.openpty()
+    except OSError as error:
+        pytest.skip(f"no pseudo-terminal here: {error}")
+    ws, _ = _workspace(tmp_path, viewer=False)
+    (ws / "s.py").write_text(_EXIT_TO_FILE + tail, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items()
+           if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "PYTHON_BASIC_REPL", "PYTHONINSPECT")}
+    env.update(PYTHONPATH=os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")]),
+               OUT=str(ws / "out.json"), TERM="xterm")
+    if basic:
+        env["PYTHON_BASIC_REPL"] = "1"
+    if inspect:
+        env["PYTHONINSPECT"] = "1"
+    process = subprocess.Popen([sys.executable, "-q", *options, "s.py"], stdin=follower, stdout=follower,
+                               stderr=follower, cwd=ws, env=env, close_fds=True)
+    os.close(follower)
+    seen = bytearray()
+
+    def settle(prompt: bool, wait_s: float = 30.0) -> None:
+        """Read until the terminal is quiet for a moment, after a prompt where ``prompt``."""
+        end, quiet = time.monotonic() + wait_s, time.monotonic() + 0.5
+        while time.monotonic() < end and (time.monotonic() < quiet or prompt and b">>> " not in seen):
+            if select.select([leader], [], [], 0.05)[0]:
+                try:
+                    seen.extend(os.read(leader, 65536))
+                except OSError:
+                    return
+                quiet = time.monotonic() + 0.5
+
+    try:
+        settle(True)
+        for step in steps:
+            assert step == "SIGINT" or b">>> " in seen, bytes(seen[-2000:])  # (a line that runs shows none)
+            del seen[:]
+            if step == "SIGINT":
+                process.send_signal(signal.SIGINT)
+            else:
+                os.write(leader, (step + "\r").encode())
+            settle(step == "SIGINT" or not step.startswith("import time"))
+        for _ in range(3):  # (a REPL may take a moment before it reads the end of input)
+            os.write(leader, b"\x04")
+            try:
+                process.wait(5)
+                break
+            except subprocess.TimeoutExpired:
+                settle(False, 1.0)
+        process.wait(10)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        os.close(leader)
+    return _sigint_code(process.returncode), json.loads((ws / "out.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a pseudo-terminal")
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="before Python 3.12 the end of a session is not seen")
+@pytest.mark.parametrize("repl", ["basic", "3.13"])
+@pytest.mark.parametrize("steps, basic_code", [
+    (["raise KeyboardInterrupt"], 130), (["import time; time.sleep(60)", "SIGINT"], 130),
+    (["import time; time.sleep(60)", "SIGINT", "pass"], 0), (["raise KeyboardInterrupt", "1/0"], 0),
+])
+def test_an_interrupted_statement_at_the_prompt_of_a_terminal(tmp_path, repl, steps, basic_code):
+    """kit#367, 2, on a terminal: the basic REPL dies by SIGINT when the input ends right after a statement that a
+    typed ``raise KeyboardInterrupt`` or a real Ctrl-C (SIGINT) ended, and the Kit noted 0 before. The REPL of Python
+    3.13 runs each statement itself and exits 0 then, as the Kit notes."""
+    if repl == "3.13" and sys.version_info < (3, 13):
+        pytest.skip("no such REPL before Python 3.13")
+    code, recorded = _on_a_terminal(tmp_path, steps, basic=repl == "basic")
+    assert code == (basic_code if repl == "basic" else 0)
+    assert recorded == code
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a pseudo-terminal")
+@pytest.mark.parametrize("inspect, tail, steps, code, code_before_3_12", [
+    (True, "sys.exit(4)\n", [], 0, None), (True, "sys.exit(4)\n", ["sys.exit(5)"], 5, 5),
+    (True, "pass\n", ["raise KeyboardInterrupt"], 130, None),
+    (False, "os.environ['PYTHONINSPECT'] = '1'\n1/0\n", [], 0, None),
+    # set by the script, it opens the prompt once the script is done; from Python 3.13 a SystemExit goes on to it too
+    (False, "os.environ['PYTHONINSPECT'] = '1'\nsys.exit(4)\n", [], 0 if sys.version_info >= (3, 13) else 4, 4),
+])
+def test_pythoninspect_opens_the_prompt_after_the_script_as_python_i_does(tmp_path, inspect, tail, steps, code,
+                                                                          code_before_3_12):
+    """kit#367, 3. Failed before: with ``PYTHONINSPECT`` and a terminal for input, the prompt follows the script as
+    under ``python -i``, so a ``sys.exit(4)`` that leaves the script, or an exception, ends no process; the Kit, which
+    looked at ``-i`` alone, noted 1 though the session then exits 0. Also where the script sets it."""
+    recorded_code = code if sys.version_info >= (3, 12) else code_before_3_12
+    real, recorded = _on_a_terminal(tmp_path, steps, basic=True, tail="import os, sys\n" + tail, options=(),
+                                    inspect=inspect)
+    assert real == code
+    assert recorded == recorded_code
 
 
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
