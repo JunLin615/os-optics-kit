@@ -91,6 +91,11 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- The Viewer's audit page words the Engine's newer ledger and path-end codes in English and Chinese: light in
+  untraced diffraction orders (`UNTRACED_DIFFRACTION_ORDERS`), emission not derived (`SOURCE_NOT_DERIVED`), a followed
+  diffraction order that does not propagate (`DIFFRACTIVE_ORDER_NONPROPAGATING`) and light that leaves an element
+  through its side (`LEFT_THROUGH_SIDE`). A test without a browser checks that every sink and path end has words.
+
 - Windows: a `live run` that is killed (Task Manager, `TerminateProcess`) now takes its Engine with it, through a
   job object that ends the Engine with its wrapper, so no Engine is left writing a run directory whose lock is
   released (#148).
