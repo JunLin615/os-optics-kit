@@ -32,7 +32,7 @@ as the aperture stop, saves length and surfaces when its pupil and field meet th
 `cooled-mwir-imager` is one (`os-optics-kit cases show cooled-mwir-imager`). Start with air-spaced singlets. A
 qualified bonded group may better meet packaging or assembly needs. Preserve documented construction in a review.
 
-Explain what each element or group contributes. Ask whether an existing surface can carry more correction before
+Explain what each element or group contributes. Check whether an existing surface can carry more correction before
 adding glass. Share the correction or add an element when edge thickness, fabrication or alignment margins justify
 it. Give the reason for the chosen layout and one consequence worth checking.
 

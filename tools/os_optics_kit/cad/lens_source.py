@@ -392,6 +392,28 @@ def _index_law(record: Any) -> str:
     return json.dumps(law, sort_keys=True, separators=(",", ":"))
 
 
+#: What a coating record says beside its performance: its id, names, sources and how each value was stated.
+_COATING_NOTES = frozenset({"coating_id", "display_name", "basis", "status"})
+
+
+def _coating_record(record: Any) -> str:
+    """The performance a coating record states, as one canonical text: its kind, R / T bands, spectrum or angle-resolved
+    table, phase, group delay bound and the angles of incidence they hold for. Numbers written differently (``0.50``,
+    ``0.5``), the names, the basis text and the status of each value leave it as it is."""
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in sorted(value.items()) if key not in _COATING_NOTES}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        try:
+            return decimal_text(value) if isinstance(value, (str, int)) and not isinstance(value, bool) and Decimal(value).is_finite() else value
+        except ArithmeticError:
+            return value
+
+    return json.dumps(plain(record.model_dump(mode="json", exclude_none=True)), sort_keys=True, separators=(",", ":"))
+
+
 def _nonzero(value: Any) -> str | None:
     return None if value is None or Decimal(value) == 0 else decimal_text(value)
 
@@ -448,7 +470,8 @@ class _Builder:
             return Coating(coating_id)
         angles = record.valid_aoi_deg
         return Coating(coating_id, None if record.kind is None else str(_value(record.kind)), record.display_name,
-                       (decimal_text(angles.min_deg), decimal_text(angles.max_deg)), str(_value(record.aoi_reference)))
+                       (decimal_text(angles.min_deg), decimal_text(angles.max_deg)), str(_value(record.aoi_reference)),
+                       record=_coating_record(record))
 
     def material(self, element: _Element, material_id: str) -> Material:
         if self._catalog(element):

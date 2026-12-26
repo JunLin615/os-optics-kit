@@ -25,8 +25,9 @@ shield wall, CSH = 20 mm in front of the focal plane. Detector: 320 x 256, 15 um
   `FLOAT_BY_STOP`), so EFL / EPD = 2.0.
 - **The pupil is virtual, 411 mm behind L1**, about EFL² / CSH = 500 mm beyond the front focal point. The chief
   ray of 1.76 deg crosses L1 12.6 mm off axis, so L1 is Ø73 mm for a 50 mm beam: the price of a direct layout.
-- **Every field fills the stop.** Each source is aimed through the pupil centre and its waist (25.9 mm) puts
-  the outer ring past the stop, so the targets read the F/2 cone, not a paraxial core.
+- **Every field fills the stop.** Each source aims through the pupil centre; its 25.9 mm waist puts the outer
+  ring past the stop, so the targets read the F/2 cone. Equal-power rays make the spots source-power weighted
+  (Gaussian, rim ≈16 %): ~10-20 % below uniform-pupil RMS.
 
 ## Run
 

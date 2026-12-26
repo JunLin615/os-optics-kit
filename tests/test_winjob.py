@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from os_optics_kit import _winjob
 from os_optics_kit.study.store import process_state
@@ -75,6 +76,38 @@ class WinJobTests(unittest.TestCase):
         job = _winjob.kill_with_this_process(proc)  # a finished process may still join; either way nothing breaks
         if job is not None:
             job.close()
+
+    def test_an_unforeseen_failure_leaves_the_child_on_its_own(self):
+        """``ctypes.ArgumentError`` is no OSError: any failure returns None (the behaviour before the job) and frees
+        a job made before it, rather than escaping before ``live run`` can stop its Engine."""
+        import ctypes
+
+        class Kernel32:
+            def __init__(self):
+                self.closed: list[int] = []
+
+            def CreateJobObjectW(self, *_args):
+                return 7
+
+            def SetInformationJobObject(self, *_args):
+                return 1
+
+            def AssignProcessToJobObject(self, *_args):
+                raise ctypes.ArgumentError("argument 2: wrong type")
+
+            def CloseHandle(self, handle):
+                self.closed.append(handle)
+                return 1
+
+        kernel32 = Kernel32()
+        proc = mock.Mock(_handle=1)
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(_winjob, "_kernel32", return_value=kernel32), \
+                mock.patch.object(_winjob, "_limits", return_value=ctypes.c_int(0)):
+            self.assertIsNone(_winjob.kill_with_this_process(proc))
+            self.assertEqual(kernel32.closed, [7])
+            with mock.patch.object(_winjob, "_kernel32", side_effect=ctypes.ArgumentError("no kernel32")):
+                self.assertIsNone(_winjob.kill_with_this_process(proc))
 
 
 if __name__ == "__main__":

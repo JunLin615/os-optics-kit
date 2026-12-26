@@ -670,7 +670,7 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
 
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env={**os.environ, FED_ENV: "1"}, **popen_extra)
-    job = _winjob.kill_with_this_process(proc)
+    job: _winjob.Job | None = None
     writer = AttemptWriter(channel_dir, case_id, registration.version_id if registration else None)
     beater: _Beater | None = None
     returncode: int | None = None
@@ -680,6 +680,8 @@ def _run_engine(project: str | Path, out_dir: str | Path, run_dir: Path, channel
     run_project_sha256: str | None = None
     binding: str | None = None
     try:
+        # Inside the try, so that the Engine is stopped (below) should this fail in a way it does not foresee.
+        job = _winjob.kill_with_this_process(proc)
         if registration is not None:
             started_at, started_t = registry._stamp()
             _alive, token = process_state(os.getpid())

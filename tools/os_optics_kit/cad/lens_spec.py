@@ -43,8 +43,10 @@ Part fields: ``part_number`` (default: the element ID with ``/`` and ``:`` as ``
 ``material`` (a designation text, or ``{"designation", "stress_birefringence" (0/), "bubbles" (1/), "inhomogeneity"
 (2/)}``), ``centre_thickness_tolerance`` and ``outline_tolerance`` (the diameter, or both widths of a rectangle; a
 number is ``±`` mm, or ``{"plus": , "minus": }`` mm), ``centering`` (ISO 10110-6 ``4/σ``, applied to each surface
-relative to the outline's axis), ``surfaces`` keyed by the model's surface IDs (``S1``, ``S2``, ... as in the part),
-``notes`` (texts). Surface fields: ``radius_tolerance`` (a number or ``{"mm": }`` for ``±`` mm, ``{"plus": , "minus":
+relative to the outline's axis), ``surfaces`` keyed by the model's surface IDs (``S1``, ``S2``, ... as in the part) or by
+face (``front``: the surface light meets first, ``back``: the other; one surface under one key only), ``notes`` (texts).
+A face key stays with its face when a layer added to or removed from a cemented lens numbers the model's surfaces
+otherwise; ``cad spec`` writes them. Surface fields: ``radius_tolerance`` (a number or ``{"mm": }`` for ``±`` mm, ``{"plus": , "minus":
 }`` mm, ``{"percent": }`` ``±`` % of the radius), ``form`` (ISO 10110-5 ``3/A(B/C)``), ``imperfections`` (ISO 10110-7
 ``5/N×A``), ``laser_damage`` (``6/``), ``coating`` (a text, e.g. an ISO 10110-9 indication), ``chamfer``
 (``{"width_mm": , "angle_deg": , "width_tolerance_mm"?: }`` or ``"none"``), ``roughness`` (ISO 10110-8 text),
@@ -100,6 +102,10 @@ SURFACE_FIELDS = ("radius_tolerance", "form", "imperfections", "laser_damage", "
 #: The path of a relief the Project does not state (never a spec field).
 RELIEF = "diffractive_relief"
 WILDCARD = "*"
+#: Surface keys that name a face of the part, not a model surface: they stay with the face when the model's surfaces are
+#: numbered otherwise (a layer added to or removed from a cemented lens).
+FRONT, BACK = "front", "back"
+FACES = (FRONT, BACK)
 
 _GAP = re.compile(r"^(?P<base>.+):G(?P<index>\d+)$")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -287,7 +293,7 @@ def _validate_entry(entry: Any, field: str, *, defaults: bool) -> dict:
             out[key] = _validate_material(value, where)
         elif key == "surfaces":
             if not isinstance(value, dict):
-                raise _invalid(where, "must be an object keyed by surface ID (S1, S2, ...)")
+                raise _invalid(where, "must be an object keyed by surface ID (S1, S2, ...), front or back")
             surfaces = {}
             for surface_id, surface in value.items():
                 if defaults and surface_id != WILDCARD:
@@ -391,6 +397,49 @@ def default_part_number(element_id: str) -> str:
     return printable(element_id.replace("/", "-").replace(":", "-"), "_")
 
 
+def face_keys(part: lm.LensPart) -> dict[str, str]:
+    """The model surface ID each face key names: ``front`` (the surface light meets first, along +Z) and ``back``."""
+
+    return {FRONT: part.front.surface_id, BACK: part.back.surface_id}
+
+
+def own_surface_entries(part: lm.LensPart, own: dict, field: str, invalid: Any) -> dict[str, tuple[dict, str]]:
+    """The part's own surface entries (``own``, a ``surfaces`` object) by model surface ID, each with the key it is stated
+    under: the model's ID (``S3``) or the face (``front``, ``back``). ``invalid(path, message, surfaces)`` makes the
+    refusal of a key that names no surface of the part, or of one surface stated under two keys."""
+
+    surface_ids = [s.surface_id for s in part.surfaces]
+    faces = face_keys(part)
+    found: dict[str, tuple[dict, str]] = {}
+    for key, entry in own.items():
+        if key == WILDCARD:
+            continue
+        if key in faces:
+            sid = faces[key]
+            if key in surface_ids and key != sid:
+                raise invalid(f"{field}.{key}", f"{key} names the {key} face of {part.element_id}, which is {sid}, and also "
+                              f"its surface {key}: state that surface under its other name", surface_ids)
+        elif key in surface_ids:
+            sid = key
+        else:
+            raise invalid(f"{field}.{key}", f"{part.element_id} has no surface {key} (its surfaces: {', '.join(surface_ids)}; "
+                          f"or {FRONT}, {BACK})", surface_ids)
+        if sid in found:
+            raise invalid(f"{field}.{key}", f"{sid} of {part.element_id} is stated twice: as {found[sid][1]} and as {key}",
+                          surface_ids)
+        found[sid] = (entry, key)
+    return found
+
+
+def face_entries(part: lm.LensPart, surfaces: dict) -> tuple[dict, dict[str, str]]:
+    """``surfaces`` (an entry's ``surfaces`` object, valid for ``part``) with each model surface ID replaced by its face
+    key, and what was replaced (model ID -> face key)."""
+
+    faces = {sid: key for key, sid in face_keys(part).items()}
+    renamed = {key: faces[key] for key in surfaces if key in faces and key not in FACES}
+    return {renamed.get(key, key): value for key, value in surfaces.items()}, renamed
+
+
 def cemented_surfaces(part: lm.LensPart) -> tuple[str, ...]:
     """The IDs of the part's surfaces it shares with a glass element of its group (``:G<n>`` neighbours)."""
 
@@ -447,17 +496,15 @@ def resolve(part: lm.LensPart, doc: SpecDocument | None) -> lm.PartSpec:
                 return source[key]
         return None
 
-    surface_ids = [s.surface_id for s in part.surfaces]
     own_surfaces = entry.get("surfaces", {})
-    for sid in own_surfaces:
-        if sid != WILDCARD and sid not in surface_ids:
-            raise _invalid(f"parts.{element_id}.surfaces.{sid}", f"{element_id} has no surface {sid} (its surfaces: "
-                           f"{', '.join(surface_ids)})", surfaces=surface_ids)
+    own = own_surface_entries(part, own_surfaces, f"parts.{element_id}.surfaces",
+                              lambda path, message, ids: _invalid(path, message, surfaces=ids))
     cemented = cemented_surfaces(part)
     surfaces: dict[str, lm.SurfaceSpec] = {}
     for surface in part.surfaces:
         sid = surface.surface_id
-        layers = [(own_surfaces.get(sid, {}), f"{own_label}.surfaces.{sid}", False),
+        stated, named = own.get(sid, ({}, sid))
+        layers = [(stated, f"{own_label}.surfaces.{named}", False),
                   (own_surfaces.get(WILDCARD, {}), f"{own_label}.surfaces.*", True),
                   (defaults.get("surfaces", {}).get(WILDCARD, {}), f"{default_label}.surfaces.*", True)]
         values: dict[str, Any] = {}
@@ -469,7 +516,7 @@ def resolve(part: lm.LensPart, doc: SpecDocument | None) -> lm.PartSpec:
                     if wildcard:
                         continue
                     if layer[key] is not None:
-                        raise _invalid(f"parts.{element_id}.surfaces.{sid}.radius_tolerance",
+                        raise _invalid(f"parts.{element_id}.surfaces.{named}.radius_tolerance",
                                        f"{sid} has no radius (a plane or an axicon); state its form in 3/")
                 if key == "coating" and wildcard and sid in cemented:
                     continue
@@ -477,7 +524,7 @@ def resolve(part: lm.LensPart, doc: SpecDocument | None) -> lm.PartSpec:
                     if wildcard:
                         continue
                     if layer[key] is not None:
-                        raise _invalid(f"parts.{element_id}.surfaces.{sid}.diffractive_tolerance",
+                        raise _invalid(f"parts.{element_id}.surfaces.{named}.diffractive_tolerance",
                                        f"the Project states no diffractive structure on {sid}")
                 if layer[key] is not None:
                     sources[f"surfaces.{sid}.{key}"] = label

@@ -567,8 +567,9 @@ class TreeReadTests(unittest.TestCase):
 
     def test_the_preview_folders_of_viewers_that_ended_are_swept(self):
         """kit#197 item 6: a Viewer ended without its close() (TerminateProcess, SIGKILL) leaves its folder for the next
-        tree Viewer to remove; a running Viewer's, another machine's and an unrelated folder stay, and an older Kit's
-        folder (no owner record) goes only when it has not changed for a week."""
+        tree Viewer to remove; a running Viewer's, another machine's or process namespace's (a container sharing the
+        temporary folder and host name) and an unrelated folder stay, and an older Kit's folder (no owner record, or
+        one that names no namespace) goes only when it has not changed for a week."""
         ended = subprocess.Popen([sys.executable, "-c", "pass"])
         ended.wait(timeout=30)
         with TempDir() as tmp:
@@ -584,7 +585,16 @@ class TreeReadTests(unittest.TestCase):
 
             host = ts.socket.gethostname()
             here = ts._preview_owner()
-            dead = folder(ts.PREVIEW_PREFIX + "dead", {"pid": ended.pid, "started": None, "host": host})
+            space = here["process_namespace"]
+            dead = folder(ts.PREVIEW_PREFIX + "dead", {"pid": ended.pid, "started": None, "host": host,
+                                                       "process_namespace": space})
+            # another container's (same host name, same temporary folder): its ids are not this one's
+            neighbour = folder(ts.PREVIEW_PREFIX + "neighbour", {"pid": ended.pid, "started": None, "host": host,
+                                                                 "process_namespace": f"{space}-other"})
+            # a record of an earlier build of this Kit, which named no namespace: judged by its age
+            unnamed = {"pid": ended.pid, "started": None, "host": host}
+            unnamed_old = folder(ts.PREVIEW_PREFIX + "unnamed-old", unnamed, age=ts.LEGACY_PREVIEW_AGE_S + 60)
+            unnamed_fresh = folder(ts.PREVIEW_PREFIX + "unnamed-fresh", unnamed, age=60)
             reused = folder(ts.PREVIEW_PREFIX + "reused", {**here, "started": -1})  # this id, another process
             live = folder(ts.PREVIEW_PREFIX + "live", here)
             remote = folder(ts.PREVIEW_PREFIX + "remote", {"pid": ended.pid, "started": None, "host": host + "-x"},
@@ -595,9 +605,10 @@ class TreeReadTests(unittest.TestCase):
             broken = folder(ts.PREVIEW_PREFIX + "broken")
             (broken / ts.PREVIEW_OWNER).write_text("{", encoding="utf-8")
             removed = ts.sweep_previews(tmp)
-            gone = {dead, old} | ({reused} if here["started"] is not None else set())
+            gone = ({dead, old, unnamed_old} if space is not None else {old, unnamed_old}) \
+                | ({reused} if here["started"] is not None and space is not None else set())
             self.assertEqual(set(removed), gone)
-            for path in (dead, reused, live, remote, old, fresh, other, broken):
+            for path in (dead, neighbour, unnamed_old, unnamed_fresh, reused, live, remote, old, fresh, other, broken):
                 self.assertEqual(path.exists(), path not in gone, path.name)
             self.assertEqual(ts.sweep_previews(tmp / "missing"), [])
 

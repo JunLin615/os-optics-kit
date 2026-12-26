@@ -204,6 +204,57 @@ class SpecCommandTests(CommandCase):
         self.assertEqual((reply["parts"][0]["action"], reply["parts"][0]["element"]), ("MOVED", "D1"))
         self.assertIn("check which surface the values of S2 are for", reply["parts"][0]["message"])
 
+    def triplet(self) -> dict:
+        """``self.document`` with a third glass cemented before D1 (a 3 mm F2 layer, R 100): D1's glasses N-BK7 and F2 are
+        now D1:G2 and D1:G3, their surfaces S2 to S4, at the same place along the axis."""
+
+        edited = json.loads(json.dumps(self.document))
+        doublet = next(m for m in edited["optical_models"] if m["model_id"] == "D1")["model"]
+        old = doublet["surfaces"]
+        for number, surface in enumerate(old, start=2):
+            surface["surface_id"], surface["vertex_z_mm"] = f"S{number}", str(Decimal(surface["vertex_z_mm"]) + 3)
+        doublet["surfaces"] = [fx.surface("S1", "0", clear="11.4", radius="100"), *old]
+        doublet["media"] = ["F2", *doublet["media"]]
+        component = next(c for c in edited["components"] if c["instance_id"] == "D1")
+        component["nominal_pose"]["position_mm"][2] -= 3
+        return edited
+
+    def test_surfaces_stay_with_their_face_when_a_doublet_becomes_a_triplet(self):
+        form = {"form": "3/ 1(0.5)"}
+        old = self.write("old.json", {"schema": part_ids.SPEC_SCHEMA, "schema_version": 1, "parts": {
+            "D1:G2": entry(surfaces={"S3": form}), "D1:G1": entry(surfaces={"S1": {"form": "3/ 2(1)"}})}})
+        code, reply, err = self.run_tool(cad_tool, "spec", self.project, "--from", old, "--out", self.tmp / "faces.json")
+        self.assertEqual((code, reply["status"]), (0, "SPEC_WRITTEN"), err)
+        records = {r["entry"]: r for r in reply["parts"]}
+        self.assertEqual((records["D1:G2"]["action"], records["D1:G2"]["renamed"]), ("RECORDED", {"S3": "back"}))
+        self.assertEqual(records["D1:G1"]["renamed"], {"S1": "front"})
+        self.assertEqual(self.read("faces.json")["parts"]["D1:G2"]["surfaces"], {"back": form})
+
+        triplet = self.write("triplet.json", self.triplet())
+        code, reply, err = self.run_tool(cad_tool, "spec", triplet, "--from", self.tmp / "faces.json",
+                                         "--out", self.tmp / "triplet-spec.json")
+        self.assertEqual((code, reply["status"]), (0, "SPEC_WRITTEN"), err)
+        moved = {r["entry"]: (r["element"], "message" in r) for r in reply["parts"] if r["action"] == "MOVED"}
+        self.assertEqual(moved, {"D1:G1": ("D1:G2", False), "D1:G2": ("D1:G3", False)})
+        spec = self.read("triplet-spec.json")
+        self.assertEqual(spec["parts"]["D1:G3"]["surfaces"], {"back": form})
+        doc = lens_spec.load_spec(self.tmp / "triplet-spec.json")
+        parts = {p.element_id: p for p in lens_source.read_selection(triplet, [], all_lenses=True).parts}
+        specs = {element: lens_spec.resolve(parts[element], doc) for element in ("D1:G2", "D1:G3")}
+        forms = {(element, sid): spec.surface(sid).form for element, spec in specs.items() for sid in spec.surfaces}
+        self.assertEqual(forms, {("D1:G2", "S2"): "3/ 2(1)", ("D1:G2", "S3"): None, ("D1:G3", "S3"): None,
+                                 ("D1:G3", "S4"): "3/ 1(0.5)"})
+        self.assertEqual(specs["D1:G3"].sources["surfaces.S4.form"], "spec:parts.D1:G3.surfaces.back")
+
+    def test_a_surface_named_by_its_id_is_said_after_the_same_edit(self):
+        old = self.write("old.json", {"schema": part_ids.SPEC_SCHEMA, "schema_version": 1, "parts": {
+            "D1:G2": entry(self.ids(self.document)["D1:G2"], surfaces={"S3": {"form": "3/ 1(0.5)"}})}})
+        code, reply, _ = self.run_tool(cad_tool, "spec", self.write("triplet.json", self.triplet()), "--from", old,
+                                       "--out", self.tmp / "new.json")
+        record, = (r for r in reply["parts"] if r["entry"] == "D1:G2" and r["action"] == "MOVED")
+        self.assertEqual((code, record["element"]), (2, "D1:G3"))
+        self.assertIn("state them under front or back", record["message"])
+
     def test_a_file_its_own_command_refuses_is_refused(self):
         for schema, code in ((part_ids.SPEC_SCHEMA, "SPEC"), (rq.SCHEMA, "REQUIREMENTS")):
             head = f'{{"schema": "{schema}", "schema_version": '
@@ -340,6 +391,70 @@ class GlassTests(CommandCase):
                "temperature_k_range": ["200", "320"], "reference_temperature_k": "293"}
         self.assertEqual(self.part_ids(law), self.part_ids({**law, "temperature_k_range": ["210", "330"]}))
         self.assertNotEqual(self.part_ids(law), self.part_ids({**law, "reference_temperature_k": "300"}))
+
+
+class CoatingTests(CommandCase):
+    """What a coating does, not only its id, is part of the part ID (L1 and the doublet D1 are coated with
+    ``fx.AR_COATING``)."""
+
+    COATED = ("L1", "D1:G1", "D1:G2")
+
+    def with_coating(self, **changes) -> dict:
+        document = json.loads(json.dumps(self.document))
+        coating = next(c for c in document["model_coatings"] if c["coating_id"] == fx.AR_COATING)
+        coating.update(changes)
+        return document
+
+    def band(self, **changes) -> list[dict]:
+        return [{**self.document["model_coatings"][0]["bands"][0], **changes}]
+
+    def test_another_performance_is_another_part(self):
+        before = self.ids(self.document)
+        after = self.ids(self.with_coating(bands=self.band(reflectance="0.01", transmittance="0.99")))
+        self.assertEqual([k for k in before if before[k] != after[k]], list(self.COATED))
+        self.assertNotEqual(before["L1"], self.ids(self.with_coating(valid_aoi_deg={"min_deg": "0", "max_deg": "30",
+                                                                                    "status": "DESIGN_BASIS"}))["L1"])
+
+    def test_names_sources_and_spelling_are_the_same_part(self):
+        before = self.ids(self.document)["L1"]
+        for changes in ({"display_name": "Another name", "basis": "Another source"},
+                        {"bands": self.band(reflectance="0.0050", transmittance="0.9950")},
+                        {"bands": self.band(status="SPECIFIED")}):
+            with self.subTest(changes):
+                self.assertEqual(self.ids(self.with_coating(**changes))["L1"], before)
+
+
+class FaceKeyTests(CommandCase):
+    """A surface of an entry may be named by its face (``front``, ``back``) in the lens spec and the requirements file."""
+
+    def doublet_glass(self):
+        return next(p for p in lens_source.read_selection(self.project, [], all_lenses=True).parts if p.element_id == "D1:G2")
+
+    def write_doc(self, schema: str, surfaces: dict) -> Path:
+        return self.write(f"{schema}.json", {"schema": schema, "schema_version": 1, "parts": {"D1:G2": {"surfaces": surfaces}}})
+
+    def test_both_files_read_a_face(self):
+        part = self.doublet_glass()
+        spec = lens_spec.resolve(part, lens_spec.load_spec(self.write_doc(part_ids.SPEC_SCHEMA, {
+            "front": {"form": "3/ 2(1)"}, "back": {"form": "3/ 1(0.5)"}})))
+        self.assertEqual((spec.surface("S2").form, spec.surface("S3").form), ("3/ 2(1)", "3/ 1(0.5)"))
+        requirements = rq.part_requirements(part, rq.load_requirements(self.write_doc(rq.SCHEMA, {
+            "back": {"radius_tolerance": {"percent": "0.1"}}})))
+        self.assertEqual(requirements.surface("S3").radius_tolerance.source,
+                         "requirements:parts.D1:G2.surfaces.back.radius_tolerance")
+        self.assertIsNone(requirements.surface("S2").radius_tolerance)
+
+    def test_a_surface_under_two_names_or_none_is_refused(self):
+        part = self.doublet_glass()
+        for surfaces, said in (({"S3": {}, "back": {}}, "S3 of D1:G2 is stated twice: as S3 and as back"),
+                               ({"S1": {}}, "D1:G2 has no surface S1 (its surfaces: S2, S3; or front, back)")):
+            for schema, read, code in ((part_ids.SPEC_SCHEMA, lambda d: lens_spec.resolve(part, d), "SPEC_INVALID"),
+                                       (rq.SCHEMA, lambda d: rq.part_requirements(part, d), "REQUIREMENTS_INVALID")):
+                load = lens_spec.load_spec if schema == part_ids.SPEC_SCHEMA else rq.load_requirements
+                with self.subTest(surfaces=surfaces, schema=schema), self.assertRaises(wc.WorkflowError) as caught:
+                    read(load(self.write_doc(schema, surfaces)))
+                self.assertEqual(caught.exception.code, code)
+                self.assertIn(said, str(caught.exception))
 
 
 if __name__ == "__main__":

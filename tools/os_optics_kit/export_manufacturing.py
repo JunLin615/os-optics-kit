@@ -26,7 +26,8 @@ the table, on the lens drawing and in the STEP file as long as the nominal part 
 
 With ``--tolerance`` (and ``--sensitivity``) each element also lists the parameters of a saved study that perturb it,
 with their contributions to each target, and the fields the study left at nominal (``join_tolerances``). They are what
-was simulated, never a drawing tolerance. ``--xlsx`` writes the same tables as a workbook.
+was simulated, never a drawing tolerance. ``--xlsx`` writes the same tables as a workbook, ``--pdf`` the Markdown file
+typeset as a PDF (``export_pdf``, with matplotlib: the ``plot`` extra).
 
 A system the surface table refuses (folded, decentred, tilted, a mirror, an unsupported surface, ...) writes only the
 loss log, which names each refusal, and exits 1: no table that silently leaves an element out is ever written. An
@@ -49,9 +50,10 @@ JSON_NAME = "manufacturing.json"
 CSV_NAME = "manufacturing.csv"
 MD_NAME = "manufacturing.md"
 XLSX_NAME = "manufacturing.xlsx"
+PDF_NAME = "manufacturing.pdf"
 TOLERANCES_NAME = "manufacturing-tolerances.csv"
 #: The command's own outputs: an --overwrite removes exactly these before writing.
-PRODUCED = (JSON_NAME, CSV_NAME, MD_NAME, XLSX_NAME, TOLERANCES_NAME, zmx.LOSS_LOG_NAME)
+PRODUCED = (JSON_NAME, CSV_NAME, MD_NAME, XLSX_NAME, PDF_NAME, TOLERANCES_NAME, zmx.LOSS_LOG_NAME)
 SCHEMA = "os-optics-kit.manufacturing"
 SCHEMA_VERSION = 1
 WRITER = "os-optics-kit.manufacturing/1"
@@ -76,7 +78,8 @@ LIMITATIONS = (
     "n_d is written only where the glass's declared validity band (vacuum wavelengths) holds the d line, and V_d only "
     "where it holds the d, F and C lines; a value the surface table extrapolates beyond the band is not written. A "
     "constant-index glass has no V_d.",
-    "PDF is not written.",
+    "The PDF (--pdf) is the Markdown file typeset in one monospaced font (export_pdf); a character the font does not "
+    "hold is printed as ? and listed in the loss log (PDF_CHARACTER_REPLACED).",
 )
 WITHOUT_STUDY = "No tolerance study was given (--tolerance): the simulated tolerances of the elements are not stated."
 WITH_STUDY = ("The tolerances of an element are the offsets a study sampled, not drawing tolerances: those are the *_tolerance "
@@ -959,6 +962,10 @@ def export_manufacturing(args) -> dict:
     if args.sensitivity is not None and args.tolerance is None:
         raise wc.WorkflowError("BAD_ARGUMENT", "--sensitivity weighs the parameters of a tolerance study: give --tolerance")
     wc.check_output(out_dir, args.overwrite, PRODUCED, keep=keep)
+    if args.pdf:
+        from . import export_pdf
+
+        export_pdf.check_available()
     spec_doc = None if args.spec is None else lens_spec.load_spec(args.spec)
     requirements_doc = None if args.requirements is None else reqs.load_requirements(args.requirements)
     study = None
@@ -1033,6 +1040,15 @@ def export_manufacturing(args) -> dict:
     for key, (name, text) in texts.items():
         wc.write_text_atomic(out / name, text)
         files[key] = zmx._file(out / name, text.encode("utf-8"))
+    if args.pdf:
+        from . import export_pdf
+
+        data, replaced = export_pdf.pdf_bytes(texts["md"][1], f"{PDF_NAME}: {project_path.name}")
+        with wc.atomic_output(out / PDF_NAME) as staged:
+            staged.write_bytes(data)
+        files["pdf"] = zmx._file(out / PDF_NAME, data)
+        if replaced:
+            entries.append(export_pdf.replaced_entry(replaced, PDF_NAME))
     if args.xlsx:
         data = xlsx_bytes(model, entries)
         with wc.atomic_output(out / XLSX_NAME) as staged:
@@ -1068,4 +1084,6 @@ def add_parser(commands: Any) -> None:
                         "adds each parameter's contribution and its share of the budget")
     parser.add_argument("--xlsx", action="store_true", help="also write the tables and the loss log as "
                         "OUT/manufacturing.xlsx")
+    parser.add_argument("--pdf", action="store_true", help="also write the Markdown table typeset as OUT/manufacturing.pdf "
+                        "(needs matplotlib: the plot extra)")
     parser.add_argument("--overwrite", action="store_true", help="replace this command's outputs in --out")

@@ -320,7 +320,9 @@ class DeliveryStudyCriteriaTests(SolutionCase):
                          branch="s1")
         (row,) = self.delivered()["studies"]
         original = row["original_result"]
-        self.assertIn(original["node_id"], (first["node_id"], low["node_id"]))
+        # both of the delivered Project, on its line and of 20 samples: the newest of the two
+        self.assertNotEqual(first["node_id"], low["node_id"])
+        self.assertEqual(original["node_id"], low["node_id"])
         self.assertTrue(original["same_project"])
         self.assertEqual(original["samples"], 20)
         # 10 / 20: the Wilson 95 % interval (0.30, 0.70) lies below the original goal 0.8
@@ -352,6 +354,17 @@ class DeliveryStudyCriteriaTests(SolutionCase):
 
 
 class StudyCriteriaPartsTests(unittest.TestCase):
+    def test_an_unknown_delivered_project_is_no_study_of_it(self):
+        """A node that records no Project hash: no study counts as one of the delivered Project (it ranks first in
+        the original result), not even another node that records none either."""
+        def entry(project):
+            return criteria._Entry("n", criteria._Stated({}, {}, {}), {}, {}, None, project)
+
+        self.assertFalse(criteria._same_project(entry(None), entry(None)))
+        self.assertFalse(criteria._same_project(entry("a"), entry(None)))
+        self.assertTrue(criteria._same_project(entry("a"), entry("a")))
+        self.assertFalse(criteria._same_project(entry("b"), entry("a")))
+
     def test_a_repeated_name_keeps_the_list(self):
         """A compensation objective may name a target twice (study/compensation.py): neither term is dropped."""
         terms = [{"target": "spot_radius", "goal": 0, "scale": 0.02}, {"target": "spot_radius", "goal": 0, "scale": 1}]

@@ -5,3 +5,5 @@
 docs/design-tree/fixture/** -text
 docs/design-tree/schemas/** -text
 docs/design-tree/fixture-index.json -text
+# An AGF golden file keeps the CRLF line ends the writer gives it
+*.agf -text

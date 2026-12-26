@@ -653,17 +653,25 @@ class _ReadSoFar(st.TreeStore):
 
 
 def _preview_owner() -> dict[str, Any]:
+    from ..live.registry import process_namespace
     from ..study.store import process_state
 
-    return {"pid": os.getpid(), "started": process_state(os.getpid())[1], "host": socket.gethostname()}
+    return {"pid": os.getpid(), "started": process_state(os.getpid())[1], "host": socket.gethostname(),
+            "process_namespace": process_namespace()}
 
 
 def _owner_ended(owner: Any) -> bool:
-    """Whether the Viewer an ``owner.json`` names has ended on this machine (a record of another machine, or one that
-    cannot be read as one, is never taken for an ended Viewer)."""
+    """Whether the Viewer an ``owner.json`` names has ended on this machine, in this process namespace
+    (``live.registry.process_namespace``: two containers that share a temporary folder and a host name number their
+    processes each on their own). A record of another machine or namespace, one whose namespace is unknown on either
+    side, or one that cannot be read as one, is never taken for an ended Viewer."""
+    from ..live.registry import process_namespace
     from ..study.store import process_state
 
     if not isinstance(owner, dict) or owner.get("host") != socket.gethostname():
+        return False
+    namespace = owner.get("process_namespace")
+    if not isinstance(namespace, str) or namespace != process_namespace():
         return False
     pid, started = owner.get("pid"), owner.get("started")
     if not isinstance(pid, int) or isinstance(pid, bool):
@@ -674,10 +682,10 @@ def _owner_ended(owner: Any) -> bool:
 
 def sweep_previews(temp_dir: str | os.PathLike | None = None, *, now: float | None = None) -> list[Path]:
     """Remove the preview folders of tree Viewers that have ended (module docstring) from ``temp_dir`` (default: the
-    temporary folder previews are made in): one whose owner record names a Viewer process that is gone, and one of an
-    older Kit, with no owner record, when neither it nor anything directly in it changed for LEGACY_PREVIEW_AGE_S.
-    A folder of a running Viewer, of another machine or of another user (unreadable) is left. Never raises; returns
-    the folders removed."""
+    temporary folder previews are made in): one whose owner record names a Viewer process of this machine and process
+    namespace that is gone, and one of an older Kit, with no owner record or one of this machine that names no
+    namespace, when neither it nor anything directly in it changed for LEGACY_PREVIEW_AGE_S. A folder of a running Viewer, of another machine
+    or namespace or of another user (unreadable) is left. Never raises; returns the folders removed."""
     removed: list[Path] = []
     now = time.time() if now is None else now
     try:
@@ -691,9 +699,12 @@ def sweep_previews(temp_dir: str | os.PathLike | None = None, *, now: float | No
                 continue
             folder = Path(entry.path)
             owner_file = folder / PREVIEW_OWNER
-            if owner_file.is_file():
-                ended = _owner_ended(json.loads(owner_file.read_text(encoding="utf-8")))
-            else:
+            owner = json.loads(owner_file.read_text(encoding="utf-8")) if owner_file.is_file() else None
+            if owner_file.is_file() and (not isinstance(owner, dict) or owner.get("host") != socket.gethostname()):
+                ended = False  # another machine's, or no record of this Kit's: left
+            elif isinstance(owner, dict) and "process_namespace" in owner:
+                ended = _owner_ended(owner)
+            else:  # an older Kit's: no record, or one that names no namespace (its process id may be another's)
                 newest = max([entry.stat(follow_symlinks=False).st_mtime,
                               *(child.stat(follow_symlinks=False).st_mtime for child in os.scandir(folder))])
                 ended = now - newest > LEGACY_PREVIEW_AGE_S

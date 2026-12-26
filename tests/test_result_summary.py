@@ -376,5 +376,24 @@ class IdealLensCliTests(unittest.TestCase):
                 self.assertFalse(output.exists())
 
 
+class FrameNameTests(unittest.TestCase):
+    def test_a_drive_root_is_no_import_root(self):
+        """A program started from ``/`` (or ``C:\\``) has the drive root as its current folder, an entry of
+        sys.path: relative to it, a frame of the user's would read as its whole path. It is skipped: the frame then
+        reads as its bare file name, and a frame under a real root still reads relative to it."""
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            user = Path(tmp) / "home" / "someuser" / "proj"
+            user.mkdir(parents=True)
+            (user / "bug.py").write_text("x = 1\n", encoding="utf-8")
+            frame = SimpleNamespace(filename=str(user / "bug.py"), lineno=2, name="main")
+            drive = Path(Path(tmp).resolve().anchor)
+            with patch.object(sys, "path", ["", str(drive)]), patch("os.getcwd", return_value=str(drive)):
+                self.assertEqual(result_summary._frame_name(frame), "bug.py:2 in main")
+            with patch.object(sys, "path", [str(drive), str(user.parent)]):
+                self.assertEqual(result_summary._frame_name(frame), "proj/bug.py:2 in main")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,8 @@ same id can name another lens, which would then silently get the first one's tol
   notices;
 * ``os-optics-kit cad spec PROJECT [--from FILE] --out NEW.json`` (``write_spec``) writes the ids: a new spec with one entry
   per lens, or ``FILE`` with each entry at the lens it was written for. It never decides that old values fit a changed lens.
+  The surfaces of an entry at its lens are renamed by their faces (``front``, ``back``): a layer added to or removed from a
+  cemented lens numbers the model's surfaces otherwise, but leaves each face where it is.
 
 An entry without a ``part_id`` is used by its element id alone, as before.
 """
@@ -138,12 +140,34 @@ def _glass_number(element_id: str) -> int:
     return 1 if match is None else int(match[1])
 
 
-def place(parts: Mapping[str, dict], current: Mapping[str, str | None]) -> tuple[dict[str, dict], list[dict[str, Any]]]:
+#: The keys of an entry's ``surfaces`` that name no model surface: every surface, and the two faces (``cad.lens_spec``).
+_NOT_SURFACE_IDS = ("*", "front", "back")
+
+
+def place(parts: Mapping[str, dict], current: Mapping[str, str | None],
+          faces: Mapping[str, Mapping[str, str]] | None = None) -> tuple[dict[str, dict], list[dict[str, Any]]]:
     """``parts`` with every entry at the element that is the part it was written for, and what became of each entry.
 
     An entry moves only when one element and one entry share the part ID. An entry whose part is gone or ambiguous stays at
     its id with its old part ID (``CHECK``), or is left out when that id is no element or belongs to another entry. A moved entry that
-    names surfaces has a message when its glass is now at another place in its component, where they are numbered otherwise."""
+    names surfaces by their model IDs has a message when its glass is now at another place in its component, where they are
+    numbered otherwise.
+
+    ``faces`` (element id -> model surface ID -> ``front`` | ``back``): an entry that is at its lens (kept, recorded, or moved
+    within the same place of its component) has its surfaces renamed by their faces, which no renumbering of the model's
+    surfaces moves; ``renamed`` in its record says which."""
+
+    faces = faces or {}
+
+    def by_face(element: str, entry: dict) -> tuple[dict, dict[str, str]]:
+        names = faces.get(element)
+        surfaces = entry.get("surfaces")
+        if not names or not isinstance(surfaces, dict):
+            return entry, {}
+        renamed = {key: names[key] for key in surfaces if key in names and key not in _NOT_SURFACE_IDS}
+        if not renamed or any(names[key] in surfaces for key in renamed):  # a face stated twice is for its command to refuse
+            return entry, {}
+        return {**entry, "surfaces": {renamed.get(key, key): value for key, value in surfaces.items()}}, renamed
 
     settled = _settled(parts, current)
     away = {m.entry: m for m in mismatches(parts, current)}
@@ -153,22 +177,29 @@ def place(parts: Mapping[str, dict], current: Mapping[str, str | None]) -> tuple
     placed: dict[str, dict] = {}
     done: list[dict[str, Any]] = []
 
-    def note(entry: str, action: str, element: str | None, message: str | None = None) -> None:
+    def note(entry: str, action: str, element: str | None, message: str | None = None,
+             renamed: dict[str, str] | None = None) -> None:
         record: dict[str, Any] = {"entry": entry, "action": action, "element": element,
                                   "part_id": None if element is None else current.get(element)}
+        if renamed:
+            record["renamed"] = renamed
         done.append(record if message is None else {**record, "message": message})
 
     for key, entry in parts.items():
         now = current.get(key)
         if key in settled:
-            placed[key] = entry
-            note(key, KEPT, key)
+            placed[key], renamed = by_face(key, entry)
+            note(key, KEPT, key, renamed=renamed)
         elif key in moves:
             to = moves[key]
-            placed[to] = entry
-            named = [sid for sid in entry.get("surfaces") or () if sid != "*"]
-            note(key, MOVED, to, f"The surfaces of {to} are not numbered as those of {key} were: check which surface the values "
-                 f"of {', '.join(named)} are for" if named and _glass_number(key) != _glass_number(to) else None)
+            named = [sid for sid in entry.get("surfaces") or () if sid not in _NOT_SURFACE_IDS]
+            if named and _glass_number(key) != _glass_number(to):
+                placed[to] = entry
+                note(key, MOVED, to, f"The surfaces of {to} are not numbered as those of {key} were: check which surface the "
+                     f"values of {', '.join(named)} are for, and state them under front or back")
+            else:
+                placed[to], renamed = by_face(to, entry)
+                note(key, MOVED, to, renamed=renamed)
         elif key in taken or key not in current:
             why = (f"{key} is another lens now, which has its own entry" if key in taken else
                    f"{key} names no single lens element of the Project")
@@ -183,8 +214,8 @@ def place(parts: Mapping[str, dict], current: Mapping[str, str | None]) -> tuple
             placed[key] = entry
             note(key, KEPT, key)
         else:
-            placed[key] = {FIELD: now, **{k: v for k, v in entry.items() if k != FIELD}}
-            note(key, RECORDED, key)
+            placed[key], renamed = by_face(key, {FIELD: now, **{k: v for k, v in entry.items() if k != FIELD}})
+            note(key, RECORDED, key, renamed=renamed)
     waiting = {m.part_id for key, m in away.items() if key not in moves}
     for element, part_id in current.items():
         if element not in placed and part_id is not None and part_id not in waiting:
@@ -238,7 +269,10 @@ def write_spec(args: Any) -> dict[str, Any]:
                                 else _read(Path(args.source_file)))
     selection = lens_source.read_selection(source, [], configuration=args.configuration, catalog=args.catalog,
                                            all_lenses=True)
-    parts, done = place(document.get("parts", {}), selection.part_ids)
+    from .lens_spec import face_keys
+
+    faces = {part.element_id: {sid: face for face, sid in face_keys(part).items()} for part in selection.parts}
+    parts, done = place(document.get("parts", {}), selection.part_ids, faces)
     wc.write_text_atomic(out, _text({**document, "parts": parts}))
     open_entries = any("message" in record for record in done)
     return {"status": INCOMPLETE if open_entries else WRITTEN, "out": out.as_posix(), "schema": document["schema"],
