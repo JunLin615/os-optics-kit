@@ -364,6 +364,43 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(caught.exception.details["recovery"], an.MEDIA_RECOVERY)
 
 
+def shaded_frame_with_light_rims(size=(640, 360)):
+    """A frame like a rendered scene: shaded bodies (tens of thousands of colours), coloured rays and light-grey
+    rims on a white background; with the rims' pixels (x, y, grey)."""
+    from PIL import Image, ImageDraw, ImageFilter
+
+    width, height = size
+    frame = Image.new("RGB", size, (255, 255, 255))
+    draw = ImageDraw.Draw(frame)
+    for k in range(5):
+        cx, cy = width * (k + 1) // 6, height // 2
+        for r in range(height // 3, 0, -1):
+            t = r / (height / 3)
+            draw.ellipse((cx - r // 2, cy - r, cx + r // 2, cy + r),
+                         fill=(int(60 + 150 * t), int(120 + 100 * t * (k % 2)), int(200 + 55 * t * ((k + 1) % 2))))
+    for i in range(60):
+        draw.line((0, height // 4 + i * 3, width, height // 3 + i * 2), fill=(255, 40 + i * 3, i * 4), width=1)
+    frame = frame.filter(ImageFilter.SMOOTH)
+    draw = ImageDraw.Draw(frame)
+    rims = []
+    for k, grey in enumerate((226, 234, 242)):
+        y = height - 40 + k * 10
+        draw.line((20, y, width - 20, y), fill=(grey, grey, grey), width=3)
+        rims += [(x, y, grey) for x in range(30, width - 30, 7)]
+    return frame, rims
+
+
+class GifPaletteTests(unittest.TestCase):
+    def test_light_grey_rims_keep_their_colour_in_the_gif_palette(self):
+        require(self, find_spec("PIL") is not None, "Pillow")
+        frame, rims = shaded_frame_with_light_rims()
+        self.assertGreater(len(frame.getcolors(1 << 24)), 256 * 20)  # the palette has to merge colours
+        quantized = an._quantize(frame).convert("RGB")
+        lost = [(x, y, grey, quantized.getpixel((x, y))) for x, y, grey in rims
+                if max(abs(c - grey) for c in quantized.getpixel((x, y))) > 4]
+        self.assertEqual(lost, [])  # a fast octree turns every 242 rim pixel white here
+
+
 class AssessmentTests(unittest.TestCase):
     def test_samples_are_marked_by_the_plotted_targets_assessment(self):
         theme = pr.resolve_theme({})

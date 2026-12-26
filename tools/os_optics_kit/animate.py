@@ -1084,9 +1084,12 @@ class _Mp4:
 
 
 def _quantize(rgb):
+    """The GIF palette frame. Median cut splits the most populated colours finest, so the colours near a plain
+    background (the light-grey rims of elements on white) keep entries of their own; a fast octree merges them into
+    the background once a shaded scene fills its 256 entries."""
     from PIL import Image
 
-    return rgb.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    return rgb.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
 
 
 def _write_gif(path, frames, durations):
