@@ -55,6 +55,25 @@ class ContribError(Exception):
         return {"status": "ERROR", "error": error}
 
 
+def refuse_unreadable(*paths: Any, kind: str | None = None) -> None:
+    """``READ_DENIED`` for the first of ``paths`` this process may not read (``workflow_common.refuse_unreadable``),
+    before an input is called missing: from Python 3.14 ``Path.is_file`` answers False for it (kit#354)."""
+    from .. import workflow_common as wc
+
+    try:
+        wc.refuse_unreadable(*paths, kind=kind)
+    except wc.WorkflowError as exc:
+        raise ContribError(exc.code, str(exc), details=exc.details) from None
+
+
+def read_denied(exc: OSError) -> ContribError | None:
+    """``READ_DENIED`` for ``exc`` on a path this process may not read, else None."""
+    from .. import workflow_common as wc
+
+    refused = wc.denied_read(exc) if isinstance(exc, PermissionError) else None
+    return None if refused is None else ContribError(refused.code, str(refused), details=refused.details)
+
+
 def dump_json(document: Any) -> str:
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
@@ -366,6 +385,7 @@ def clear_bundle_outputs(out: Path, staged: str) -> None:
 
 def load_bundle(path: Path, kind: str) -> dict:
     manifest = path / "bundle.json"
+    refuse_unreadable(manifest, kind="file")
     if not manifest.is_file():
         raise ContribError("BUNDLE_INVALID", f"{path} has no bundle.json")
     data = json.loads(manifest.read_text(encoding="utf-8"))

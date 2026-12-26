@@ -88,8 +88,10 @@ def is_plan_dir(path: Path) -> bool:
 
 
 def source_kind(path: Path) -> str:
-    """PROJECT, RUN or PLAN; ``SOURCE_UNREADABLE`` for anything else."""
+    """PROJECT, RUN or PLAN; ``SOURCE_UNREADABLE`` for anything else (``READ_DENIED`` for a path this process may not
+    read)."""
 
+    wc.refuse_unreadable(path)
     if path.is_file():
         return PROJECT
     if path.is_dir():
@@ -277,7 +279,8 @@ def _read_project(path: Path) -> dict:
     try:
         document = wc.read_json(path)
     except (OSError, ValueError) as exc:
-        raise wc.WorkflowError("PROJECT_UNREADABLE", f"{path.name}: {exc}", source=path.name) from None
+        raise (wc.denied_read(exc) if isinstance(exc, OSError) else None) or \
+            wc.WorkflowError("PROJECT_UNREADABLE", f"{path.name}: {exc}", source=path.name) from None
     if not isinstance(document, dict):
         raise wc.WorkflowError("PROJECT_UNREADABLE", f"{path.name} is not a JSON Project object", source=path.name)
     return document

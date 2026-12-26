@@ -221,6 +221,7 @@ def read_plan(study_dir):
     """The plan entries in plan order; refuses a directory without a plan."""
     guard_delivery("read_plan")
     path = Path(study_dir) / PLAN_FILE
+    wc.refuse_unreadable(path, kind="file")  # a closed study is READ_DENIED, not an unplanned one
     if not path.is_file():
         raise wc.WorkflowError("STUDY_NOT_PLANNED", f"{Path(study_dir).as_posix()} holds no plan.jsonl; plan the "
                                "study first (sweep / sensitivity / tolerance --plan-only, study candidates, or "
@@ -358,6 +359,7 @@ def read_study(study_dir):
     """``study.json`` of a planned study (``STUDY_NOT_PLANNED`` when the directory holds none with an identity)."""
     guard_delivery("read_study")
     path = Path(study_dir) / STUDY_FILE
+    wc.refuse_unreadable(path)
     study = wc.read_json(path) if path.is_file() else None
     if not isinstance(study, dict) or not isinstance(study.get("identity"), dict):
         raise wc.WorkflowError("STUDY_NOT_PLANNED", f"{Path(study_dir).as_posix()} is not a planned study directory "
@@ -379,6 +381,7 @@ def has_study(study_dir):
     """Whether ``study_dir`` already holds a planned study (``study.json`` with an identity and a plan)."""
     guard_delivery("has_study")
     study_dir = Path(study_dir)
+    wc.refuse_unreadable(study_dir / STUDY_FILE)
     if not (study_dir / STUDY_FILE).is_file() or not (study_dir / PLAN_FILE).is_file():
         return False
     try:

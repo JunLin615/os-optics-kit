@@ -62,6 +62,7 @@ def read_document(path: Path, units: str | None) -> tuple[m.CadDocument, Any]:
 
     from ..cad_tool import UNITS
 
+    wc.refuse_unreadable(path, kind="file")  # a closed input is READ_DENIED, not a missing one
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"{path} is not a file")
     suffix = path.suffix.lower()
@@ -685,7 +686,8 @@ def _read_bench(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise wc.WorkflowError("PROJECT_UNREADABLE", f"{path}: {exc}") from None
+        raise (wc.denied_read(exc) if isinstance(exc, OSError) else None) or \
+            wc.WorkflowError("PROJECT_UNREADABLE", f"{path}: {exc}") from None
     if not isinstance(data, dict) or data.get("schema") != "opensci.project":
         raise wc.WorkflowError("PROJECT_INVALID", f"{path} is not a native Project (schema opensci.project)")
     return data

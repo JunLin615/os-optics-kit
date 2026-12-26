@@ -39,6 +39,7 @@ def configuration_directory(run: str | Path, configuration: str | None = None) -
     from . import workflow_common as wc
 
     run = Path(run)
+    wc.refuse_unreadable(run, kind="dir")
     if not run.is_dir():
         raise wc.WorkflowError("RUN_UNREADABLE", f"{run} is not a run directory", run=run.as_posix())
     entries = _configurations(run)

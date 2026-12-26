@@ -45,6 +45,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import stat
 import sys
 import time
 from typing import Any
@@ -104,9 +105,12 @@ def _denied_write(exc):
     return write_denied(exc.filename, exc, sure=sure)
 
 
-def _unreadable(path):
+def _unreadable(path, kind=None):
     """The file or folder that keeps this process from reading ``path``: ``path`` itself, or a folder on the way that it
-    may not look into. None when it can read it, or nothing is there."""
+    may not look into. None when it can read it, or nothing is there. ``kind`` (``"dir"`` or ``"file"``): also None
+    for a ``path`` of another kind, which its caller refuses as the wrong kind whether it may read it or not
+    (kit#358). Only a regular file is opened to find out: a FIFO or a device would block there (its access bits
+    tell)."""
     if not isinstance(path, (str, bytes, os.PathLike)):
         return None
     path = Path(os.fsdecode(path))
@@ -121,10 +125,15 @@ def _unreadable(path):
     except OSError:
         return None
     try:
-        if path.is_dir():
+        mode = os.stat(path).st_mode
+        if kind is not None and kind != ("dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else None):
+            return None
+        if stat.S_ISDIR(mode):
             os.scandir(path).close()
-        else:
+        elif stat.S_ISREG(mode):
             open(path, "rb").close()
+        elif not os.access(path, os.R_OK):
+            return path
     except PermissionError:
         return path
     except OSError:
@@ -132,13 +141,23 @@ def _unreadable(path):
     return None
 
 
-def raise_if_unreadable(path):
+def raise_if_unreadable(path, kind=None):
     """Raise the ``PermissionError`` of ``path`` when this process may not read it (``path`` itself, or a folder on the
     way that it may not look into), so it is refused as ``READ_DENIED`` like any other refused read. A command calls it
     before it calls a path missing, empty or of the wrong kind: from Python 3.14, ``Path.exists``, ``is_file`` and
-    ``is_dir`` answer False for such a path instead of raising, which read as an input that is not there."""
-    if _unreadable(path) is not None:
+    ``is_dir`` answer False for such a path instead of raising, which read as an input that is not there. ``kind``
+    (``"dir"``, ``"file"``): a ``path`` of another kind is the caller's to refuse as the wrong kind (``_unreadable``)."""
+    if _unreadable(path, kind) is not None:
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path))
+
+
+def refuse_unreadable(*paths, kind=None):
+    """Raise ``READ_DENIED`` (``denied_read``) for the first of ``paths`` (None skipped) this process may not read: the
+    path itself, or a folder on the way that it may not look into. For the input checks of every command, before it
+    calls an input missing, empty or of the wrong kind (kit#354): ``raise_if_unreadable`` explains why."""
+    for path in paths:
+        if path is not None and _unreadable(path, kind) is not None:
+            raise denied_read(PermissionError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path)))
 
 
 def denied_read(exc):
@@ -483,8 +502,10 @@ def read_json(path):
 
 
 def _schema(path):
-    """The ``schema`` of a JSON file, None for any other file."""
+    """The ``schema`` of a JSON file, None for any other file (a FIFO or a device is not opened: it would block)."""
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
         document = read_json(path)
     except (OSError, ValueError):
         return None

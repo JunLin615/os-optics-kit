@@ -39,7 +39,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "user-cache"))
     monkeypatch.setattr(provider, "_FEEDS", {})
     monkeypatch.setattr(provider, "_CHANNELS", {})
-    monkeypatch.setattr(provider, "_STATE", {"published": False, "exit_code": None, "hooked": True})
+    monkeypatch.setattr(provider, "_STATE", {"published": False, "exit_code": None, "hooked": True, "root": None})
 
 
 def _workspace(tmp_path: Path, *, viewer: bool = True) -> tuple[Path, Path]:
@@ -391,16 +391,77 @@ _LEAVING = textwrap.dedent("""
     ("main()", 0), ("main(); sys.exit(3)", 3), ("main(); sys.exit('no such target')", 1),
     ("main(); sys.exit(True)", 1), ("main(); t = threading.Thread(target=sys.exit, args=(3,)); t.start(); t.join()", 0),
     ("main('ERROR')", 4), ("main('ERROR'); sys.exit(5)", 5), ("main('ERROR'); main()", 0),
-    pytest.param("sys.exit(main())", 64, marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="needs 3.12")),
-    pytest.param("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0,
-                 marks=pytest.mark.skipif(sys.version_info < (3, 12), reason="needs 3.12")),
+    # kit#336: before Python 3.12 the code of a sys.exit looked up before the first evaluation is not seen; the
+    # attempt then says that it does not know it, never 0
+    ("sys.exit(main())", 64 if sys.version_info >= (3, 12) else None),
+    ("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0),
 ])
 def test_an_attempt_ends_with_the_exit_code_of_its_process(tmp_path, ending, code):
     pytest.importorskip("os_optics")
     ws, channel = _workspace(tmp_path)
     _script(ws, _LEAVING + ending + "\n")
     [attempt] = _attempts(channel)
-    assert attempt["exit_code"] == code and type(attempt["exit_code"]) is int
+    assert_exit_code(attempt, code)
+
+
+def assert_exit_code(attempt, code):
+    """``code`` an int, or None: the attempt states that its exit code is unknown, and is finished."""
+    if code is None:
+        assert (attempt["exit_code"], attempt.get("exit_code_known"), attempt["status"]) == (None, False, "finished")
+        assert "(exit code unknown)" in registry._brief({**attempt, "liveness": None, "superseded": False})
+    else:
+        assert attempt["exit_code"] == code and type(attempt["exit_code"]) is int and "exit_code_known" not in attempt
+
+
+#: The first lines of a script that has the provider watch its exit as before Python 3.12 (``_watch_exit``).
+_LEGACY = textwrap.dedent("""
+    import functools
+    from os_optics_kit.live import provider as _provider
+
+    _provider._watch_exit = functools.partial(_provider._watch_exit, legacy=True)
+""")
+
+
+@pytest.mark.parametrize("ending, code", [
+    ("main()", 0), ("main(); sys.exit(3)", 3), ("main(); sys.exit('no such target')", 1), ("main('ERROR')", 4),
+    ("main('ERROR'); sys.exit(5)", 5), ("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0),
+    ("main(); raise RuntimeError('the script failed')", 1),
+    ("sys.exit(main())", None),  # the issue's example: a console script's sys.exit(main()) on Python 3.11
+    ("main(); raise SystemExit(64)", None), ("main('ERROR'); raise SystemExit(64)", None),
+])
+def test_before_python_3_12_an_attempt_ends_with_its_exit_code_or_says_it_is_unknown(tmp_path, ending, code):
+    """kit#336: on Python 3.11 (here on any Python) a ``SystemExit`` whose code the wrapped ``sys.exit`` did not note
+    ends the attempt with an unknown exit code; before, 0 (4 after a failed last evaluation)."""
+    pytest.importorskip("os_optics")
+    ws, channel = _workspace(tmp_path)
+    _script(ws, _LEGACY + _LEAVING + ending + "\n")
+    [attempt] = _attempts(channel)
+    assert_exit_code(attempt, code)
+
+
+_EXIT_SEEN = textwrap.dedent("""
+    import atexit, json, sys
+    from os_optics_kit.live import provider
+
+    def main():
+        provider._watch_exit(legacy=True)  # as the first evaluation hooks it
+        return 64
+
+    atexit.register(lambda: print(json.dumps(provider.exit_code())))
+""")
+
+
+@pytest.mark.parametrize("ending, code", [
+    ("main()", 0), ("main(); sys.exit(3)", 3), ("main(); sys.exit()", 0), ("main(); sys.exit('x')", 1),
+    ("main()\ntry:\n    sys.exit(3)\nexcept SystemExit:\n    pass", 0), ("sys.exit(main())", None),
+    ("main(); raise SystemExit(5)", None),
+    ("import threading\nmain(); t = threading.Thread(target=sys.exit, args=(3,)); t.start(); t.join()", 0),
+])
+def test_the_exit_code_watched_as_before_python_3_12(tmp_path, ending, code):
+    """``provider.exit_code`` as the attempts end with it, without the Engine (kit#336)."""
+    ws, _ = _workspace(tmp_path, viewer=False)
+    done = _script(ws, _EXIT_SEEN + ending + "\n")
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
 
 
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):

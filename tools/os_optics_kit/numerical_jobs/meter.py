@@ -90,6 +90,7 @@ class Meter:
     def __init__(self, state: str | Path):
         self.state = Path(state).resolve()
         self.path = self.state / FILE
+        wc.refuse_unreadable(self.path, kind="file")  # a closed run directory is READ_DENIED, not a missing one
         if not self.path.is_file():
             raise refuse("RUN_MISSING", "no numerical run in this directory; create it with init")
         version = self._version()

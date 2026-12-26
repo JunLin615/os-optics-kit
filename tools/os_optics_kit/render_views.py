@@ -635,6 +635,9 @@ def main(argv=None):
         _output.print_json({"status": "ERROR", "error": {"code": error.code, "message": str(error), **error.details}},
                            sys.stderr)
         return 2 if error.code in UNRESOLVED_ERRORS else ERROR_EXIT
+    except wc.WorkflowError as error:  # READ_DENIED: an input this process may not read
+        _output.print_json({"status": "ERROR", "error": error.as_dict()}, sys.stderr)
+        return ERROR_EXIT
     except ValueError as error:
         code = getattr(error, "code", "USAGE")  # the parser's BAD_ARGUMENT, else a value this command cannot use
         _output.print_json({"status": "ERROR", "error": {"code": code, "message": str(error)}}, sys.stderr)
@@ -668,6 +671,7 @@ def run(args):
         raise RenderError("ENGINE_NOT_INSTALLED",
                           f"this command needs the os-optics engine's viewer: {install_hint()}") from None
 
+    wc.refuse_unreadable(args.run_dir)  # a closed run is READ_DENIED, not the Engine's "not a run"
     try:
         scene = load_view(args.run_dir)
     except Exception as error:  # noqa: BLE001 - the engine's refusal is the message
@@ -747,6 +751,7 @@ class ViewScene:
         except ImportError:
             raise RenderError("ENGINE_NOT_INSTALLED",
                               f"this command needs the os-optics engine's viewer: {install_hint()}") from None
+        wc.refuse_unreadable(run_dir)
         try:
             self.scene = load_view(run_dir)
         except Exception as error:  # noqa: BLE001 - the engine's refusal is the message

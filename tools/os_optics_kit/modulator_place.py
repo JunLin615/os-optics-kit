@@ -180,7 +180,8 @@ def read_project(path) -> dict:
     try:
         document = wc.read_json(path)
     except (OSError, ValueError) as exc:
-        raise wc.WorkflowError("PROJECT_UNREADABLE", f"cannot read the Project {Path(path).as_posix()}: {exc}") from None
+        raise (wc.denied_read(exc) if isinstance(exc, OSError) else None) or \
+            wc.WorkflowError("PROJECT_UNREADABLE", f"cannot read the Project {Path(path).as_posix()}: {exc}") from None
     if not isinstance(document, dict):
         raise wc.WorkflowError("PROJECT_INVALID", "the Project is a JSON object")
     return document
@@ -843,6 +844,7 @@ def analysis_document(run, device: str, request: dict | None = None) -> dict:
     except ImportError as exc:
         raise wc.WorkflowError("ENGINE_FEATURE_UNAVAILABLE", f"the installed os-optics has no modulator analysis: "
                                f"{exc}") from None
+    wc.refuse_unreadable(run)  # a closed run is READ_DENIED, not the Engine's "not a run"
     try:
         doc = load_run(run).modulator_field(device, request)
     except (ModulatorFieldError, ResultsError) as exc:

@@ -115,6 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _read(path: Path) -> dict[str, Any]:
+    wc.refuse_unreadable(path, kind="file")  # a closed input is READ_DENIED, not a missing one
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"{path} is not a file")
     try:

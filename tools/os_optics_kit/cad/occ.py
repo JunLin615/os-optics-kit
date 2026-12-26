@@ -106,6 +106,7 @@ def load(path: str | Path, *, unit: str | None = None) -> model.CadDocument:
                                f"{', '.join(STEP_SUFFIXES + IGES_SUFFIXES)} files", source=str(source))
     if unit is not None and unit not in UNITS:
         raise wc.WorkflowError("UNIT_UNKNOWN", f"unit {unit!r} is not one of {', '.join(UNITS)}", unit=unit)
+    wc.refuse_unreadable(source, kind="file")  # a closed input is READ_DENIED, not a missing one
     if not source.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"{source} is not a file", source=str(source))
     fmt = "STEP" if suffix in STEP_SUFFIXES else "IGES"

@@ -1270,6 +1270,7 @@ def read_layer(reference: str | Path) -> Layer:
     if text in BUNDLED:
         return bundled_layer(text)
     path = Path(reference)
+    wc.refuse_unreadable(path)  # a closed profile is READ_DENIED, not an unknown one
     if path.is_dir():
         from . import table
 
@@ -1282,8 +1283,8 @@ def read_layer(reference: str | Path) -> Layer:
         try:
             data = path.read_bytes()
         except OSError as exc:
-            raise wc.WorkflowError("PROFILE_UNREADABLE", f"cannot read {path.name}: {exc.strerror or exc}",
-                                   profile=path.name) from None
+            raise wc.denied_read(exc) or wc.WorkflowError(
+                "PROFILE_UNREADABLE", f"cannot read {path.name}: {exc.strerror or exc}", profile=path.name) from None
         return Layer(parse_json(data, path.name), path.name, wc.sha256_bytes(data), "FILE", path)
     raise wc.WorkflowError("PROFILE_UNKNOWN", f"{text!r} is neither a bundled profile ({', '.join(bundled_names())}) "
                            "nor a profile file or table directory", profile=text, bundled=bundled_names())

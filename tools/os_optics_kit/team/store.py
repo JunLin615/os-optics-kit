@@ -126,6 +126,7 @@ class TeamStore:
         return (self.workspace / STORE_DIR / TEAM_DIR / JOURNAL).is_file()
 
     def require(self) -> None:
+        wc.refuse_unreadable(self.journal)  # a closed workspace is READ_DENIED, not one without a team
         if not self.exists():
             where = f"design {self.design}" if self.design else self.workspace.as_posix()
             raise wc.WorkflowError(

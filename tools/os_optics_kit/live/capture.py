@@ -551,6 +551,9 @@ def run_stream(
     notices = notices if notices is not None else stderr
     node_out = node_out if node_out is not None else stderr
     project_path = Path(project).resolve()
+    from .. import workflow_common as wc
+
+    wc.refuse_unreadable(project_path, kind="file")  # a closed Project is READ_DENIED, not a missing one
     if not project_path.is_file():
         raise LiveRunError("INPUT_NOT_FOUND", f"Project file not found: {project_path.as_posix()}",
                            path=project_path.as_posix())

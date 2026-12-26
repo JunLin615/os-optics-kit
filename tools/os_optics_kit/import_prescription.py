@@ -42,6 +42,7 @@ def _materials(catalog: Path | None):
     """The public catalog's materials, or None for the active catalog (loaded once per command)."""
     if catalog is None:
         return None
+    wc.refuse_unreadable(catalog, kind="file")
     if not Path(catalog).is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Catalog does not exist or is not a file: {catalog}")
     from os_optics.local import LocalRunError, load_public_catalog
@@ -212,6 +213,7 @@ def convert(source: Path, output: Path | None, *, catalog: Path | None = None, o
     for path in (source, catalog, agf_map):
         if path is None:
             continue
+        wc.refuse_unreadable(path, kind="file")  # a closed input is READ_DENIED, not a missing one
         if not path.is_file():
             raise wc.WorkflowError("INPUT_NOT_FOUND", f"Input does not exist or is not a file: {path}")
         if output.exists() and path.samefile(output):
@@ -292,6 +294,7 @@ def convert_directory(source_dir: Path, out_dir: Path, *, catalog: Path | None =
     finishing for the sources that do import. The index table lists only the imported ones, because it is the join
     between a source and the Project it became."""
     source_dir, out_dir = Path(source_dir).absolute(), Path(out_dir).absolute()
+    wc.refuse_unreadable(source_dir, kind="dir")
     if not source_dir.is_dir():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"Input does not exist or is not a directory: {source_dir}")
     if out_dir == source_dir or (out_dir.is_dir() and out_dir.samefile(source_dir)):  # also another case or a link

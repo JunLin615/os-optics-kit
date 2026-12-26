@@ -231,26 +231,52 @@ PREPARED_WHERE_IMPORTED = {"os_optics_kit.export_pdf": "os_optics_kit.export_man
 
 
 def prepares_before_importing(path: Path, target: str) -> bool:
-    """Whether every import of ``target`` (``from . import name``) in the module at ``path`` comes after a call of
-    ``_mplconfig.prepare()`` in the same function, and there is at least one such import."""
+    """Whether the module at ``path`` imports ``target`` at least once, and every import of it (``from . import
+    name``, ``from PACKAGE import name``, ``from .name import ...``, ``import PACKAGE.name``) is inside a function,
+    after a ``_mplconfig.prepare()`` statement that runs whenever the import does: one earlier in the same block or
+    in a block around it. A ``prepare()`` inside an ``if``, a loop, a ``try`` or a nested function does not prepare
+    what comes after that statement (kit#358); a nested function starts unprepared."""
     import ast
 
-    name = target.rpartition(".")[2]
-    found = False
-    for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
-            continue
-        prepared = False
-        for node in function.body:
-            for inner in ast.walk(node):
-                if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute) and inner.func.attr == "prepare"
-                        and isinstance(inner.func.value, ast.Name) and inner.func.value.id == "_mplconfig"):
-                    prepared = True
-            if isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names):
-                if not prepared:
-                    return False
-                found = True
-    return found
+    package, _, name = target.rpartition(".")
+
+    def imports(node) -> bool:
+        if isinstance(node, ast.Import):
+            return any(alias.name == target or alias.name.startswith(target + ".") for alias in node.names)
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:  # relative to the package of ``path`` (the Kit's modules sit in one package)
+                return module == name or (not module and any(alias.name == name for alias in node.names))
+            return module == target or (module == package and any(alias.name == name for alias in node.names))
+        return False
+
+    def prepares(node) -> bool:
+        call = node.value if isinstance(node, ast.Expr) else None
+        return (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "prepare"
+                and isinstance(call.func.value, ast.Name) and call.func.value.id == "_mplconfig")
+
+    found, unprepared = [], []
+
+    def block(statements, prepared: bool, in_function: bool) -> None:
+        for node in statements:
+            if prepares(node):
+                prepared = True
+            elif imports(node):
+                found.append(node)
+                if not (prepared and in_function):
+                    unprepared.append(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                block(node.body, False, True)
+            elif isinstance(node, ast.ClassDef):
+                block(node.body, False, in_function)
+            else:
+                for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+                    for inner in getattr(node, field, None) or ():
+                        block(inner.body if isinstance(inner, (ast.ExceptHandler, ast.match_case)) else [inner],
+                              prepared, in_function)
+
+    block(ast.parse(path.read_text(encoding="utf-8")).body, False, False)
+    return bool(found) and not unprepared
 
 
 def matplotlib_commands() -> set[str]:
@@ -273,6 +299,39 @@ def matplotlib_commands() -> set[str]:
 
 
 class PreparedWhereImportedTests(unittest.TestCase):
+    def test_what_prepares_before_importing_accepts(self):
+        """kit#358: an import in a nested block or a nested function, at module level, or after a conditional
+        ``prepare()`` is unprepared, also beside a prepared one. Before, the check saw only the imports among a
+        function's own statements and any ``prepare()`` call inside them: it answered True for each of the
+        unprepared ones below (beside the prepared import), and False for the prepared ``from .export_pdf import``,
+        ``from os_optics_kit.export_pdf import`` and the import prepared around its block."""
+        good = "def ok():\n    from . import _mplconfig\n    _mplconfig.prepare()\n    from . import export_pdf\n"
+        prepared = "def f():\n    _mplconfig.prepare()\n"
+        for source, expected in (
+                (good, True),
+                (prepared + "    if x:\n        from . import export_pdf\n", True),  # prepared around its block
+                (prepared + "    from os_optics_kit.export_pdf import pdf_bytes\n", True),
+                (prepared + "    from .export_pdf import pdf_bytes\n", True),
+                (prepared + "    with x:\n        import os_optics_kit.export_pdf\n", True),
+                ("def f():\n    from . import export_pdf\n", False),
+                ("def f():\n    if x:\n        from . import export_pdf\n", False),
+                ("def f():\n    for x in y:\n        from .export_pdf import pdf_bytes\n", False),
+                ("def f():\n    if x:\n        _mplconfig.prepare()\n    from . import export_pdf\n", False),
+                ("def f():\n    try:\n        _mplconfig.prepare()\n    except OSError:\n        pass\n"
+                 "    from . import export_pdf\n", False),
+                (prepared + "    def g():\n        from . import export_pdf\n", False),
+                ("import os_optics_kit.export_pdf\n", False),
+                ("_mplconfig.prepare()\nfrom os_optics_kit import export_pdf\n", False),  # module level
+                ("def f():\n    pass\n", False)):  # no import at all
+            for beside in ("", good):  # alone, and beside a prepared import
+                if source == good and beside:
+                    continue
+                with self.subTest(source, beside=bool(beside)), tempfile.TemporaryDirectory() as folder:
+                    module = Path(folder) / "m.py"
+                    module.write_text(beside + source, encoding="utf-8")
+                    self.assertIs(prepares_before_importing(module, "os_optics_kit.export_pdf"),
+                                  expected or (bool(beside) and source == "def f():\n    pass\n"))
+
     def test_the_listed_modules_are_imported_only_after_prepare(self):
         """Each module of ``PREPARED_WHERE_IMPORTED`` is imported by its listed importer only, after ``prepare``."""
         for module, importer in PREPARED_WHERE_IMPORTED.items():

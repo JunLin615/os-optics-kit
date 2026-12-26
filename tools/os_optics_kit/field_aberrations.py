@@ -678,6 +678,7 @@ def build(run_dir: Path, monitor: str, efl_mm: float | None = None,
           runner=None, *, allow_other_paths: bool = False) -> dict:
     check_arguments(efl_mm, axis_tolerance_mm, stop_tolerance_mm)
     project_file = run_dir / "project.json"
+    wc.refuse_unreadable(project_file)
     try:
         project = json.loads(project_file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:

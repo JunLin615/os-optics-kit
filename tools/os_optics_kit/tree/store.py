@@ -408,7 +408,8 @@ def _open_store(workspace: str | os.PathLike | None, *, create: bool,
     store = TreeStore._resolved(folder, design=design)
     store.variant = variant
     if not store.version_path.is_file():
-        wc.raise_if_unreadable(store.version_path)  # a closed workspace is READ_DENIED, not a missing tree
+        # a closed workspace is READ_DENIED, not a missing tree; a VERSION that is no file is no tree, readable or not
+        wc.raise_if_unreadable(store.version_path, kind="file")
         if not create:
             if empty and design and design_scope.read_design(store.workspace, design) is not None:
                 return store

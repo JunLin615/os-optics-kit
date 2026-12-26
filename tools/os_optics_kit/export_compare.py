@@ -533,6 +533,7 @@ def _reopen(path: Path, catalog: Path | None) -> tuple[dict, bytes, Path, dict |
     if path.suffix.lower() not in ip.SOURCE_SUFFIXES:
         path = tool.project_file(path)
         return *tool._project(path), path, None
+    wc.refuse_unreadable(path, kind="file")
     if not path.is_file():
         raise wc.WorkflowError("INPUT_NOT_FOUND", f"File does not exist: {path}")
     report: dict = {}

@@ -75,6 +75,7 @@ import sys
 from typing import Any
 
 from . import _output
+from . import workflow_common as wc
 from .result_summary import ArgumentParser, exit_status
 
 # A sampled ray lies on a fan azimuth when its pupil azimuth is within this of it (rad).
@@ -983,6 +984,7 @@ def main(argv: list[str] | None = None) -> int:
         return _error("BAD_ARGUMENT", f"--zones must be at least 1 (got {args.zones})")
     imaging = None
     try:
+        wc.refuse_unreadable(args.run, args.imaging)  # a closed input is READ_DENIED, not an Engine failure
         if args.imaging:
             try:
                 imaging = json.loads(args.imaging.read_text(encoding="utf-8"))
@@ -1006,6 +1008,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise FanError("OUTPUT_NOT_WRITABLE", f"cannot write {args.out}: {exc.strerror or exc}") from None
     except FanError as exc:
         return _error(exc.code, str(exc), exc.engine_code, exc.details)
+    except wc.WorkflowError as exc:
+        _output.print_json({"error": exc.as_dict()}, sys.stderr, separators=None)
+        return 4
     if args.out:
         written = {"status": "WRITTEN", "path": str(args.out), "paths": len(document["paths"])}
         differing = [p["path_id"] for p in document["paths"] if p["chief_ray_path"]["status"] == ROUTE_DIFFERS]

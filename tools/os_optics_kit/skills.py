@@ -158,10 +158,19 @@ def _sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _raise_if_unreadable(path, kind=None):
+    """``workflow_common.raise_if_unreadable``: a closed skill folder is refused as ``READ_DENIED`` (``main``), not
+    reported missing (Python 3.14's ``Path.is_file`` answers False for it)."""
+    from . import workflow_common as wc
+
+    wc.raise_if_unreadable(path, kind)
+
+
 def check_entry(path):
     """``(skill, problems)`` of the entry ``.../optical-design/SKILL.md``: its index record (None when unreadable)."""
     path = Path(path)
     label = SKILL_FILE
+    _raise_if_unreadable(path, kind="file")
     if not path.is_file():
         return None, [f"no {ENTRY_DIR}/{SKILL_FILE}: the skill's entry is missing"]
     data = path.read_bytes()
@@ -200,6 +209,7 @@ def check_reference(path, area_kind=None):
         area_kind = AREA_KINDS.get(area)
     folder = AREAS.get(area_kind, area) if area_kind else area
     label = f"{folder}/{path.name}"
+    _raise_if_unreadable(path, kind="file")
     if not path.is_file():
         return None, [f"{label}: no such page"]
     data = path.read_bytes()
@@ -301,6 +311,7 @@ def _walk(directory):
 
 def _skill_files(directory):
     """Relative POSIX paths of every file named SKILL.md under ``directory`` (recursive, links not followed)."""
+    _raise_if_unreadable(directory, kind="dir")
     if not Path(directory).is_dir():
         return []
     files, links = _walk(directory)
@@ -464,6 +475,7 @@ def index_text(index):
 
 def load_index(root=None):
     path = Path(root or data_root()) / INDEX_FILE
+    _raise_if_unreadable(path, kind="file")  # a closed root is READ_DENIED, not a missing index
     if not path.is_file():
         raise SkillsError("INDEX_MISSING", f"{path.as_posix()} not found; generate it with "
                           "'os-optics-kit skills index --write'")

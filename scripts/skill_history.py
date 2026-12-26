@@ -14,6 +14,15 @@ The result is the union with the file's current content (nothing is dropped) unl
   python scripts/skill_history.py --write [--rev origin/main] [--fresh]   (re)write the history
   python scripts/skill_history.py --check [--rev origin/main]             exit 1 when --write would change it
 
+When it is current (kit#358): ``--check`` answers CURRENT only right after a ``--write`` on the same REV. Every merged
+pull request adds commits, and ``skills index --write`` records only the pages as they are in the working tree: the
+versions a page had in a pull request's intermediate commits, and pages added and removed again (the short-lived
+``skills/infrared-design/`` files), are on ``main`` and not in the history until the next ``--write``. So on ``main``
+``--check`` reports STALE by design, and nothing runs it there. What every change must keep current is checked by
+``os-optics-kit skills index --check`` (CI): the history holds every page of the working tree. A ``--write`` adds the
+rest, so that ``skills install`` also recognises a page that an install from one of those commits wrote; a
+release-preparation pull request is the natural place for it.
+
 Needs git; standard library plus the kit package (imported from tools/).
 """
 

@@ -100,6 +100,7 @@ def _read_source(source: Path) -> tuple[dict, str, str | None]:
     """The Project document, its name (no directories above the file or run) and the sha256 of its bytes."""
 
     path = Path(source)
+    wc.refuse_unreadable(path)  # a closed Project or run is READ_DENIED
     if path.is_dir():
         file = path / RUN_PROJECT_FILE
         if not file.is_file():
@@ -111,7 +112,8 @@ def _read_source(source: Path) -> tuple[dict, str, str | None]:
     try:
         data = file.read_bytes()
     except OSError as exc:
-        raise wc.WorkflowError("PROJECT_UNREADABLE", f"{name}: {exc.strerror or exc}", source=name) from None
+        raise wc.denied_read(exc) or wc.WorkflowError("PROJECT_UNREADABLE", f"{name}: {exc.strerror or exc}",
+                                                      source=name) from None
     try:
         document = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError) as exc:
