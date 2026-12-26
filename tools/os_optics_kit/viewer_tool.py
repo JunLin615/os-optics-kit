@@ -65,6 +65,7 @@ from pathlib import Path
 import signal
 import sys
 import threading
+import time
 from typing import Any
 
 from . import _output
@@ -144,13 +145,16 @@ def _warn_wildcard_parents(launch: Any) -> None:
 #: The signals that stop a Viewer cleanly. SIGBREAK (Windows: Ctrl-Break) is the one a process in a group of its own
 #: can be sent there.
 STOP_SIGNALS = ("SIGINT", "SIGTERM", "SIGBREAK")
+#: How often a serving Viewer looks whether it was asked to stop (a signal also cuts its sleep short).
+STOP_POLL_S = 0.1
 
 
 @contextlib.contextmanager
 def _stop_signals(stop_event: threading.Event) -> Any:
     """While open, the ``STOP_SIGNALS`` set ``stop_event`` (main thread only; the handlers before are restored on
-    exit). Opened before the startup line is printed: a host may stop the Viewer the moment it reads that line, and a
-    SIGTERM with its default action then would end the process without retracting its endpoint descriptor."""
+    exit). Opened before the endpoint descriptor is published (kit#335), and so before the startup line is printed: a
+    host may stop the Viewer the moment it finds that descriptor or reads that line, and a SIGTERM with its default
+    action then would end the process without retracting the descriptor."""
 
     previous: dict[int, Any] = {}
 
@@ -173,8 +177,11 @@ def _stop_signals(stop_event: threading.Event) -> Any:
 def _wait_until_stopped(stop_event: threading.Event) -> None:
     with _stop_signals(stop_event):
         try:
-            while not stop_event.wait(0.25):
-                continue
+            # Polled, never ``stop_event.wait()`` (kit#337): the stop signals' handler sets the event in this thread,
+            # and a signal that lands while ``wait()`` holds the event's lock waits in the handler for that lock
+            # forever: the Viewer hangs, is killed, and leaves its descriptor behind.
+            while not stop_event.is_set():
+                time.sleep(STOP_POLL_S)
         except KeyboardInterrupt:
             stop_event.set()
 
@@ -224,8 +231,15 @@ def _tree_workspace(value: str, spec: Any) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    stopped = threading.Event()
+    with contextlib.ExitStack() as stop_handling:  # the stop signals, from before the descriptor is published
+        return _main(argv, stopped, stop_handling)
+
+
+def _main(argv: list[str] | None, stopped: threading.Event, stop_handling: contextlib.ExitStack) -> int:
     stdout = sys.stdout
     launch = None
+    server = None
     try:
         with json_cli_stdout(), contextlib.ExitStack() as stack:
             args = build_parser().parse_args(argv)
@@ -320,14 +334,19 @@ def main(argv: list[str] | None = None) -> int:
                         live_options["embed"] = launch.config
                     server = LocalViewerServer(session, host=host, port=args.port, live_channel=live_channel,
                                                tree=tree_workspace, **live_options)
+                    # Before the descriptor is published (kit#335): a host that finds this Viewer by it and stops
+                    # it before the startup line is printed stops it cleanly, its descriptor retracted.
+                    stop_handling.enter_context(_stop_signals(stopped))
                     payload = server.startup_info()
                     if launch is not None:
                         payload = launch.publish(server, payload)  # closes the server if it cannot publish
                     if live_channel is not None:
                         _open_channel(live_channel, spec, default=args.channel is None)
             except Exception:
+                if server is not None:
+                    server.close()
                 session.close()
-                raise
+                raise  # a published descriptor is retracted as the start lock is left (``EmbeddedLaunch.locked``)
     except SystemExit as exc:
         return exit_status(exc)
     except Exception as exc:  # noqa: BLE001
@@ -338,15 +357,14 @@ def main(argv: list[str] | None = None) -> int:
         _output.print_json(json_safe(payload), allow_nan=False)
         return 0
 
-    stopped = threading.Event()
-    try:
-        with _stop_signals(stopped):  # before the startup line: a stop that follows it at once is a clean stop
-            if launch is not None:
-                _warn_wildcard_parents(launch)
-            _output.print_json(json_safe(payload), allow_nan=False)
-            if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
-                server.open_browser()
-            _wait_until_stopped(stopped)
+    assert server is not None
+    try:  # the stop signals are this Viewer's already: a stop that follows the startup line at once is a clean stop
+        if launch is not None:
+            _warn_wildcard_parents(launch)
+        _output.print_json(json_safe(payload), allow_nan=False)
+        if not args.no_open and launch is None:  # --embed implies --no-open: the workbench frames the viewer
+            server.open_browser()
+        _wait_until_stopped(stopped)
     finally:
         if launch is not None:
             launch.retract()
