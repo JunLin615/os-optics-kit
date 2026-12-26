@@ -263,7 +263,7 @@ wins over its `"*"`, then over the defaults; `null` states "not specified" and h
 | `material` | a designation text, or `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`, `centre_thickness_tolerance` | a number (± mm) or `{"plus": , "minus": }` (mm); a rectangle's applies to both widths |
 | `centering` | ISO 10110-6 `4/` text |
-| `surfaces.S1` ... | per surface (the Project's surface ids): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness`, `diffractive_tolerance` (a text such as `depth ±5 %, zone radii ±2 µm`, for a diffractive surface only) |
+| `surfaces.S1` ..., `surfaces.front`, `surfaces.back` | per surface, by the Project's surface id or by face (`front`: the surface light meets first; `back`: the other; one surface under one key only): `radius_tolerance` (`{"mm"}`, `{"plus","minus"}` or `{"percent"}`), `form` (`3/`), `imperfections` (`5/`), `laser_damage` (`6/`), `coating`, `chamfer` (`{"width_mm","angle_deg","width_tolerance_mm"}` or `"none"`), `roughness`, `diffractive_tolerance` (a text such as `depth ±5 %, zone radii ±2 µm`, for a diffractive surface only) |
 | `notes` | texts printed under the notes |
 
 ISO texts are kept as written and must start with their code (`3/`, `4/`, ...). Texts use the characters the drawing
@@ -304,6 +304,11 @@ that has its id now), `ADDED` (a lens without an entry), or the two that need yo
 needs you too when it names surfaces and its glass is now at another place in a cemented lens, or has left it: S2 can then be the
 other face. The file given with `--from` is not modified.
 
+An entry at its lens has its surfaces renamed by face: `S3` of `D1:G2` becomes `back` (`renamed` in the record). A face
+stays where it is when a layer is added to or removed from a cemented lens, so an entry that names `back` keeps its values
+on that face after the next `cad spec --from`. An entry that still names a surface by its id and moves to another place in
+a cemented lens is left to you, as above. The requirements file of `dfx check` takes `front` and `back` in the same way.
+
 | Command | An entry states another part ID than the lens has |
 | --- | --- |
 | `cad export` | refused (`SPEC_PART_MISMATCH`, exit 4, nothing written) when a lens you selected is concerned |
@@ -343,12 +348,14 @@ read does not make a part or a drawing conform to the standard.
 ### What is written
 
 Each part has a **part ID**, such as `P-E681D9B5F9`. It is made from the nominal part itself: glass, thickness, outline, surfaces
-with their diffractive structure, and coating ids. The glass counts with its id and its refractive index data, so two Project
-glasses of one name with different data give different part IDs. How a number is written (`1.50` or `1.5`) makes no difference. The
-names, valid band, absorption and thermal data of the glass are not part of it. The part ID is the same in `export.json`, on the drawing, in the STEP product's description and in the table of
+with their diffractive structure, and coatings. The glass counts with its id and its refractive index data, so two Project
+glasses of one name with different data give different part IDs. A coating counts with its id and its performance record: kind,
+R / T bands, spectrum or angle-resolved table, phase, group delay bound and angles of incidence. How a number is written (`1.50` or
+`1.5`) makes no difference. The names, valid band, absorption and thermal data of the glass, and the names, basis and value
+status of the coating, are not part of it. The part ID is the same in `export.json`, on the drawing, in the STEP product's description and in the table of
 `export manufacturing`. It stays when an edit renumbers the elements. A changed part gets a new one, and equal parts share one.
-Files written by a development version of the kit before the index data and the diffractive structure counted state other IDs for the
-same parts: export them again before you compare.
+Files written by a development version of the kit before the index data, the diffractive structure and the coating records counted
+state other IDs for the same parts: export them again before you compare, and run `cad spec --from` on a spec with part IDs.
 
 - `<part number>.step`: the nominal solid in millimetres, in the part frame (+Z along the element's model axis from
   S1, S1's vertex at the origin; the Project may mount it reversed), with the part number as its product and the glass as its material. Planes, spheres, circular cylinders,
@@ -414,13 +421,43 @@ whose axis is not +Z, writes only the loss log and exits 1 (`NON_COAXIAL_POSE`),
 (`REFLECTION_UNSUPPORTED`: the Engine's surface table holds transmitting surfaces only) and a
 [lens record](lens-starts.md), which is one compound unit (`COMPOUND_UNSUPPORTED`): draw the elements of an off-axis
 system or a lens record with `cad export`. The rows are keyed by component instance id (`L1`, `L2:G1`), which an edit that renumbers the
-components changes; the part ID stays. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`. PDF is not written.
+components changes; the part ID stays. `--xlsx` also writes the tables and the loss log as `manufacturing.xlsx`.
+`--pdf` writes `manufacturing.md` typeset on A4 landscape pages as `manufacturing.pdf`. It needs matplotlib (`pip install
+"os-optics-kit[plot]"`, checked before anything is written). Every text is in one monospaced font: a column is as wide as its
+longest cell or wraps, and a table that runs over a page repeats its header. A character the font does not hold, such as a
+Chinese name, prints as `?` and is listed in the loss log as `PDF_CHARACTER_REPLACED`.
 
 With `--tolerance STUDY_DIR`, and optionally `--sensitivity STUDY_DIR`, each element also lists the parameters of a
 finished [tolerance study](studies.md#tolerance-report) that perturb it: the offsets it sampled, their contribution to
 each target and their share of the budget. The same rows are in `manufacturing-tolerances.csv`. Fields the study left at
 nominal are listed as not simulated, and a parameter that belongs to no element is kept apart with the reason. These are
 the offsets that were simulated. A drawing tolerance still has to be stated in the spec, and is missing until then.
+
+### The glasses as an AGF catalog
+
+```bash
+os-optics-kit export agf design.json --out glasses
+```
+
+writes every glass the Project declares whose index the AGF format states exactly as `glasses.agf`: a Schott power series
+(formula 1), a Sellmeier law of up to three terms (formula 2) or a Herzberger law (formula 3), on air wavelengths and relative
+to air at 20 °C and 101325 Pa, as a glass copied from the catalog states it. Each record carries the Project's own coefficients,
+the band (`LD`), a Schott dn/dT (`TD`) and internal transmittance rows (`IT`). The Engine reads AGF files but writes none, so
+the kit writes the file and reads it back with the Engine's reader; a glass that reads back otherwise keeps the file from being
+written. `loss-log.json` lists each glass with its AGF name and formula:
+
+| Entry | Meaning |
+| --- | --- |
+| `AGF_INDEX_CONVENTION` (refused) | the law is on vacuum wavelengths or of the absolute index (a glass with no `index_reference`), or relative to air of other conditions: the same coefficients would state another index, and they are not refitted |
+| `AGF_LAW_UNREPRESENTABLE` (refused) | a constant index, a table, a temperature Sellmeier law, a Sellmeier law of more than three terms or a power series with other exponents |
+| `AGF_MEDIUM_UNREPRESENTABLE` (refused) | a crystal or a gradient index |
+| `AGF_BAND_ROUNDED` | the glass's band is narrower than its law's source band: `LD` states it rounded inward to 1e-6 µm |
+| `AGF_FIELD_NOT_WRITTEN` | a scalar or extinction loss, scattering, or the temperatures a dn/dT holds for, which AGF does not state |
+| `AGF_ED_NOT_STATED` | the Project states no thermal expansion, density or partial dispersion: `ED 0 0 0 0 1`, thermal expansion ignored |
+
+A refused glass is left out and the command exits 1; with no glass written, only the loss log is written. n_d and V_d on
+the `NM` line are the law's values at the d, F and C air lines. The file is ASCII with CRLF line ends. No lens program is
+installed or claimed to open it.
 
 ## Check against the prescription
 

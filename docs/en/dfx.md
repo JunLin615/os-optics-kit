@@ -449,8 +449,9 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
   tolerance is `{"percent": x}` or `{"mm": x}`.
 - `parts` are keyed by exact glass-element ids. An entry may state the `part_id` of the lens it was
   [written for](cad.md#the-lens-an-entry-was-written-for). If that id is another lens now, a notice in every output says so, names the
-  next step, and the entry is used all the same. A surface field comes from the part's surface entry, then the part's
-  `"*"`, then the defaults' `"*"`; `null` states "no requirement" and hides the layers below.
+  next step, and the entry is used all the same. A part names a surface by its id (`S1`) or by face (`front`, `back`),
+  which stays with its face when a cemented lens gains or loses a layer. A surface field comes from the part's surface
+  entry, then the part's `"*"`, then the defaults' `"*"`; `null` states "no requirement" and hides the layers below.
 - `form.definition` states what the PV covers: `IRREGULARITY` (power removed, like ISO 10110-5 irregularity) or
   `TOTAL` (the whole deviation from the nominal surface, power included). The published form grades are irregularity
   grades, so the bundled form rows compare only an `IRREGULARITY` request. A `TOTAL` request is `NOT_EVALUATED`

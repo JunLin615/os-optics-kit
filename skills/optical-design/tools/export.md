@@ -1,7 +1,7 @@
 ---
 name: export
-description: Export a coaxial Project's whole optical system as a sequential .zmx subset or a lens manufacturing table, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.
-version: 0.4.0
+description: Export a coaxial Project's optics as a sequential .zmx subset or a lens manufacturing table, its glasses as an AGF catalog, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.
+version: 0.5.0
 command: os-optics-kit export
 requires: os-optics>=0.19,<0.20
 kind: tool
@@ -12,9 +12,9 @@ kind: tool
 ## When to use
 
 Hand a finished coaxial design to someone who works in a sequential lens program, or keep a text record of its
-surfaces in sequence. `export tolerance-report` turns a `tolerance` study, and optionally a `sensitivity` study, into a
-budget per target, a yield and the compensators: `tools/export/tolerance-report.md`. Lens
-manufacturing table: `tools/export/manufacturing.md`. Check that a file kept the design: `tools/export/compare.md`.
+surfaces in sequence. Tolerance budget, yield and compensators of saved studies: `tools/export/tolerance-report.md`.
+Lens manufacturing table: `tools/export/manufacturing.md`. Glasses as an AGF catalog: `tools/export/agf.md`. File check:
+`tools/export/compare.md`.
 
 ## When not to use
 
@@ -63,5 +63,6 @@ open it. Field weights are not stored in a Project, so the file leaves them to t
 
 ## Version
 
+0.5.0 adds `export agf` and `manufacturing --pdf`.
 0.4.0 adds `export compare`, and the tolerance studies and workbook of `export manufacturing`.
 0.2.0 adds `export tolerance-report`.

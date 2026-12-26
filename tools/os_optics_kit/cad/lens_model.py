@@ -103,6 +103,9 @@ class Coating:
     display_name: str | None = None
     aoi_deg: tuple[str, str] | None = None
     aoi_reference: str | None = None
+    #: what the record states of the coating's performance, as one canonical text (``lens_source._coating_record``);
+    #: ``None`` when the record is not found
+    record: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -372,8 +375,8 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
     @property
     def part_id(self) -> str:
         """An id of the nominal part itself (``P-1A2B3C4D5E``): a hash of its glass (id and refractive index), thickness,
-        outline and, for the front and the back surface, the shape, clear aperture, own edge, coating and diffractive
-        structure. It holds no element or surface id, so renumbering the elements keeps it; a change of the part gives
+        outline and, for the front and the back surface, the shape, clear aperture, own edge, coating (id and performance
+        record) and diffractive structure. It holds no element or surface id, so renumbering the elements keeps it; a change of the part gives
         another one, and equal parts share one."""
 
         def number(text: str | None) -> str | None:
@@ -390,7 +393,7 @@ the gap's number 1..n along +Z. ``edge_thickness_mm``: the glass thickness at th
         content = [self.material.material_id, self.material.index_law, number(self.centre_thickness_text), region(self.outline),
                    *([number(s.radius_text), number(s.conic_text) or "0", [number(a) for a in s.coefficients_text],
                       number(s.linear_text), s.cylinder_axis, region(s.clear_aperture), region(s.edge),
-                      None if s.coating is None else s.coating.coating_id, structure(s.diffractive)]
+                      None if s.coating is None else [s.coating.coating_id, s.coating.record], structure(s.diffractive)]
                      for s in self.surfaces)]
         data = json.dumps(content, separators=(",", ":")).encode("ascii")
         return f"P-{hashlib.sha256(data).hexdigest()[:10].upper()}"

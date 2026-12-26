@@ -66,7 +66,8 @@ is free room the user states; nothing about it is inferred.
 ``parts`` is keyed by exact glass-element IDs (``L1``, ``SN/L4``, ``SN/L4:G1``), checked against the Project by
 ``check_part_keys``. ``part_id`` (optional) states the part an entry was written for (``cad.part_ids``).
 ``defaults`` holds the other part fields for every part and ``surfaces: {"*": ...}`` only; a part may use
-``"*"`` for both its surfaces. A surface field is taken from the part's own surface entry, then the part's ``"*"``,
+``"*"`` for both its surfaces, and name a surface by its model ID (``S1``) or its face (``front``, ``back``, as in the lens
+spec: ``cad.lens_spec.own_surface_entries``). A surface field is taken from the part's own surface entry, then the part's ``"*"``,
 then the defaults' ``"*"``; a part field from the part, then the defaults. ``null`` states "no requirement" and hides
 the layers below it. A ``"*"`` radius tolerance is not applied to a surface without a radius (a plane).
 
@@ -670,7 +671,7 @@ def _entry(entry: Any, path: str, problems: _Problems, *, defaults: bool) -> dic
             continue
         if key == "surfaces":
             if not isinstance(value, dict):
-                problems.add(BAD_TYPE, where, "must be an object keyed by surface ID (S1, S2, ...) or \"*\"")
+                problems.add(BAD_TYPE, where, "must be an object keyed by surface ID (S1, S2, ...), front, back or \"*\"")
                 continue
             surfaces = {}
             for surface_id, surface in value.items():
@@ -916,16 +917,18 @@ def _invalid(doc_name: str, code: str, path: str, message: str) -> wc.WorkflowEr
 
 
 def _requirements_layers(doc: RequirementsDocument | None, part: lm.LensPart):
+    """The defaults, the part's entry, its ``"*"`` surface entry and its own surface entries by model surface ID (each
+    with the key it is stated under: the ID or the face, ``cad.lens_spec.own_surface_entries``)."""
+
     if doc is None:
-        return {}, {}, {}
+        return {}, {}, {}, {}
+    from ..cad import lens_spec
+
     entry = doc.parts.get(part.element_id, {})
-    own = entry.get("surfaces", {})
-    surface_ids = [s.surface_id for s in part.surfaces]
-    for sid in own:
-        if sid != WILDCARD and sid not in surface_ids:
-            raise _invalid(doc.name, UNKNOWN_SURFACE, f"parts.{part.element_id}.surfaces.{sid}",
-                           f"{part.element_id} has no surface {sid} (its surfaces: {', '.join(surface_ids)})")
-    return doc.defaults, entry, own
+    surfaces = entry.get("surfaces", {})
+    own = lens_spec.own_surface_entries(part, surfaces, f"parts.{part.element_id}.surfaces",
+                                        lambda path, message, ids: _invalid(doc.name, UNKNOWN_SURFACE, path, message))
+    return doc.defaults, entry, surfaces.get(WILDCARD, {}), own
 
 
 def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument | None,
@@ -940,7 +943,7 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
         from ..cad import lens_spec
 
         spec = lens_spec.resolve(part, spec_doc)
-    defaults, entry, own_surfaces = _requirements_layers(requirements_doc, part)
+    defaults, entry, own_wildcard, own_surfaces = _requirements_layers(requirements_doc, part)
     element_id = part.element_id
     own_label, default_label = f"requirements:parts.{element_id}", "requirements:defaults"
 
@@ -972,8 +975,9 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
     surfaces: dict[str, SurfaceRequirements] = {}
     for surface in part.surfaces:
         sid = surface.surface_id
-        layers = [(own_surfaces.get(sid, {}), f"{own_label}.surfaces.{sid}", False),
-                  (own_surfaces.get(WILDCARD, {}), f"{own_label}.surfaces.*", True),
+        own, named = own_surfaces.get(sid, ({}, sid))
+        layers = [(own, f"{own_label}.surfaces.{named}", False),
+                  (own_wildcard, f"{own_label}.surfaces.*", True),
                   (defaults.get("surfaces", {}).get(WILDCARD, {}), f"{default_label}.surfaces.*", True)]
         stated: dict[str, tuple[Any, str]] = {}
         for key in SURFACE_FIELDS:
@@ -985,7 +989,7 @@ def part_requirements(part: lm.LensPart, requirements_doc: RequirementsDocument 
                         continue
                     if layer[key] is not None:
                         raise _invalid(requirements_doc.name if requirements_doc else "", NO_RADIUS,
-                                       f"parts.{element_id}.surfaces.{sid}.radius_tolerance",
+                                       f"parts.{element_id}.surfaces.{named}.radius_tolerance",
                                        f"{sid} has no radius (a plane or an axicon)")
                 stated[key] = (layer[key], f"{label}.{key}")
                 break

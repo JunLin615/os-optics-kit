@@ -9,6 +9,9 @@ log names each component, surface or field the file could not state, and the com
 compensators of saved tolerance and sensitivity studies, with the same loss log; it needs no Engine.
 
 ``export compare`` (``export_compare``) reads an exported file again and compares it with its source Project.
+
+``export agf`` (``export_agf``) writes the glasses the Project declares as an AGF glass catalog, read back by the Engine's
+AGF reader.
 """
 
 from __future__ import annotations
@@ -174,7 +177,7 @@ def export_zmx(args) -> dict:
 
 def build_parser() -> wc.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit export", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,manufacturing,tolerance-report,compare}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{zmx,manufacturing,tolerance-report,compare,agf}")
     zmx = commands.add_parser("zmx", help="the whole coaxial system as a sequential .zmx subset, with its loss log",
                               description="Write PROJECT's optics as OUT/system.zmx (a sequential subset), the surface "
                               "table it was written from as OUT/surface-table.json, and every conversion entry as "
@@ -197,6 +200,9 @@ def build_parser() -> wc.ArgumentParser:
     from . import export_compare
 
     export_compare.add_parser(commands)
+    from . import export_agf
+
+    export_agf.add_parser(commands)
     return parser
 
 
@@ -215,6 +221,10 @@ def main(argv: list[str] | None = None) -> int:
             return export_tolerance.export_tolerance_report(args)
         if args.command == "compare":
             return export_compare.export_compare(args)
+        if args.command == "agf":
+            from . import export_agf
+
+            return export_agf.export_agf(args)
         return export_zmx(args)
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES | export_compare.EXIT_CODES)
