@@ -20,11 +20,11 @@ os-optics-kit node solution title asphere "Custom asphere, 2 elements"
 - Bound by a host, start a solution with the host's `requirement` tool (action `solution`) instead:
   `solution start` there leaves your commits on the bound solution (`current` false; `next` says what to do;
   `workflows/design-tree/parallel.md`).
-- The solution has no node until its first `commit --branch NAME`, which continues from `--from`. Until then
-  its name is not a REF.
+- The solution has no node until its first `commit --branch NAME`, which continues from `--from`; until then
+  no REF.
 - A `commit --branch NAME` to a name never started also starts that solution, from the current node.
-- `status NAME active|abandoned|chosen [--reason TEXT]`: `abandoned` needs the reason and keeps every node. Only
-  one solution is `chosen`: choosing another makes the earlier one `active` again.
+- `status NAME active|abandoned|chosen [--reason TEXT]`: `abandoned` needs the reason, keeps every node. One
+  solution is `chosen`: choosing another makes the earlier `active`.
 
 ## Milestones and the delivery
 
@@ -40,7 +40,8 @@ os-optics-kit node unmark 3f9a2c milestone
 - Answer: `{"node_id","label","mark","on","marks":["milestone","delivery"]}`.
 - `delivery` also answers `criteria_changes`, against the first evaluation in the requirement: `targets[]` with
   `change` (`changed`: `changes` before and after; `absent`: the original `criterion`), `nodes` (where; `message` null:
-  no reason recorded) and `original_result`; `conditions` (aperture, sources); `planes` (moved). Studies: not compared.
+  no reason recorded) and `original_result`; `conditions` (aperture, sources); `planes` (moved); `studies`
+  (tolerance yield goal, compensation, method).
 
 ## Status
 

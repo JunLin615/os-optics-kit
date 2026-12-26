@@ -30,6 +30,8 @@ SPEC.json (keys; quantities are a bare number in the parameter's unit or {"value
        "distribution": {"kind": "normal", "sigma": 2, "mean_offset": 0,
                         "truncate_sigma": 3}}    # or "bounds": [low, high] (offsets, parameter unit)
     ],
+    "yield_goal": {"pass_fraction": 0.9, "stage": "as_built"},   # optional: a goal the summary records (stage
+                                                 # as_built or compensated); nothing is judged by it
     "compensation": {                            # optional: solve compensators for every sample
       "enabled": true,                           # default true when the object is given
       "objective": [{"target": "spot_radius", "goal": 0, "scale": 0.02}],   # goal, scale in the target unit
@@ -130,7 +132,7 @@ from .study.tolerance_inputs import (
     ASSUMPTIONS as ASSUMPTIONS, GENERATOR as GENERATOR, GROUP_GENERATOR as GROUP_GENERATOR,
     KIND, MIN_TRUNCATED_MASS as MIN_TRUNCATED_MASS, _assumptions, _generator, _input_digest,
     _sample_documents, describe_distribution as describe_distribution, draw_samples, normalize_spec,
-    read_physical_samples, samples_columns, samples_rows, sampling_record as sampling_record, write_samples,
+    read_physical_samples, samples_columns, samples_rows, sampling_record as sampling_record, write_samples, yield_goal,
 )
 
 PROG = "os-optics-kit tolerance"
@@ -290,6 +292,7 @@ def _draw(spec, *, base, build, base_path, spec_dir, seed, samples, zero_toleran
     plan = comp_mod.normalize(raw_plan, document=document, targets=list(units), units=units,
                               parameter_names=[p["name"] for p in parameters], enabled=compensation,
                               line_search=line_search)
+    yield_goal(spec, compensated=plan is not None)
     physical = None
     if "physical_groups" in normalized:
         if build is not None:
@@ -585,6 +588,10 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
                   "samples": "samples"},
         "seconds": None,
     }
+    goal = yield_goal(study.get("spec") or {})  # checked against the compensation before any run (``_draw``)
+    if goal is not None:
+        summary["yield_goal"] = {**goal, "definition": "the PASS fraction the spec states as its goal, of all requested "
+                                 "samples at this stage; recorded for comparison, the study judges nothing by it"}
     if plan is not None:
         summary["compensation"] = comp_mod.summarize(
             rows, plan, targets, units, nominal_row,
@@ -720,6 +727,8 @@ def compact(summary, limit=5):
            "paths": summary["paths"]}
     if summary.get("compensation"):
         out["compensation"] = comp_mod.brief(summary["compensation"])
+    if summary.get("yield_goal"):
+        out["yield_goal"] = summary["yield_goal"]
     return out
 
 

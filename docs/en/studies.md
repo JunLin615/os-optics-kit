@@ -267,6 +267,12 @@ evaluator wrote, for example one from before studies recorded theirs, is reporte
 (`COMPENSATION_NOT_RUN`). The spec keys, the solver, the checks and the number of runs:
 `os-optics-kit skills show tolerance compensation.md`.
 
+A spec may state its own goal, `"yield_goal": {"pass_fraction": 0.9, "stage": "as_built"}` (`stage` `as_built`, the
+default, or `compensated`, which needs compensation). It is checked before any run (`SPEC_INVALID`) and recorded in
+`summary.json` and stdout as `yield_goal`; the study judges nothing by it, and its counts and exit code do not change.
+Marking a design delivered compares it with the goal of the requirement's first tolerance study
+([What changed in the criteria](design-tree.md#what-changed-in-the-criteria)).
+
 To select focus once per unit and object distance, see [Focus and acceptance by condition](locked-focus.md).
 The optional `conditions` mode keeps optical and assembly verdicts separate and uses a separate run budget per
 condition.
