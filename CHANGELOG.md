@@ -179,8 +179,11 @@ that are not in a release yet come first, under "Unreleased".
   without being opened; it blocked until a writer came. (#358)
 - Live feed on Python 3.11: a script that ends with a `SystemExit` whose code the Kit cannot see (a console script's
   `sys.exit(main())`, a `raise SystemExit(64)`) ends its attempt with an unknown exit code (`exit_code` null,
-  `exit_code_known` false) instead of 0; a script that ends normally after catching a `SystemExit` ends with 0 instead
-  of that code. (#336)
+  `exit_code_known` false) instead of 0, or stays failed (exit code 4, `exit_code_known` false) after a failed last
+  evaluation; a script that ends normally after catching a `SystemExit` ends with 0 instead of that code. Under
+  `python -i` or in a REPL the code is the one `sys.exit` noted, else unknown. (#336)
+- Live feed: an exception typed at the prompt of `python -i` or a REPL no longer gives the attempt exit code 1 when
+  the session goes on and exits 0; the Kit's `sys.excepthook` notes no code in an interactive session. (#362)
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

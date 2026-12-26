@@ -486,6 +486,42 @@ def test_the_exit_code_watched_in_an_interactive_session(tmp_path, typed, code):
     assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
 
 
+_EXCEPT_SEEN = textwrap.dedent("""
+    import atexit, functools, json, os, sys
+    from os_optics_kit.live import provider
+
+    def main():
+        if os.environ.get("LEGACY"):
+            provider._watch_exit = functools.partial(provider._watch_exit, legacy=True)
+        provider._hook_exit()  # as the first evaluation hooks it: sys.excepthook and the exit watch
+
+    atexit.register(lambda: print(json.dumps(provider.exit_code())))
+""")
+
+
+@pytest.mark.parametrize("typed, legacy, code", [
+    ("main()\n1/0\n", False, 0), ("main()\n1/0\n", True, None),
+    ("main()\n1/0\nsys.exit(5)\n", False, 5), ("main()\n1/0\nsys.exit(5)\n", True, 5),
+])
+def test_an_exception_at_an_interactive_prompt_is_not_the_exit_code(tmp_path, typed, legacy, code):
+    """kit#362. Failed before: the kit's ``sys.excepthook`` noted exit code 1 for an exception typed at the prompt of
+    ``python -i``, though the session goes on and here exits 0. Now only how the session ends counts: 0 (or unknown
+    as before Python 3.12) at the end of input, the code of a later ``sys.exit``."""
+    ws, _ = _workspace(tmp_path, viewer=False)
+    (ws / "s.py").write_text(_EXCEPT_SEEN, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items()
+           if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "LEGACY")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    if legacy:
+        env["LEGACY"] = "1"
+    done = subprocess.run([sys.executable, "-i", "-q", "s.py"], cwd=ws, env=env, input=typed, capture_output=True,
+                          text=True, timeout=600)
+    assert "ZeroDivisionError" in done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
+    if code is not None:
+        assert done.returncode == code
+
+
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
     """What the Engine does with the hook: the evaluation runs under the provider's monitor (the same numbers as
     without it) and reports its progress to the script's attempt."""
