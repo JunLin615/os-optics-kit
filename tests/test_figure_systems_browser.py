@@ -9,7 +9,6 @@ from pathlib import Path
 import shlex
 from xml.etree import ElementTree as ET
 
-import numpy as np
 import pytest
 
 from os_optics_kit import cli, figure
@@ -233,6 +232,8 @@ def test_facets_away_from_the_section_change_nothing(executable, tmp_path, monke
 
 def test_a_path_off_the_design_planes_keeps_every_facet():
     """Half a micrometre of drift gives an oblique cut, whose facets lie elsewhere than those of the XY plane."""
+    np = pytest.importorskip("numpy")  # the cut is computed with numpy, installed with os-optics
+
     def pack(values, kind):
         return base64.b64encode(np.array(values, kind).tobytes()).decode("ascii")
 
