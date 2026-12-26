@@ -73,7 +73,9 @@ ENGINE_JOBS = frozenset({"tests", "windows", "tools", "cases", "browser", "dist"
 # (--dist loadscope: a class, with its setUpClass, stays on one worker): one job per tuple and a last one with every other
 # test file, so each test runs in exactly one group and a new test file joins the last. An entry FILE::CLASS runs that class
 # there and the rest of the file in the group that lists the file (else the last group). The files below hold about half
-# of the suite's test time in runs 51449040001 and 51493835924 (tests.xml); the long ones that are left run in the last group.
+# of the suite's test time: 2298 s of 4975 s before tests/test_live_viewer.py (202 s) moved here, in run 51888091363
+# (test seconds summed over the four workers). No file holds more than a fifth of either group, and the longest unit a
+# worker runs at once (a class, or a file's tests outside classes) is about 270 s, under half of a worker's share.
 TEST_GROUPS: tuple[tuple[str, ...], ...] = (
     (
         "tests/test_ray_fans_engine.py",
@@ -85,6 +87,7 @@ TEST_GROUPS: tuple[tuple[str, ...], ...] = (
         "tests/test_contrib_engine.py",
         "tests/test_live_demo.py",
         "tests/test_live_run_node.py",
+        "tests/test_live_viewer.py",
         "tests/test_optimize.py",
         "tests/test_study_session.py",
         "tests/test_tolerance_compensation.py",
@@ -157,7 +160,9 @@ BROWSER_SMOKE = {
 }
 # Hosted seconds of the browser files (run 51391358330; the sweeps at their ordinary states), to pack the selected
 # tests into jobs of about SHARD_SECONDS. A long file is split by the tests listed as FILE::TEST; FILE alone is the rest of
-# it. A file missing here counts UNMEASURED_SECONDS.
+# it. A file missing here counts UNMEASURED_SECONDS. The full sweep (OS_OPTICS_KIT_VIEWER_SWEEP=full, which every
+# requested `full` or `browser` run sets) packed from these took 415 to 577 s of pytest per job in run 51884165853, the
+# longest job 812 s with the demo: well inside the 40-minute job timeout, so it needs no table of its own.
 SHARD_SECONDS = 540
 UNMEASURED_SECONDS = 30
 BROWSER_SECONDS = {
