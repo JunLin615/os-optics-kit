@@ -24,9 +24,11 @@ warm surfaces. A shielding efficiency needs its angular domain, weighting and te
 missing, report the geometric check and the outstanding inputs. An entrance-pupil diameter ratio or a power ledger
 alone cannot supply that efficiency.
 
-Use the real component IDs in the Project:
+Use the real IDs of the Project. In `cooled-mwir-imager` the imported lens is the component `COOLED`, its cold stop
+and window are the members' models `prescription-STOP` and `prescription-L5`, and the detector plane is the
+observation `focal_plane`:
 
 ```sh
-os-optics-kit edit project.json --describe --ids STOP,window,image_plane
+os-optics-kit edit project.json --describe --ids COOLED,prescription-STOP,prescription-L5,focal_plane
 os-optics-kit summary run --details
 ```

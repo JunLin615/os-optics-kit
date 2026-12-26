@@ -273,6 +273,11 @@ default, or `compensated`, which needs compensation). It is checked before any r
 Marking a design delivered compares it with the goal of the requirement's first tolerance study
 ([What changed in the criteria](design-tree.md#what-changed-in-the-criteria)).
 
+A top-level spec key that the tool does not read (a misspelt `"yield_target"`, or a key of another tool) has no
+effect. It is not refused, so a spec that carries notes of its own still runs, but `os-optics-kit tolerance` names it
+in one `{"warning": {"code": "SPEC_UNKNOWN_KEYS", "unknown": [...], "known": [...]}}` line on stderr and in
+`spec_warnings` on stdout. Check that warning before reading the study's results.
+
 To select focus once per unit and object distance, see [Focus and acceptance by condition](locked-focus.md).
 The optional `conditions` mode keeps optical and assembly verdicts separate and uses a separate run budget per
 condition.

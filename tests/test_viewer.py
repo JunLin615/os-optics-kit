@@ -367,6 +367,20 @@ class ViewerCodeWordingTests(unittest.TestCase):
                 self.assertNotEqual(words[code], code, (locale, code))
                 self.assertEqual(bool(re.search(r"[\u4e00-\u9fff]", words[code])), locale == "zh", (locale, code))
 
+    def test_a_partly_nonpropagating_diffraction_order_is_worded_as_an_issue(self):
+        """DIFFRACTIVE_ORDER_NONPROPAGATING is also an issue code (some rays' order fails, not only a path ending),
+        and SOURCE_NOT_DERIVED bounds an emission that may not occur."""
+        import re
+
+        from os_optics.contracts import ErrorCode
+
+        code = ErrorCode.DIFFRACTIVE_ORDER_NONPROPAGATING.value
+        for locale, partial, possible in (("en", "some or all rays", "Possible"), ("zh", "部分或全部", "可能")):
+            issue = _viewer_word_table(locale, "issues")[code]
+            self.assertIn(partial, issue)
+            self.assertEqual(bool(re.search(r"[\u4e00-\u9fff]", issue)), locale == "zh")
+            self.assertIn(possible, _viewer_word_table(locale, "channels")["SOURCE_NOT_DERIVED"])
+
 
 @requires_engine
 class ViewerSnapshotAccuracyTests(unittest.TestCase):
