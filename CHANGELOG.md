@@ -188,6 +188,13 @@ that are not in a release yet come first, under "Unreleased".
 - Live feed: an exception typed at the prompt of `python -i` or a REPL no longer gives the attempt exit code 1 when
   the session goes on and exits 0; the Kit's `sys.excepthook` notes no code in an interactive session. A console
   the script opens (`code.interact`) leaves the script's own exception and exit code as they were. (#362)
+- Live feed: three more exit codes of a script's attempt are the process's own. On Python 3.13 a `SyntaxError` typed in
+  a console the script opens (`code.interact`) no longer gives exit code 1 when the script then ends with 0. On Python
+  3.11 an uncaught `KeyboardInterrupt` lets the process die by SIGINT again (130 in a shell): a module the Kit
+  imported at exit made it exit with 1. Under `python -i` a `sys.exit` that leaves the script is no exit code, since
+  the session goes on to its prompt: the attempt ends with what the session ends with (a later `sys.exit`, 0 at a
+  plain end of input, unknown before Python 3.12); before Python 3.12 a `sys.exit` caught at the prompt is none
+  either. (#365)
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

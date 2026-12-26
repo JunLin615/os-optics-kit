@@ -12,6 +12,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
@@ -522,27 +523,114 @@ def test_an_exception_at_an_interactive_prompt_is_not_the_exit_code(tmp_path, ty
         assert done.returncode == code
 
 
-@pytest.mark.parametrize("how", ["file", "-c", "-m"])
-@pytest.mark.parametrize("ending, code", [("1/0", 1), ("pass", 0)])
-def test_an_exception_after_a_console_the_script_opened_still_ends_it(tmp_path, how, ending, code):
-    """kit#362 (review of its fix): ``code.interact`` leaves ``sys.ps1`` set; an exception typed in the console is no
-    exit code, but an uncaught exception later in the script itself, run as a file, ``-c`` or ``-m``, still ends the
-    process with 1, and the kit notes it."""
+def _run_script(tmp_path: Path, how: str, source: str, typed: str, *options: str,
+                legacy: bool = False) -> tuple[subprocess.CompletedProcess, int | None]:
+    """Run ``source`` as a file, ``-c`` or ``-m`` (``how``), after ``options`` (``-i``), with ``typed`` as its input:
+    the process and the exit code the Kit recorded (the last word ``_EXCEPT_SEEN`` prints, after any prompts)."""
     ws, _ = _workspace(tmp_path, viewer=False)
-    source = _EXCEPT_SEEN + "main()\nimport code\ncode.interact(local={}, banner='', exitmsg='')\n" + ending + "\n"
     (ws / "s.py").write_text(source, encoding="utf-8")
     (ws / "pkgci").mkdir()
     (ws / "pkgci" / "__main__.py").write_text(source, encoding="utf-8")
     env = {k: v for k, v in os.environ.items()
            if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "LEGACY")}
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    if legacy:
+        env["LEGACY"] = "1"
     args = {"file": ["s.py"], "-c": ["-c", source], "-m": ["-m", "pkgci"]}[how]
-    done = subprocess.run([sys.executable, *args], cwd=ws, env=env, input="1/0\n", capture_output=True, text=True,
-                          timeout=600)
+    done = subprocess.run([sys.executable, *options, *args], cwd=ws, env=env, input=typed, capture_output=True,
+                          text=True, timeout=600)
+    return done, json.loads(done.stdout.split()[-1])
+
+
+#: A script that opens a console (``code.interact``) after its first evaluation, then goes on.
+_CONSOLE = _EXCEPT_SEEN + "main()\nimport code\ncode.interact(local={}, banner='', exitmsg='')\n"
+
+
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
+@pytest.mark.parametrize("ending, code", [("1/0", 1), ("pass", 0)])
+def test_an_exception_after_a_console_the_script_opened_still_ends_it(tmp_path, how, ending, code):
+    """kit#362 (review of its fix): ``code.interact`` leaves ``sys.ps1`` set; an exception typed in the console is no
+    exit code, but an uncaught exception later in the script itself, run as a file, ``-c`` or ``-m``, still ends the
+    process with 1, and the kit notes it."""
+    done, recorded = _run_script(tmp_path, how, _CONSOLE + ending + "\n", "1/0\n")
     assert done.returncode == code, done.stderr[-2000:]
-    recorded = json.loads(done.stdout.split()[-1])  # after the console's prompts
     # before Python 3.12 a script run by -c or -m ends by a frame the exit watch may not see: unknown, never wrong
     assert recorded == code or (recorded is None and sys.version_info < (3, 12) and how != "file"), done.stdout
+
+
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
+def test_a_syntax_error_typed_in_a_console_the_script_opened_is_not_the_exit_code(tmp_path, how):
+    """kit#365. Failed before on Python 3.13, whose console shows a ``SyntaxError`` typed there with no traceback: the
+    Kit's ``sys.excepthook`` took it for one that left the script and noted exit code 1, though the script then
+    ends with 0. (Before 3.13 the console passes a traceback; the test holds there as well.)"""
+    done, recorded = _run_script(tmp_path, how, _CONSOLE + "pass\n", "1 1\n")
+    assert "SyntaxError" in done.stderr and done.returncode == 0, done.stderr[-2000:]
+    assert recorded == 0 or (recorded is None and sys.version_info < (3, 12) and how != "file"), done.stdout
+
+
+_INTERRUPTED = textwrap.dedent("""
+    import atexit, functools, json, os, sys
+    from pathlib import Path
+    from os_optics_kit.live import provider
+
+    fresh = []
+
+    def imported(event, args):
+        if event == "import" and getattr(sys, "exiting", False):  # raised for a module not imported yet
+            fresh.append(args[0])
+
+    sys.addaudithook(imported)
+    atexit.register(lambda: print(json.dumps([provider.exit_code(), fresh])))  # (after the Kit's, which comes later)
+    if os.environ.get("LEGACY"):
+        provider._watch_exit = functools.partial(provider._watch_exit, legacy=True)
+    if os.environ.get("FEED"):  # an attempt to end (its modules are imported as it begins)
+        feed = provider._FEEDS["script"] = provider.ScriptFeed(Path(".os-optics", "live").resolve(), Path.cwd())
+        feed.finished({"kind": "evaluate", "status": "COMPLETED", "merit": 1.0, "targets": None})
+    provider._hook_exit()  # as the first evaluation hooks it
+    atexit.register(lambda: setattr(sys, "exiting", True))  # (before the Kit's)
+    raise KeyboardInterrupt
+""")
+
+
+@pytest.mark.parametrize("feed", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_an_interrupted_script_still_dies_by_sigint(tmp_path, monkeypatch, legacy, feed):
+    """kit#365. Failed before on Python 3.11 (and with the exit watch of 3.11 on 3.12 and 3.13): a module imported
+    afresh at exit after an uncaught ``KeyboardInterrupt`` makes Python 3.11 and 3.12 exit with 1 instead of dying by
+    SIGINT (130 in a shell), and the Kit imported ``dis`` there. Now the process dies by SIGINT, the Kit notes 130,
+    and nothing is imported afresh while the attempts end, on any Python (the Engine is not needed)."""
+    ws, channel = _workspace(tmp_path)
+    for name, on in (("LEGACY", legacy), ("FEED", feed)):
+        if on:
+            monkeypatch.setenv(name, "1")
+        else:
+            monkeypatch.delenv(name, raising=False)
+    done = _script(ws, _INTERRUPTED)
+    assert "KeyboardInterrupt" in done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == [130, []], done.stdout
+    if os.name == "posix":
+        assert done.returncode == -signal.SIGINT, done.stderr[-2000:]
+    if feed:
+        [attempt] = _attempts(channel)
+        assert_exit_code(attempt, 130)
+
+
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("typed, code, code_before_3_12", [
+    ("", 0, None), ("sys.exit(5)\n", 5, 5), ("1/0\n", 0, None),
+    ("try:\n    sys.exit(3)\nexcept SystemExit:\n    pass\n\n", 0, None),
+])
+def test_a_sys_exit_that_leaves_the_script_of_python_i_is_not_the_exit_code(tmp_path, how, legacy, typed, code,
+                                                                              code_before_3_12):
+    """kit#365. Failed before: under ``python -i`` a ``sys.exit(4)`` that leaves the script (a file, ``-c`` or ``-m``)
+    was noted as the exit code, though the session goes on to its prompt and its end decides: 0 at the end of input
+    (unknown before Python 3.12), the code of a later ``sys.exit``. Also failed before Python 3.12: a ``sys.exit(3)``
+    caught at the prompt was noted as the exit code."""
+    done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\nsys.exit(4)\n", typed, "-i", "-q",
+                                 legacy=legacy)
+    assert done.returncode == code, done.stderr[-2000:]
+    assert recorded == (code_before_3_12 if legacy or sys.version_info < (3, 12) else code), done.stderr[-2000:]
 
 
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):

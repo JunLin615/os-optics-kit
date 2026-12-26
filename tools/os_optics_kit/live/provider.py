@@ -81,7 +81,7 @@ _KIT_SILENT = ("view", "live")  # the Viewer and the live channel's own commands
 
 _LOCK = threading.Lock()
 _FEEDS: dict[str, Any] = {}   # (channel, kind) -> the feed of this process
-_STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False, "root": None}
+_STATE: dict[str, Any] = {"published": False, "exit_code": None, "hooked": False, "root": None, "leaving": None}
 #: How long ``provide`` keeps its answer of ``feed_channel`` for one folder and environment (seconds): the Engine asks
 #: at every evaluation, and the answer takes a few ms of file lookups; short enough that a Viewer opened while a
 #: script runs is found within a couple of seconds.
@@ -294,18 +294,30 @@ def _watch_exit(legacy: bool | None = None) -> None:
     thread's outermost frame is kept: once it is done, its last instruction tells a return (exit 0, also after a
     ``SystemExit`` that was caught) from an exception that left it. One no ``sys.exit`` noted (a ``raise SystemExit``,
     or a ``sys.exit(main())`` looked up before the first evaluation, as console scripts do) leaves the exit code
-    unknown (``exit_code``), never 0 (kit#336)."""
+    unknown (``exit_code``), never 0 (kit#336). Under ``python -i`` a ``SystemExit`` that leaves the script (a file,
+    ``-c`` or ``-m``: ``_the_script``) ends no process: the session goes on to its prompt, and only how the session
+    ends counts (kit#365)."""
     main = threading.main_thread()
 
-    def note(code: Any) -> None:
-        if threading.current_thread() is main:
+    def note(code: Any, frame: Any) -> None:
+        """``frame``: the main thread's outermost frame, which the ``SystemExit`` leaves (or is raised in)."""
+        if threading.current_thread() is main and not (sys.flags.interactive and _the_script(frame)):
             _STATE["exit_code"] = 0 if code is None else int(code) if isinstance(code, int) else 1
+            _STATE["leaving"] = frame
 
     if sys.version_info < (3, 12) if legacy is None else legacy:
+        # (imported now: on Python 3.11 and 3.12 a module imported afresh at exit, after an uncaught
+        # KeyboardInterrupt, makes the process exit with 1 instead of dying by SIGINT, kit#365)
+        import dis  # noqa: F401
+
         leave = sys.exit
 
         def leaving(code: Any = None, /) -> Any:
-            note(code)
+            with contextlib.suppress(Exception):
+                outer = sys._getframe(1)
+                while outer.f_back is not None:
+                    outer = outer.f_back
+                note(code, outer)
             leave(code)
 
         sys.exit = leaving
@@ -318,8 +330,10 @@ def _watch_exit(legacy: bool | None = None) -> None:
         monitoring = sys.monitoring
 
         def unwound(_code: Any, _offset: int, exc: BaseException) -> None:
-            if isinstance(exc, SystemExit) and sys._getframe(1).f_back is None:
-                note(exc.code)
+            if isinstance(exc, SystemExit):
+                frame = sys._getframe(1)
+                if frame.f_back is None:
+                    note(exc.code, frame)
 
         for tool in (4, 3):  # the ids Python reserves for no kind of tool
             if monitoring.get_tool(tool) is None:
@@ -351,13 +365,18 @@ def _returned(frame: Any) -> bool | None:
 def exit_code() -> int | None:
     """The exit code the attempts end with (``_hook_exit``): the code noted, 0 when none was; None when the process is
     known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12). In a REPL or under
-    ``python -i`` before Python 3.12 only a code ``sys.exit`` noted counts, else the code is unknown (None), also at a
-    plain end of input; an exception at the prompt is noted as nothing, since the session goes on after it."""
+    ``python -i`` before Python 3.12 only a code ``sys.exit`` noted counts, and only when the statement it was called
+    in did not go on (one caught there is none), else the code is unknown (None), also at a plain end of input; an
+    exception at the prompt is noted as nothing, since the session goes on after it, and so is a ``SystemExit`` that
+    leaves the script of ``python -i``."""
     code, root = _STATE["exit_code"], _STATE.get("root")
     if root is not None and _interactive():
         # In a REPL or under ``python -i`` the frame watched is the statement that ran the first evaluation, which
         # returns long before the process ends: only a noted code says anything, else the code is unknown.
-        return code if isinstance(code, int) else None
+        leaving = _STATE.get("leaving")
+        if not isinstance(code, int) or leaving is not None and _returned(leaving) is not False:
+            return None
+        return code
     if root is not None:
         returned = _returned(root)
         if returned:
@@ -373,9 +392,28 @@ def _at_a_prompt(traceback: Any) -> bool:
     the console's, while an exception that leaves the script has unwound to a frame with none and ends the process."""
     if _interactive():
         return True
-    if not hasattr(sys, "ps1") or traceback is None:
+    if not hasattr(sys, "ps1"):
         return False
+    if traceback is None:
+        return True  # Python 3.13's console shows a SyntaxError typed there without one; one leaving a script has one
     return traceback.tb_frame.f_back is not None
+
+
+def _the_script(frame: Any) -> bool:
+    """Whether the main thread's outermost ``frame`` runs the script itself, which ``python -i`` runs before its
+    prompt: a file (the ``__main__`` module's own code), ``-c`` (``<string>``) or ``-m`` (``runpy``'s, unless it runs
+    the prompt, ``_pyrepl``); not a statement typed at the prompt (``<stdin>``, ``<python-input-0>``) or the
+    prompt's own code. Total: False where it cannot tell."""
+    try:
+        code = frame.f_code
+        if code.co_name == "<module>":
+            return code.co_filename == "<string>" \
+                or code.co_filename == getattr(sys.modules.get("__main__"), "__file__", None)
+        runpy = sys.modules.get("runpy")
+        return runpy is not None and code is runpy._run_module_as_main.__code__ \
+            and frame.f_locals.get("mod_name") != "_pyrepl"
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _interactive() -> bool:
