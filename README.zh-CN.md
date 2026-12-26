@@ -135,6 +135,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | --- | --- | --- | --- | --- |
 | [achromatic-imaging](https://github.com/JunLin615/os-optics-kit/tree/main/cases/achromatic-imaging) | 声明式消色差物镜的三色成像 | 成像、色散、衍射 | 小 | 否 |
 | [aspheric-lens](https://github.com/JunLin615/os-optics-kit/tree/main/cases/aspheric-lens) | 偶次非球面扩大 5 片镜头的视场：在 f/15.6 下比较 | 成像、衍射 | 中 | 否 |
+| [cooled-mwir-imager](https://github.com/JunLin615/os-optics-kit/tree/main/cases/cooled-mwir-imager) | 以冷光阑为孔径光阑的制冷 3-5 µm 成像镜头 | 成像 | 中 | 否 |
 | [cylindrical-light-sheet](https://github.com/JunLin615/os-optics-kit/tree/main/cases/cylindrical-light-sheet) | 柱面光片的厚度与传播范围 | 高斯光束、光束整形 | 小 | 否 |
 | [dfx-review](https://github.com/JunLin615/os-optics-kit/tree/main/cases/dfx-review) | 光学目标满足，却很难制造的聚光镜 | 高斯光束 | 小 | 否 |
 | [ideal-lens-focus](https://github.com/JunLin615/os-optics-kit/tree/main/cases/ideal-lens-focus) | 理想薄透镜的高斯聚焦 | 高斯光束 | 小 | 否 |

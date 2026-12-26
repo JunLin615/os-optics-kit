@@ -46,9 +46,16 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit edit` takes `transform_member`, which moves or tilts one member of a compound unit in its own axes; it also works as a study parameter. `edit --run` runs every configuration of a Project, and the least favourable outcome decides the exit. (#315)
 - A lens spec or requirements entry can state the `part_id` of the lens it was written for. `cad export` and `export manufacturing` refuse a file whose entry now stands at another lens (`SPEC_PART_MISMATCH`), and `dfx check` reports it in its notices. `os-optics-kit cad spec` writes the part IDs and, with `--from`, moves the entries of an existing file to their lenses after an edit.
 - `dfx check` states the ISO 10110 texts `0/`, `1/`, `2/`, `4/`, `5/` and `6/` of the lens spec in fixed units (`spec_texts`). A profile of your own can limit the centring tilt (`centring_tilt_arcsec`) and the imperfection size (`imperfection_size_mm`).
+- Case `cooled-mwir-imager`: a four-element 3-5 µm F/2 imager whose aperture stop is the 10 mm cold stop of a
+  320 × 256, 15 µm detector, CSH 20 mm before the focal plane, behind a warm Si window and a cold-filter substrate.
+  The entrance pupil is the stop's image (`system_aperture` `FLOAT_BY_STOP`, Ø49.8 mm), every field fills the stop,
+  and `results imaging` measures the full cone (image-space NA 0.239-0.242). Supersedes #49 (#47).
 
 ### Changed
 
+- Case `midwave-infrared-imager` states that it is not a cooled-detector design (front stop, no window, cold
+  filter or detector) and that its numbers are at the evaluated image-space NA 0.060 (about F/8.3), not at F/2;
+  its summary no longer calls it an F/2 imager and points cooled designs to `cooled-mwir-imager` (#47).
 - `field-points`, `optimize` and `mtf` refuse a missing configuration with `CONFIGURATION_REQUIRED` and an unknown one
   with `CONFIGURATION_UNKNOWN`. Usage errors of `optimize` are `BAD_ARGUMENT`. The file paths that `field-points` prints
   open from the working directory.

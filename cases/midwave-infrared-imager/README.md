@@ -3,10 +3,17 @@
 [简体中文](README.zh-CN.md) · [Agent case sheet](CASE.md)
 
 A refractive imager for the mid-wave infrared band: five elements of Si, ZnSe, CaF2, Si and ZnSe,
-F/2, EFL 100 mm, half field 3°, evaluated at 3, 4 and 5 µm. The point of the case is the pair of
+EFL 100 mm behind a 50 mm front stop, half field 3°, evaluated at 3, 4 and 5 µm. The point of the case is the pair of
 constraints the engine makes visible at once: the design is held to thicknesses a grinding shop can
 produce, and the resulting image quality is reported by the engine's **scalar diffraction** model
 rather than by ray spread.
+
+> **This is not a cooled-detector design.** The aperture stop sits at the front, on the object side of
+> L1. A cooled MWIR camera sees the scene through the cold stop of its detector, which lies in image
+> space a cold-shield height in front of the focal plane, behind a window and usually a cold filter; none
+> of these is modelled here, and no detector is stated (the 3° half field gives a 5.24 mm image height).
+> Every number below is at the evaluated image-space NA 0.060 (about F/8.3), not at the F/2 of the stop.
+> For a cooled design start from [cooled-mwir-imager](../cooled-mwir-imager/README.md).
 
 ![3D view: the nine field and wavelength sources, the five-element lens MW and the image plane](images/iso.png)
 
@@ -14,8 +21,8 @@ rather than by ray spread.
 
 ![Section through the lens axis, true scale: the stop, L1–L5, the image plane and the traced rays](images/section.png)
 
-The stop sits ahead of the first element with a 25 mm semi-diameter (50 mm across), which sets F/2
-for a 100 mm focal length. Every glass element is held to a 2-12 mm centre thickness and a 1.5-3 mm edge thickness, and
+The stop sits ahead of the first element with a 25 mm semi-diameter (50 mm across), which would set
+F/2 for a 100 mm focal length; the case evaluates the near-axis core of that cone (below). Every glass element is held to a 2-12 mm centre thickness and a 1.5-3 mm edge thickness, and
 every air gap stays positive at the rim:
 
 | element | material | clear radius | centre thickness | edge thickness |
