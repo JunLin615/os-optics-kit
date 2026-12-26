@@ -125,6 +125,12 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- A serving Viewer (`view`) no longer hangs, now and then on a busy machine, when it is sent SIGTERM, Ctrl-C or
+  Ctrl-Break: the stop signal's handler could wait forever for a lock the Viewer's own main thread held while it waited
+  to be stopped, and the Viewer was then killed with its `--embed` endpoint descriptor left behind. (#337)
+- `view --embed` installs its stop signals before it publishes its endpoint descriptor, so a host that finds the Viewer by
+  that descriptor and stops it before its startup line is printed stops it cleanly; a start that fails after publishing
+  (opening its live channel) retracts the descriptor and closes its server. Both left the descriptor behind. (#335)
 - `export agf` no longer marks a glass `EXACT` when its Schott dn/dT is referred to another temperature than 20 °C: an
   AGF reader takes `CD` relative to air at `TD`'s reference temperature, while the law is relative to air at 20 °C, so the
   glass is `DEGRADED` (`AGF_TD_REFERENCE_AIR`, the index read differs by the change of the index of air, a few 1e-6 for

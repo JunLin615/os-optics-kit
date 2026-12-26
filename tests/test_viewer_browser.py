@@ -3691,7 +3691,7 @@ def test_embedded_viewer_answers_only_its_parent_and_only_after_the_proof():
             n = nonce()
             page.evaluate("m => window.toViewer(m)", challenge(n))
             page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
-                                   timeout=10000)
+                                   timeout=READY_TIMEOUT_MS)
             msgs = page.evaluate("() => window.__msgs.filter(m => m.fromViewer)")
             proof = next(m for m in msgs if m["data"]["type"] == "os-optics.auth.proof")
             assert proof["origin"] == viewer_origin
@@ -3871,7 +3871,7 @@ def test_embedded_viewer_drops_its_authentication_when_restarted_on_the_same_por
                                         timeout=10000)
                 page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), old["instance_id"]))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && "
-                                       "m.data.type === 'os-optics.ready')", timeout=10000)
+                                       "m.data.type === 'os-optics.ready')", timeout=READY_TIMEOUT_MS)
                 assert frame.evaluate("() => window.__osOpticsEmbed.authenticated()") is True
 
             for _ in range(50):  # the same port, a new instance (id and secret)
@@ -4092,6 +4092,12 @@ _LIVE_CANVASES_JS = """() => {
     trace: Array.from(bar).join(','),
   };
 }"""
+
+
+#: How long a host waits for os-optics.ready after its challenge: the page's own bounds (embed-bridge.js) after the
+#: proof are the example list's EXAMPLE_TIMEOUT_MS (5 s), then the fresh config check of every message, which may
+#: wait for the request in flight and then one more (2 x CONFIG_TIMEOUT_MS, 20 s): 25 s, and a margin.
+READY_TIMEOUT_MS = 30000
 
 
 def _colors(css: str) -> list[tuple[float, float, float]]:
@@ -4588,6 +4594,17 @@ _LIVE_KEEP_JS = """() => {
 }"""
 
 
+# the director's camera is at rest: no ease from another pose, no layout animation, and the framing has reached the
+# fit of the current stage and safe rect (updateFit glides there exponentially after a resize or a panel's change)
+_LIVE_CAMERA_AT_REST_JS = """() => {
+  const d = window.__live && window.__live.director;
+  if (!d || !d.fitCur || !d.fitGoal || d.from || d.layoutAnim || d.paused) return false;
+  const c = d.fitCur, g = d.fitGoal, tol = 1e-4 * (g.D || 1);
+  return c.eye.distanceTo(g.eye) <= tol && c.target.distanceTo(g.target) <= tol && Math.abs(c.D - g.D) <= tol
+    && Math.abs(c.fov - g.fov) <= 1e-3;
+}"""
+
+
 def _assert_kept(before: dict, after: dict, where: str) -> None:
     """A theme switch went in place: the same bench object, no program compiled or dropped, the camera where it was
     (within a thousandth of its distance: the director may breathe), the same attempt, selection and running work."""
@@ -4822,7 +4839,7 @@ def test_live_page_embedded_follows_the_host_theme_and_never_stores_it(tmp_path)
                 assert log[-1]["shown"], log
                 page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
-                                       timeout=10000)
+                                       timeout=READY_TIMEOUT_MS)
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
                 frame.wait_for_function("() => document.documentElement.getAttribute('data-os-optics-layout') "
                                         "=== 'presentation'", timeout=5000)
@@ -5306,6 +5323,9 @@ def test_live_compact_settings_menu_switches_in_place_persists_and_closes_with_e
                     assert _luminance(_colors(before["stage"])[0]) > 0.85, before   # the stage's backdrop: paper
                     px = _StagePixels(ctx)
                     _assert_stage_theme(px.measure(page, beams=False), "light", "375 light")
+                    # the camera has come to rest (closing the design tree moved the stage's safe rect: the framing
+                    # glides there for seconds on a slow runner) before it is compared across the switch
+                    page.wait_for_function(_LIVE_CAMERA_AT_REST_JS, timeout=30000, polling=100)
                     kept = page.evaluate(_LIVE_KEEP_JS)
 
                     # from the keyboard: Enter opens on the first item (System, checked)
@@ -5425,7 +5445,7 @@ def test_live_page_embedded_offers_no_standalone_preference_controls_at_any_widt
                 check("before the host speaks")
                 page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
-                                       timeout=10000)
+                                       timeout=READY_TIMEOUT_MS)
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.theme", "v": 1, "theme": "light"})
                 page.evaluate("m => window.toViewer(m)", {"type": "os-optics.locale", "v": 1, "locale": "zh-CN"})
                 frame.wait_for_function("() => document.documentElement.lang === 'zh-CN' "
@@ -5653,7 +5673,7 @@ def test_live_page_embedded_shows_a_bundled_example_only_after_the_proof_and_ret
                 # the proof: ready announces the capability
                 page.evaluate("m => window.toViewer(m)", _challenge(_nonce(), instance_id))
                 page.wait_for_function("() => window.__msgs.some(m => m.fromViewer && m.data.type === 'os-optics.ready')",
-                                       timeout=10000)
+                                       timeout=READY_TIMEOUT_MS)
                 ready = page.evaluate("() => window.__msgs.find(m => m.fromViewer "
                                       "&& m.data.type === 'os-optics.ready').data")
                 assert ready["page"] == "live" and "examples" in ready.get("capabilities", []), ready

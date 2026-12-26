@@ -1065,9 +1065,12 @@ class StopSignalTests(unittest.TestCase):
                 return previous
 
             fake = SimpleNamespace(signal=install, getsignal=handlers.get, **numbers)
+            # the signal lands while the Viewer sleeps; it never waits on the event the handler sets (kit#337: a
+            # signal while wait() held the event's lock deadlocked the handler on it)
+            clock = SimpleNamespace(sleep=lambda _s: handlers[numbers[names[-1]]](0, None))
             with self.subTest(names=names), mock.patch.object(viewer_tool, "signal", fake), \
-                    mock.patch.object(stopped, "wait",
-                                      side_effect=lambda _s: handlers[numbers[names[-1]]](0, None) or stopped.is_set()):
+                    mock.patch.object(viewer_tool, "time", clock), \
+                    mock.patch.object(stopped, "wait", side_effect=AssertionError("waited on the stop event")):
                 viewer_tool._wait_until_stopped(stopped)
             self.assertTrue(stopped.is_set())
             self.assertEqual(handlers, before)  # restored
@@ -1157,6 +1160,37 @@ def print_json(*args, **kwargs):
     _print(*args, **kwargs)
     time.sleep(1.0)
 _output.print_json = print_json
+runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
+"""
+
+
+# A Viewer whose main thread, in any Event.wait, holds the event's lock all the time it waits: a stop signal then
+# always lands while that lock is held, as it does now and then on a busy machine (kit#337).
+_LOCK_HELD_WAIT_VIEWER = """
+import runpy, threading, time
+_wait = threading.Event.wait
+def wait(self, timeout=None):
+    if threading.current_thread() is not threading.main_thread():
+        return _wait(self, timeout)
+    with self._cond:
+        time.sleep(min(timeout if timeout is not None else 0.25, 0.25))
+        return self._flag
+threading.Event.wait = wait
+runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
+"""
+
+
+# A Viewer stopped (SIGTERM) right after it published its descriptor, before its startup line: as by a host that finds
+# it by its descriptor (kit#335).
+_STOPPED_AFTER_PUBLISH_VIEWER = """
+import runpy, signal
+from os_optics_kit.viewer import endpoint
+_publish = endpoint.EmbeddedLaunch.publish
+def publish(self, server, payload):
+    record = _publish(self, server, payload)
+    signal.raise_signal(signal.SIGTERM)
+    return record
+endpoint.EmbeddedLaunch.publish = publish
 runpy.run_module("os_optics_kit", run_name="__main__", alter_sys=True)
 """
 
@@ -1326,6 +1360,52 @@ class EmbedCLITests(unittest.TestCase):
         viewer.proc.terminate()
         self.assertEqual(viewer.proc.wait(20), 0)
         self.assertFalse(self.descriptor_path.exists())
+
+    @unittest.skipUnless(POSIX, "POSIX signals")
+    def test_a_stop_signal_never_waits_for_a_lock_the_viewer_holds(self):
+        """kit#337: the stop signals' handler sets the stop event in the main thread; a Viewer that waited on that
+        event hung when the signal landed while the wait held the event's lock, and was killed with its descriptor
+        left behind. It sleeps instead, so a stop is clean however the signal lands."""
+        viewer = _Viewer(self.ws, code=_LOCK_HELD_WAIT_VIEWER)
+        self.viewers.append(viewer)
+        viewer.ready()
+        self.assertTrue(self.descriptor_path.exists())
+        viewer.proc.terminate()
+        self.assertEqual(viewer.proc.wait(20), 0)
+        self.assertFalse(self.descriptor_path.exists())
+
+    @unittest.skipUnless(POSIX, "a POSIX stop signal raised in the Viewer itself")
+    def test_a_stop_before_the_startup_line_after_the_descriptor_is_published_is_clean(self):
+        """kit#335: the stop signals are the Viewer's before it publishes its descriptor, so a stop between the two
+        (a host that found it by its descriptor) is a clean stop that retracts it."""
+        viewer = _Viewer(self.ws, code=_STOPPED_AFTER_PUBLISH_VIEWER)
+        self.viewers.append(viewer)
+        self.assertEqual(viewer.proc.wait(60), 0, viewer.stop())
+        self.assertEqual(json.loads(viewer.stop().splitlines()[0])["status"], "READY")
+        self.assertFalse(self.descriptor_path.exists())
+
+    def test_a_failure_after_the_descriptor_is_published_retracts_it(self):
+        """kit#335: a start that fails after it published (here opening its live channel) retracts its descriptor
+        and closes its server."""
+        from os_optics_kit import viewer_tool
+        from tests.workflow_fixtures import invoke
+
+        closed = []
+        real_close = LocalViewerServer.close
+
+        def close(server):
+            closed.append(server)
+            real_close(server)
+
+        with mock.patch.object(viewer_tool, "_open_channel", side_effect=RuntimeError("channel")), \
+                mock.patch.object(LocalViewerServer, "close", close), \
+                mock.patch.object(viewer_tool, "_wait_until_stopped") as waited:
+            code, out, err = invoke(viewer_tool.main, [str(self.ws / "p.json"), "--embed", "--live", "--channel",
+                                                       str(self.ws / "channel")])
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(waited.call_count, 0)
+        self.assertFalse(self.descriptor_path.exists())
+        self.assertTrue(closed)
 
     def test_ensure_reuses_one_process_and_a_restart_rotates_the_identity(self):
         first, record = self._start("--ensure")
