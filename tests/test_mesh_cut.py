@@ -1,10 +1,11 @@
 """Cutaway of a mesh: the half kept, its cut face, and an open sheet, which has none."""
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
-from os_optics_kit.mesh_cut import cut_mesh
+np = pytest.importorskip("numpy")  # installed with os-optics; the no-engine unit job has none
+
+from os_optics_kit.mesh_cut import cut_mesh  # noqa: E402
 
 
 def volume(points, faces):
