@@ -246,8 +246,9 @@ prints a short summary. The output is one of:
   `--max-order` (`N` for both axes, or `P,Q` per axis; default 3). The engine refuses an order table of too many
   direction bins (`MODULATOR_FIELD_GRID_TOO_LARGE`), so bound each axis by the orders it needs: orders along an
   axis of period P are λ/(P·pitch) apart. The 8-column stripes of `dmd-diffraction-orders` take
-  `--max-order 40,6`: one bound for both axes large enough for p = 32 is refused (`--max-order 40`), and a smaller
-  one misses the strongest order (32, −4);
+  `--max-order 40,6`: one bound for both axes large enough for p = 32 (`--max-order 40`) asks for 81 × 81 orders,
+  more bins than one evaluation holds (os-optics 0.19.0 refuses it; an Engine that takes such a table one lattice
+  period at a time gives the same orders, more slowly), and a smaller one misses the strongest order (32, −4);
 - `--collection OBS` (`COLLECTION`): the power through the active area of a plane of the run;
 - `--request R.json`: any engine request; with none of these, the device plane.
 

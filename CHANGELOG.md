@@ -125,6 +125,14 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
+  `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
+  `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14
+  `Path.exists`, `is_file` and `is_dir` answer False there instead of raising `PermissionError`.
+- The modulator guide and `modulator --help` no longer say that one order bound for both axes is always refused on
+  `dmd-diffraction-orders` (`--orders 8,1 --max-order 40`): os-optics 0.19.0 refuses that table
+  (`MODULATOR_FIELD_GRID_TOO_LARGE`), and an Engine that takes a large order table one lattice period at a time
+  (os-optics#172) gives the same strongest order (32, -4) at 0.20716. `--max-order 40,6` stays the documented bound.
 - The `where` of an unexpected error no longer names a frame by its whole path when the command was started from
   a drive root (`/`, `C:\`): a drive root is no import root, and such a frame reads as its bare file name. (#197)
 - An Engine refusal (`LocalRunError`, whose problems carry the codes) reports no `where` again: only an exception

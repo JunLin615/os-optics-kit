@@ -132,6 +132,15 @@ def _unreadable(path):
     return None
 
 
+def raise_if_unreadable(path):
+    """Raise the ``PermissionError`` of ``path`` when this process may not read it (``path`` itself, or a folder on the
+    way that it may not look into), so it is refused as ``READ_DENIED`` like any other refused read. A command calls it
+    before it calls a path missing, empty or of the wrong kind: from Python 3.14, ``Path.exists``, ``is_file`` and
+    ``is_dir`` answer False for such a path instead of raising, which read as an input that is not there."""
+    if _unreadable(path) is not None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path))
+
+
 def denied_read(exc):
     """``READ_DENIED`` for ``exc`` (a ``PermissionError``) on a path this process may not read, else None."""
     from ._filelock import WriteDenied
@@ -467,8 +476,10 @@ RUN_SCHEMAS = ("opensci.local_run", "opensci.local_configurations_run")
 
 
 def not_a_run(path, what="a run directory"):
-    """Why ``path`` is not ``what`` and the command that writes a run: the message for a refused path."""
+    """Why ``path`` is not ``what`` and the command that writes a run: the message for a refused path. A path this
+    process may not read raises its ``PermissionError`` (``raise_if_unreadable``)."""
     path = Path(path)
+    raise_if_unreadable(path / "manifest.json" if path.is_dir() else path)
     if path.is_file() and _schema(path.parent / "manifest.json") in RUN_SCHEMAS:
         return f'{path} is not {what}: it is a file of the run "{path.parent}"; give that folder'
     found = "it does not exist" if not path.exists() else "it is a file" if path.is_file() \

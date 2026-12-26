@@ -1749,6 +1749,9 @@ def run(argv):
     args = _parser().parse_args(argv)
     if args.root is not None:
         if not (args.root / "cases").is_dir():
+            from . import workflow_common as wc
+
+            wc.raise_if_unreadable(args.root / "cases")  # a closed --root is READ_DENIED
             raise CaseError("BAD_ARGUMENT", f"--root {args.root.as_posix()} has no cases/ directory")
         os.environ[ROOT_ENV] = str(args.root.resolve())
     if args.command == "list":

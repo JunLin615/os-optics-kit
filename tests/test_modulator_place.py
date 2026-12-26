@@ -646,7 +646,9 @@ class MeasuredTableRouteTests(unittest.TestCase):
 class DmdCaseDocumentedAnalyzeTests(unittest.TestCase):
     def test_documented_order_analysis_runs_on_the_case_run(self):
         """The documented commands run on a run of the case and give its strongest orders (check_orders.py's
-        reference: (32, -4) 0.20720, the engine 0.20716); one bound for both axes is refused."""
+        reference: (32, -4) 0.20720, the engine 0.20716). One bound for both axes (``--max-order 40``, 81 x 81 orders)
+        is a table of more bins than one evaluation holds: os-optics 0.19.0 refuses it, an Engine that takes such a
+        table one lattice period at a time (os-optics#172) gives the same orders."""
         with TempDir() as tmp:
             _entries, differences = C.materialize_patterns(DMD_CASE, tmp / "p")
             self.assertEqual(differences, [])
@@ -665,9 +667,16 @@ class DmdCaseDocumentedAnalyzeTests(unittest.TestCase):
                     self.assertEqual((summary["orders"][0]["p"], summary["orders"][0]["q"]), (32, -4))
                     self.assertAlmostEqual(orders[(32, -4)], 0.20716, delta=5e-5)
                     self.assertAlmostEqual(orders[(33, -4)], 0.08998, delta=5e-5)
-            code, _document, err = invoke(M.main, ["analyze", str(run), "--device", "DMD", "--orders", "8,1",
-                                                   "--max-order", "40"])
-            self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "MODULATOR_FIELD_GRID_TOO_LARGE"))
+            code, document, err = invoke(M.main, ["analyze", str(run), "--device", "DMD", "--orders", "8,1",
+                                                  "--max-order", "40"])
+            from os_optics.results import modulator_field as engine_field
+            if not hasattr(engine_field, "ORDER_TABLE_MAX_POINTS"):  # one evaluation per table
+                self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "MODULATOR_FIELD_GRID_TOO_LARGE"))
+            else:
+                self.assertEqual((code, document["status"]), (0, "COMPLETED"), err)
+                strongest = document["summary"]["orders"][0]
+                self.assertEqual((strongest["p"], strongest["q"]), (32, -4))
+                self.assertAlmostEqual(strongest["relative_power"], 0.20716, delta=5e-5)
 
 
 if __name__ == "__main__":

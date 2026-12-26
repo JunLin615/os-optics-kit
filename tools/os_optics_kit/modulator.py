@@ -66,7 +66,8 @@ summarizes it: the power basis, incident and delivered power, the focal-plane pe
 orders or the collected power. ``--max-order`` is one largest order for both axes or ``P,Q`` per axis (columns, rows):
 the engine refuses an order table of too many direction bins (``MODULATOR_FIELD_GRID_TOO_LARGE``), so bound each
 axis by the orders it needs: orders along an axis of period P are lambda / (P pitch) apart, and 8-column stripes take
-``--orders 8,1 --max-order 40,6``.
+``--orders 8,1 --max-order 40,6`` (one bound of 40 is more bins than one evaluation holds: os-optics 0.19.0 refuses it,
+an Engine that takes the table one lattice period at a time gives the same orders more slowly).
 
 Exit codes: 0 COMPLETED / EDITED, 2 INCOMPLETE (an analysis a budget stopped), 4 refused (``PROFILE_UNKNOWN``, ``PATTERN_KIND_UNSUPPORTED``, ``PARAMETER_MISSING``,
 ``RESPONSE_NOT_AT_WAVELENGTH``, ``RESPONSE_NOT_IN_MODEL``, ``OUTPUT_EXISTS``, ``ENGINE_FEATURE_UNAVAILABLE``, ...).
