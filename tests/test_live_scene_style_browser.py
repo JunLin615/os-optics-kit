@@ -88,6 +88,9 @@ def _michelson() -> dict:
 def designs(tmp_path_factory):
     """A channel with a finished Sonnar (three fields) and Michelson, and previews of a wide-angle lens (nine field
     sources) and a beam expander whose runs are still computing."""
+    # the autouse fixture below sets this up before ``browser``: the same guard first (skips without the Engine,
+    # Playwright or Chromium; fails under OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER=1)
+    vb._live_browser_path()
     tmp_path = tmp_path_factory.mktemp("scene-style")
     channel = tmp_path / "channel"
     files = {}
