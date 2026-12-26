@@ -525,16 +525,14 @@ in that folder and the folders directly in it are fed to it.
   scripts do), or raises `SystemExit`, the attempt ends with an unknown exit code (`exit_code` null,
   `exit_code_known` false, shown as finished), never 0; after a failed last evaluation it stays failed (exit code 4,
   `exit_code_known` false, `failed 4 (exit code unknown)` in the tree of `live case show`). A script that ends
-  normally, also after a `SystemExit` it caught, ends with 0; one that caught a `sys.exit` and then ends by another
-  `SystemExit` (`raise SystemExit(0)`) ends with an unknown exit code there. Under `python -i` (also `PYTHONINSPECT` with
-  a terminal for input, which opens the prompt after the script in the same way) or in a REPL the exit code is the
-  one the session ends with: that of a `SystemExit` at the prompt, else 0 at a plain end of input, or 130 where
-  the statement before the end of input was ended by a `KeyboardInterrupt` (Ctrl-C, a typed
-  `raise KeyboardInterrupt`), since Python then dies by SIGINT; any later statement undoes that, and the REPL of
-  Python 3.13 exits 0 there. Before Python 3.12 only the code of a `sys.exit` that ends the session is seen, else it
-  is unknown, also at a plain end of input. An exception at an interactive prompt, a `sys.exit` caught there (also by
-  a statement that then fails), or one that leaves the script of `python -i` (also from a file the script runs) is no
-  exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
+  normally, also after a `SystemExit` it caught, ends with 0. Under `python -i` (also `PYTHONINSPECT` with a
+  terminal for input, which opens the prompt after the script in the same way) or in a REPL the exit code is the one
+  the session ends with: that of a `SystemExit` at the prompt, else 0 at a plain end of input, or 130 where the
+  statement before the end of input was ended by a `KeyboardInterrupt` (Ctrl-C, a typed `raise KeyboardInterrupt`),
+  since Python then dies by SIGINT; any later statement undoes that, and the REPL of Python 3.13 exits 0 there.
+  Before Python 3.12 only the code of a `sys.exit` that ends the session is seen, else it is unknown, also at a plain
+  end of input. An exception at an interactive prompt, a `sys.exit` caught there, or one that leaves the script of
+  `python -i` (also from a file the script runs) is no exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
   the next evaluation opens a new attempt. The `multiprocessing` workers of a script share its one attempt; when `Pool`
   kills its workers and the script evaluates nothing itself, the attempt shows as lost. It registers no version and
   never becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).

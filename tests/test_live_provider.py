@@ -646,40 +646,105 @@ def test_a_sys_exit_in_a_file_the_script_of_python_i_runs_is_not_the_exit_code(t
     assert recorded == (None if legacy or sys.version_info < (3, 12) else 0), done.stderr[-2000:]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("hooked", [True, False])
-def test_a_sys_exit_caught_at_an_interactive_prompt_by_a_statement_that_then_fails_is_no_exit_code(tmp_path, legacy, hooked):
-    """kit#367, 1(b). Failed before Python 3.12 (and with its exit watch on 3.12 and 3.13): a statement typed at the
-    prompt that caught ``sys.exit(3)`` and then failed left 3 as the exit code, though the session goes on and exits
-    0. Also where the Kit's ``sys.excepthook`` is not the one in use (``hooked`` False)."""
-    typed = "" if hooked else "sys.excepthook = sys.__excepthook__\n"
-    typed += "try:\n    sys.exit(3)\nexcept SystemExit:\n    1/0\n\n"
-    done, recorded = _run_script(tmp_path, "file", _EXCEPT_SEEN + "main()\n", typed, "-i", "-q", legacy=legacy)
-    assert "ZeroDivisionError" in done.stderr and done.returncode == 0, done.stderr[-2000:]
-    assert recorded == (None if legacy or sys.version_info < (3, 12) else 0), done.stderr[-2000:]
-
-
 @pytest.mark.parametrize("how", ["file", "-c", "-m"])
 @pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("ending, code, code_before_3_12", [
-    ("try:\n    sys.exit(3)\nexcept SystemExit:\n    pass\nraise SystemExit(0)\n", 0, None),
-    ("def f():\n    try:\n        sys.exit(3)\n    except SystemExit:\n        pass\n    raise SystemExit(7)\nf()\n", 7, None),
-    # what stays as it was: the SystemExit of the sys.exit, re-raised or passing a finally or a with, is the end
-    ("try:\n    sys.exit(3)\nexcept SystemExit:\n    raise\n", 3, 3),
-    ("def f():\n    try:\n        sys.exit(3)\n    except SystemExit:\n        raise\nf()\n", 3, 3),
-    ("try:\n    sys.exit(3)\nfinally:\n    x = 1\n", 3, 3),
-    ("import contextlib\nwith contextlib.suppress(ValueError):\n    sys.exit(3)\n", 3, 3),
+@pytest.mark.parametrize("ending", [
+    "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e\n",
+    "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e from None\n",
+    "def f():\n    try:\n        sys.exit(3)\n    except SystemExit as e:\n        raise e\nf()\n",
+    "def g():\n    sys.exit(3)\ntry:\n    g()\nexcept BaseException as exc:\n    raise exc\n",
+    "for i in range(2):\n    try:\n        sys.exit(3)\n    except SystemExit as e:\n        if i:\n            raise e\n",
+    "try:\n    sys.exit(3)\nexcept SystemExit:\n    raise\n",
+    "def f():\n    try:\n        sys.exit(3)\n    except SystemExit:\n        raise\nf()\n",
+    "try:\n    sys.exit(3)\nfinally:\n    x = 1\n",
+    "import contextlib\nwith contextlib.suppress(ValueError):\n    sys.exit(3)\n",
 ])
-def test_before_python_3_12_a_sys_exit_caught_before_another_system_exit_is_no_exit_code(tmp_path, how, legacy,
-                                                                                           ending, code,
-                                                                                           code_before_3_12):
-    """kit#367, 1(c). Failed before Python 3.12 (and with its exit watch on 3.12 and 3.13): a script that caught
-    ``sys.exit(3)`` and later ended by a ``raise SystemExit(0)``, which no ``sys.exit`` noted, ended its attempt with
-    3. That code is the end only where the ``SystemExit`` of that ``sys.exit`` left the script; otherwise the code is
-    unknown there (and seen from Python 3.12)."""
+def test_a_caught_system_exit_raised_again_keeps_its_code(tmp_path, how, legacy, ending):
+    """kit#367 (review of its first fix): a ``SystemExit`` of ``sys.exit(3)`` that the script catches and raises
+    again, by name (``raise e``, ``raise e from None``, also in a loop or a function), bare, or past a ``finally`` or
+    a ``with``, ends the process with 3, and the Kit notes 3 on any Python and with the exit watch of Python 3.11."""
     done, recorded = _run_script(tmp_path, how, _EXCEPT_SEEN + "main()\n" + ending, "", legacy=legacy)
-    assert done.returncode == code, done.stderr[-2000:]
-    assert recorded == (code_before_3_12 if legacy or sys.version_info < (3, 12) else code), done.stderr[-2000:]
+    assert done.returncode == 3, done.stderr[-2000:]
+    assert recorded == 3, done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_caught_system_exit_raised_again_by_name_at_the_prompt_keeps_its_code(tmp_path, legacy):
+    """kit#367 (review of its first fix): the same at the prompt of ``python -i``: the session ends with 3."""
+    typed = "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e\n\n"
+    done, recorded = _run_script(tmp_path, "file", _EXCEPT_SEEN + "main()\n", typed, "-i", "-q", legacy=legacy)
+    assert done.returncode == 3, done.stderr[-2000:]
+    assert recorded == 3, done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_caught_sys_exit_keeps_no_locals_of_its_caller_alive(tmp_path, legacy):
+    """kit#367 (review of its first fix): once the ``SystemExit`` of a ``sys.exit`` is caught, the Kit keeps nothing
+    of the function that called it (also with the exit watch of Python 3.11, which wraps ``sys.exit``): an object local
+    to that function is freed."""
+    source = _EXCEPT_SEEN + "main()\n" + textwrap.dedent("""
+        import gc, weakref
+
+        class Design:
+            pass
+
+        refs = []
+
+        def run_one():
+            design = Design()
+            refs.append(weakref.ref(design))
+            sys.exit(1)
+
+        for _ in range(3):
+            try:
+                run_one()
+            except SystemExit:
+                pass
+        gc.collect()
+        print("ALIVE", any(ref() is not None for ref in refs))
+    """)
+    done, recorded = _run_script(tmp_path, "file", source, "", legacy=legacy)
+    assert done.returncode == 0 and "ALIVE False" in done.stdout, (done.stdout, done.stderr[-2000:])
+    assert recorded == 0, done.stderr[-2000:]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring is new in Python 3.12")
+def test_the_exit_watch_never_lets_an_error_of_its_own_reach_the_script(tmp_path):
+    """kit#367 (review of its first fix): the ``sys.monitoring`` callbacks are total: an error inside them (here made
+    by breaking the helpers they call) is never raised into the code being run, and an id another tool took over since
+    keeps that tool's events."""
+    source = _EXCEPT_SEEN + "main()\n" + textwrap.dedent("""
+        def broken(*_args):
+            raise RuntimeError("the Kit's own error")
+
+        def interrupted():
+            raise KeyboardInterrupt
+
+        helpers = provider._interactive, provider._evaluated
+        provider._interactive = provider._evaluated = broken
+        try:
+            interrupted()
+        except KeyboardInterrupt:
+            print("UNWIND ok")
+        provider._interrupted(True)
+        exec("x = 1")
+        print("START ok")
+        provider._interactive, provider._evaluated = helpers
+        monitoring = sys.monitoring
+        tool = provider._STATE["tool"]
+        monitoring.set_events(tool, 0)
+        monitoring.free_tool_id(tool)
+        monitoring.use_tool_id(tool, "another tool")
+        monitoring.set_events(tool, monitoring.events.CALL)
+        provider._interrupted(False)
+        print("EVENTS", monitoring.get_events(tool) == monitoring.events.CALL)
+        monitoring.set_events(tool, 0)
+    """)
+    done, recorded = _run_script(tmp_path, "file", source, "")
+    assert done.returncode == 0, done.stderr[-2000:]
+    for line in ("UNWIND ok", "START ok", "EVENTS True"):
+        assert line in done.stdout, (done.stdout, done.stderr[-2000:])
+    assert recorded == 0, done.stderr[-2000:]
 
 
 def _sigint_code(returncode: int) -> int:
