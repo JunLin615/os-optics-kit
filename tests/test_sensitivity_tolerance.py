@@ -516,6 +516,27 @@ class ToleranceSamplingTests(unittest.TestCase):
             code, out, _err = invoke(ts.main, ["--verify-seed", str(tmp / "one")])
             self.assertEqual((code, out["status"]), (1, "MISMATCH"))
 
+    @requires_engine
+    def test_an_unknown_spec_key_is_reported_not_refused(self):
+        """A key the tool does not read (``yield_target`` for ``yield_goal``) has no effect: the study still runs, and
+        one SPEC_UNKNOWN_KEYS warning names it on stderr and in ``spec_warnings``; a spec of known keys has none."""
+        spec = {"design": {"builder": "polarization_control"}, "samples": 3, "seed": 11, "description": "notes",
+                "parameters": [{"name": "hwp", "unit": "deg", "ops": rotate("HWP", [0, 0, 1]),
+                                "distribution": {"kind": "uniform", "low": -1, "high": 1}}]}
+        with TempDir() as tmp:
+            for name, extra in (("known", {}), ("unknown", {"yield_target": 0.9, "Samples": 4})):
+                (tmp / f"{name}.json").write_text(json.dumps({**spec, **extra}), encoding="utf-8")
+                code, out, err = invoke(ts.main, [str(tmp / f"{name}.json"), "--out", str(tmp / name), "--draw-only"])
+                self.assertEqual((code, out["status"], out["samples"]), (0, "DRAWN", 3), err)
+                warnings = [json.loads(line)["warning"] for line in err.splitlines() if line.startswith("{")]
+                if not extra:
+                    self.assertEqual((warnings, "spec_warnings" in out), ([], False))
+                    continue
+                self.assertEqual([w["code"] for w in warnings], ["SPEC_UNKNOWN_KEYS"])
+                self.assertEqual(warnings[0]["unknown"], ["Samples", "yield_target"])
+                self.assertIn("yield_goal", warnings[0]["known"])
+                self.assertEqual(out["spec_warnings"], warnings)
+
 
 @requires_engine
 class ToleranceStudyTests(unittest.TestCase):

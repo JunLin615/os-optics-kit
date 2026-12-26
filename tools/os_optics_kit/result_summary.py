@@ -117,9 +117,11 @@ def error_document(exc):
 
 
 def located(error: dict, exc: BaseException) -> dict:
-    """``error`` with ``where`` ``exc`` was raised (``exception_where``) when ``exc`` is a bug rather than a refusal
-    (it has no ``code`` of its own)."""
-    where = None if getattr(exc, "code", None) else exception_where(exc)
+    """``error`` with ``where`` ``exc`` was raised (``exception_where``) when ``exc`` is a bug rather than a refusal:
+    it has no ``code`` of its own and no document of its own (``as_dict``, as the Engine's ``LocalRunError`` has, whose
+    problems carry the codes)."""
+    refusal = getattr(exc, "code", None) or callable(getattr(exc, "as_dict", None))
+    where = None if refusal else exception_where(exc)
     return {**error, "where": where} if where else error
 
 
@@ -129,12 +131,15 @@ _KIT_PACKAGE = __name__.split(".")[0]
 
 def _frame_name(frame) -> str:
     """``package/module.py:LINE in FUNCTION``: the file relative to the import root it was loaded from (never a
-    folder of the user's), else its bare name."""
+    folder of the user's), else its bare name. A drive root (``/``, ``C:\\``: the current folder of a program
+    started there) is no import root: relative to it, the name would be the whole path."""
     path = Path(frame.filename)
     roots = []
     for entry in sys.path:
         try:
             root = Path(entry or ".").resolve()
+            if root.parent == root:
+                continue
             roots.append(path.resolve().relative_to(root))
         except (OSError, ValueError, RuntimeError):
             continue

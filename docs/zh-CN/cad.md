@@ -236,7 +236,7 @@ Project 给出名义几何、玻璃、通光孔径和膜层的光学性能，但
 | `material` | 牌号文本，或 `{designation, stress_birefringence (0/), bubbles (1/), inhomogeneity (2/)}` |
 | `outline_tolerance`、`centre_thickness_tolerance` | 一个数（± mm）或 `{"plus": , "minus": }`（mm）；矩形的公差适用于两个宽度 |
 | `centering` | ISO 10110-6 的 `4/` 文本 |
-| `surfaces.S1` …… | 每个曲面（Project 的曲面 ID）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness`、`diffractive_tolerance`（文本，如 `depth ±5 %, zone radii ±2 µm`，仅用于衍射面） |
+| `surfaces.S1` ……、`surfaces.front`、`surfaces.back` | 每个曲面，用 Project 的曲面 ID 或按面指定（`front`：光先到达的面；`back`：另一面；同一个曲面只能用一个键）：`radius_tolerance`（`{"mm"}`、`{"plus","minus"}` 或 `{"percent"}`）、`form`（`3/`）、`imperfections`（`5/`）、`laser_damage`（`6/`）、`coating`、`chamfer`（`{"width_mm","angle_deg","width_tolerance_mm"}` 或 `"none"`）、`roughness`、`diffractive_tolerance`（文本，如 `depth ±5 %, zone radii ±2 µm`，仅用于衍射面） |
 | `notes` | 打印在注释中的文本 |
 
 ISO 文本按原样保留，且必须以其代号开头（`3/`、`4/`……）。文本只能使用图纸能打印的字符：Windows-1252、希腊字母
@@ -270,6 +270,10 @@ os-optics-kit cad spec edited.json --from spec.json --out spec-new.json
 `ADDED`（为没有条目的透镜新增）。另有两种需要人工处理，此时状态为 `INCOMPLETE`（退出码 2）：`CHECK` 表示透镜本身已改变，
 `LEFT_OUT` 表示该条目的透镜已不在设计中。如果 `MOVED` 的条目写明了曲面，而它的玻璃在胶合透镜中的位置改变了或已从中拆出，也需要人工核对并给出
 `INCOMPLETE`：此时 S2 可能是另一个面。`--from` 给出的文件不会被修改。
+
+位于其透镜上的条目，其曲面会改为按面命名：`D1:G2` 的 `S3` 变成 `back`（记录中的 `renamed`）。在胶合透镜中增加或去掉一层时，
+面的位置不变，所以写明 `back` 的条目在下一次 `cad spec --from` 之后仍把数值留在这个面上。仍以曲面 ID 命名曲面、并移到胶合透镜中
+另一位置的条目，如上所述交给人工处理。`dfx check` 的要求文件同样接受 `front` 和 `back`。
 
 | 命令 | 条目所写的零件 ID 与透镜不符时 |
 | --- | --- |
@@ -307,10 +311,12 @@ os-optics-kit cad spec edited.json --from spec.json --out spec-new.json
 ### 写出的内容
 
 每个零件都有一个**零件 ID**（Part ID），例如 `P-E681D9B5F9`。它由名义零件本身生成：玻璃、厚度、外形、曲面及其
-衍射结构，以及膜层 ID。玻璃按其 ID 和折射率数据计入，因此 Project 中名称相同但数据不同的两种玻璃会得到不同的零件 ID。数字的写法
-（`1.50` 或 `1.5`）没有影响；玻璃的名称、有效波段、吸收和热学数据不计入。零件 ID 在
+衍射结构，以及膜层。玻璃按其 ID 和折射率数据计入，因此 Project 中名称相同但数据不同的两种玻璃会得到不同的零件 ID。膜层按其 ID
+和性能记录计入：类型、R / T 波段、光谱或角分辨表、相位、群延迟上限和入射角范围。数字的写法（`1.50` 或 `1.5`）没有影响；
+玻璃的名称、有效波段、吸收和热学数据，以及膜层的名称、依据和数值状态不计入。零件 ID 在
 `export.json`、图纸、STEP 产品的描述和 `export manufacturing` 的表中相同。重新编号元件时它不变；零件改变后 ID 随之改变，
-相同的零件共用一个 ID。在折射率数据和衍射结构计入之前，由工具包开发版本写出的文件对同一零件给出的是另一个 ID：比较之前请重新导出。
+相同的零件共用一个 ID。在折射率数据、衍射结构和膜层记录计入之前，由工具包开发版本写出的文件对同一零件给出的是另一个 ID：比较之前请重新导出，
+带零件 ID 的规格文件请运行 `cad spec --from`。
 
 - `<零件号>.step`：以毫米为单位的名义实体，位于零件坐标系（+Z 沿元件模型轴从 S1 指向末面，S1 顶点在原点；Project 可能将其反向安装），产品名为零件号，材料为
   该玻璃。平面、球面、圆柱面、纯二次曲面（以旋转或扫掠的精确圆锥曲线表示）和锥面是精确的；非球面是与精确矢高相差
@@ -361,12 +367,37 @@ d 线时才写出 n_d，包含 d、F、C 三条线时才写出 V_d：超出波�
 谱线。常数折射率玻璃（`CONSTANT_INDEX`，例如没有任何目录给出名称的导入玻璃）没有 V_d。折返、偏心或光轴不沿 +Z 的系统
 只写出损失日志并以退出码 1 结束（`NON_COAXIAL_POSE`）；含反射镜的系统（`REFLECTION_UNSUPPORTED`，Engine 的面表只包含透射面）和
 [镜头记录](lens-starts.md)（一个复合单元，`COMPOUND_UNSUPPORTED`）同样如此：离轴系统和镜头记录中的元件可用 `cad export` 绘制。各行以组件实例 ID（`L1`、`L2:G1`）为键，重新编号组件的编辑会改变它，零件 ID 则不变。加 `--xlsx` 会把这些表和
-损失日志另存为 `manufacturing.xlsx`。不写出 PDF。
+损失日志另存为 `manufacturing.xlsx`。加 `--pdf` 会把 `manufacturing.md` 排版在 A4 横向页面上，写为 `manufacturing.pdf`。
+它需要 matplotlib（`pip install "os-optics-kit[plot]"`，在写出任何文件之前检查）。所有文字使用同一种等宽字体：每列宽度等于其最长的
+单元格，过长则换行；跨页的表格重复表头。字体中没有的字符（例如中文名称）打印为 `?`，并在损失日志中记为 `PDF_CHARACTER_REPLACED`。
 
 加上 `--tolerance STUDY_DIR`（以及可选的 `--sensitivity STUDY_DIR`）后，每个元件还会列出已完成的
 [公差研究](studies.md#公差报告)中扰动它的参数：采样的偏移范围、对每个目标的贡献，以及在预算中的占比。同样的行写在
 `manufacturing-tolerances.csv` 中。研究中保持标称值的字段列为未模拟；不属于任何元件的参数单独列出并注明原因。这些是模拟
 过的偏移量，不是图纸公差：图纸公差仍要在规格文件中给出，在此之前显示为缺失。
+
+### 玻璃导出为 AGF 目录
+
+```bash
+os-optics-kit export agf design.json --out glasses
+```
+
+把 Project 声明的、AGF 格式能精确表达其折射率的每种玻璃写为 `glasses.agf`：Schott 幂级数（公式 1）、最多三项的 Sellmeier 公式
+（公式 2）或 Herzberger 公式（公式 3），以空气波长表示、相对于 20 °C、101325 Pa 的空气，与从目录复制的玻璃相同。每条记录写出
+Project 自己的系数、波段（`LD`）、Schott dn/dT（`TD`）和内透射率行（`IT`）。Engine 能读取 AGF 文件但不写出，因此由工具包写出文件，
+再用 Engine 的读取器回读；回读结果不同的玻璃会使文件不被写出。`loss-log.json` 列出每种玻璃的 AGF 名称和公式：
+
+| 条目 | 含义 |
+| --- | --- |
+| `AGF_INDEX_CONVENTION`（拒绝） | 公式以真空波长或绝对折射率表示（没有 `index_reference` 的玻璃），或相对于其他条件的空气：同样的系数会给出另一个折射率，且不重新拟合 |
+| `AGF_LAW_UNREPRESENTABLE`（拒绝） | 常数折射率、数据表、温度 Sellmeier 公式、多于三项的 Sellmeier 公式，或指数不同的幂级数 |
+| `AGF_MEDIUM_UNREPRESENTABLE`（拒绝） | 晶体或梯度折射率 |
+| `AGF_BAND_ROUNDED` | 玻璃的波段窄于其公式的来源波段：`LD` 写出向内舍入到 1e-6 µm 的波段 |
+| `AGF_FIELD_NOT_WRITTEN` | 标量或消光系数损耗、散射，或 dn/dT 适用的温度范围，AGF 不表达这些 |
+| `AGF_ED_NOT_STATED` | Project 没有给出热膨胀、密度或部分色散：`ED 0 0 0 0 1`，忽略热膨胀 |
+
+被拒绝的玻璃不写入，命令以退出码 1 结束；一种玻璃都没有写出时，只写出损失日志。`NM` 行上的 n_d 和 V_d 是公式在 d、F、C 空气
+谱线上的值。文件为 ASCII，行尾为 CRLF。没有安装任何镜头设计程序，也不声称它们能打开该文件。
 
 ## 与光学处方核对
 

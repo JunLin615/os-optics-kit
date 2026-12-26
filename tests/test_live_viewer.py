@@ -260,8 +260,6 @@ def _attempts(state: dict, case_key: str) -> dict[int, dict]:
     return {a["attempt"]: a for a in case["attempts"]}
 
 
-@requires_engine
-
 def _command_words(command: str) -> list[str]:
     """The words of a command line the Viewer gives for this machine's shell (``hub._command_line``): POSIX shell
     quoting, or on Windows the quoting of ``subprocess.list2cmdline``, read back as Windows itself reads it."""
@@ -283,6 +281,7 @@ def _command_words(command: str) -> list[str]:
         kernel32.LocalFree(argv)
 
 
+@requires_engine
 class LiveViewerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -98,6 +98,7 @@ class Regions(unittest.TestCase):
     def facts(self, **extra):
         return plan(**chain(1, 0.0, 2), **chain(2, 30.0, 6), **extra, hardware=HARDWARE)
 
+    @requires_engine
     def test_nothing_declared_is_the_gap_row(self) -> None:
         for facts in (None, self.facts()):
             (row,) = access(facts).values()
@@ -158,6 +159,7 @@ class Regions(unittest.TestCase):
         aside = access(facts(), region(box_mm={"min": ["12", "-5", "0"], "max": ["14", "5", "40"]}))
         self.assertEqual(aside["plan:r0002/access:M1-knobs"].value, Decimal(0))
 
+    @requires_engine
     def test_a_region_on_a_customer_part_that_reaches_its_own_column_is_open(self) -> None:
         # a hand region below the customer part itself (x 17 to 23, z 200 to 390) lies in the column its own
         # support needs: the part's body is not in the way, the support may be

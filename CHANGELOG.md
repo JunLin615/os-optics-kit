@@ -9,6 +9,20 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `os-optics-kit export agf PROJECT --out DIR` writes the glasses a Project declares as an AGF glass catalog (`glasses.agf`):
+  a Schott, Sellmeier (up to three terms) or Herzberger law on air wavelengths relative to air at 20 °C, with its band, a
+  Schott dn/dT and internal transmittance rows, read back by the Engine's AGF reader and compared before the file is kept. A
+  glass the format cannot state exactly (vacuum or absolute index convention, another law, a crystal or gradient index) is
+  left out and named in the loss log (exit 1); a band, loss or field the file drops is `DEGRADED`. (#134)
+- `export manufacturing --pdf` writes `manufacturing.pdf`, the Markdown table typeset on A4 landscape pages with
+  matplotlib (the `plot` extra; `PLOT_EXTRA_MISSING` before anything is written without it). A character the font lacks
+  prints as `?` and is listed as `PDF_CHARACTER_REPLACED`. (#134)
+- A lens spec or requirements entry can name a surface by face, `front` or `back`, as well as by its surface id. A face
+  stays with its face when a layer is added to or removed from a cemented lens. `cad spec --from` renames the surfaces of
+  each entry at its lens by face (`renamed`), so the next edit cannot move their values to the other face. (#134)
+- `os-optics-kit tolerance` names a top-level spec key it does not read (a misspelt `yield_target`, a key of
+  another tool) in a `SPEC_UNKNOWN_KEYS` warning on stderr and in `spec_warnings` on stdout. Such a key had no effect
+  and said nothing; it is still not refused, so specs with notes of their own keep running. (#229)
 - `optimize` reports the thinnest glass and the closest air gaps of its best candidate in `best.geometry`, with optional
   limits of a DFX profile (`geometry`). They never change the search or the ranking. `dfx check` measures
   `min_air_gap_mm`.
@@ -55,6 +69,21 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- A lens part ID counts each coating by its performance record (kind, R / T bands, spectrum or table, phase, angles of
+  incidence) as well as its id: two coatings of one id with different data give different part IDs. Names, the basis and
+  the status of a value do not count. Part IDs of coated parts written by a development version before this change
+  differ. (#134)
+- The Viewer words `SOURCE_NOT_DERIVED` as an upper bound ("Possible emission excited by untraced light, not
+  derived"), and the issue code `DIFFRACTIVE_ORDER_NONPROPAGATING`, where only some rays' order fails, as "The
+  followed diffraction order does not propagate for some or all rays", in English and Chinese.
+- Case `cooled-mwir-imager` says that its spot targets weight the pupil by source power (a Gaussian beam, rim about
+  16 % of the centre's intensity), so they read roughly 10-20 % below a uniformly filled pupil's RMS; that the cold
+  filter is modelled 0.5 mm in front of the cold-stop plate; and which fields its semi-diameters were set from.
+- The cold-stop guide's example command uses the real IDs of `cooled-mwir-imager` (`COOLED`, `prescription-STOP`,
+  `prescription-L5`, `focal_plane`), and the infrared guide asks the designer to check, not to ask, whether an
+  existing surface can carry more correction.
+- The presentation guide states the trade-off of the GIF's median-cut palette: rare saturated antialiased ray edges
+  can shift, and GIF files are larger; a k-means refinement was measured and left out for its cost. (#45)
 - Case `midwave-infrared-imager` states that it is not a cooled-detector design (front stop, no window, cold
   filter or detector) and that its numbers are at the evaluated image-space NA 0.060 (about F/8.3), not at F/2;
   its summary no longer calls it an F/2 imager and points cooled designs to `cooled-mwir-imager` (#47).
@@ -96,6 +125,19 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- The `where` of an unexpected error no longer names a frame by its whole path when the command was started from
+  a drive root (`/`, `C:\`): a drive root is no import root, and such a frame reads as its bare file name. (#197)
+- An Engine refusal (`LocalRunError`, whose problems carry the codes) reports no `where` again: only an exception
+  with neither a code nor a document of its own is a bug to locate. (#197)
+- `live run` on Windows: any failure to put the Engine in its kill-on-close job (such as a `ctypes.ArgumentError`,
+  which is no `OSError`) leaves the Engine running on its own, as before the job, and the job call now sits inside
+  the block that stops the Engine should the wrapper fail. (#197)
+- A tree Viewer's preview folder records the process namespace of the Viewer that made it, and a later Viewer
+  removes it only from the same namespace: two containers that share `/tmp` and a host name no longer remove each
+  other's live preview folders. A record of the earlier build, which names no namespace, goes by its age, as a
+  folder with no record does. (#197)
+- The original result of a delivery's criteria ranks no study as one of the delivered Project when the delivered
+  node records no Project hash. (#229)
 - The Viewer's audit page words the Engine's newer ledger and path-end codes in English and Chinese: light in
   untraced diffraction orders (`UNTRACED_DIFFRACTION_ORDERS`), emission not derived (`SOURCE_NOT_DERIVED`), a followed
   diffraction order that does not propagate (`DIFFRACTIVE_ORDER_NONPROPAGATING`) and light that leaves an element
