@@ -45,7 +45,9 @@ Write issues and pull requests in Chinese or English. An issue states:
 - **Acceptance**, as the last section: checks anyone can run to see the work is done, such as a given input and
   its expected output, a command and its result, or a test that fails before the change and passes after it.
 
-Owner-authorized Developers can [manage issues within their assignment](AGENTS.md#github-issues) without further approval.
+Owner-authorized Developers can [decide architecture and technical versions](AGENTS.md#developer-authority)
+and [manage issues within their assignment](AGENTS.md#github-issues) without further approval.
+Release numbering and publication require separate authorization.
 
 ## What you can contribute
 
