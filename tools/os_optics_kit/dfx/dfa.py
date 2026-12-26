@@ -377,7 +377,8 @@ def load_plan(plan_dir: str | Path, revision: int | None = None, *,
     bindings = target.bindings
     items = {item.item_id: {"role": _value(item.role), "design_instance_id": item.design_instance_id,
                             "identity": _value(item.identity.kind), "sku": item.identity.opensci_sku,
-                            **_placement(item.placement)}
+                            **_placement(item.placement),
+                            **({} if item.envelope is None else {"envelope": item.envelope.model_dump(mode="json")})}
              for item in target.items}
     hardware, hardware_problem = _hardware(directory, target)
     run = bindings.optics_run

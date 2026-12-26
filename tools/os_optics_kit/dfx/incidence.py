@@ -10,7 +10,8 @@ recorded point in the body's own frame. Two metrics per surface:
 * ``coating_range_excess_deg``: how far the recorded angles leave the range the surface's coating record states.
 
 The rays are a sample: the Engine's pupil rays lie on rings that carry equal power, the outermost near 1.2 beam radii.
-Light farther out meets a steeper surface; ``details`` gives the largest ray height next to the clear radius. Where the
+Light farther out meets a steeper surface. Every row with a value says how far out the rays reach against the clear
+radius (``Measurement.covers``, ``details.covered_fraction_of_clear_radius``): nothing is extrapolated beyond them. Where the
 run did not record every ray (a summary file, a source without recorded rays, an extended emitter), or did not follow some of its rays to the
 surface (they part from the chief ray, as at another lenslet or past the rim of a small lens), the value is a lower
 bound, which can break a limit but never meet it.
@@ -24,7 +25,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from ..cad.lens_model import BodyFace, Coating, GlassBody, LensPart, LensSurface
+from ..cad.lens_model import CIRCLE, BodyFace, Coating, GlassBody, LensPart, LensSurface
 from . import surface_metrics as sm
 from .dfm import FAMILY, _computed, _place, _surface_context, _surface_subject, _text
 from .model import (
@@ -317,6 +318,20 @@ def _excess(coating: Coating, tally: _Tally) -> tuple[float, _Crossing]:
     return (excess if excess > ANGLE_ROUNDING_DEG else 0.0), worst
 
 
+def covered(rays: int, height_mm: float, clear_mm: Decimal | None, *, rectangular: bool = False) -> str:
+    """What the angles of one surface hold for: the recorded rays and how far out they reach, against the clear radius
+    (of a ``rectangular`` clear aperture: its half diagonal, the smallest centred disc holding it). The Engine's pupil
+    rays of a Gaussian beam reach about 1.2 beam radii; light the run did not trace (farther out in a filled clear
+    aperture) is not in the value."""
+
+    reach = f"the {rays} recorded rays, out to r = {_place(height_mm)} mm"
+    if clear_mm is None or clear_mm <= 0:
+        return f"{reach}; the Project states no clear radius for the surface"
+    share = min(height_mm / float(clear_mm), 1.0)
+    what = "clear radius (the half diagonal of the rectangular clear aperture)" if rectangular else "clear radius"
+    return f"{reach} of the {_text(clear_mm)} mm {what} ({100 * share:.0f} %)"
+
+
 def _surface_rows(part: LensPart, surface: LensSurface, tally: _Tally | None,
                   incomplete: tuple[str, str] | None) -> list[Measurement]:
     name = f"{part.element_id}/{surface.surface_id}"
@@ -349,20 +364,24 @@ def _surface_rows(part: LensPart, surface: LensSurface, tally: _Tally | None,
         return both(MISSING_INPUT, "NO_RAY_AT_SURFACE", f"No recorded ray crosses {name}.")
     clear = sm.clear_radius_mm(surface)
     chief = [c.air_deg for c in tally.crossings if c.ray["ray"] == "chief"]
+    height = max(math.hypot(c.x, c.y) for c in tally.crossings)
     details.update(rays=len(tally.crossings), stopped_rays=tally.stopped, internal_reflections=tally.internal,
-                   largest_ray_height_mm=_place(max(math.hypot(c.x, c.y) for c in tally.crossings)),
-                   clear_radius_mm=None if clear is None else _text(clear),
+                   largest_ray_height_mm=_place(height), clear_radius_mm=None if clear is None else _text(clear),
                    chief_angle_deg=_text(_computed(max(chief))) if chief else None)
+    covers = covered(len(tally.crossings), height, clear, rectangular=surface.clear_aperture is not None
+                     and surface.clear_aperture.shape != CIRCLE)
+    if clear is not None and clear > 0:
+        details["covered_fraction_of_clear_radius"] = _text(_computed(min(height / float(clear), 1.0)))
 
     def row(metric_id: str, value: Decimal, at: _Crossing, message: str) -> Measurement:
         location = {"r_mm": _place(math.hypot(at.x, at.y)), "x_mm": _place(at.x), "y_mm": _place(at.y)}
         found = {**details, "at": at.ray}
         if incomplete is None:
             return Measurement(metric_id, subject, EXACT, value=value, location=location, context=context,
-                               details=found, message=message)
+                               details=found, message=message, covers=covers)
         return Measurement(metric_id, subject, BOUNDED, value=value, lower=value, reason=incomplete[0],
                            location=location, context=context, details=found,
-                           message=f"{message} A lower bound: {incomplete[1]}.")
+                           message=f"{message} A lower bound: {incomplete[1]}.", covers=covers)
 
     steepest = max(tally.crossings, key=lambda c: c.air_deg)
     value = _computed(steepest.air_deg)

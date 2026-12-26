@@ -132,8 +132,11 @@ def _measured(row: Mapping[str, Any]) -> str:
     if location:
         text += " at " + ", ".join(f"{k}={_shown(v) if not isinstance(v, (list, dict)) else v}"
                                    for k, v in sorted(location.items()))
-    conversion = (row.get("details") or {}).get("conversion")
-    return f"{text}; {conversion}" if conversion else text
+    details = row.get("details") or {}
+    for note in (details.get("conversion"), details.get("covers") and f"holds for {details['covers']}"):
+        if note:
+            text += f"; {note}"
+    return text
 
 
 def _limit(row: Mapping[str, Any]) -> str:

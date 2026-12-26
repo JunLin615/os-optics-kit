@@ -181,8 +181,11 @@ Both are `ADVISORY`. Mirrors, beam splitters, filters and polarisers have no pub
 `DISABLED`.
 
 The value holds for the recorded rays. The outermost pupil rays of a Gaussian beam lie near 1.2 beam radii, not at the edge
-of the clear aperture. `details` gives the largest ray height next to the clear radius, so you can see how much of the
-aperture was sampled. The row is `NOT_EVALUATED` without a run (`NO_SAVED_RUN`), for a run of another version of the
+of the clear aperture, and nothing is extrapolated beyond them. Every row with a value says so in its message, in
+`details.covers` and in `dfx.md`: "It holds for the 97 recorded rays, out to r = 5.88705 mm of the 7 mm clear radius
+(84 %)". For a rectangular clear aperture the clear radius is its half diagonal, and the text says so. `details` also
+gives `largest_ray_height_mm`, `clear_radius_mm` and `covered_fraction_of_clear_radius`. To
+screen a filled clear aperture, run a source that fills it. The row is `NOT_EVALUATED` without a run (`NO_SAVED_RUN`), for a run of another version of the
 Project (`RUN_NOT_CURRENT`) and where no ray crosses the surface (`NO_RAY_AT_SURFACE`).
 
 Where some rays are missing, the value is `BOUNDED` from below: it can break a limit, never meet it. That is so when the
@@ -224,13 +227,25 @@ Without a plan the plan rows are `NOT_EVALUATED` `NO_ASSEMBLY_PLAN`; a plan of a
 `plan_insertion_blocked_count` takes the plan's own assembly order. For each post holder, post and mount it counts the
 parts set earlier, its own carrier excepted, that stand in the space it passes when lowered straight down to its
 place. A final layout can be free of collisions and still fail this, for example where a wide mount set first reaches
-over the place of a later holder. Bodies are the boxes the Engine checks layouts with. A count therefore says that a box
-is in the way, which a tilted path or another order may avoid, and `DFA.PLAN_INSERTION` asks for a review (`MANUAL`).
-Sideways and threaded insertion are not modelled, and lenses in a barrel are not in a plan.
+over the place of a later holder. Bodies are the boxes the Engine checks layouts with, and the envelope the plan reserves
+for a customer part, a light source, a declared envelope or an anchored optic (the box around it; the column kept free
+below it is not a body). A part without either, such as a customer part with no envelope, leaves the count open. A count
+says that a box is in the way, which a tilted path or another order may avoid, and `DFA.PLAN_INSERTION` asks for a
+review (`MANUAL`). Not modelled, and listed in every row's `details.not_modelled`: sideways, tilted or threaded insertion
+(the plan states a place, not a path), the lenses inside a barrel or a compound unit (the plan places the unit as one
+part), how an optic enters its mount and how a customer mounts its own part (`details.own_insertion_not_modelled`
+names those items).
 
-Access for tools and adjustment (`plan_access_region_blocked_count`) is defined and not evaluated: no Project, plan or
-mechanical document states where a hand, a key or an adjuster needs room. Its rule `DFA.PLAN_ACCESS` is a `DISABLED` gap
-that appears in the coverage only.
+`plan_access_region_blocked_count` counts the bodies inside the room a tool, an adjustment or a hand needs. No Project,
+plan or mechanical document states that room, so you declare it in the requirements file
+([`access_regions`](#access-regions)). Each region is one row, `plan:r0002/access:ID`: needed `AT_PLACEMENT`, the parts
+set before the region's item count; needed `ASSEMBLED`, every placed part counts. The column a customer envelope keeps
+free below it down to the board (`reserve_column`, which the Engine's layout check reserves) is where the customer's own
+support stands, whose shape no input states: a region reaching into it leaves the count open
+(`CUSTOMER_SUPPORT_NOT_KNOWN`), so it never passes. `DFA.PLAN_ACCESS.ZERO` asks for a review (`MANUAL`) when the count
+is above 0. Every row lists in `details.not_modelled` that an optic is taken as inside its mount's box and that how a
+customer mounts its own part is not modelled. Without a declared region the rule's row has `access_purpose` `NONE`, which
+the `DISABLED` gap row `DFA.PLAN_ACCESS.NO_REGIONS` covers: it appears in the coverage only.
 
 ### DFT: surface form test
 
@@ -458,6 +473,32 @@ the nominal, input and posed Project hashes and the fixture digest. Count each s
 - A field the requirements file states replaces the spec's value of the same field; every value records its source.
   An invalid file is refused `REQUIREMENTS_INVALID` with every problem listed.
 
+### Access regions
+
+`access_regions` declares the room a tool, an adjustment or a hand needs at a part of an assembly plan:
+
+```json
+"access_regions": [
+  {"region_id": "M1-knobs", "holding": "L1", "purpose": "ADJUSTMENT", "needed": "ASSEMBLED",
+   "box_mm": {"min": ["-35", "-20", "0"], "max": ["-12", "20", "40"]}, "note": "tip/tilt knobs at the back"},
+  {"region_id": "H2-screw", "item": "hld-2", "purpose": "TOOL", "needed": "AT_PLACEMENT",
+   "box_mm": {"min": [15, -6, 2], "max": [60, 6, 14]}}
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `region_id` | unique; a letter or digit, then letters, digits and `. _ -` |
+| `item` or `holding` | exactly one: a plan item id (`hld-2`, `mnt-1`), or the design instance of an optic, for the item that carries it (its mount) |
+| `box_mm` | the room as a box in that item's own frame, the frame its mechanical identity and its plan pose use; `min` below `max` on every axis |
+| `purpose` | `TOOL` (a key or screwdriver at a fastener), `ADJUSTMENT` (a hand or tool at an adjuster), `HAND` (a hand placing or holding the part); the scope attribute `access_purpose` of the row |
+| `needed` | `AT_PLACEMENT` (while the item is set, in the plan's order) or `ASSEMBLED` (with every part in place) |
+| `note` | optional text |
+
+The region is your statement; nothing about it is inferred. A region of an item the plan revision does not hold is
+`NOT_EVALUATED` `ACCESS_ITEM_NOT_IN_PLAN`; without a plan, `NO_ASSEMBLY_PLAN`. A region of a part placed at a turned
+pose other than about the vertical counts as the box around it (`details.region_box` `BOX_AROUND_TURNED_REGION`).
+
 ### ISO 10110 form indications
 
 `form.indication` in the requirements file, and `form` in the lens spec, hold the text of ISO 10110-5:
@@ -561,7 +602,7 @@ measured values only. To decide them, add limit rows with `domain` `OVERRUN` in 
 
 ## The bundled profile
 
-`public-screening` 2026.12.2 is a public-data screening, not supplier approved. Each limit is a published typical
+`public-screening` 2026.12.3 is a public-data screening, not supplier approved. Each limit is a published typical
 capability, a published instrument range or a stated screening assumption, with its sources; a derived row
 (`DERIVED_SCREENING`) states the assumption it rests on. It carries no expanded uncertainty, so the `T / (2U)` rule
 is `NOT_EVALUATED` until you add one. Rows marked `DISABLED` are scopes with no public source; they give no row and

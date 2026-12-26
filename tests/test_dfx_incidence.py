@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+from decimal import Decimal
 from pathlib import Path
 import subprocess
 import sys
@@ -102,6 +103,28 @@ class SavedRun(unittest.TestCase):
         self.assertAlmostEqual(float(row.value), math.degrees(math.asin(height / 16)), places=3)
         self.assertEqual(float(row.details["chief_angle_deg"]), 0.0)
         self.assertEqual(row.details["clear_radius_mm"], "7")
+
+    def test_every_value_says_how_far_out_the_rays_reach(self) -> None:
+        row = self.rows[incidence.INCIDENCE, "L1/S1"]
+        height = float(row.details["largest_ray_height_mm"])
+        share = min(height / 7, 1.0)
+        self.assertEqual(row.covers, f"the {row.details['rays']} recorded rays, out to r = "
+                                     f"{row.details['largest_ray_height_mm']} mm of the 7 mm clear radius "
+                                     f"({100 * share:.0f} %)")
+        self.assertAlmostEqual(float(row.details["covered_fraction_of_clear_radius"]), share, places=6)
+        self.assertEqual(self.rows[incidence.EXCESS, "L1/S1"].covers, row.covers)
+        out = self.tmp / "covers"
+        code, _, err = invoke(dfx_tool.main, ["check", str(self.run_dir), "--rule", "FAB.AOI.MAX", "--out", str(out)])
+        self.assertEqual(code, 0, err)
+        report = json.loads((out / "dfx.json").read_text(encoding="utf-8"))
+        checked = next(r for r in report["rows"] if r["subject"]["id"] == "L1/S1")
+        self.assertTrue(checked["message"].endswith(f" It holds for {row.covers}."), checked["message"])
+        self.assertEqual(checked["details"]["covers"], row.covers)
+        self.assertIn(f"holds for {row.covers}", (out / "dfx.md").read_text(encoding="utf-8"))
+        self.assertEqual(incidence.covered(3, 2.5, None), "the 3 recorded rays, out to r = 2.5 mm; the Project states "
+                                                          "no clear radius for the surface")
+        self.assertTrue(incidence.covered(3, 2.5, Decimal(5), rectangular=True).endswith(
+            "of the 5 mm clear radius (the half diagonal of the rectangular clear aperture) (50 %)"))
 
     def test_the_far_face_reads_its_angle_in_air(self) -> None:
         # refraction at both faces by hand, for the ray the row names

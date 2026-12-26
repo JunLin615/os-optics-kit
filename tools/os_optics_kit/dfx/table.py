@@ -53,7 +53,7 @@ COLUMNS: dict[str, tuple[str, ...]] = {
                    "assumption", "note"),
 }
 #: Columns an export of an earlier Kit does not have. Without one, its cells count as empty: they constrain nothing.
-LATER_COLUMNS = {"limits.csv": ("coating_kind",)}
+LATER_COLUMNS = {"limits.csv": ("coating_kind", "access_purpose")}
 LIST_FILES = {"sources": "sources.csv", "processes": "processes.csv", "methods": "methods.csv", "rules": "rules.csv",
               "limits": "limits.csv"}
 PROFILE_FILE = "profile.csv"

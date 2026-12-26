@@ -28,13 +28,31 @@
    "value": "0"
   },
   {
-   "assumption": "A gap: no assembly plan or mechanical document states the region a tool, a hand or an adjuster needs, so the rule has nothing to evaluate.",
+   "assumption": "A gap: no access region is declared, and no assembly plan or mechanical document states the room a tool, a hand or an adjuster needs, so the rule has nothing to evaluate. Declare regions in the requirements file (access_regions).",
    "basis": "DERIVED_SCREENING",
    "limit_id": "DFA.PLAN_ACCESS.NO_REGIONS",
    "policy": "DISABLED",
    "rule_id": "DFA.PLAN_ACCESS",
-   "scope": {},
+   "scope": {
+    "access_purpose": "NONE"
+   },
    "source_refs": []
+  },
+  {
+   "assumption": "Zero bodies in a declared access region is the screening target: the region is the free room the requirements file states for a tool, an adjustment or a hand. Bodies are the boxes the Engine checks layouts with and the envelopes the plan reserves, which the real parts may leave free, so a person decides.",
+   "basis": "DERIVED_SCREENING",
+   "limit_id": "DFA.PLAN_ACCESS.ZERO",
+   "policy": "MANUAL",
+   "rule_id": "DFA.PLAN_ACCESS",
+   "scope": {
+    "access_purpose": "TOOL|ADJUSTMENT|HAND"
+   },
+   "source_refs": [
+    "S-OS-ASSEMBLY-PLAN",
+    "S-OS-KIT-ACCESS-REGIONS"
+   ],
+   "unit": "count",
+   "value": "0"
   },
   {
    "assumption": "Zero findings is the screening target. Retained degrees of freedom the hardware does not deliver or ranges exceeded. The Engine's own check stays the authority.",
@@ -2251,7 +2269,7 @@
   }
  ],
  "profile_id": "public-screening",
- "profile_version": "2026.12.2",
+ "profile_version": "2026.12.3",
  "rules": [
   {
    "comparator": "<=",
@@ -3120,8 +3138,8 @@
   {
    "accessed": "2026-12-25",
    "evidence_type": "DERIVED_ASSUMPTION",
-   "locator": "os_optics.assembly_plan.contract (PlacementV1.assembly_order, support, pose_in_lab); os_optics.assembly_plan.kernel.assemble.chain_bodies",
-   "note": "The plan states the order, the carrier and the place of every part; the bodies are the boxes the Engine's layout check uses. Neither states a region for tools or hands.",
+   "locator": "os_optics.assembly_plan.contract (PlacementV1.assembly_order, support, pose_in_lab; PlanItemV1.envelope, ReservedEnvelopeV1); os_optics.assembly_plan.kernel.assemble.chain_bodies",
+   "note": "The plan states the order, the carrier and the place of every part, and the envelope it reserves for a customer part; the bodies are the boxes the Engine's layout check uses. Neither states a region for tools or hands.",
    "publisher": "os-optics (JunLin615/os-optics)",
    "source_id": "S-OS-ASSEMBLY-PLAN",
    "title": "os-optics Engine assembly-plan contract and layout bodies",
@@ -3136,6 +3154,16 @@
    "source_id": "S-OS-COATING-RECORD",
    "title": "os-optics Engine coating record: the angle range its values hold for",
    "url": "https://github.com/JunLin615/os-optics"
+  },
+  {
+   "accessed": "2026-12-25",
+   "evidence_type": "DERIVED_ASSUMPTION",
+   "locator": "os_optics_kit.dfx.requirements (access_regions, AccessRegion); os_optics_kit.dfx.insertion",
+   "note": "The access regions are the user's own statement of the room a tool, an adjustment or a hand needs, in the frame of one plan item; the Kit counts the bodies inside, it infers no region.",
+   "publisher": "os-optics-kit (JunLin615/os-optics-kit)",
+   "source_id": "S-OS-KIT-ACCESS-REGIONS",
+   "title": "os-optics-kit DFX requirements: declared access regions",
+   "url": "https://github.com/JunLin615/os-optics-kit"
   },
   {
    "accessed": "2026-12-06",

@@ -287,6 +287,9 @@ def _row(rule: Mapping[str, Any], metric: MetricDef, measurement: Measurement, c
     if measurement.value is not None and measurement.conversion:
         message += f" {measurement.conversion}."
         details["conversion"] = measurement.conversion
+    if measurement.value is not None and measurement.covers:
+        message += f" It holds for {measurement.covers}."
+        details["covers"] = measurement.covers
     status = OUTCOME_STATUS[outcome]
     if outcome == NOT_EVALUATED and state == OUT_OF_MODEL_SCOPE:
         status = OUT_OF_MODEL_SCOPE
