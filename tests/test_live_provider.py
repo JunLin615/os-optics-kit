@@ -522,20 +522,27 @@ def test_an_exception_at_an_interactive_prompt_is_not_the_exit_code(tmp_path, ty
         assert done.returncode == code
 
 
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
 @pytest.mark.parametrize("ending, code", [("1/0", 1), ("pass", 0)])
-def test_an_exception_after_a_console_the_script_opened_still_ends_it(tmp_path, ending, code):
-    """kit#363 review: ``code.interact`` leaves ``sys.ps1`` set; an uncaught exception later in the script itself
-    still ends the process with 1, and the kit notes it."""
+def test_an_exception_after_a_console_the_script_opened_still_ends_it(tmp_path, how, ending, code):
+    """kit#362 (review of its fix): ``code.interact`` leaves ``sys.ps1`` set; an exception typed in the console is no
+    exit code, but an uncaught exception later in the script itself, run as a file, ``-c`` or ``-m``, still ends the
+    process with 1, and the kit notes it."""
     ws, _ = _workspace(tmp_path, viewer=False)
-    (ws / "s.py").write_text(_EXCEPT_SEEN + "main()\nimport code\ncode.interact(local={}, banner='', exitmsg='')\n"
-                             + ending + "\n", encoding="utf-8")
+    source = _EXCEPT_SEEN + "main()\nimport code\ncode.interact(local={}, banner='', exitmsg='')\n" + ending + "\n"
+    (ws / "s.py").write_text(source, encoding="utf-8")
+    (ws / "pkgci").mkdir()
+    (ws / "pkgci" / "__main__.py").write_text(source, encoding="utf-8")
     env = {k: v for k, v in os.environ.items()
            if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "LEGACY")}
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
-    done = subprocess.run([sys.executable, "s.py"], cwd=ws, env=env, input="1/0\n", capture_output=True, text=True,
+    args = {"file": ["s.py"], "-c": ["-c", source], "-m": ["-m", "pkgci"]}[how]
+    done = subprocess.run([sys.executable, *args], cwd=ws, env=env, input="1/0\n", capture_output=True, text=True,
                           timeout=600)
     assert done.returncode == code, done.stderr[-2000:]
-    assert json.loads(done.stdout.split()[-1]) == code, done.stdout[-2000:]  # after the console's prompts
+    recorded = json.loads(done.stdout.split()[-1])  # after the console's prompts
+    # before Python 3.12 a script run by -c or -m ends by a frame the exit watch may not see: unknown, never wrong
+    assert recorded == code or (recorded is None and sys.version_info < (3, 12) and how != "file"), done.stdout
 
 
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
