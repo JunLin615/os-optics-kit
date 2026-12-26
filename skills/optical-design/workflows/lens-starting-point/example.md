@@ -1,7 +1,7 @@
 # lens-starting-point: worked example
 
-Recorded with os-optics-lens `main` cfae68c0 (bundled snapshot `a0e70152155f52c3`, 2817 records), os-optics
-`main` 347fb278 and os-optics-kit 0.10.0. `python scripts/lens_workflow_smoke.py NEW_DIR` (kit checkout) reruns
+Recorded with os-optics-lens `main` e1f19c5f (bundled snapshot `85b5c8e42dea04b6`, 2817 records), os-optics
+`main` 62f61c1c and os-optics-kit 0.10.0. `python scripts/lens_workflow_smoke.py NEW_DIR` (kit checkout) reruns
 every step.
 It fails on a failed command or a moved fact of the fixed revisions: chosen record unlisted, its revision,
 SHA-256, step 7-8 results; the reference's revision, publication, members, facts. Collection facts (snapshot,

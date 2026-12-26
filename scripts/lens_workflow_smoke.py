@@ -140,9 +140,9 @@ STABLE = {
     "reference.total_track_mm": Near(125.7864, 1e-3),
     "reference.sampling_wavelengths_nm": [587.72],
 }
-#: facts that depend on the whole collection (snapshot a0e70152155f52c3): a change is reported as drift only
+#: facts that depend on the whole collection (snapshot 85b5c8e42dea04b6): a change is reported as drift only
 VOLATILE = {
-    "lens_snapshot.id": "a0e70152155f52c3",
+    "lens_snapshot.id": "85b5c8e42dea04b6",
     "lens_snapshot.records": 2817,
     "image_circle_records": 5,
     "specification.total": {"evaluated": 944, "MATCH": 0, "UNCONFIRMED": 29, "DOES_NOT_MATCH": 915},

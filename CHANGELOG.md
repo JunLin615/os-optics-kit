@@ -96,6 +96,8 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- `cad export` knows the Engine's component field `medium` (the medium a source's light starts in). Only a source can state it, so it is refused as `NOT_A_LENS`, like `source_model`, instead of failing the field check.
+- The lens starting-point example and its smoke follow os-optics-lens `main`: the reference record `lens-713cf6863c44` is at revision 4 (its evaluation source now sits inside the admitted pupil). Its facts are unchanged; the snapshot holds 2817 records, 5 of which state an image circle.
 - The Viewer's audit page words the Engine's newer ledger and path-end codes in English and Chinese: light in
   untraced diffraction orders (`UNTRACED_DIFFRACTION_ORDERS`), emission not derived (`SOURCE_NOT_DERIVED`), a followed
   diffraction order that does not propagate (`DIFFRACTIVE_ORDER_NONPROPAGATING`) and light that leaves an element
