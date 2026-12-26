@@ -68,7 +68,9 @@ Before any run: the spec, units and every sample's ops are validated, the base P
 json_api.check_project, the ops at zero offset must reproduce the base Project hash (NOMINAL_MISMATCH otherwise), and
 STUDY_DIR/sampling.json (normalized distributions, bounds, seed, generator, numpy version, samples.csv sha256) and
 STUDY_DIR/samples.csv (sample_id, offset and applied value of every parameter) are written with study.json;
---draw-only stops there. Then the plan is written (plan.jsonl, requests/: s0000 nominal and one request per sample).
+--draw-only stops there. A top-level key the tool does not read (a misspelt "yield_target") is not refused: it is
+named in one {"warning": {"code": "SPEC_UNKNOWN_KEYS", ...}} line on stderr and in "spec_warnings" on stdout.
+Then the plan is written (plan.jsonl, requests/: s0000 nominal and one request per sample).
 Execution: the samples are independent; every value is drawn before any run, so --workers N (N worker processes)
 gives the same samples and results as one. --plan-only stops after planning (os-optics-kit study run executes the
 plan, with the plots and report chosen here); --resume continues a planned or interrupted study, and a larger
@@ -117,8 +119,10 @@ from copy import deepcopy
 import csv
 import io
 from pathlib import Path
+import sys
 import time
 
+from . import _output
 from . import workflow_common as wc
 from . import sweep_parameters as sweep
 from . import sensitivity_analysis as sa
@@ -136,6 +140,11 @@ from .study.tolerance_inputs import (
 )
 
 PROG = "os-optics-kit tolerance"
+#: The top-level keys a tolerance spec may hold (module docstring, ``study.tolerance_inputs.normalize_spec``,
+#: ``sensitivity_analysis.resolve_base``); any other is reported (``spec_warning``), never refused, so that a spec
+#: that carries notes of its own still runs.
+SPEC_KEYS = ("description", "base_project", "design", "configuration", "targets", "samples", "seed",
+             "max_evaluations", "value_use", "parameters", "physical_groups", "cohort", "yield_goal", "compensation")
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DRAWN": 0, "REPRODUCED": 0, "MISMATCH": 1, **opts.EXIT_CODES}
 PERCENTILES = (5, 25, 50, 75, 95)
 
@@ -732,6 +741,16 @@ def compact(summary, limit=5):
     return out
 
 
+def spec_warning(spec):
+    """``{"code": "SPEC_UNKNOWN_KEYS", ...}`` for a spec with top-level keys the tool does not read (a misspelt key,
+    or a key of another tool, such as ``yield_target`` for ``yield_goal``: it has no effect), else None."""
+    unknown = sorted(str(key) for key in spec if key not in SPEC_KEYS) if isinstance(spec, dict) else []
+    if not unknown:
+        return None
+    return {"code": "SPEC_UNKNOWN_KEYS", "message": f"the spec has key(s) this tool does not read, which have no "
+            f"effect: {', '.join(unknown)}; known: {', '.join(SPEC_KEYS)}", "unknown": unknown, "known": list(SPEC_KEYS)}
+
+
 def main(argv=None):
     def workflow():
         parser = wc.ArgumentParser(prog=PROG, description=__doc__,
@@ -762,6 +781,9 @@ def main(argv=None):
         if args.spec is None or args.out is None:
             raise wc.WorkflowError("BAD_ARGUMENT", "give SPEC.json and --out STUDY_DIR, or --verify-seed STUDY_DIR")
         spec = wc.read_json(args.spec)
+        warning = spec_warning(spec)
+        if warning is not None:
+            _output.print_json({"warning": warning}, sys.stderr)
         base = wc.read_json(args.base) if args.base else None
         summary = run_tolerance(spec, args.out, base=base, base_path=args.base, spec_dir=args.spec.parent,
                                 overwrite=args.overwrite, seed=args.seed, samples=args.samples,
@@ -769,11 +791,11 @@ def main(argv=None):
                                 plots=not args.no_plots, report=not args.no_report,
                                 compensation=not args.no_compensation, replay_samples=args.replay_samples,
                                 **opts.execution_arguments(args))
-        if summary["status"] in ("DRAWN", *opts.EXIT_CODES):
-            return summary
-        from .study import node as study_node
+        if summary["status"] not in ("DRAWN", *opts.EXIT_CODES):
+            from .study import node as study_node
 
-        return study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
+            summary = study_node.record_planned(args.out, compact(summary))  # a finished study is one design-tree node
+        return {**summary, "spec_warnings": [warning]} if warning is not None else summary
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), EXIT_CODES)
 

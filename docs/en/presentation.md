@@ -263,6 +263,13 @@ poses, sample order and timing); a playback also writes `data.json` with the val
 cached, so a rebuild that changes only text, language or labels re-encodes the frames without capturing
 them again.
 
+A GIF holds 256 colours per frame. Its palette is a median cut, which keeps the light-grey rims of elements on a
+white background. The trade-off: rare saturated colours, such as the antialiased edges of thin rays, can shift by
+up to about 100 levels in one channel, and GIF files are larger (about 40 % for the scenes compared when the cut was
+chosen) than with the fast octree it replaced. A k-means refinement of the palette roughly halves that edge error
+but takes about ten times as long per frame (about 2 s for a 1920 x 1080 frame), so it is not used. Use the MP4 when
+colour fidelity of thin rays matters.
+
 To replay a sequence with a new theme, copy it next to `presentation.json` and point the asset at it:
 
 ```bash

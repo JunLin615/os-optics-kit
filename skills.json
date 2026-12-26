@@ -312,7 +312,7 @@
         "guides/infrared/thermal-focus.md"
       ],
       "tokens": 690,
-      "sha256": "2ddf1f5b0a2f59a9f6ce25ce678b911c360da133afb9c92e4297b984c7e2ac9f"
+      "sha256": "1df27618c82917013fa8cf510a009f8e3926e9648122280a41807f28b3aef66c"
     },
     {
       "name": "jobs",
@@ -744,7 +744,7 @@
     },
     {
       "path": "guides/infrared.md",
-      "sha256": "2ddf1f5b0a2f59a9f6ce25ce678b911c360da133afb9c92e4297b984c7e2ac9f",
+      "sha256": "1df27618c82917013fa8cf510a009f8e3926e9648122280a41807f28b3aef66c",
       "tokens": 690
     },
     {
@@ -754,8 +754,8 @@
     },
     {
       "path": "guides/infrared/cold-stop.md",
-      "sha256": "ec32786ec58e957d21a312b0c0d9ce5ea43077c0226ce34a2ff59e601dbfebde",
-      "tokens": 572
+      "sha256": "c92f17d9c9cf0d461b968daac4b5d19cad9cac271bd16390063e7cff5a3eb6b1",
+      "tokens": 631
     },
     {
       "path": "guides/infrared/materials.md",

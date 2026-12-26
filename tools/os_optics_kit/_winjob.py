@@ -85,9 +85,10 @@ def kill_with_this_process(proc: subprocess.Popen[Any]) -> Job | None:
     in the job: call it once the child has ended."""
     if sys.platform != "win32":
         return None
-    import ctypes
-
+    job: Job | None = None
     try:
+        import ctypes
+
         kernel32 = _kernel32()
         handle = kernel32.CreateJobObjectW(None, None)  # no security attributes: not inheritable
         if not handle:
@@ -100,5 +101,12 @@ def kill_with_this_process(proc: subprocess.Popen[Any]) -> Job | None:
             job.close()  # the child is not in it: closing ends nothing
             return None
         return job
-    except (AttributeError, OSError, ValueError):
+    except Exception:  # noqa: BLE001 - e.g. ctypes.ArgumentError, which is no OSError: the child then lives on its own
+        # Assigning the child is the last call that can fail, so a job made here holds no process: closing it ends
+        # nothing and only frees the handle.
+        if job is not None:
+            try:
+                job.close()
+            except Exception:  # noqa: BLE001 - a handle that cannot be closed is freed when this process ends
+                pass
         return None

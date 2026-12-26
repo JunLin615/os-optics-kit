@@ -25,6 +25,7 @@ import threading
 from unittest import mock
 
 from tests import test_viewer_browser as vb
+from tests.workflow_fixtures import requires_engine
 
 ROOT = vb.ROOT
 _INSPECT_LINKS = "a.vt-audit, a.dt-open"
@@ -952,6 +953,7 @@ _CODES_JS = """() => { const all = q => Array.from(document.querySelectorAll(q))
     over: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }"""
 
 
+@requires_engine
 def test_the_audit_page_words_the_engines_codes_and_keeps_them_exact(tmp_path):
     """The audit page of a lens whose surface reflections are not traced: every notice, every way the Engine books
     power or ends a path, and every target issue reads as words in English and in Chinese, with the exact code beside
