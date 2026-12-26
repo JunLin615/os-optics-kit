@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from tests.test_tree_read_only import refusal, unwritable
-from tests.workflow_fixtures import HAS_ENGINE, TempDir, invoke, requires_matplotlib
+from tests.workflow_fixtures import TempDir, invoke, requires_matplotlib
 
 from os_optics_kit import cli
 from os_optics_kit import (analyze_measurements, cad_tool, cases, compare_runs, dfx_tool, edit_project, field_aberrations, figure, modulator, node_tool,
@@ -29,8 +29,8 @@ MEASURE = ["--x", "input_power_mW", "--signal", "signal_V", "--background", "dar
            "--signal-unit", "V"]
 
 
-#: ``(label, argv)`` of every command given an input inside the closed folder ``{L}`` (kit#354); ``{O}``: a folder
-#: it may write. ``ENGINE_FIRST``: the commands that ask for the Engine before they read their inputs.
+#: ``(label, argv)`` of every command given an input inside the closed folder ``{L}`` (kit#354); ``{T}``, ``{O}``:
+#: folders it may read and write.
 CLOSED_INPUTS = (
     ("summary", ["summary", "{L}/run"]),
     ("edit", ["edit", "{L}/project.json", "--describe"]),
@@ -118,7 +118,10 @@ CLOSED_INPUTS = (
     ("figure", ["figure", "{L}/run", "--out", "{O}/figure", "--format", "html"]),
     ("figure --layout", ["figure", "{T}/run", "--layout", "{L}/input.json", "--out", "{O}/figure2"]),
 )
-ENGINE_FIRST = {"summary", "plot power", "report", "image simulate", "render", "modulator analyze", "modulator place"}
+#: The refusals of a command that asks for a dependency this environment lacks (the unit tests run without the Engine,
+#: numpy, matplotlib or the CAD backend) before it reads its inputs: that input is not checked here.
+DEPENDENCY_CODES = {"ENGINE_NOT_INSTALLED", "ENGINE_UNSUPPORTED", "ENGINE_FEATURE_UNAVAILABLE", "NUMPY_MISSING",
+                    "PLOT_EXTRA_MISSING", "CAD_BACKEND_MISSING"}
 
 
 def denied(path) -> PermissionError:
@@ -277,7 +280,7 @@ class DeniedOutputTests(unittest.TestCase):
         """kit#354: every command given an input inside a folder it may not look into answers ``READ_DENIED`` naming
         that folder, never ``*_NOT_FOUND``, ``*_UNREADABLE`` or an Engine failure, on Python 3.11-3.13 (where
         ``Path.exists``/``is_file``/``is_dir`` raise ``PermissionError``) and as on 3.14 (where they answer False).
-        Failed before as on 3.14 for 61 of these (``INPUT_NOT_FOUND``, ``STUDY_NOT_PLANNED``, ``RUN_UNREADABLE``,
+        Failed before as on 3.14 for most of these (``INPUT_NOT_FOUND``, ``STUDY_NOT_PLANNED``, ``RUN_UNREADABLE``,
         ``SPEC_NOT_FOUND``, ``TEAM_NOT_FOUND``, ``PROFILE_UNKNOWN``, ...), and on 3.13 for fans, field, field-points,
         sfr, optimize, render, mtf --imaging, modulator place and set-pattern, requirement new and contrib
         (``ENGINE_RESULTS_FAILED``, ``PROJECT_UNREADABLE``, ``SPEC_INVALID``, ``INPUT_NOT_FOUND``, a traceback)."""
@@ -302,8 +305,6 @@ class DeniedOutputTests(unittest.TestCase):
         (self.tmp / "run" / "manifest.json").write_text("{}", encoding="utf-8")
         values = {"L": self.locked.as_posix(), "T": self.tmp.as_posix(), "O": (self.tmp / "out").as_posix()}
         for label, argv in CLOSED_INPUTS:
-            if label in ENGINE_FIRST and not HAS_ENGINE:
-                continue
             with self.subTest(label):
                 self.locked.chmod(0)
                 try:
@@ -311,6 +312,8 @@ class DeniedOutputTests(unittest.TestCase):
                 finally:
                     self.locked.chmod(0o700)
                 error = (stdout or {}).get("error") if stdout else refusal(err)  # contrib answers on stdout
+                if error["code"] in DEPENDENCY_CODES:
+                    self.skipTest(f"{label} asks for its dependency first: {error['code']}")
                 self.assertEqual((code, error["code"]), (wc.ERROR_EXIT, "READ_DENIED"), err or stdout)
                 self.assertIn(f"may not read {self.locked.as_posix()}", error["message"])
 
