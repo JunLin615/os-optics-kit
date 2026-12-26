@@ -66,6 +66,13 @@ that are not in a release yet come first, under "Unreleased".
   320 × 256, 15 µm detector, CSH 20 mm before the focal plane, behind a warm Si window and a cold-filter substrate.
   The entrance pupil is the stop's image (`system_aperture` `FLOAT_BY_STOP`, Ø49.8 mm), every field fills the stop,
   and `results imaging` measures the full cone (image-space NA 0.239-0.242). Supersedes #49 (#47).
+- Embedded Viewer pages announce `context` in `os-optics.ready`. After the workbench sends
+  `os-optics.context {context_id}`, every `os-optics.selection` carries that `context_id`, so a workbench that shares
+  one Viewer between conversations can refuse a selection made for an earlier focus. Nothing changes for a workbench
+  that never sends it. (#328)
+- The embedded Live page announces `scope-choice`: an `os-optics.select` with `user_choice: true` says that the viewer
+  chose the scope in the workbench just now, so it replaces the page's own scope choice even when it names the same
+  scope as before. The workbench's header can then follow the page's echoed `scope`. (#329)
 
 ### Changed
 
@@ -125,6 +132,10 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Live page, **Recompute in the app**: a request stays open across a new challenge or a passing end of the
+  authentication by the same workbench, so its final status is still shown. A workbench that asks the viewer to confirm
+  first may answer `confirming`: the card then asks to confirm in the app and waits, instead of saying after 10 s that
+  the app did not answer. (#364)
 - The Viewer words every issue code of the Engine's `ErrorCode` (139 on Engine 0.19.0) in English and Chinese, in the
   targets table beside a result's codes; it showed most of them as the bare code. Each phrase follows the code's
   definition in the Engine, and a test fails when the Engine adds a code without words in both languages. (#355)

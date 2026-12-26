@@ -67,6 +67,7 @@
   var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
   var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
   var HOST_ANSWER_S = 10;     // a workbench asked to recompute says within this many seconds whether it started
+  var HOST_CONFIRM_S = 600;   // or, when it asks the viewer to confirm first ('confirming'), within this many after that
   var HOST_RUN_S = 120;       // and a run it started appears within this many seconds, else the button opens again
   var WORD_ROOM = 28;         // a name shortened before the seat's word keeps this much (px), else it steps aside
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
@@ -167,6 +168,7 @@
   // state, and for "refused" by its reason
   var HOST_SAID = {
     'sent': 'Asking the app to recompute…',
+    'confirming': 'Confirm the recomputation in the app to start it.',
     'started': 'The app is recomputing. The new run appears here when it starts; this record stays as it is.',
     'finished': 'The app has finished recomputing.',
     'failed': 'The recomputation failed in the app. This record stays as it is: try again, or copy the command.',
@@ -756,15 +758,16 @@
     if (!ask || !ask.id || ask.id !== d.request_id) return;
     ask.state = d.state; ask.reason = d.reason || null; ask.message = d.message || ''; ask.since = null;
   };
-  // the bridge forgot every request it sent (a new authentication or its end, which a timed-out config check also
-  // brings): no answer to them comes any more. An ask the workbench may still be running ('sent', 'started') becomes
+  // the bridge forgot every request it sent (the Viewer's instance changed, or another host proved itself; a new
+  // challenge by the same host keeps them): no answer to them comes any more. An ask the workbench may still be
+  // running ('sent', 'confirming', 'started') becomes
   // 'reset': the card says the app may still be recomputing and keeps the button, so that a press is the viewer's
   // informed choice; the asks that had ended are forgotten
   Panels.prototype.resetAsks = function () {
     var asks = this.asks, kept = Object.create(null);
     Object.keys(asks).forEach(function (k) {
       var ask = asks[k];
-      if (ask.state === 'sent' || ask.state === 'started')
+      if (ask.state === 'sent' || ask.state === 'confirming' || ask.state === 'started')
         kept[k] = { id: null, state: 'reset', at: ask.at, since: null, reason: null, message: '', after: ask.after };
     });
     this.asks = kept;
@@ -791,10 +794,12 @@
     if (!ask) return null;
     if (ask.at === null) ask.at = t;
     if (ask.since === null) ask.since = t;   // when its last word was heard
-    var open = ask.state === 'sent' || ask.state === 'started' || ask.state === 'reset';
+    var open = ask.state === 'sent' || ask.state === 'confirming' || ask.state === 'started' || ask.state === 'reset';
     var newer = !!again && again.n > ask.after;
     if (open && newer && !this.ctx.isRunning(again)) ask.state = 'finished';
     else if (ask.state === 'sent' && t - ask.at > HOST_ANSWER_S) ask.state = 'silent';
+    // the app asks the viewer to confirm: no answer is due while its dialog is open (but not for ever)
+    else if (ask.state === 'confirming' && t - ask.since > HOST_CONFIRM_S) ask.state = 'silent';
     // started, and no run of it in all that time: the button opens again
     else if (ask.state === 'started' && !newer && t - ask.since > HOST_RUN_S) ask.state = 'lost';
     return ask;
@@ -817,7 +822,7 @@
       var said = hostSaid(host.ask);
       if (said) box.appendChild(el('p', 'f-host-said', said));
       if (host.ask && host.ask.message) box.appendChild(el('p', 'f-host-msg', host.ask.message));
-      var busy = !!host.ask && (host.ask.state === 'sent' || host.ask.state === 'started');
+      var busy = !!host.ask && (host.ask.state === 'sent' || host.ask.state === 'confirming' || host.ask.state === 'started');
       var go = el('button', 'f-host', LT('Recompute in the app'));
       go.type = 'button';
       go.disabled = busy;

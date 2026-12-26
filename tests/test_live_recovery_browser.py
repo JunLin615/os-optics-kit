@@ -227,7 +227,8 @@ def test_a_workbench_that_runs_recomputations_is_asked_and_its_answer_shown(brow
     """A workbench whose challenge lists the action is offered "Recompute in the app" beside the command: the press sends
     it the very arguments of the command shown, its refusal is said with the next step (the command stays), and a
     started recomputation closes the button until the new run, a record of its own, has a current result and is one
-    press away; the Figure entry opens for the new run only."""
+    press away; the Figure entry opens for the new run only. A host that asks the viewer to confirm first is waited
+    for, and a new challenge by it meanwhile keeps the request (#364)."""
     channel = tmp_path / "ws" / "channel"
     project = vb._live_project(tmp_path / "ws" / "lens.json", 0.001)
     _stale(channel, project, tmp_path / "ws" / "old")
@@ -272,6 +273,14 @@ def test_a_workbench_that_runs_recomputations_is_asked_and_its_answer_shown(brow
         ask = _host_asks(s)[1]
         card = _card(frame, "stale/1", "c.host && c.host[0]")
         assert card["host"] == [True, "Asking the app to recompute…", None], card
+        # the workbench asks the viewer to confirm first: the card waits for it, the button closed (#364)
+        s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "confirming"})
+        card = _card(frame, "stale/1", "c.host && c.host[1] === 'Confirm the recomputation in the app to start it.'")
+        assert card["host"][0] is True, card
+        # and challenges again while its dialog is open: the request stays, and its answers are still taken
+        s.page.evaluate("m => window.toViewer(m)", {**vb._challenge(vb._nonce(), identity), "actions": ["recompute"]})
+        s.page.wait_for_function("() => window.__msgs.filter(m => m.fromViewer && m.data.type === 'os-optics.ready')"
+                                 ".length === 3", timeout=10000)
         s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "started"})
         # (the card is drawn again on the next frame: waited for by its words, as the closed button held before too)
         card = _card(frame, "stale/1", "c.host && c.host[1] && c.host[1].startsWith('The app is recomputing.')")

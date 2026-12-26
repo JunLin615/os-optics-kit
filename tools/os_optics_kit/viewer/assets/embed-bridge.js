@@ -11,16 +11,24 @@
  *   viewer -> parent  os-optics.ready          {v: 1, instance_id, page, capabilities?}   after the proof
  *   parent -> viewer  os-optics.select | os-optics.insets | os-optics.theme        only once authenticated
  *                     (select: {node_id?, branch?, context?, case?, attempt?, auto?, session?, lineage?, design?,
- *                      scope?})
+ *                      scope?, user_choice?})
+ *   parent -> viewer  os-optics.context        {v: 1, context_id, ...}             only once authenticated
  *   parent -> viewer  os-optics.locale         {v: 1, instance_id, locale}         only once authenticated
  *   parent -> viewer  os-optics.example.show   {v: 1, case?}                       only once authenticated
  *   parent -> viewer  os-optics.layout         {v: 1, layout}                      only once authenticated
- *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ...}      only once authenticated
+ *   viewer -> parent  os-optics.selection      {v: 1, instance_id, page, ..., context_id?}   only once authenticated
  *   viewer -> parent  os-optics.download       {v: 1, instance_id, filename, mime, data}   only once authenticated
  *   viewer -> parent  os-optics.recompute      {v: 1, instance_id, request_id, attempt, case, argv, command, run_dir}
  *                                                                                  only once authenticated
  *   parent -> viewer  os-optics.recompute.status {v: 1, instance_id?, request_id, state, reason?, message?}
  *                                                                                  only once authenticated
+ *
+ * Every page announces "context": a host that shares one Viewer between several focused conversations sends
+ * os-optics.context {context_id} (a string of 1 to 128 printable ASCII characters, no spaces; anything else in the
+ * message is the host's and not read) whenever its focus changes, and every os-optics.selection after it carries that
+ * `context_id`, so the host can refuse a selection made for an earlier focus. The id belongs to the authentication it
+ * was received in: a new challenge, or the end of the authentication, forgets it (the host sends it again after the
+ * proof). A host that never sends os-optics.context gets selections without `context_id`, as before.
  *
  * Capabilities: the Live page announces "examples" in `capabilities` in its ready (sent once the page's scripts have
  * run): it then shows a bundled, catalog-free example design on os-optics.example.show (`case`: a bundled case name;
@@ -57,6 +65,10 @@
  * (live.js chooseScope, setOnly, openRequirement): those choices stay while the host's selects name the conversation,
  * design and scope they named before, and end when one of them changes; the echoed `scope` state follows what the page
  * shows ("workspace" for the workspace scope and for a requirement opened from its cards).
+ * The Live page also announces "scope-choice": a select that names the scope (any of `session`, `design`, `scope`) with
+ * `user_choice: true` says that the viewer chose it in the host just now (the workbench header's own scope menu), so it
+ * replaces the page's own choices even when it names the same conversation, design and scope as before. Without it (or
+ * with any other value) the page keeps its own choices as above.
  * The Live page's ready also names the example os-optics.example.show without a `case` opens:
  * `example: {name, title, title_zh}` (the Viewer's default of /api/examples; omitted when it has none), so the host can
  * describe the very example it offers.
@@ -84,14 +96,18 @@
  * host's log) and `run_dir` (the new attempt's run directory). The bridge reads argv from its own server's recompute
  * route (/api/live/cases/<case>/attempts/<n>/recompute), never from the page. The host answers with
  * os-optics.recompute.status naming that `request_id`: `state` "started" (the run began), "refused" (it did not
- * start it), "failed" (it began and did not finish) or "finished"; an optional `reason` code ([A-Z][A-Z0-9_]{0,63}:
+ * start it), "failed" (it began and did not finish) or "finished", and before any of them, optionally, "confirming"
+ * (the host asks the viewer to confirm first: the page waits for it instead of saying after 10 s that the app did not
+ * answer; an older page ignores it); an optional `reason` code ([A-Z][A-Z0-9_]{0,63}:
  * WORKSPACE_READ_ONLY, BUSY, DECLINED, KIT_UNAVAILABLE or another) and `message` (at most 300 characters, shown as
  * text). A status for an id this page did not send (or after its final state) is ignored, and so is one with another
- * state or for a request sent before the latest challenge (a new challenge, or the end of the authentication, which a
- * timed-out config check also brings, forgets them: the window event "os-optics:recompute-reset"; the card then says
- * the app may still be recomputing and keeps its button, live-panels.js resetAsks); the page hears the rest as the window event "os-optics:recompute-status" {detail: {request_id, attempt,
- * state, reason, message}}. Without the host action (an older host, a standalone page) the page offers the copyable
- * command only, as before.
+ * state. The requests stay across a new challenge and a passing end of the authentication (a timed-out config check):
+ * once the same origin proves itself again, its statuses for them are taken (none is taken in between, while the page
+ * is not authenticated: a host should send them after the proof). They are forgotten only when the instance changes or
+ * another origin proves itself: the window event "os-optics:recompute-reset"; the card then says the app may still be
+ * recomputing and keeps its button, live-panels.js resetAsks. The page hears the rest as the window event
+ * "os-optics:recompute-status" {detail: {request_id, attempt, state, reason, message}}. Without the host action (an
+ * older host, a standalone page) the page offers the copyable command only, as before.
  *
  * Inside the Live page's own Inspect overlay (live-inspect.js: a same-origin frame of /audit) the bridge stays inert:
  * that frame's parent is the Live page, not the workbench, and the workbench never addresses it.
@@ -110,7 +126,7 @@
   try { if (window.parent.location.origin === location.origin) return; } catch (e) { /* cross-origin: the workbench */ }
   var V = 1, NONCE = /^[A-Za-z0-9_-]{43,342}$/, MAX_QUEUE = 16, SELECTION_POLL_MS = 400, CONFIG_POLL_MS = 1000, CONFIG_TIMEOUT_MS = 10000;
   var cfg = null, queue = [], parentOrigin = null, authed = false, hostZip = false, hostRecompute = false, challengeSeq = 0,
-    lastSelection = '';
+    lastSelection = '', contextId = null, asksOrigin = null;
   var outbox = Promise.resolve();
   function pageKind() { return window.__live ? 'live' : (location.pathname === '/audit' ? 'audit' : 'classic'); }
 
@@ -127,7 +143,13 @@
     for (var i = 0; i < cfg.parent_origins.length; i++) if (matches(origin, cfg.parent_origins[i])) return true;
     return false;
   }
-  function deauth() { authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; dropAsks(); }
+  // `lost`: the instance that proved itself is gone (a restart behind the page): its recompute requests are answered
+  // no more. Any other end (a failed or timed-out config check) keeps them for the next authentication by the same
+  // origin (onChallenge)
+  function deauth(lost) {
+    authed = false; parentOrigin = null; challengeSeq++; lastSelection = ''; contextId = null;
+    if (lost) dropAsks();
+  }
   // the authentication of this page holds only while its server is still the instance that proved itself
   // `fresh`: only an answer to a request started after this call counts (a message re-checks the instance after it
   // was queued, never on an answer that was already on its way). A config that names another instance always ends
@@ -137,7 +159,7 @@
     var check = fresh ? freshConfig() : loadConfig();
     return check.then(function (c) {
       if (!c) { if (seq === challengeSeq) deauth(); return false; }  // a busy server's error answer is a failure
-      if (c.instance_id !== cfg.instance_id) { deauth(); return false; }
+      if (c.instance_id !== cfg.instance_id) { deauth(true); return false; }
       return true;
     }, function () { if (seq === challengeSeq) deauth(); return false; });
   }
@@ -165,9 +187,9 @@
   function capabilities() {
     var caps = exampleApi() ? ['examples'] : [];
     if (window.__live) caps.push('layout');
-    if (window.__live && typeof window.__live.scopeTo === 'function') caps.push('scope', 'design-scope');
+    if (window.__live && typeof window.__live.scopeTo === 'function') caps.push('scope', 'design-scope', 'scope-choice');
     if (window.__live) caps.push('recompute');
-    caps.push('download');
+    caps.push('download', 'context');
     return caps;
   }
   // the example os-optics.example.show without a case opens (the Viewer's default): {name, title, title_zh} or null
@@ -204,7 +226,9 @@
   // ------------------------------------------------------------------------------------------- authentication
   function onChallenge(e, d) {
     if (d.v !== V || typeof d.nonce !== 'string' || !NONCE.test(d.nonce) || d.instance_id !== cfg.instance_id) return;
-    authed = false; parentOrigin = null; dropAsks();   // a new authentication: nothing earlier is answered in it
+    // a new authentication: until its proof nothing is taken. The recompute requests sent in an earlier one stay while
+    // the same origin proves itself again (the instance is this page's own: a challenge naming another is ignored above)
+    authed = false; parentOrigin = null; contextId = null;
     var seq = ++challengeSeq, origin = e.origin, nonce = d.nonce;
     var zip = Array.isArray(d.downloads) && d.downloads.indexOf('zip') >= 0;
     var rerun = Array.isArray(d.actions) && d.actions.indexOf('recompute') >= 0;
@@ -213,6 +237,7 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (p) {
         if (!p || seq !== challengeSeq || p.nonce !== nonce || p.instance_id !== cfg.instance_id) return;
+        if (asksOrigin !== null && asksOrigin !== origin) dropAsks();   // another host: it never had them
         window.parent.postMessage({type: 'os-optics.auth.proof', v: V, nonce: nonce, instance_id: p.instance_id,
                                    proof: p.proof}, origin);
         parentOrigin = origin; authed = true; hostZip = zip; hostRecompute = rerun; lastSelection = '';  // after the proof: this seq's authentication
@@ -255,6 +280,8 @@
       var info = {session: detail.session, lineage: lineage};
       if (has('design')) info.design = detail.design;
       if (has('scope') && detail.scope) info.scope = detail.scope;
+      // the viewer chose this scope in the host just now (capability "scope-choice"): it replaces the page's own choice
+      if (d.user_choice === true) info.userChoice = true;
       L.scopeTo(info);
     }
     // a selection of the project's own (a node, an attempt, a case or AUTO) ends an example on show; the focus context
@@ -308,6 +335,16 @@
     emit('os-optics:layout', {layout: d.layout});
     document.documentElement.setAttribute('data-os-optics-layout', d.layout);
   }
+  // the host's focus context (capability "context"): its id is echoed in every selection from now on, so the host can tell
+  // a selection made for an earlier focus from one made for this one. Only the id is kept; the rest is the host's
+  var CONTEXT_ID = /^[\x21-\x7e]{1,128}$/;
+  function onContext(d) {
+    if (typeof d.context_id !== 'string' || !CONTEXT_ID.test(d.context_id)) return;
+    if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
+    contextId = d.context_id;
+    emit('os-optics:context', {context_id: contextId});
+    pollSelection();   // the current selection, for this context, at once
+  }
   function onLocale(d) {
     if (d.locale !== 'en' && d.locale !== 'zh-CN') return;
     if (window.OSOPrefs) window.OSOPrefs.locale.host(d.locale);
@@ -330,6 +367,9 @@
     return {page: pageKind(), stream: m ? decodeURIComponent(m[1]) : null, node_id: n ? decodeURIComponent(n[1]) : null};
   }
   function sendSelection(sel) {
+    // the host's latest focus context, never a page part's own
+    delete sel.context_id;
+    if (contextId !== null) sel.context_id = contextId;
     var key = JSON.stringify(sel);
     if (key === lastSelection) return;
     lastSelection = key;
@@ -421,7 +461,8 @@
   // ------------------------------------------------------------------------------------------- recompute, by the host
   // the host runs a recomputation the viewer asked for (Live page, a host whose challenge lists the action)
   var REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/, REASON = /^[A-Z][A-Z0-9_]{0,63}$/, ARGV_MAX = 64, ARG_MAX = 4096;
-  var RECOMPUTE_STATES = ['started', 'refused', 'failed', 'finished'], asks = Object.create(null);
+  var RECOMPUTE_STATES = ['confirming', 'started', 'refused', 'failed', 'finished'], RECOMPUTE_OPEN = ['confirming', 'started'];
+  var asks = Object.create(null);
   function recomputeAvailable() { return authed && !!parentOrigin && hostRecompute && !!window.__live; }
   function requestId() {
     var b = new Uint8Array(12), out = 'r';
@@ -441,26 +482,28 @@
     var cut = typeof key === 'string' ? key.lastIndexOf('/') : -1;
     var caseKey = cut > 0 ? key.slice(0, cut) : '', n = cut > 0 ? key.slice(cut + 1) : '';
     if (!recomputeAvailable() || !caseKey || caseKey.length > 300 || !/^[1-9][0-9]{0,8}$/.test(n)) return Promise.resolve(null);
-    var seq = challengeSeq;
+    var origin = parentOrigin;
     return fetch('/api/live/cases/' + encodeURIComponent(caseKey) + '/attempts/' + n + '/recompute',
                  {credentials: 'same-origin', cache: 'no-store', redirect: 'error'})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (doc) {
         var argv = doc && runArgs(doc.argv);
         if (!argv || typeof doc.command !== 'string' || typeof doc.run_dir !== 'string') return null;
-        if (seq !== challengeSeq || !recomputeAvailable()) return null;
+        // still the host it was asked for (a new challenge by the same origin in between is the same host)
+        if (!recomputeAvailable() || parentOrigin !== origin) return null;
         var id = requestId();
-        asks[id] = key;
+        asks[id] = key; asksOrigin = origin;
         post('os-optics.recompute', {request_id: id, attempt: key, 'case': caseKey, argv: argv, command: doc.command,
                                      run_dir: doc.run_dir});
         return id;
       }, function () { return null; });
   }
-  // an authentication ended or began again: the requests sent in it are answered no more, and the page forgets them
+  // the host the requests were sent to is gone (the instance changed, or another origin proved itself): they are
+  // answered no more, and the page forgets them
   function dropAsks() {
     var had = false;
     for (var k in asks) { had = true; break; }
-    asks = Object.create(null);
+    asks = Object.create(null); asksOrigin = null;
     if (had) emit('os-optics:recompute-reset', {});
   }
   function onRecomputeStatus(d) {
@@ -469,7 +512,7 @@
     if (d.instance_id !== undefined && d.instance_id !== cfg.instance_id) return;
     if (RECOMPUTE_STATES.indexOf(d.state) < 0) return;
     var key = asks[id];
-    if (d.state !== 'started') delete asks[id];   // a final state: nothing more is taken for it
+    if (RECOMPUTE_OPEN.indexOf(d.state) < 0) delete asks[id];   // a final state: nothing more is taken for it
     emit('os-optics:recompute-status', {request_id: id, attempt: key, state: d.state,
                                          reason: typeof d.reason === 'string' && REASON.test(d.reason) ? d.reason : null,
                                          message: str(d.message)});
@@ -489,6 +532,7 @@
     else if (d.type === 'os-optics.example.show') onExample(d);
     else if (d.type === 'os-optics.layout') onLayout(d);
     else if (d.type === 'os-optics.recompute.status') onRecomputeStatus(d);
+    else if (d.type === 'os-optics.context') onContext(d);
   }
   window.addEventListener('message', function (e) {
     if (cfg) handle(e);

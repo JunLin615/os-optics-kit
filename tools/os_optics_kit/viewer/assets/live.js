@@ -631,7 +631,8 @@
   // `away`), except the case on the stage (a reference the host or the viewer holds).
   // The viewer's own choices (chooseScope, setOnly, openRequirement): the scope, the filter and a requirement opened
   // from the workspace's cards. They last until the host names another conversation, requirement, scope or filter
-  // than it did before: then the host's message decides again.
+  // than it did before, or says that the viewer chose the scope in the host just now (os-optics.select
+  // {user_choice: true}, capability "scope-choice": scopeTo {userChoice: true}): then the host's message decides again.
   // Any change of the scope key (session, requirement, mode) resets everything the page showed for the previous one:
   // AUTO, pins, the cases AUTO showed, the featured attempt's view, the recent benches, the cached benches, the
   // version tree, the Earlier picker, the Inspect overlay and the design tree (live-tree.js: its own nodes, selection,
@@ -847,7 +848,7 @@
     if (mode === 'workspace' && browsed !== null) { mode = 'design'; design = browsed; }
     return { session: session, lineage: lineage, design: design, mode: mode };
   }
-  // the host's conversation (embed-bridge.js): {session, lineage?, design?, scope?}; a new scope key starts on AUTO (a
+  // the host's conversation (embed-bridge.js): {session, lineage?, design?, scope?, userChoice?}; a new scope key starts on AUTO (a
   // hold or pin made for another one is not carried over). A message naming neither a session nor a design or scope
   // changes nothing; a new session that names no design leaves the requirement's scope (its binding is the
   // conversation's)
@@ -871,10 +872,11 @@
     if (mode === 'conversation' && design) { mode = 'design'; only = true; }
     if (mode === 'design' && !design) mode = 'conversation';
     if (mode === 'conversation' && session === null) mode = 'off';
-    // the viewer's own choices stay while the host asks for what it asked before
+    // the viewer's own choices stay while the host asks for what it asked before, unless the viewer chose this in the
+    // host just now (userChoice: the host's own scope control)
     var hostSame = mode === host.mode && design === host.design && only === host.only && session === scope.session;
     host = { mode: mode, design: design, only: only };
-    if (!hostSame) { chosenMode = null; chosenOnly = null; browsed = null; }
+    if (!hostSame || info.userChoice === true) { chosenMode = null; chosenOnly = null; browsed = null; }
     return applyScope(resolved(session, lineage));
   }
   // the viewer's own choice of scope (the scope control); null or the host's mode: back to the host's. 'conversation'
