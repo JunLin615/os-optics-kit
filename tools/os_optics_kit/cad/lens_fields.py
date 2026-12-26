@@ -144,6 +144,8 @@ FIELDS: dict[str, dict[str, Rule]] = {
         "retained_dofs": _stated(_PLACEMENT),
         "source_model": _refused("NOT_A_LENS"),
         "modulator_pattern": _refused("NOT_A_LENS"),
+        # (the medium a source's light starts in: the Engine lets only an optical_role "source" component state one)
+        "medium": _refused("NOT_A_LENS"),
     },
 }
 

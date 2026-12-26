@@ -15,7 +15,7 @@ Every command's output is kept in OUT_DIR/steps/ and listed in OUT_DIR/transcrip
 Two kinds of quoted facts:
 
 - STABLE: facts of fixed record revisions (the chosen record's revision 1 and its native Project bytes, the
-  reference's revision 3) and what the engine and kit compute from those bytes. A different value fails the run.
+  reference's revision 4) and what the engine and kit compute from those bytes. A different value fails the run.
 - VOLATILE: facts that depend on the whole collection (snapshot, search totals, the chosen record's rank and outcome,
   the listed candidates, the compared rows). A different value is reported in `drift`; it does not fail the run.
 
@@ -41,7 +41,7 @@ import time
 CHOSEN = "lens-42d6d39d6c43"  # 35 mm f/1 full-frame retrofocus lens
 CHOSEN_SHA256 = "f8aac8295255fba6a150247ef5260e8b8372631fda1c5cb3c9fbc77efda4150c"
 REFERENCE = "lens-713cf6863c44"  # 35.06 mm f/1.24 full-frame wide angle (US20250258361A1, Numerical Example 3)
-REFERENCE_SHA256 = "b21a13dda10b81b3d2eb59048a6e7573b8397cdfc1605f55d12d5ff6b6a5d304"
+REFERENCE_SHA256 = "9a2c1413d6c7db24b0b3f82cabf3798b7535406f682909a4f228a3cc5e7116e1"
 COMPARED = (CHOSEN, "lens-a121a83626ae", "lens-6748f12b47ea", "lens-fe4a8c8dea8c")
 #: the PEP 639 license file of the os-optics-lens distribution that names each record's attribution and notices
 ATTRIBUTIONS = "licenses/attributions.json"
@@ -127,7 +127,7 @@ STABLE = {
     "edit.describe_ids": ["Objective", "AxialSource", "Sensor"],
     "targets.focus_d": "MET",
     "targets.focus_d_value_mm": AtMost(0.05),
-    "reference.revision": 3,
+    "reference.revision": 4,
     "reference.publication": "US20250258361A1",
     "reference.original_reference": {"type": "patent", "reference": "US20250258361A1",
                                      "locator": "Numerical Example 3"},
@@ -140,11 +140,11 @@ STABLE = {
     "reference.total_track_mm": Near(125.7864, 1e-3),
     "reference.sampling_wavelengths_nm": [587.72],
 }
-#: facts that depend on the whole collection (snapshot ffcd27bef4b16065): a change is reported as drift only
+#: facts that depend on the whole collection (snapshot a0e70152155f52c3): a change is reported as drift only
 VOLATILE = {
-    "lens_snapshot.id": "ffcd27bef4b16065",
-    "lens_snapshot.records": 2803,
-    "image_circle_records": 2,
+    "lens_snapshot.id": "a0e70152155f52c3",
+    "lens_snapshot.records": 2817,
+    "image_circle_records": 5,
     "specification.total": {"evaluated": 944, "MATCH": 0, "UNCONFIRMED": 29, "DOES_NOT_MATCH": 915},
     "starting_point.total": {"evaluated": 944, "MATCH": 5, "UNCONFIRMED": 3, "DOES_NOT_MATCH": 0,
                              "hard_shortfall": 936},
