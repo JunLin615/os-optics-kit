@@ -729,6 +729,11 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 }
 .f-help button:hover { border-color: currentColor; }
 .f-help button:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
+.f-help button:disabled { cursor: default; opacity: .55; }
+.f-help button:disabled:hover { border-color: var(--line); }
+/* the workbench's recomputation: its button ahead of the command, which stays for a terminal or the assistant */
+.f-help button.f-host, .f-help button.f-show { display: block; margin: 0 0 8px; color: var(--ink); border-color: var(--ink-3); }
+.f-help .f-host-msg { font-family: var(--mono); font-size: 11px; color: var(--ink-2); overflow-wrap: anywhere; }
 .f-spots { display: flex; gap: 6px; margin-top: 14px; }
 .f-spots .cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .f-spots canvas { border-radius: 50%; background: var(--spot-bg); }

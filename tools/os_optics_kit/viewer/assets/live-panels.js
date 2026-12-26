@@ -66,6 +66,8 @@
   var WAIT_S = 180;           // and rests from this many on
   var PENDING_S = 5;          // a result still being checked this many seconds after its run says so
   var RERUN_ASK_S = 3;        // the command that recomputes a result is asked for this often while it is shown
+  var HOST_ANSWER_S = 10;     // a workbench asked to recompute says within this many seconds whether it started
+  var HOST_RUN_S = 120;       // and a run it started appears within this many seconds, else the button opens again
   var WORD_ROOM = 28;         // a name shortened before the seat's word keeps this much (px), else it steps aside
   var CMD_SEAT = '~cmd';      // the seat key of a command that names no listed solution (live.js commandSeat)
   var SCRIPT = 'script';      // the activity (and 01 verb) of a script's attempt (live.provider SCRIPT_ACTIVITY)
@@ -161,6 +163,33 @@
     'other input': 'The run folder holds a run of a different Project, so its beam is not shown.'
   };
   var RUN_GONE = "This run's folder has been deleted or moved, so its beam is not shown.";
+  // what became of a recomputation the workbench was asked for (embed-bridge.js os-optics.recompute.status), by its
+  // state, and for "refused" by its reason
+  var HOST_SAID = {
+    'sent': 'Asking the app to recompute…',
+    'started': 'The app is recomputing. The new run appears here when it starts; this record stays as it is.',
+    'finished': 'The app has finished recomputing.',
+    'failed': 'The recomputation failed in the app. This record stays as it is: try again, or copy the command.',
+    'silent': 'The app did not answer. Copy the command instead.',
+    'lost': 'The app said it started, but no new run has appeared. Try again, or copy the command.',
+    'unsent': 'The app could not be asked. Copy the command instead.',
+    'refused': 'The app did not start the recomputation. Copy the command instead.',
+    'WORKSPACE_READ_ONLY': 'The app may not write to this workspace, so it cannot start a new run here. Copy the command and run it where the workspace can be written.',
+    'BUSY': 'The app is busy with another run. Try again when it is done, or copy the command.',
+    'DECLINED': 'The recomputation was not started.',
+    'KIT_UNAVAILABLE': 'The app has no Kit to run it with. Copy the command instead.'
+  };
+  function hostSaid(ask) {
+    if (!ask) return '';
+    return LT(ask.state === 'refused' && ask.reason && HOST_SAID[ask.reason] ? HOST_SAID[ask.reason] : HOST_SAID[ask.state] || '');
+  }
+  // the run directories the hub gives a recomputation of an attempt that ran in `dir` (hub.recompute): the next free
+  // of "<dir>-recomputed", "<dir>-recomputed-2", ...
+  function recomputes(dir, other) {
+    if (typeof dir !== 'string' || !dir || typeof other !== 'string') return false;
+    var tail = other.slice(dir.length);
+    return other.indexOf(dir) === 0 && /^-recomputed(-[1-9][0-9]*)?$/.test(tail);
+  }
   var REASON = {
     'ENGINE_CHANGED': 'the Engine has changed since the run',
     'CATALOG_CHANGED': 'the catalog has changed since the run',
@@ -363,6 +392,12 @@
     this.bins = Object.create(null);           // second -> {seat key -> records}
     this.ticks = [];          // {t, seat, kind: 'dispatch'|'result', all}
     this.feat = { key: '', el: null, spots: [], animT0: 0, half: 1 };
+    // attempt key -> {id, state, at, reason, message}: the recomputation the workbench was last asked for, per attempt
+    this.asks = Object.create(null);
+    var self = this;
+    window.addEventListener('os-optics:recompute-status', function (e) { self.heard(e.detail); });
+    // a new authentication (or its end): the workbench answers nothing asked before it, so every ask is forgotten
+    window.addEventListener('os-optics:recompute-reset', function () { self.asks = Object.create(null); self.feat.key = ''; });
     this.recentKey = '';
     this.numsKey = '';
     this.slotH = 0;
@@ -704,13 +739,77 @@
     });
     return R;
   };
-  // beside a finished attempt without a current result: why its beam is missing, and how to get it back
-  Panels.prototype.helpBox = function (help, action, rerun) {
+  // the newest later attempt of the same case that recomputes `a` (it ran into one of the run directories the hub gives
+  // for that: hub.recompute), or null. It is a new record of its own: `a` keeps its own, and never its beam
+  Panels.prototype.recomputedOf = function (a) {
+    var C = this.ctx.caseOf(a), found = null;
+    if (!a || !a.runDir || !C || !C.attList) return null;
+    C.attList.forEach(function (x) { if (x.n > a.n && recomputes(a.runDir, x.runDir) && (!found || x.n > found.n)) found = x; });
+    return found;
+  };
+  // the workbench's word on a recomputation it was asked for (embed-bridge.js): only for the request it was asked last,
+  // once its id is known (the bridge gives it before the request is posted, so no answer to it comes earlier: one that
+  // does is an earlier request's)
+  Panels.prototype.heard = function (d) {
+    var ask = d && typeof d.attempt === 'string' ? this.asks[d.attempt] : null;
+    if (!ask || !ask.id || ask.id !== d.request_id) return;
+    ask.state = d.state; ask.reason = d.reason || null; ask.message = d.message || ''; ask.since = null;
+  };
+  // asks the workbench to recompute `a` (the viewer's press): the card says what came of it
+  Panels.prototype.askHost = function (a) {
+    var C = this.ctx.caseOf(a), last = 0;
+    if (C && C.attList) C.attList.forEach(function (x) { last = Math.max(last, x.n); });
+    // `after`: the case's newest attempt when asked, so that a recomputation that ended since closes the ask
+    var self = this, ask = this.asks[a.id] = { id: null, state: 'sent', at: null, since: null, reason: null, message: '',
+      after: last };
+    this.ctx.hostRecompute.request(a).then(function (id) {
+      if (self.asks[a.id] !== ask) return;
+      if (id) { if (!ask.id) ask.id = id; } else if (ask.state === 'sent') ask.state = 'unsent';
+    }, function () { if (self.asks[a.id] === ask && ask.state === 'sent') ask.state = 'unsent'; });
+    this.feat.key = '';   // drawn again at once, with the button closed
+  };
+  // what the card says of the workbench's recomputation of `a` at `t` (null: it was not asked); `again`: the newest
+  // recomputation of `a` there is (recomputedOf): one that began since the ask and has ended answers it, whatever the
+  // workbench said
+  Panels.prototype.hostAsk = function (a, t, again) {
+    var ask = this.asks[a.id];
+    if (!ask) return null;
+    if (ask.at === null) ask.at = t;
+    if (ask.since === null) ask.since = t;   // when its last word was heard
+    var open = ask.state === 'sent' || ask.state === 'started';
+    var newer = !!again && again.n > ask.after;
+    if (open && newer && !this.ctx.isRunning(again)) ask.state = 'finished';
+    else if (ask.state === 'sent' && t - ask.at > HOST_ANSWER_S) ask.state = 'silent';
+    // started, and no run of it in all that time: the button opens again
+    else if (ask.state === 'started' && !newer && t - ask.since > HOST_RUN_S) ask.state = 'lost';
+    return ask;
+  };
+  // beside a finished attempt without a current result: why its beam is missing, and how to get it back: the
+  // workbench's recomputation where it runs one (`host`: {ask, press}), the command to copy, and the recomputed run
+  // (`redo`: {att, press}) once there is one
+  Panels.prototype.helpBox = function (help, action, rerun, host, redo) {
     var box = el('div', 'f-help');
     box.appendChild(el('p', null, help));
     if (action) box.appendChild(el('p', null, action));
+    if (redo && redo.press) {
+      var see = el('button', 'f-show', LT('Show {a}', { a: 'a' + redo.att.n }));
+      see.type = 'button';
+      see.addEventListener('click', redo.press);
+      box.appendChild(see);
+    }
     if (!rerun || rerun.state !== 'ready') return box;
-    var code = el('code', null, rerun.command), copy = el('button', null, LT('Copy command'));
+    if (host) {
+      var said = hostSaid(host.ask);
+      if (said) box.appendChild(el('p', 'f-host-said', said));
+      if (host.ask && host.ask.message) box.appendChild(el('p', 'f-host-msg', host.ask.message));
+      var busy = !!host.ask && (host.ask.state === 'sent' || host.ask.state === 'started');
+      var go = el('button', 'f-host', LT('Recompute in the app'));
+      go.type = 'button';
+      go.disabled = busy;
+      go.addEventListener('click', host.press);
+      box.appendChild(go);
+    }
+    var code = el('code', null, rerun.command), copy = el('button', 'f-copy', LT('Copy command'));
     copy.type = 'button';
     copy.addEventListener('click', function () {
       copyText(code, function (ok) { copy.textContent = LT(ok ? 'Copied' : 'Press Ctrl+C to copy'); });
@@ -731,15 +830,28 @@
     var word = resultWord(s, ctx.isCurrent);
     // (a run that just ended is checked within a moment: nothing to explain yet)
     var help = word === 'pending' && t - (s.endedAt || 0) < PENDING_S ? '' : resultHelp(s, ctx.isCurrent);
-    var action = '', rerun = null;
+    var action = '', rerun = null, host = null, redo = null;
     if (help && word !== 'pending') {
+      // a recomputation of this attempt: a record of its own, on air by the viewer's press (this card keeps its own)
+      var again = this.recomputedOf(s);
+      if (again && ctx.show) redo = { att: again, press: function () { ctx.show(again); } };
+      var againWord = again ? resultWord(again, ctx.isCurrent) : null;
       if (st.mode === 'prior' && s.versionId && st.att.versionId === s.versionId) {
         action = LT('Run {a} of the same version has a current result.', { a: 'a' + st.att.n });
+      } else if (again && (ctx.isRunning(again) || againWord === 'pending')) {
+        action = LT(ctx.isRunning(again) ? 'Recomputing as {a}. This record stays as it is.'
+          : 'Recomputed as {a}: its result is being checked. This record stays as it is.', { a: 'a' + again.n });
       } else if (projectAtFault(s)) action = LT('Correct the Project, then run it again.');
       else {
         rerun = this.rerunOf(s, t);
+        var hostOn = !!(ctx.hostRecompute && ctx.hostRecompute.available());
         if (rerun.state === 'ready') {
-          action = LT('Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. It makes a new run and keeps this record.');
+          action = LT(hostOn ? 'Recompute to see the beam and make a figure: in the app, or with this command in a terminal or from your assistant. It makes a new run and keeps this record.'
+            : 'Recompute to see the beam and make a figure. Run this command in a terminal or give it to your assistant. It makes a new run and keeps this record.');
+          if (again && !ctx.isCurrent(again)) {
+            action = LT('The recomputation {a} has no current result either.', { a: 'a' + again.n }) + ' ' + action;
+          }
+          if (hostOn) host = { ask: this.hostAsk(s, t, again), press: function () { self.askHost(s); } };
         } else if (rerun.state === 'none') {
           action = LT('Its recorded Project is no longer available. Run the design again from your Project file.');
         }
@@ -749,7 +861,9 @@
     var org = st.att ? this.origin(st.att) : s ? this.origin(s) : '';
     var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' + org + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
-      hist.map(function (x) { return x.id; }).join(',') + '|' + w + '|' + help + '|' + action + '|' + (rerun ? rerun.command : '');
+      hist.map(function (x) { return x.id; }).join(',') + '|' + w + '|' + help + '|' + action + '|' + (rerun ? rerun.command : '') +
+      '|' + (host ? (host.ask ? host.ask.state + ':' + host.ask.reason + ':' + host.ask.message : 'on') : '') +
+      '|' + (redo ? redo.att.id : '');
     if (key === this.feat.key) return;
     var wasMode = this.feat.mode, wasSid = this.feat.sid;
     this.feat.key = key; this.feat.mode = st.mode; this.feat.sid = st.sid;
@@ -819,7 +933,7 @@
       mn.title = model.why;
       sum.appendChild(mn);
     }
-    if (help) f.appendChild(this.helpBox(help, action, rerun));
+    if (help) f.appendChild(this.helpBox(help, action, rerun, host, redo));
     // spot plots: fields side by side
     var fields = (st.spots || []).slice(0, 4);
     this.feat.spots = [];

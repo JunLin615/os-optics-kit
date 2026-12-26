@@ -186,7 +186,7 @@ window with `postMessage`; every message has `type` and `v: 1`.
 
 | Direction | `type` | Members |
 | --- | --- | --- |
-| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id`, optional `downloads` (`["zip"]` when the workbench saves ZIP files) |
+| workbench to viewer | `os-optics.auth.challenge` | `nonce` (unpadded base64url, at least 32 random bytes), `instance_id`, optional `downloads` (`["zip"]` when the workbench saves ZIP files), optional `actions` (`["recompute"]` when the workbench runs recomputations) |
 | viewer to workbench | `os-optics.auth.proof` | `nonce`, `instance_id`, `proof` |
 | viewer to workbench | `os-optics.ready` | `instance_id`, `page`, `capabilities` when there are any, `layout` and `example` (Live page) (after the proof) |
 | workbench to viewer | `os-optics.select` | any of `node_id`, `branch`, `case`, `attempt`, `auto: true`, `context`, `session` with optional `lineage` (Live page, `capabilities: ["scope"]`), `design` and `scope` (Live page, `capabilities: ["design-scope"]`) |
@@ -197,6 +197,8 @@ window with `postMessage`; every message has `type` and `v: 1`.
 | workbench to viewer | `os-optics.layout` | `layout`: `"workspace"` or `"presentation"` (Live page, `capabilities: ["layout"]`) |
 | viewer to workbench | `os-optics.selection` | `instance_id`, `page` and the current selection |
 | viewer to workbench | `os-optics.download` | `instance_id`, `filename`, `mime`, `data` (`capabilities: ["download"]`) |
+| viewer to workbench | `os-optics.recompute` | `instance_id`, `request_id`, `attempt`, `case`, `argv`, `command`, `run_dir` (Live page, `capabilities: ["recompute"]`, a workbench with `actions: ["recompute"]`) |
+| workbench to viewer | `os-optics.recompute.status` | `request_id`, `state`, optional `reason` and `message` |
 
 `proof` is the HMAC-SHA-256, keyed with the decoded secret, of the UTF-8 bytes of the compact JSON array
 `["os-optics.viewer-auth.v1", nonce, instance_id, viewer_origin]` (`viewer_origin` is the descriptor's `origin`),
@@ -354,9 +356,45 @@ be read after the click, so when it then turns out not to be such a file (or is 
 started for it then, as if it had not been sent. A standalone page (a browser tab of its own) downloads directly, as
 before.
 
-**Recomputing.** The viewer starts no run and has no message that asks the workbench for one. Where a result is no
-longer current, the Live page shows the `live run` command that recomputes it, for a terminal or the assistant. Its
-copy button also works in a frame without the `clipboard-write` permission.
+**Recomputing.** The viewer itself starts no run. Where a finished attempt's result is not current (`pending`,
+`replaced`, `other-input` or `not-current`), the Live page says why beside the result and shows the `live run` command
+that recomputes it as a new attempt in a run directory of its own, for a terminal or the assistant. Its copy button also
+works in a frame without the `clipboard-write` permission. The Live page lists `"recompute"` in its `capabilities`.
+
+A workbench that can run the recomputation itself says so in its challenge with `actions: ["recompute"]`. The page then
+also offers **Recompute in the app**, and on that press only (never by itself) sends `os-optics.recompute`:
+
+- `request_id`: this request's own id (`[A-Za-z0-9_-]{8,64}`), named again in every answer;
+- `attempt` (`"<case>/<n>"`) and `case`: the attempt to recompute and its case;
+- `argv`: the arguments of `os-optics-kit`, always beginning `"live", "run"`. The bridge reads them from its own
+  server (`/api/live/cases/<case>/attempts/<n>/recompute`), never from the page;
+- `command`: the same command as one line, for the workbench's log;
+- `run_dir`: the run directory of the new attempt.
+
+The workbench runs `argv` with its own Kit, as an argument list and never through a shell, in the workspace the
+viewer serves. It should refuse a request whose `argv` does not begin `"live", "run"` or whose paths leave that
+workspace. It answers with `os-optics.recompute.status` naming the same `request_id`, with `state`:
+
+| `state` | Meaning | The page |
+| --- | --- | --- |
+| `"started"` | the run began | says the app is recomputing and closes the button until the new run ends |
+| `"refused"` | the run was not started | says why by `reason`, opens the button again, and keeps the command |
+| `"failed"` | the run began and did not finish | says so; the old record stays, the button opens again |
+| `"finished"` | the run ended | the new attempt's own result decides what is shown |
+
+`reason` is an optional code (`[A-Z][A-Z0-9_]{0,63}`): `WORKSPACE_READ_ONLY` (the workbench may not write to the
+workspace: the page names the restriction and the next step, running the command where the workspace can be written),
+`BUSY`, `DECLINED`, `KIT_UNAVAILABLE`, or another code, which the page reads as a plain refusal. `message` (at most 300
+characters) is shown as text under it. A status for an id the page did not send, after a final state, or with another
+`state` is ignored, and so is every status for a request sent before the latest challenge (a new challenge, or the end
+of the authentication, forgets them). When no answer comes within 10 seconds the page says the app did not answer and
+points to the command; when no new run appears within 120 seconds of `"started"`, it says so and opens the button
+again. A workbench without the action (an earlier one) and a standalone page keep the command alone.
+
+The new run is a record of its own: the old attempt keeps its record and its missing beam, and never borrows the new
+run's light. Its card names the new run once it starts (it ran into the run directory the command gave) and offers
+**Show a*N*** to put it on air. **Figure** opens only for the attempt on air whose own result is current and shown, so it
+stays closed after another case or project is selected and after a recomputation that failed.
 
 In Desktop, keep the viewer on an origin distinct from the workbench and let the iframe keep its actual origin (for
 example `sandbox="allow-scripts allow-same-origin"`), since a sandbox without `allow-same-origin` gives it the opaque

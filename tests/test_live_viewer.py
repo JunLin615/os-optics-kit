@@ -1165,7 +1165,10 @@ class LiveViewerTests(unittest.TestCase):
             self.assertIn("ENGINE_CHANGED", old["result_reasons"])
 
             route = f"{server.url}api/live/cases/z/attempts/1/recompute"
-            words = _command_words(_http_get_status_json(route)[1]["command"])
+            first = _http_get_status_json(route)[1]
+            words = _command_words(first["command"])
+            # the same command as a list, for a workbench that runs it with its own Kit (embed-bridge.js)
+            self.assertEqual(first["argv"], words[1:])
             self.assertEqual(words, ["os-optics-kit", "live", "run", str(project), "--out-dir",
                                      f"{run.as_posix()}-recomputed", "--case", "z", "--version", "v1",
                                      "--channel", str(channel.resolve())])
@@ -1179,6 +1182,7 @@ class LiveViewerTests(unittest.TestCase):
             self._wait_state(server, lambda s: s["cases"][0]["current_version"] == "v2")
             status, answer, _ = _http_get_status_json(route)
             words = _command_words(answer["command"])
+            self.assertEqual(answer["argv"], words[1:])
             self.assertEqual((status, words[3], words[-1]),
                              (200, str(channel / "designs/z/versions/v1.project.json"), "--keep-current"))
             before = {path.name: path.read_bytes() for path in run.iterdir() if path.is_file()}

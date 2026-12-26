@@ -83,13 +83,15 @@ Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环
 
 嵌入模式下，查看器自身的页面（`/`、`/audit`）载入 `/assets/embed-bridge.js`，通过 `postMessage` 与父窗口通信；每条消息都含 `type` 和 `v: 1`：
 
-- 工作台 → 查看器 `os-optics.auth.challenge`：`nonce`（至少 32 字节随机数，无填充 base64url）、`instance_id`，以及可选的 `downloads`（工作台能保存 ZIP 时为 `["zip"]`）；
+- 工作台 → 查看器 `os-optics.auth.challenge`：`nonce`（至少 32 字节随机数，无填充 base64url）、`instance_id`，以及可选的 `downloads`（工作台能保存 ZIP 时为 `["zip"]`）和可选的 `actions`（工作台能执行重新计算时为 `["recompute"]`）；
 - 查看器 → 工作台 `os-optics.auth.proof`：`nonce`、`instance_id`、`proof`；随后发送 `os-optics.ready`（实时页面另带 `layout` 和 `example`）；
 - 工作台 → 查看器 `os-optics.select`、`os-optics.insets`、`os-optics.theme`（`theme`：`"light"` 或 `"dark"`）、`os-optics.locale`（`locale`：`"en"` 或 `"zh-CN"`）；查看器 → 工作台 `os-optics.selection`；
 - 工作台 → 查看器 `os-optics.example.show`（可选 `case`；仅当实时页面的 `ready` 带有 `capabilities: ["examples"]` 时，见下文“自带示例”）；
 - 工作台 → 查看器 `os-optics.select` 的 `session` 与可选的 `lineage`（仅当实时页面的 `ready` 带有 `capabilities: ["scope"]` 时，见下文“对话范围”），以及 `design` 与 `scope`（`capabilities: ["design-scope"]`，见下文“需求范围”）；
 - 工作台 → 查看器 `os-optics.layout`（`layout`：`"workspace"` 或 `"presentation"`；仅当实时页面的 `ready` 带有 `capabilities: ["layout"]` 时，见下文“布局”）；
-- 查看器 → 工作台 `os-optics.download`（`instance_id`、`filename`、`mime`、`data`；`ready` 带有 `capabilities: ["download"]`，见下文“经由工作台保存文件”）。
+- 查看器 → 工作台 `os-optics.download`（`instance_id`、`filename`、`mime`、`data`；`ready` 带有 `capabilities: ["download"]`，见下文“经由工作台保存文件”）；
+- 查看器 → 工作台 `os-optics.recompute`（`instance_id`、`request_id`、`attempt`、`case`、`argv`、`command`、`run_dir`；实时页面，`capabilities: ["recompute"]`，且工作台的质询带有 `actions: ["recompute"]`，见下文“重新计算”）；
+- 工作台 → 查看器 `os-optics.recompute.status`（`request_id`、`state`，可选的 `reason` 和 `message`）。
 
 **外观与语言。** 嵌入模式下由工作台决定主题和语言：在 `ready` 之后、工作台设置或其所跟随的系统值变化时、以及重新连接后，发送已解析的 `theme`（绝不发送 `"system"`，由工作台自行解析）和 `locale`。任何中文区域设置都映射为 `"zh-CN"`，其余映射为 `"en"`；查看器忽略其他取值。查看器应用宿主的值但不保存，收到第一个宿主值后隐藏自身的主题和语言控件（根元素带 `data-host-prefs="1"`），嵌入时从不保存选择，若 1.5 秒内未收到宿主的主题则跟随系统。独立运行时，查看器在 `localStorage` 中保存用户自己的选择（`os-optics.viewer.theme`：`system`、`light` 或 `dark`；`os-optics.viewer.locale`：`system`、`en` 或 `zh-CN`），由 `/assets/prefs.js` 在首次绘制前应用；`?lang=en|zh` 查询参数优先于已保存的语言，直到用户在页面上重新选择。两个页面都提供跟随系统、浅色和深色三种外观：独立运行时，经典页面的“外观”控件与实时页面语言按钮旁的紧凑控件设置同一个已保存的选择，因此重新加载后以及在两个页面之间切换时都保持不变。窗口宽度不超过 900 px 时，实时页面用一个齿轮按钮（“设置”）代替主题控件和语言按钮，它打开一个包含两者的小菜单（跟随系统、浅色、深色；English、简体中文），原地设置同一组已保存的选择；嵌入模式下两种形式都不显示。每种主题都覆盖整个实时页面，包括 3D 舞台。浅色主题把舞台绘制为“纸上的墨迹”：浅色背景和地面、灰色的光学平台，光线以常规混合绘制，每个波长的颜色保持其色相（近红外和紫外保持各自的伪彩色），仅在需要时加深，直到与纸面的对比度达到 3:1；席位与平台之间的光流、标签栏、席位、结果、仪表盘、弹出层和控件随之切换。深色主题即直播风格：光线叠加在深色舞台上，平台和每个波长同样提升到 3:1。追迹光线始终比结果出现前绘制的示意光线更醒目。两种主题下每条光线都画在其追迹路径上；多个波长的光束同路传播时（如消色差透镜的 F、d、C 光），后画的光束线宽更窄（波长最长者最宽），每种颜色在下一种外侧露出一圈边缘，且全部终止于各自的光斑：区分它们的只是线宽，光线位置从不移动。两个页面都原地切换语言和主题（镜头、光学平台、正在直播的案例、选中项、正在运行的尝试和已打开的面板保持不变；舞台只改变颜色，不重建场景）。嵌入模式下，两个页面在收到宿主的第一个主题之前都保持隐藏（最多 1.5 秒，期间显示工作台的背景），因此宿主主题与系统主题不同时不会闪现另一种主题。经典（审计）页面会把自己的主题原地传给引擎的光学仿真视图：从首次绘制开始，每次切换时，以及经由实时页面的 `A` 键和设计树的 Inspect ↗ 打开时都是如此。视图的工具栏、图例、标签和页脚始终跟随主题；当引擎支持场景主题时，3D 场景也随之切换；使用 os-optics 0.17 及更早版本时，3D 场景在两种主题下都保留深色背景，后续引擎版本发布后无需更新 Kit 即可获得随主题切换的场景。切换主题时镜头、选中项和场景保持不变，引擎的“保存 PNG”从不跟随界面主题。两个页面都遵循 `prefers-reduced-motion`（此时实时页面的镜头默认固定为全景，除非 `?camera=` 另行指定）。DOM 事件 `os-optics:theme` 和 `os-optics:locale` 向页面各部分报告每次应用的宿主值。
 
@@ -120,7 +122,28 @@ Electron 是否接受 `frame-ancestors dsh-app://app`，须在 Desktop 运行环
 
 工作台在自己的页面中保存文件（走它的下载或保存流程）；它只接受来自已认证 iframe、且来源完全一致的消息，并再次检查名称、类型和大小。查看器不发送的文件（其他扩展名、更大的文件、校验通过之前）交给页面自己的下载，工作台的 iframe 可能拒绝。以 `Blob` 给出的文件当即按其类型和大小判断；以 `blob:` URL 给出的文件只能在点击之后读取，若读取后发现不是可发送的文件（或已失效），就在那时改由页面自己下载，如同从未发送。独立打开的页面（单独的浏览器标签页）照旧直接下载。
 
-**重新计算。** 查看器不启动运行，也没有请求工作台启动运行的消息。结果不再是当前结果时，Live 页面会显示用于重新计算的 `live run` 命令，可在终端运行或交给助手。即使 iframe 没有 `clipboard-write` 权限，复制按钮也能使用。
+**重新计算。** 查看器自身不启动运行。已完成的尝试没有当前结果时（`pending`、`replaced`、`other-input` 或 `not-current`），Live 页面会在结果旁说明原因，并显示一条 `live run` 命令，用于在独立的运行目录中重新计算，成为一次新的尝试，可在终端运行或交给助手。即使 iframe 没有 `clipboard-write` 权限，复制按钮也能使用。实时页面在 `capabilities` 中列出 `"recompute"`。
+
+能自行执行重新计算的工作台在质询中以 `actions: ["recompute"]` 声明。页面随后还提供 **在应用中重新计算**，只在用户按下时（从不自动）发送 `os-optics.recompute`：
+
+- `request_id`：本次请求的标识（`[A-Za-z0-9_-]{8,64}`），每个答复都要带上；
+- `attempt`（`"<case>/<n>"`）和 `case`：要重新计算的尝试及其设计；
+- `argv`：`os-optics-kit` 的参数，总以 `"live", "run"` 开头。桥接脚本从自己的服务器读取（`/api/live/cases/<case>/attempts/<n>/recompute`），从不取自页面；
+- `command`：同一条命令的单行形式，供工作台记录；
+- `run_dir`：新尝试的运行目录。
+
+工作台用自带的 Kit 以参数列表执行 `argv`，不经过 shell，并在查看器所服务的工作区中运行。`argv` 不以 `"live", "run"` 开头，或路径超出该工作区时，应拒绝请求。工作台以 `os-optics.recompute.status` 答复，带同一个 `request_id`，`state` 为：
+
+| `state` | 含义 | 页面 |
+| --- | --- | --- |
+| `"started"` | 运行已开始 | 说明应用正在重新计算，新运行结束前按钮不可用 |
+| `"refused"` | 未开始运行 | 按 `reason` 说明原因，按钮恢复可用，命令保留 |
+| `"failed"` | 运行开始后未完成 | 说明失败；旧记录保持不变，按钮恢复可用 |
+| `"finished"` | 运行已结束 | 显示内容由新尝试自身的结果决定 |
+
+`reason` 是可选代码（`[A-Z][A-Z0-9_]{0,63}`）：`WORKSPACE_READ_ONLY`（工作台无权写入工作区：页面说明受限的操作和下一步，即在可写入该工作区的环境中运行命令）、`BUSY`、`DECLINED`、`KIT_UNAVAILABLE`，或其他代码（页面按一般拒绝处理）。`message`（至多 300 个字符）以纯文本显示在其下方。页面未发送过的标识、终态之后的答复、其他 `state`，以及在最近一次质询之前发出的请求的答复都会被忽略（新的质询或认证结束时，这些请求会被丢弃）。10 秒内没有答复时，页面说明应用没有响应，并指向命令；`"started"` 之后 120 秒内没有出现新运行时，页面说明这一点，按钮恢复可用。没有该能力的工作台（较早版本）和独立页面只显示命令。
+
+新运行是一条独立的记录：旧尝试保留自己的记录和缺失的光束，从不借用新运行的光路。新运行开始后（它写入命令给出的运行目录），旧尝试的卡片会指明它，并提供 **查看 a*N*** 将其切换到台上。**制图** 只对台上那次自身结果有效且已显示的尝试开放，因此切换到其他设计或工程后、以及重新计算失败后都保持不可用。
 
 在 Desktop 中，请让查看器位于与工作台不同的来源，并让 iframe 保留其实际来源（例如 `sandbox="allow-scripts allow-same-origin"`）。本身处于沙箱中的工作台文档（不透明的 `"null"` 来源）会被拒绝：查看器从不向它发送证明。工作台需在存活探测和 iframe 导航中都确保经重定向后仍停留在发布的目标地址。嵌入模式下，查看器的页面与重定向响应带有 `Cross-Origin-Resource-Policy: cross-origin`，使工作台对发布地址发起的无凭据 `no-cors` 存活探测不会被浏览器拒绝；JSON 接口与静态资源仍为 `same-origin`，能否嵌入页面仍由 `frame-ancestors` 决定。
 

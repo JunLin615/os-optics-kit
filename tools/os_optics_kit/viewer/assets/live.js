@@ -300,7 +300,7 @@
   function newAtt(C, key, n) {
     return {
       id: key, caseKey: C.key, n: n, seat: C.seat, accent: C.color || NEUTRAL_ACCENT, wave: NEUTRAL_ACCENT, rgbs: null,
-      versionId: null, label: '', agent: null, session: null, design: null, variant: null, solution: null, status: 'running', liveness: null, superseded: false, phase: null,
+      versionId: null, runDir: null, label: '', agent: null, session: null, design: null, variant: null, solution: null, status: 'running', liveness: null, superseded: false, phase: null,
       last: null, counters: { events: 0, gaps: 0, malformed: 0, last_seq: 0 }, recTimes: [], paths: 0, pend: 0,
       snapshot: null, end: null, endedAt: null, endedLive: false, finishedT: null, resultAt: null, landed: false, landedAt: 0,
       attemptSeenAt: null, startedAt: null, startedT: null, activeAt: null, changes: null, resultState: 'none', resultReasons: [],
@@ -381,6 +381,8 @@
     if (d.variant !== undefined) a.variant = typeof d.variant === 'string' && d.variant ? d.variant : null;
     if (d.solution !== undefined) a.solution = nameOf(d.solution);
     a.changes = d.changes || null;
+    // its run directory, as the hub names it: how a recomputation of an earlier attempt is known (live-panels.js)
+    if (d.run_dir !== undefined) a.runDir = typeof d.run_dir === 'string' && d.run_dir ? d.run_dir : null;
     a.activity = typeof d.activity === 'string' && d.activity ? d.activity : null;   // an analysis, not a run
     if (created || d.wavelengths_nm !== undefined) streamColors(a, d.wavelengths_nm);
     if (d.started_at) a.startedAt = d.started_at;
@@ -2476,6 +2478,14 @@
     isCurrent: isCurrent, isRunning: isRunning, featuredId: function () { return show.attemptKey; },
     pinned: function () { return show.pinned; }, caseOf: caseOf, vtag: vtag, prior: priorResult, trail: trailOf,
     recompute: function (a) { return fetchJSON(attemptPath(a) + '/recompute'); },
+    // the workbench runs a recomputation itself where its challenge offered it (embed-bridge.js): available() now,
+    // request(a) -> a promise of the request's id (null: not sent)
+    hostRecompute: {
+      available: function () { var E = window.__osOpticsEmbed; return !!(E && E.recomputeAvailable && E.recomputeAvailable()); },
+      request: function (a) { var E = window.__osOpticsEmbed; return E && E.recompute ? E.recompute(a.id) : Promise.resolve(null); }
+    },
+    // put an attempt on air, as a pick from the history does
+    show: function (a) { pinAttempt(a.id); },
     newestResult: newestResult, newestAgent: newestAgent, U: { fmtValue: fmtValue, words: words, wavelengthRGB: wavelengthRGB },
     // scope: this design's cases and attempts (everything when not scoped), and why another one is not
     mine: aired, mineCase: ownCase, counts: counts, origin: function (a) { return originText(originOf(a)); },
