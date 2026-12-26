@@ -66,6 +66,29 @@ class DeniedOutputTests(unittest.TestCase):
     def test_an_input_this_process_may_not_read_is_no_refused_write(self):
         """A closed file, a closed folder (a run in it was "cannot write .../manifest.json ... reading works as
         usual") and anything inside it are ``READ_DENIED``, whichever command meets them."""
+        self.assert_closed_inputs_refused()
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs POSIX permissions")
+    def test_a_closed_input_is_read_denied_where_pathlib_answers_false(self):
+        """From Python 3.14 ``Path.exists``, ``is_file`` and ``is_dir`` answer False for a path this process may not
+        look into instead of raising ``PermissionError`` (as ``os.path`` does). The same inputs stay ``READ_DENIED``,
+        not a missing run, tree or cases folder. Failed on Python 3.14 before: ``INPUT_NOT_FOUND``,
+        ``RUN_NOT_READABLE``, ``TREE_NOT_FOUND`` and ``BAD_ARGUMENT``."""
+        with mock.patch.object(Path, "exists", lambda self, **_: os.path.exists(self)), \
+                mock.patch.object(Path, "is_file", lambda self, **_: os.path.isfile(self)), \
+                mock.patch.object(Path, "is_dir", lambda self, **_: os.path.isdir(self)):
+            self.assert_closed_inputs_refused()
+
+    def test_raise_if_unreadable(self):
+        missing = self.tmp / "missing" / "manifest.json"
+        wc.raise_if_unreadable(missing)  # nothing there: no refused read
+        wc.raise_if_unreadable(self.tmp)
+        with mock.patch("os.lstat", side_effect=denied(missing)):
+            with self.assertRaises(PermissionError) as raised:
+                wc.raise_if_unreadable(missing)
+        self.assertEqual(raised.exception.filename, os.fspath(missing))
+
+    def assert_closed_inputs_refused(self):
         run = self.locked / "run"
         run.mkdir()
         (run / "manifest.json").write_text("{}", encoding="utf-8")
