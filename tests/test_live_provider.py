@@ -486,6 +486,65 @@ def test_the_exit_code_watched_in_an_interactive_session(tmp_path, typed, code):
     assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
 
 
+_EXCEPT_SEEN = textwrap.dedent("""
+    import atexit, functools, json, os, sys
+    from os_optics_kit.live import provider
+
+    def main():
+        if os.environ.get("LEGACY"):
+            provider._watch_exit = functools.partial(provider._watch_exit, legacy=True)
+        provider._hook_exit()  # as the first evaluation hooks it: sys.excepthook and the exit watch
+
+    atexit.register(lambda: print(json.dumps(provider.exit_code())))
+""")
+
+
+@pytest.mark.parametrize("typed, legacy, code", [
+    ("main()\n1/0\n", False, 0 if sys.version_info >= (3, 12) else None), ("main()\n1/0\n", True, None),
+    ("main()\n1/0\nsys.exit(5)\n", False, 5), ("main()\n1/0\nsys.exit(5)\n", True, 5),
+])
+def test_an_exception_at_an_interactive_prompt_is_not_the_exit_code(tmp_path, typed, legacy, code):
+    """kit#362. Failed before: the kit's ``sys.excepthook`` noted exit code 1 for an exception typed at the prompt of
+    ``python -i``, though the session goes on and here exits 0. Now only how the session ends counts: 0 (or unknown
+    as before Python 3.12) at the end of input, the code of a later ``sys.exit``."""
+    ws, _ = _workspace(tmp_path, viewer=False)
+    (ws / "s.py").write_text(_EXCEPT_SEEN, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items()
+           if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "LEGACY")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    if legacy:
+        env["LEGACY"] = "1"
+    done = subprocess.run([sys.executable, "-i", "-q", "s.py"], cwd=ws, env=env, input=typed, capture_output=True,
+                          text=True, timeout=600)
+    assert "ZeroDivisionError" in done.stderr
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
+    if code is not None:
+        assert done.returncode == code
+
+
+@pytest.mark.parametrize("how", ["file", "-c", "-m"])
+@pytest.mark.parametrize("ending, code", [("1/0", 1), ("pass", 0)])
+def test_an_exception_after_a_console_the_script_opened_still_ends_it(tmp_path, how, ending, code):
+    """kit#362 (review of its fix): ``code.interact`` leaves ``sys.ps1`` set; an exception typed in the console is no
+    exit code, but an uncaught exception later in the script itself, run as a file, ``-c`` or ``-m``, still ends the
+    process with 1, and the kit notes it."""
+    ws, _ = _workspace(tmp_path, viewer=False)
+    source = _EXCEPT_SEEN + "main()\nimport code\ncode.interact(local={}, banner='', exitmsg='')\n" + ending + "\n"
+    (ws / "s.py").write_text(source, encoding="utf-8")
+    (ws / "pkgci").mkdir()
+    (ws / "pkgci" / "__main__.py").write_text(source, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items()
+           if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "LEGACY")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    args = {"file": ["s.py"], "-c": ["-c", source], "-m": ["-m", "pkgci"]}[how]
+    done = subprocess.run([sys.executable, *args], cwd=ws, env=env, input="1/0\n", capture_output=True, text=True,
+                          timeout=600)
+    assert done.returncode == code, done.stderr[-2000:]
+    recorded = json.loads(done.stdout.split()[-1])  # after the console's prompts
+    # before Python 3.12 a script run by -c or -m ends by a frame the exit watch may not see: unknown, never wrong
+    assert recorded == code or (recorded is None and sys.version_info < (3, 12) and how != "file"), done.stdout
+
+
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
     """What the Engine does with the hook: the evaluation runs under the provider's monitor (the same numbers as
     without it) and reports its progress to the script's attempt."""

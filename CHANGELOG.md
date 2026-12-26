@@ -128,6 +128,9 @@ that are not in a release yet come first, under "Unreleased".
 - The Viewer words every issue code of the Engine's `ErrorCode` (139 on Engine 0.19.0) in English and Chinese, in the
   targets table beside a result's codes; it showed most of them as the bare code. Each phrase follows the code's
   definition in the Engine, and a test fails when the Engine adds a code without words in both languages. (#355)
+  The words of `INCOMPLETE_ENVELOPE` (a bound or not known), `ZERO_POWER` (also a route that receives no power),
+  `CLIPPED` (an aperture or opaque edge) and `TARGET_SELECTION_EMPTY` (nothing of the right kind) cover every case
+  the Engine uses them for. (#362)
 - `dfx check` FAB.AOI: the light beside a lens smaller than the beam is matched to the branch that follows it from the
   first surface after the branch point that is not an observation plane. A monitor plane between that lens and the next
   one hid the branch: the next lens read a lower bound (`RAYS_NOT_FOLLOWED`) and its far face was not evaluated, although
@@ -179,8 +182,12 @@ that are not in a release yet come first, under "Unreleased".
   without being opened; it blocked until a writer came. (#358)
 - Live feed on Python 3.11: a script that ends with a `SystemExit` whose code the Kit cannot see (a console script's
   `sys.exit(main())`, a `raise SystemExit(64)`) ends its attempt with an unknown exit code (`exit_code` null,
-  `exit_code_known` false) instead of 0; a script that ends normally after catching a `SystemExit` ends with 0 instead
-  of that code. (#336)
+  `exit_code_known` false) instead of 0, or stays failed (exit code 4, `exit_code_known` false) after a failed last
+  evaluation; a script that ends normally after catching a `SystemExit` ends with 0 instead of that code. Under
+  `python -i` or in a REPL the code is the one `sys.exit` noted, else unknown. (#336)
+- Live feed: an exception typed at the prompt of `python -i` or a REPL no longer gives the attempt exit code 1 when
+  the session goes on and exits 0; the Kit's `sys.excepthook` notes no code in an interactive session. A console
+  the script opens (`code.interact`) leaves the script's own exception and exit code as they were. (#362)
 - On Python 3.14, a run, a design tree or a `cases --root` folder this process may not look into is refused as
   `READ_DENIED` again (`figure`, `compare`, `summary`, `node`, `cases`), not as a missing run (`INPUT_NOT_FOUND`,
   `RUN_NOT_READABLE`), a missing tree (`TREE_NOT_FOUND`) or a folder without cases (`BAD_ARGUMENT`): from 3.14

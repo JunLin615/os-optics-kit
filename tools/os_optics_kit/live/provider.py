@@ -262,7 +262,9 @@ def _process_fields(pid: int | None = None) -> dict[str, Any]:
 def _hook_exit() -> None:
     """The attempts end when the process exits (``atexit``; a ``multiprocessing`` worker runs its own finalizers and
     may skip those), with its exit code: 1 after an uncaught exception and 130 after Ctrl-C (``sys.excepthook``),
-    that of a ``SystemExit`` (``_watch_exit``), else 0; None where it cannot be known (``exit_code``)."""
+    that of a ``SystemExit`` (``_watch_exit``), else 0; None where it cannot be known (``exit_code``). In a REPL or
+    under ``python -i`` an exception at the prompt (or one that leaves the script) does not end the process, so
+    ``sys.excepthook`` notes nothing there (kit#362)."""
     if _worker_parent() is not None and not _STATE.get("finalizer"):
         from multiprocessing import util
 
@@ -275,7 +277,8 @@ def _hook_exit() -> None:
 
     def hook(kind: Any, value: Any, traceback: Any) -> None:
         with contextlib.suppress(Exception):
-            _STATE["exit_code"] = 130 if isinstance(value, KeyboardInterrupt) else 1
+            if not _at_a_prompt(traceback):
+                _STATE["exit_code"] = 130 if isinstance(value, KeyboardInterrupt) else 1
         previous(kind, value, traceback)
 
     sys.excepthook = hook
@@ -347,7 +350,9 @@ def _returned(frame: Any) -> bool | None:
 
 def exit_code() -> int | None:
     """The exit code the attempts end with (``_hook_exit``): the code noted, 0 when none was; None when the process is
-    known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12)."""
+    known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12). In a REPL or under
+    ``python -i`` before Python 3.12 only a code ``sys.exit`` noted counts, else the code is unknown (None), also at a
+    plain end of input; an exception at the prompt is noted as nothing, since the session goes on after it."""
     code, root = _STATE["exit_code"], _STATE.get("root")
     if root is not None and _interactive():
         # In a REPL or under ``python -i`` the frame watched is the statement that ran the first evaluation, which
@@ -362,9 +367,22 @@ def exit_code() -> int | None:
     return code if isinstance(code, int) else 0
 
 
+def _at_a_prompt(traceback: Any) -> bool:
+    """Whether an uncaught exception leaves the session going on: under ``python -i`` or in a REPL (``_interactive``),
+    or one shown by a console the script opened (``code.interact``): its outermost frame then still has a caller,
+    the console's, while an exception that leaves the script has unwound to a frame with none and ends the process."""
+    if _interactive():
+        return True
+    if not hasattr(sys, "ps1") or traceback is None:
+        return False
+    return traceback.tb_frame.f_back is not None
+
+
 def _interactive() -> bool:
-    """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end."""
-    return bool(getattr(sys.flags, "interactive", 0)) or hasattr(sys, "ps1")
+    """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end. A
+    console a script opened (``code.interact``, also from ``-c`` or ``-m``) leaves ``sys.ps1`` set, but the script
+    goes on to its own end; a REPL's ``sys.argv[0]`` is empty."""
+    return bool(getattr(sys.flags, "interactive", 0)) or (hasattr(sys, "ps1") and sys.argv[:1] in ([], [""]))
 
 
 def _forked() -> None:
