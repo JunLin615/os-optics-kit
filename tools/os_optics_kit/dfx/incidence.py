@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from ..cad.lens_model import BodyFace, Coating, GlassBody, LensPart, LensSurface
+from ..cad.lens_model import CIRCLE, BodyFace, Coating, GlassBody, LensPart, LensSurface
 from . import surface_metrics as sm
 from .dfm import FAMILY, _computed, _place, _surface_context, _surface_subject, _text
 from .model import (
@@ -318,16 +318,18 @@ def _excess(coating: Coating, tally: _Tally) -> tuple[float, _Crossing]:
     return (excess if excess > ANGLE_ROUNDING_DEG else 0.0), worst
 
 
-def covered(rays: int, height_mm: float, clear_mm: Decimal | None) -> str:
-    """What the angles of one surface hold for: the recorded rays and how far out they reach, against the clear radius.
-    The Engine's pupil rays of a Gaussian beam reach about 1.2 beam radii; light the run did not trace (farther out in
-    a filled clear aperture) is not in the value."""
+def covered(rays: int, height_mm: float, clear_mm: Decimal | None, *, rectangular: bool = False) -> str:
+    """What the angles of one surface hold for: the recorded rays and how far out they reach, against the clear radius
+    (of a ``rectangular`` clear aperture: its half diagonal, the smallest centred disc holding it). The Engine's pupil
+    rays of a Gaussian beam reach about 1.2 beam radii; light the run did not trace (farther out in a filled clear
+    aperture) is not in the value."""
 
     reach = f"the {rays} recorded rays, out to r = {_place(height_mm)} mm"
     if clear_mm is None or clear_mm <= 0:
         return f"{reach}; the Project states no clear radius for the surface"
     share = min(height_mm / float(clear_mm), 1.0)
-    return f"{reach} of the {_text(clear_mm)} mm clear radius ({100 * share:.0f} %)"
+    what = "clear radius (the half diagonal of the rectangular clear aperture)" if rectangular else "clear radius"
+    return f"{reach} of the {_text(clear_mm)} mm {what} ({100 * share:.0f} %)"
 
 
 def _surface_rows(part: LensPart, surface: LensSurface, tally: _Tally | None,
@@ -366,7 +368,8 @@ def _surface_rows(part: LensPart, surface: LensSurface, tally: _Tally | None,
     details.update(rays=len(tally.crossings), stopped_rays=tally.stopped, internal_reflections=tally.internal,
                    largest_ray_height_mm=_place(height), clear_radius_mm=None if clear is None else _text(clear),
                    chief_angle_deg=_text(_computed(max(chief))) if chief else None)
-    covers = covered(len(tally.crossings), height, clear)
+    covers = covered(len(tally.crossings), height, clear, rectangular=surface.clear_aperture is not None
+                     and surface.clear_aperture.shape != CIRCLE)
     if clear is not None and clear > 0:
         details["covered_fraction_of_clear_radius"] = _text(_computed(min(height / float(clear), 1.0)))
 

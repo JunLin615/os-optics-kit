@@ -11,7 +11,9 @@ earlier reaches over the place of a later holder.
 No Project, plan or mechanical document states where a hand, a hex key or an adjuster needs room. The requirements
 file may declare it (``requirements.AccessRegion``): a box in the frame of one plan item, needed while the item is set
 or with everything in place. ``plan_access_region_blocked_count`` counts the bodies that reach into each declared box.
-Without a declaration its one row has ``access_purpose`` ``NONE``, which the bundled profile's ``DISABLED`` gap row
+The column a customer envelope keeps free below it down to the board (``reserve_column``, as the Engine's layout check
+reserves it) is where the customer's own support stands, whose shape no input states: a region reaching into it leaves
+its count open (``CUSTOMER_SUPPORT_NOT_KNOWN``). Without a declaration its one row has ``access_purpose`` ``NONE``, which the bundled profile's ``DISABLED`` gap row
 covers.
 
 Not modelled, so never counted as feasible: sideways, tilted or threaded insertion (the plan states no path), the
@@ -22,6 +24,7 @@ how a customer mounts its own part.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from .dfa import COUNTED, FAMILY, OPEN, PlanFacts, _plan_subject, _Tally, no_plan, other_design
@@ -35,12 +38,17 @@ HARDWARE = ("POST_HOLDER", "POST", "MOUNT")
 LIFT_MM = 1e4
 #: Overlap (mm) up to which two boxes only touch.
 TOUCH_MM = 1e-6
-#: A quaternion component at most this is zero: the pose turns about the vertical only.
-YAW_ONLY = 1e-12
+#: A quaternion or direction component at most this is zero (the Engine's ``kernel.resolve`` tolerance): the pose turns
+#: about the vertical only, an axis lies horizontal.
+YAW_ONLY = 1e-9
 #: What insertion does not model, in every row's details.
 NOT_MODELLED = ("sideways, tilted or threaded insertion: the plan states no path, only the place",
                 "the lenses inside a barrel or a compound unit: the plan places the unit as one part",
                 "how an optic enters its mount, and how a customer mounts its own part")
+#: What an access count does not model, in every row's details.
+ACCESS_NOT_MODELLED = ("an optic is taken as inside the box of its mount",
+                       "how a customer mounts its own part: the column its envelope keeps free down to the board, "
+                       "where the customer's support stands, leaves a count open (CUSTOMER_SUPPORT_NOT_KNOWN)")
 
 METRICS: tuple[MetricDef, ...] = (
     MetricDef(
@@ -61,8 +69,9 @@ METRICS: tuple[MetricDef, ...] = (
         "room a tool, an adjustment or a hand needs there): the number of plan items whose body reaches into it, the "
         "item itself excepted. Needed AT_PLACEMENT, the items set before the item in the plan's order count (its "
         "carrier included); needed ASSEMBLED, every placed item counts. Bodies as for plan_insertion_blocked_count; an "
-        "item whose body is not known leaves the count open, and a region turned off the vertical is taken as the "
-        "box around it. 0 means no body is in the declared box. Without a declared region the one row of the plan is "
+        "item whose body is not known leaves the count open, and so does a region reaching into the column a "
+        "customer envelope keeps free below it down to the board (where the customer's own support stands). A "
+        "region turned off the vertical is taken as the box around it. 0 means no body is in the declared box. Without a declared region the one row of the plan is "
         "NOT_EVALUATED (NO_ACCESS_REGION_DECLARED). Context: access_purpose is the region's purpose (TOOL, "
         "ADJUSTMENT, HAND), NONE when no region is declared.", ("access_purpose",)),
 )
@@ -144,6 +153,28 @@ def _placed(facts: PlanFacts, item_id: str, lift_mm: float = 0.0) -> list[Any] |
         return [_turned(item_id, lo, hi, position, rotation, cylinder=envelope["shape"] == "CYLINDER",
                         lift_mm=lift_mm)[0]]
     return None
+
+
+def _column(facts: PlanFacts, item_id: str) -> Any | None:
+    """The column an item's reserved envelope keeps free below it down to the board top (lab z = 0), as the Engine's
+    ``ReservedEnvelopeV1.reserve_column`` (default true) reserves it: the box around the envelope (``_turned``), from
+    the board up to its bottom. ``None`` without an envelope, with the column not reserved or the envelope on the
+    board. Every ``_turned`` frame keeps the local z axis vertical, so a local z is the lab z less the centre's."""
+
+    from os_optics.assembly_plan.kernel import YawBox
+
+    item = facts.items[item_id]
+    envelope = item.get("envelope")
+    if envelope is None or "position_mm" not in item or item["role"] in HARDWARE \
+            or not envelope.get("reserve_column", True):
+        return None
+    lo, hi = _envelope_box(envelope)
+    box = _turned(item_id, lo, hi, item["position_mm"], item["quaternion_wxyz"],
+                  cylinder=envelope["shape"] == "CYLINDER")[0]
+    floor = -float(item["position_mm"][2])
+    if box.lo[2] - floor <= TOUCH_MM:
+        return None
+    return YawBox(f"column:{item_id}", (box.lo[0], box.lo[1], floor), (box.hi[0], box.hi[1], box.lo[2]), box.pose)
 
 
 def _skipped(facts: PlanFacts, other_id: str) -> bool:
@@ -230,13 +261,13 @@ def _region(facts: PlanFacts, region: Any) -> Measurement:
     record = region.as_dict()
     if item_id is None:
         return Measurement(ACCESS, subject, MISSING_INPUT, reason="ACCESS_ITEM_NOT_IN_PLAN", context=context,
-                           details={"region": record},
+                           details={"region": record, "not_modelled": list(ACCESS_NOT_MODELLED)},
                            message=f"Access region {region.region_id} names a part this plan revision does not hold: "
                                    f"{problem}.")
     item = facts.items[item_id]
     if "position_mm" not in item or item.get("order") is None:
         return Measurement(ACCESS, subject, MISSING_INPUT, reason="ACCESS_ITEM_NOT_PLACED", context=context,
-                           details={"region": record},
+                           details={"region": record, "not_modelled": list(ACCESS_NOT_MODELLED)},
                            message=f"Access region {region.region_id}: the plan does not place {item_id}.")
     lo, hi = [float(v) for v in region.box_min_mm], [float(v) for v in region.box_max_mm]
     if item["role"] in HARDWARE:  # the frame the item's own body is placed in
@@ -251,13 +282,17 @@ def _region(facts: PlanFacts, region: Any) -> Measurement:
             continue
         if region.needed == "AT_PLACEMENT" and other["order"] >= item["order"]:
             continue
-        boxes = _placed(facts, other_id)
+        boxes, column = _placed(facts, other_id), _column(facts, other_id)
         if boxes is None:
             tally.add(OPEN, {"code": "BODY_NOT_KNOWN", "item_ids": [other_id]})
         elif any(overlap_depth(box, b) > TOUCH_MM for b in boxes):
             tally.add(COUNTED, {"code": "BODY_IN_ACCESS_REGION", "item_ids": [other_id], "sku": other.get("sku"),
                                 "assembly_order": other["order"]})
-    details = {"region": record, "item_id": item_id, "region_box": "EXACT" if exact else "BOX_AROUND_TURNED_REGION"}
+        elif column is not None and overlap_depth(box, column) > TOUCH_MM:  # the customer's support stands there
+            tally.add(OPEN, {"code": "CUSTOMER_SUPPORT_NOT_KNOWN", "item_ids": [other_id],
+                             "assembly_order": other["order"]})
+    details = {"region": record, "item_id": item_id, "region_box": "EXACT" if exact else "BOX_AROUND_TURNED_REGION",
+               "not_modelled": list(ACCESS_NOT_MODELLED)}
     found = tally.measurement(ACCESS, f"a body in access region {region.region_id}", details)
     return Measurement(ACCESS, subject, found.state, value=found.value, lower=found.lower, upper=found.upper,
                        reason=found.reason, message=found.message, location=found.location, context=context,
@@ -270,7 +305,7 @@ def _access(facts: PlanFacts | None, regions: Sequence[Any], refusal: tuple[str,
     if not regions:
         subject = Subject(PLAN, "plan", label="no assembly plan") if facts is None else _plan_subject(facts, ())
         return [Measurement(ACCESS, subject, MISSING_INPUT, reason="NO_ACCESS_REGION_DECLARED",
-                            context={"access_purpose": "NONE"},
+                            context={"access_purpose": "NONE"}, details={"not_modelled": list(ACCESS_NOT_MODELLED)},
                             message="No access region is declared (access_regions in the requirements file): the "
                                     "plan and its mechanical documents state no room a tool or an adjustment needs.")]
     if facts is None:
@@ -279,7 +314,8 @@ def _access(facts: PlanFacts | None, regions: Sequence[Any], refusal: tuple[str,
     if facts is None or refusal is not None:
         assert refusal is not None
         return [Measurement(ACCESS, _region_subject(facts, r, None), MISSING_INPUT, reason=refusal[0],
-                            message=refusal[1], context={"access_purpose": r.purpose}, details={"region": r.as_dict()})
+                            message=refusal[1], context={"access_purpose": r.purpose},
+                            details={"region": r.as_dict(), "not_modelled": list(ACCESS_NOT_MODELLED)})
                 for r in regions]
     return [_region(facts, r) for r in regions]
 
@@ -292,22 +328,24 @@ def measure(facts: PlanFacts | None, *, configuration: str | None = None,
     refusal = None if facts is None else other_design(facts, configuration)
     access = _access(facts, regions, refusal)
     if facts is None:
-        return [no_plan(INSERTION), *access]
+        empty = no_plan(INSERTION)
+        return [replace(empty, details={**empty.details, "not_modelled": list(NOT_MODELLED)}), *access]
     whole = _plan_subject(facts, ())
+    scope = {"not_modelled": list(NOT_MODELLED), "own_insertion_not_modelled": _not_modelled(facts)}
     if refusal is not None:
-        return [Measurement(INSERTION, whole, MISSING_INPUT, reason=refusal[0], message=refusal[1]), *access]
+        return [Measurement(INSERTION, whole, MISSING_INPUT, reason=refusal[0], message=refusal[1], details=scope),
+                *access]
     items = [i for i, item in facts.items.items() if item.get("role") in HARDWARE and item.get("order") is not None]
     if not items:
-        return [Measurement(INSERTION, whole, NOT_APPLICABLE, reason="NO_SUPPORT_HARDWARE",
+        return [Measurement(INSERTION, whole, NOT_APPLICABLE, reason="NO_SUPPORT_HARDWARE", details=scope,
                             message="The plan places no post, post holder or mount."), *access]
     if not facts.hardware:
-        return [Measurement(INSERTION, whole, MISSING_INPUT, reason="HARDWARE_DATA_NOT_AVAILABLE",
+        return [Measurement(INSERTION, whole, MISSING_INPUT, reason="HARDWARE_DATA_NOT_AVAILABLE", details=scope,
                             message=f"The sizes of the plan's posts, holders and mounts are not available: "
                                     f"{facts.hardware_problem or 'no bound mechanical document describes them'}."),
                 *access]
     tallies = [_tally(facts, i) for i in items]
     rows = [t for t in tallies if t.counted or t.open] or [_Tally(whole)]
     what = "an earlier part in the way of straight insertion"
-    scope = {"not_modelled": list(NOT_MODELLED), "own_insertion_not_modelled": _not_modelled(facts)}
     return [*(t.measurement(INSERTION, what, scope) for t in sorted(rows, key=lambda t: t.subject.sort_key())),
             *access]

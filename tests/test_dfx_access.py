@@ -69,6 +69,12 @@ class Declaration(unittest.TestCase):
         self.assertEqual(rq.parse(json.dumps({"schema": rq.SCHEMA, "schema_version": 1}).encode(), "r").access_regions,
                          ())
 
+    def test_a_bad_id_is_not_remembered(self) -> None:
+        with self.assertRaises(wc.WorkflowError) as caught:
+            rq.parse(json.dumps(document(region(region_id=5), region("None"))).encode(), "req.json")
+        codes = {(p["code"], p["path"]) for p in caught.exception.details["problems"]}
+        self.assertEqual(codes, {("BAD_REGION", "access_regions[0].region_id")})
+
     def test_every_problem_is_named(self) -> None:
         bad = document(region(), region(),  # the same id twice
                        region("B", holding="L1"),  # item and holding
@@ -129,12 +135,38 @@ class Regions(unittest.TestCase):
                          region(needed="AT_PLACEMENT"))["plan:r0002/access:M1-knobs"]
         self.assertEqual((unknown.state, unknown.lower, unknown.upper), (BOUNDED, Decimal(0), Decimal(1)))
 
+    @requires_engine
+    def test_a_region_in_the_column_below_a_customer_envelope_is_open(self) -> None:
+        # the envelope (x 15 to 25, z 395 to 405) is far above the region (x 12 to 30, z 70 to 110), but the column
+        # it keeps free down to the board, where the customer's own support stands, passes through the region
+        def facts(**envelope):
+            return plan(**chain(1, 0.0, 2), **{"cmp-1": component(20.0, 400.0, 1, {**cylinder(10.0, -5.0, 5.0),
+                                                                                   **envelope})}, hardware=HARDWARE)
+
+        row = access(facts(), region())["plan:r0002/access:M1-knobs"]
+        self.assertEqual((row.state, row.lower, row.upper), (BOUNDED, Decimal(0), Decimal(1)))
+        self.assertEqual([(f["code"], f["item_ids"]) for f in row.details["findings"]],
+                         [("CUSTOMER_SUPPORT_NOT_KNOWN", ["cmp-1"])])
+        self.assertEqual(row.details["not_modelled"], list(insertion.ACCESS_NOT_MODELLED))
+        (checked,) = [r for r in ev.evaluate(insertion.measure(facts(), regions=regions(region())), pf.load(),
+                                             ev.Selection(families=("DFA",)))["rows"]
+                      if r["rule_id"] == "DFA.PLAN_ACCESS"]
+        self.assertNotEqual(checked["outcome"], "PASS")
+        # a plan that does not reserve the column, or a region beside it, leaves nothing open
+        free = access(facts(reserve_column=False), region())["plan:r0002/access:M1-knobs"]
+        self.assertEqual((free.state, free.value), (EXACT, Decimal(0)))
+        aside = access(facts(), region(box_mm={"min": ["12", "-5", "0"], "max": ["14", "5", "40"]}))
+        self.assertEqual(aside["plan:r0002/access:M1-knobs"].value, Decimal(0))
+
     def test_without_a_plan_or_for_another_design(self) -> None:
         for facts, reason in ((None, "NO_ASSEMBLY_PLAN"), (replace(self.facts(), project_matches=False),
                                                           "PLAN_PROJECT_MISMATCH")):
             (row,) = access(facts, region()).values()
             self.assertEqual((row.state, row.reason, row.context["access_purpose"]),
                              (MISSING_INPUT, reason, "ADJUSTMENT"))
+            self.assertEqual(row.details["not_modelled"], list(insertion.ACCESS_NOT_MODELLED))
+            (refused,) = [m for m in insertion.measure(facts) if m.metric_id == insertion.INSERTION]
+            self.assertEqual(refused.details["not_modelled"], list(insertion.NOT_MODELLED))
 
 
 @requires_engine

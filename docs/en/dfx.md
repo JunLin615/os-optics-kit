@@ -183,7 +183,8 @@ Both are `ADVISORY`. Mirrors, beam splitters, filters and polarisers have no pub
 The value holds for the recorded rays. The outermost pupil rays of a Gaussian beam lie near 1.2 beam radii, not at the edge
 of the clear aperture, and nothing is extrapolated beyond them. Every row with a value says so in its message, in
 `details.covers` and in `dfx.md`: "It holds for the 97 recorded rays, out to r = 5.88705 mm of the 7 mm clear radius
-(84 %)". `details` also gives `largest_ray_height_mm`, `clear_radius_mm` and `covered_fraction_of_clear_radius`. To
+(84 %)". For a rectangular clear aperture the clear radius is its half diagonal, and the text says so. `details` also
+gives `largest_ray_height_mm`, `clear_radius_mm` and `covered_fraction_of_clear_radius`. To
 screen a filled clear aperture, run a source that fills it. The row is `NOT_EVALUATED` without a run (`NO_SAVED_RUN`), for a run of another version of the
 Project (`RUN_NOT_CURRENT`) and where no ray crosses the surface (`NO_RAY_AT_SURFACE`).
 
@@ -238,8 +239,12 @@ names those items).
 `plan_access_region_blocked_count` counts the bodies inside the room a tool, an adjustment or a hand needs. No Project,
 plan or mechanical document states that room, so you declare it in the requirements file
 ([`access_regions`](#access-regions)). Each region is one row, `plan:r0002/access:ID`: needed `AT_PLACEMENT`, the parts
-set before the region's item count; needed `ASSEMBLED`, every placed part counts. `DFA.PLAN_ACCESS.ZERO` asks for a
-review (`MANUAL`) when the count is above 0. Without a declared region the rule's row has `access_purpose` `NONE`, which
+set before the region's item count; needed `ASSEMBLED`, every placed part counts. The column a customer envelope keeps
+free below it down to the board (`reserve_column`, which the Engine's layout check reserves) is where the customer's own
+support stands, whose shape no input states: a region reaching into it leaves the count open
+(`CUSTOMER_SUPPORT_NOT_KNOWN`), so it never passes. `DFA.PLAN_ACCESS.ZERO` asks for a review (`MANUAL`) when the count
+is above 0. Every row lists in `details.not_modelled` that an optic is taken as inside its mount's box and that how a
+customer mounts its own part is not modelled. Without a declared region the rule's row has `access_purpose` `NONE`, which
 the `DISABLED` gap row `DFA.PLAN_ACCESS.NO_REGIONS` covers: it appears in the coverage only.
 
 ### DFT: surface form test

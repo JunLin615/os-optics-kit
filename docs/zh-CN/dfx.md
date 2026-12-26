@@ -154,7 +154,7 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
 
 数值只对记录的光线成立。高斯光束最外圈的光瞳光线约在 1.2 倍光束半径处，并不在通光口径边缘，超出部分不做外推。每个带数值的行都在
 消息、`details.covers` 和 `dfx.md` 中写明这一点，例如 "It holds for the 97 recorded rays, out to r = 5.88705 mm of the 7 mm
-clear radius (84 %)"。`details` 还给出 `largest_ray_height_mm`、`clear_radius_mm` 和 `covered_fraction_of_clear_radius`。要筛查
+clear radius (84 %)"。矩形通光口径的通光半径取其半对角线，文字中也会注明。`details` 还给出 `largest_ray_height_mm`、`clear_radius_mm` 和 `covered_fraction_of_clear_radius`。要筛查
 充满的通光口径，请运行一个充满口径的光源。没有运行（`NO_SAVED_RUN`）、运行对应 Project 的另一个版本（`RUN_NOT_CURRENT`）或没有
 光线穿过该曲面（`NO_RAY_AT_SURFACE`）时，该行为 `NOT_EVALUATED`。
 
@@ -195,7 +195,9 @@ clear radius (84 %)"。`details` 还给出 `largest_ray_height_mm`、`clear_radi
 
 `plan_access_region_blocked_count` 统计手、工具或调整所需空间中的实体数。Project、计划和机械文档都没有写明这一空间，因此在要求文件中
 声明（[`access_regions`](#操作空间)）。每个区域一行，`plan:r0002/access:ID`：`AT_PLACEMENT` 统计该区域所属条目之前装好的零件，
-`ASSEMBLED` 统计所有已放置的零件。计数大于 0 时 `DFA.PLAN_ACCESS.ZERO` 要求人工审查（`MANUAL`）。没有声明区域时，该规则的行
+`ASSEMBLED` 统计所有已放置的零件。客户包络下方一直到台面保持空出的立柱（`reserve_column`，引擎的布局检查把它作为预留空间）
+是客户自己的支架所在之处，任何输入都没有给出其形状：区域伸入该立柱时计数保持开放（`CUSTOMER_SUPPORT_NOT_KNOWN`），因此绝不会通过。
+每行在 `details.not_modelled` 中列出：光学件视为在其镜座方盒之内，客户如何安装自己的零件没有建模。计数大于 0 时 `DFA.PLAN_ACCESS.ZERO` 要求人工审查（`MANUAL`）。没有声明区域时，该规则的行
 `access_purpose` 为 `NONE`，由 `DISABLED` 缺口行 `DFA.PLAN_ACCESS.NO_REGIONS` 覆盖，只出现在覆盖记录中。
 
 ### DFT：曲面面形检测

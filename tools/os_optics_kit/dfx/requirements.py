@@ -717,7 +717,8 @@ def _access_regions(value: Any, problems: _Problems) -> list[AccessRegion]:
             region_id = None
         elif region_id in seen:
             problems.add(DUPLICATE_REGION, f"{path}.region_id", f"{region_id!r} is declared twice")
-        seen.add(str(region_id))
+        if region_id is not None:
+            seen.add(region_id)
         anchors = [key for key in ("item", "holding") if checked.get(key) is not None]
         if len(anchors) != 1:
             problems.add(BAD_REGION, path, "names its part by exactly one of item (a plan item id) or holding (the "

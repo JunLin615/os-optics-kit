@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+from decimal import Decimal
 from pathlib import Path
 import subprocess
 import sys
@@ -122,6 +123,8 @@ class SavedRun(unittest.TestCase):
         self.assertIn(f"holds for {row.covers}", (out / "dfx.md").read_text(encoding="utf-8"))
         self.assertEqual(incidence.covered(3, 2.5, None), "the 3 recorded rays, out to r = 2.5 mm; the Project states "
                                                           "no clear radius for the surface")
+        self.assertTrue(incidence.covered(3, 2.5, Decimal(5), rectangular=True).endswith(
+            "of the 5 mm clear radius (the half diagonal of the rectangular clear aperture) (50 %)"))
 
     def test_the_far_face_reads_its_angle_in_air(self) -> None:
         # refraction at both faces by hand, for the ray the row names
