@@ -265,6 +265,7 @@ def _hook_exit() -> None:
     that of a ``SystemExit`` (``_watch_exit``), else 0; None where it cannot be known (``exit_code``). In a REPL or
     under ``python -i`` an exception at the prompt (or one that leaves the script) does not end the process, so
     ``sys.excepthook`` notes nothing there (kit#362)."""
+    _STATE.setdefault("main_file", _main_file())
     if _worker_parent() is not None and not _STATE.get("finalizer"):
         from multiprocessing import util
 
@@ -277,7 +278,7 @@ def _hook_exit() -> None:
 
     def hook(kind: Any, value: Any, traceback: Any) -> None:
         with contextlib.suppress(Exception):
-            if not _interactive():
+            if not _at_a_prompt(traceback):
                 _STATE["exit_code"] = 130 if isinstance(value, KeyboardInterrupt) else 1
         previous(kind, value, traceback)
 
@@ -367,9 +368,32 @@ def exit_code() -> int | None:
     return code if isinstance(code, int) else 0
 
 
+def _at_a_prompt(traceback: Any) -> bool:
+    """Whether an uncaught exception leaves the session going on: under ``python -i`` or in a REPL (``_interactive``),
+    or one raised at a console the script opened (``code.interact``), whose outermost frame is not the main script's;
+    an exception from the main script itself still ends the process (kit#363 review)."""
+    if _interactive():
+        return True
+    script = _STATE.get("main_file") or _main_file()
+    if not hasattr(sys, "ps1") or traceback is None or not script:
+        return False
+    with contextlib.suppress(OSError, ValueError):  # typed code (``<console>``) is no file: not the script
+        return not os.path.samefile(traceback.tb_frame.f_code.co_filename, script)
+    return True
+
+
+def _main_file() -> str | None:
+    """The main script's file, None in a REPL or for ``python -c`` (a console may replace ``__main__`` later)."""
+    name = getattr(sys.modules.get("__main__"), "__file__", None)
+    return name if isinstance(name, str) else None
+
+
 def _interactive() -> bool:
-    """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end."""
-    return bool(getattr(sys.flags, "interactive", 0)) or hasattr(sys, "ps1")
+    """Whether this process reads statements from a prompt (a REPL, ``python -i``): its main frame is not its end. A
+    console a script opened leaves ``sys.ps1`` set but the script goes on to its end (kit#363 review)."""
+    if getattr(sys.flags, "interactive", 0):
+        return True
+    return hasattr(sys, "ps1") and not (_STATE.get("main_file") or _main_file())
 
 
 def _forked() -> None:

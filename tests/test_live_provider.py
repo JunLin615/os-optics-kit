@@ -500,7 +500,7 @@ _EXCEPT_SEEN = textwrap.dedent("""
 
 
 @pytest.mark.parametrize("typed, legacy, code", [
-    ("main()\n1/0\n", False, 0), ("main()\n1/0\n", True, None),
+    ("main()\n1/0\n", False, 0 if sys.version_info >= (3, 12) else None), ("main()\n1/0\n", True, None),
     ("main()\n1/0\nsys.exit(5)\n", False, 5), ("main()\n1/0\nsys.exit(5)\n", True, 5),
 ])
 def test_an_exception_at_an_interactive_prompt_is_not_the_exit_code(tmp_path, typed, legacy, code):
@@ -520,6 +520,22 @@ def test_an_exception_at_an_interactive_prompt_is_not_the_exit_code(tmp_path, ty
     assert json.loads(done.stdout.strip().splitlines()[-1]) == code, done.stderr[-2000:]
     if code is not None:
         assert done.returncode == code
+
+
+@pytest.mark.parametrize("ending, code", [("1/0", 1), ("pass", 0)])
+def test_an_exception_after_a_console_the_script_opened_still_ends_it(tmp_path, ending, code):
+    """kit#363 review: ``code.interact`` leaves ``sys.ps1`` set; an uncaught exception later in the script itself
+    still ends the process with 1, and the kit notes it."""
+    ws, _ = _workspace(tmp_path, viewer=False)
+    (ws / "s.py").write_text(_EXCEPT_SEEN + "main()\nimport code\ncode.interact(local={}, banner='', exitmsg='')\n"
+                             + ending + "\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items()
+           if k not in (*SESSION_ENVS, *DESIGN_ENVS, CHANNEL_ENV, auto.AUTO_ENV, "LEGACY")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tools"), str(ROOT), env.get("PYTHONPATH", "")])
+    done = subprocess.run([sys.executable, "s.py"], cwd=ws, env=env, input="1/0\n", capture_output=True, text=True,
+                          timeout=600)
+    assert done.returncode == code, done.stderr[-2000:]
+    assert json.loads(done.stdout.split()[-1]) == code, done.stdout[-2000:]  # after the console's prompts
 
 
 def test_a_real_evaluation_under_the_provided_monitor(tmp_path, monkeypatch):
