@@ -38,7 +38,7 @@ Fill one per reference and keep it with the work (Markdown or JSON with the same
 Filled for the worked example (`workflows/lens-starting-point/example.md`):
 
 ```json
-{"record": "lens-713cf6863c44", "revision": 4, "snapshot": "85b5c8e42dea04b6",
+{"record": "lens-713cf6863c44", "revision": 5, "snapshot": "85b5c8e42dea04b6",
  "source": "Sigma US20250258361A1, Numerical Example 3; native Project and record metadata MIT",
  "native_project_sha256": "9a2c1413d6c7db24b0b3f82cabf3798b7535406f682909a4f228a3cc5e7116e1",
  "configurations": [null],

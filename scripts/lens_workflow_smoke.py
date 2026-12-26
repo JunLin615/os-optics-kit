@@ -15,7 +15,7 @@ Every command's output is kept in OUT_DIR/steps/ and listed in OUT_DIR/transcrip
 Two kinds of quoted facts:
 
 - STABLE: facts of fixed record revisions (the chosen record's revision 1 and its native Project bytes, the
-  reference's revision 4) and what the engine and kit compute from those bytes. A different value fails the run.
+  reference's revision 5) and what the engine and kit compute from those bytes. A different value fails the run.
 - VOLATILE: facts that depend on the whole collection (snapshot, search totals, the chosen record's rank and outcome,
   the listed candidates, the compared rows). A different value is reported in `drift`; it does not fail the run.
 
@@ -127,7 +127,7 @@ STABLE = {
     "edit.describe_ids": ["Objective", "AxialSource", "Sensor"],
     "targets.focus_d": "MET",
     "targets.focus_d_value_mm": AtMost(0.05),
-    "reference.revision": 4,
+    "reference.revision": 5,
     "reference.publication": "US20250258361A1",
     "reference.original_reference": {"type": "patent", "reference": "US20250258361A1",
                                      "locator": "Numerical Example 3"},
