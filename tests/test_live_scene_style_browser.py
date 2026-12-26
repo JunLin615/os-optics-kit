@@ -144,6 +144,15 @@ def test_a_lens_opens_as_optics_alone_and_an_interferometer_on_its_bench(browser
         page.close()
 
 
+def _asked_again(urls: list[str]) -> list[str]:
+    """The state, and the scenes of the designs this test has drawn (sonnar, expander), among the page's requests. In
+    idle time the page also builds the benches it has not built yet (live.js prewarm: the waiting "wide" and "split",
+    paused while a light is revealed), whenever that idle time comes: a first fetch of another design's scene, not one
+    asked for again."""
+    return [url for url in urls if "/state" in url or "/home/scene" in url
+            or ("/scene" in url and any(f"/cases/{case}/" in url for case in ("sonnar", "expander")))]
+
+
 def test_a_style_set_on_a_saved_run_shows_in_place_and_changes_nothing_else(browser, designs, capsys):
     """The open page takes the new style on the scene it has: the same model, no scene or state asked for again, the
     same attempt and result, the run and the design's records byte for byte. Other designs keep their own, on the page
@@ -164,10 +173,11 @@ def test_a_style_set_on_a_saved_run_shows_in_place_and_changes_nothing_else(brow
         assert bench["below"] > 0 and bench["around"] > 0 and bench["parts"] == optical["parts"], bench
         assert page.evaluate("() => window.__was === window.__live.stage.model")
         assert page.evaluate(held) == before
-        assert not [url for url in asked if "/scene" in url or "/state" in url], asked
+        assert not _asked_again(asked), asked
         # the design off stage is drawn its own way when it comes back, from the scene kept for it
         _set(capsys, channel, "expander", "bench")
         assert _drawn(page, "expander", "bench", lit=False)["below"] > 0
+        assert not _asked_again(asked), asked
         _set(capsys, channel, "sonnar", "auto")
         assert _drawn(page, "sonnar", "optical", lit=True)["below"] == 0
         assert not errors, errors

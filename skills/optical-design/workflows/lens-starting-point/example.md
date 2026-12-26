@@ -1,7 +1,7 @@
 # lens-starting-point: worked example
 
-Recorded with os-optics-lens `main` ea522ed6 (bundled snapshot `ffcd27bef4b16065`, 2803 records), os-optics
-`main` dd23cc18 and os-optics-kit 0.9.0. `python scripts/lens_workflow_smoke.py NEW_DIR` (kit checkout) reruns
+Recorded with os-optics-lens `main` e1f19c5f (bundled snapshot `85b5c8e42dea04b6`, 2817 records), os-optics
+`main` 62f61c1c and os-optics-kit 0.10.0. `python scripts/lens_workflow_smoke.py NEW_DIR` (kit checkout) reruns
 every step.
 It fails on a failed command or a moved fact of the fixed revisions: chosen record unlisted, its revision,
 SHA-256, step 7-8 results; the reference's revision, publication, members, facts. Collection facts (snapshot,
@@ -12,7 +12,7 @@ Brief: a 35 mm f/2 full-frame mirrorless prime, visible. Hard: focal length 33-3
 focus (>= 16 mm, last powered vertex to sensor).
 
 1. `os-optics-lens fields --filter design_type=camera_lens --fact image_format.image_circle_diameter_mm`:
-   `records: 2`, so the image circle is checked after retrieval.
+   `records: 5`, so the image circle is checked after retrieval.
 2. Specification search:
 
    ```

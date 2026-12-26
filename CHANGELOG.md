@@ -256,6 +256,11 @@ that are not in a release yet come first, under "Unreleased".
 - `cases verify` reports the overall status `ERROR`, not `MISMATCH`, when no case differs but one could not be compared, such as a catalog case without its catalog. The exit code stays 1.
 - `mode` with an unknown option is a refusal with exit 4 instead of a traceback.
 - **Live page.** A count of met targets that the Engine leaves undetermined, or puts outside the model's scope, no longer reads as a plain pass in the tabs, seats, rows, version tree and deck: it has a dotted line under it, and its tooltip gives the Engine's words. In short frames the toolbar keeps its controls, an open Diagnostics drawer keeps a row of instruments, and a long presentation result scrolls in its column. Before the first live run the page shows the `live run` command that brings a run to it. (#306)
+- `cad export` knows the Engine's component field `medium` (the medium a source's light starts in). Only a source
+  can state it, so it is refused as `NOT_A_LENS`, like `source_model`, instead of failing the field check.
+- The lens starting-point example and its smoke follow os-optics-lens `main`: the reference record
+  `lens-713cf6863c44` is at revision 4 (its evaluation source now sits inside the admitted pupil). Its facts are
+  unchanged; the snapshot holds 2817 records, 5 of which state an image circle.
 
 ## 0.10.0
 

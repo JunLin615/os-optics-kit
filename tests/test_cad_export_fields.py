@@ -157,7 +157,8 @@ WITHOUT_SAMPLE = {
                  "identity"},  # of catalog materials (test_cad_export_source: the maker)
     "unit": {"ports", "joints"},  # joints: members of plane faces only
     "component": {"product",  # a catalog lens (test_cad_export_source)
-                  "source_model", "modulator_pattern"},  # of a source, of a modulator
+                  "source_model", "modulator_pattern",  # of a source, of a modulator
+                  "medium"},  # of a source only: the Engine refuses it on a lens (test below)
 }
 
 
@@ -236,6 +237,14 @@ class EveryField(unittest.TestCase):
                     continue
                 with self.subTest(f"{scope}.{name}"):
                     self.assertNotEqual(selection(document).parts[0].part_id, selection(without).parts[0].part_id)
+
+    def test_a_lens_cannot_state_the_medium_a_source_starts_in(self):
+        """``medium`` has no sample on a lens: the Engine refuses the Project, so no lens part ever carries one."""
+        if "medium" not in records()["component"].model_fields:
+            self.skipTest("the installed Engine has no component medium")
+        with self.assertRaises(wc.WorkflowError) as caught:
+            selection(in_component(medium="N-BK7"))
+        self.assertIn("PROJECT_INVALID", str(caught.exception))
 
     def test_a_reflecting_surface_is_refused(self):
         found = selection(lens(traced="REFLECTED"))

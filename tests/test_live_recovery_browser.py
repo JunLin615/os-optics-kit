@@ -257,7 +257,9 @@ def test_a_workbench_that_runs_recomputations_is_asked_and_its_answer_shown(brow
         # refused: the reason and the next step, the button open again, the command still there
         s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "refused",
                 "reason": "WORKSPACE_READ_ONLY", "message": "This workspace is open read-only."})
-        card = _card(frame, "stale/1", "c.host && c.host[1]")
+        # (waited for by the button open again: the closed card of the ask, "Asking the app to recompute…", is already
+        # drawn when the answer comes, and its words alone would hold before the card is drawn again)
+        card = _card(frame, "stale/1", "c.host && c.host[0] === false && c.host[1]")
         assert card["host"] == [False, "The app may not write to this workspace, so it cannot start a new run here. "
                                        "Copy the command and run it where the workspace can be written.",
                                 "This workspace is open read-only."], card
@@ -278,7 +280,9 @@ def test_a_workbench_that_runs_recomputations_is_asked_and_its_answer_shown(brow
         assert done.returncode in (0, 1, 2, 3), done.stderr
         s.send({"type": "os-optics.recompute.status", "request_id": ask["request_id"], "state": "finished"})
         vb._wait_atts(frame, "A['stale/2'] && L.isCurrent(A['stale/2']) && A['stale/2'].landed", 60000)
-        card = _card(frame, "stale/1", "c.show")
+        # (by its words too: the card drawn while a2's result was current but not yet landed already offers "Show a2",
+        # and the one that names a2's result comes on the next frame)
+        card = _card(frame, "stale/1", "c.show && c.text[1] === 'Run a2 of the same version has a current result.'")
         assert card["text"] == [_STALE, "Run a2 of the same version has a current result."], card
         assert (card["show"], card["host"], card["beam"], card["figure"][0]) == ("Show a2", None, False, True), card
         frame.click(".f-help button.f-show")
