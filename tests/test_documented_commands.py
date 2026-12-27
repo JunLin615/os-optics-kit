@@ -1,4 +1,4 @@
-"""Documented `os-optics-kit` commands parse and Python examples compile (no engine; nothing runs).
+"""Documented Kit commands and, when available, Engine assembly commands parse. Python examples compile.
 
 A reader copies these from the Markdown pages. Each Kit command module parses its arguments before it does any work,
 so the parse is checked by stopping right after it: a misspelt option or a broken line continuation fails here.
@@ -18,7 +18,7 @@ from unittest.mock import patch
 from os_optics_kit import cli
 from scripts.check_repo import repository_files
 from scripts.ci_plan import _code, _code_lines
-from tests.workflow_fixtures import ROOT
+from tests.workflow_fixtures import ROOT, requires_engine
 
 COMMAND = re.compile(r"^\s*(?:\$\s*)?(?:os-optics-kit|python3?\s+-m\s+os_optics_kit)\s+(.*)$")
 SHELL = ("|", "&&", "||", ";", ">", ">>", "2>", "&")
@@ -57,7 +57,7 @@ def argv_of(command):
     return words
 
 
-def parse(argv):
+def parse(argv, main=cli.main):
     """None when the command parses; otherwise what the command printed."""
     original = argparse.ArgumentParser.parse_args
     depth = [0]
@@ -76,7 +76,7 @@ def parse(argv):
     with patch.object(argparse.ArgumentParser, "parse_args", parse_args), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
-            code = cli.main(argv)
+            code = main(argv)
         except Parsed:
             return None
         except SystemExit as exc:
@@ -105,6 +105,26 @@ class DocumentedCommandTests(unittest.TestCase):
         for name, command in documented("command"):
             with self.subTest(file=name, command=command):
                 self.assertIsNone(parse(argv_of(command)))
+
+    @requires_engine
+    def test_assembly_guide_commands_parse(self):
+        from os_optics.cli import main
+
+        # Some supported Engine builds predate the optional composition commands.
+        help_error = parse(["assembly", "plan", "compose", "--help"], main)
+        if help_error and "invalid choice: 'compose'" in help_error:
+            self.skipTest("This Engine lacks assembly plan compose")
+        self.assertIsNone(help_error)
+        guides = ROOT / "skills" / "optical-design" / "guides"
+        guide = guides / "optomechanical-assembly.md"
+        for page in [guide, *sorted(guide.with_suffix("").glob("*.md"))]:
+            examples = [line.removeprefix("os-optics ") for _, line in _code_lines(page.read_text(encoding="utf-8"))
+                        if line.startswith("os-optics ")]
+            with self.subTest(page=page):
+                self.assertTrue(examples)
+            for command in examples:
+                with self.subTest(page=page, command=command):
+                    self.assertIsNone(parse(argv_of(command), main))
 
     def test_python_examples_compile(self):
         for name, body in documented("python"):

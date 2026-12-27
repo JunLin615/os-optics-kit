@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Local optical design and simulation with os-optics and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
+    "description": "Use os-optics and os-optics-kit locally for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "f1c802af793a6ba0d4b3226dcf1fb218cc2450eefd2a687e066c24c2a649eb5b"
+    "tokens": 897,
+    "sha256": "f598a2f3d56483431e8bcba088ec289190aad6a534ced335b9bdf1ed88193717"
   },
   "references": [
     {
@@ -128,13 +128,13 @@
       "pages": [
         "guides/delivery/imaging.md"
       ],
-      "tokens": 742,
-      "sha256": "a4d33699583d67b25f071fb8210c762e0bd0063444c7a6fd72fac2cdae748f02"
+      "tokens": 765,
+      "sha256": "a09280a6333cd95759c9d08d371537db0b8916419ce44c884ca5da1ab67ee8bf"
     },
     {
       "name": "delivery-depth",
       "kind": "workflow",
-      "description": "Choose how deep a design goes from the user's intent - requirements, assumptions and optional extras kept apart; stop when the requested outcome is supported.",
+      "description": "Match delivery depth to user intent and separate assumptions from requirements.",
       "version": "0.3.1",
       "command": "none",
       "requires": "none",
@@ -142,8 +142,8 @@
       "pages": [
         "workflows/delivery-depth/intake-notes.md"
       ],
-      "tokens": 900,
-      "sha256": "d656ffc972200831ae2db158c222aea01307e68fe58729895ab7dd328b5c836e"
+      "tokens": 897,
+      "sha256": "76a63939d09b5acb856392af47a4054fef8a863016c15ce395fcf3213ba26794"
     },
     {
       "name": "design-team",
@@ -478,6 +478,22 @@
       "sha256": "539cd5cd0c6e7cfe5846f0e70e9133ced8f54242e48b0b316a60a6e98edd0eb3"
     },
     {
+      "name": "optomechanical-assembly",
+      "kind": "guide",
+      "description": "Turn a confirmed optical Project into a shared breadboard plan, choose mounts and physical receivers, replan conflicts and verify the reopened assembly.",
+      "version": "0.1.0",
+      "command": "none",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "guides/optomechanical-assembly.md",
+      "pages": [
+        "guides/optomechanical-assembly/receivers.md",
+        "guides/optomechanical-assembly/replan.md",
+        "guides/optomechanical-assembly/verification.md"
+      ],
+      "tokens": 835,
+      "sha256": "7cd08a36957891f5991af12447ada522b8fb2e43896ef4f73cdf2882303a8e68"
+    },
+    {
       "name": "plot",
       "kind": "tool",
       "description": "Draw standard PNG and SVG plots from saved results without simulating - sweep curves or two-parameter heatmaps with target bounds, the power distribution of a run, signed bar charts and histograms. Use it to show study or run results.",
@@ -508,14 +524,14 @@
     {
       "name": "project-schema",
       "kind": "guide",
-      "description": "A quick reference of the Project fields a design writes most - targets, observations, environment, components, optical models and surfaces, materials, compute budget - and where the Engine states the rest.",
+      "description": "Common Project fields and how to inspect the Engine schema.",
       "version": "0.1.0",
       "command": "none",
       "requires": "os-optics>=0.19,<0.20",
       "path": "guides/project-schema.md",
       "pages": [],
-      "tokens": 898,
-      "sha256": "0edd0ddc1e53cc9d704c687dafc673cee9c8c4a2b6fdd0898d542ae79c1a2cc0"
+      "tokens": 880,
+      "sha256": "5a1d10e0b8532c05944e6bb5393384e834618cc92dcb937fd4bf632678d1b6ab"
     },
     {
       "name": "render",
@@ -705,13 +721,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f1c802af793a6ba0d4b3226dcf1fb218cc2450eefd2a687e066c24c2a649eb5b",
-      "tokens": 900
+      "sha256": "f598a2f3d56483431e8bcba088ec289190aad6a534ced335b9bdf1ed88193717",
+      "tokens": 897
     },
     {
       "path": "commands.md",
-      "sha256": "12c0001f1b54134ba6bd4afca077ce9b02d1346a7046a2deae7d2df706a9c428",
-      "tokens": 900
+      "sha256": "8df1177c4b73f246e587c7e6703d479f9b6c8fdd0ac053610584aa15fb7be3d8",
+      "tokens": 899
     },
     {
       "path": "contrib/contrib-case.md",
@@ -735,8 +751,8 @@
     },
     {
       "path": "guides/delivery.md",
-      "sha256": "a4d33699583d67b25f071fb8210c762e0bd0063444c7a6fd72fac2cdae748f02",
-      "tokens": 742
+      "sha256": "a09280a6333cd95759c9d08d371537db0b8916419ce44c884ca5da1ab67ee8bf",
+      "tokens": 765
     },
     {
       "path": "guides/delivery/imaging.md",
@@ -779,9 +795,29 @@
       "tokens": 768
     },
     {
+      "path": "guides/optomechanical-assembly.md",
+      "sha256": "7cd08a36957891f5991af12447ada522b8fb2e43896ef4f73cdf2882303a8e68",
+      "tokens": 835
+    },
+    {
+      "path": "guides/optomechanical-assembly/receivers.md",
+      "sha256": "870f17f801d925589655763bee00e4b070a4011f771cbfa4fac5e0b1ada12101",
+      "tokens": 841
+    },
+    {
+      "path": "guides/optomechanical-assembly/replan.md",
+      "sha256": "80d075dce5309dca29452616e991f31c6d343c434de48fe9c140f129e2186c53",
+      "tokens": 894
+    },
+    {
+      "path": "guides/optomechanical-assembly/verification.md",
+      "sha256": "8d1599e7b457ad9003c82129a1388ccf242320a5a703905a927a829ae7a6a0a3",
+      "tokens": 852
+    },
+    {
       "path": "guides/project-schema.md",
-      "sha256": "0edd0ddc1e53cc9d704c687dafc673cee9c8c4a2b6fdd0898d542ae79c1a2cc0",
-      "tokens": 898
+      "sha256": "5a1d10e0b8532c05944e6bb5393384e834618cc92dcb937fd4bf632678d1b6ab",
+      "tokens": 880
     },
     {
       "path": "tools/architecture.md",
@@ -1135,8 +1171,8 @@
     },
     {
       "path": "workflows/delivery-depth.md",
-      "sha256": "d656ffc972200831ae2db158c222aea01307e68fe58729895ab7dd328b5c836e",
-      "tokens": 900
+      "sha256": "76a63939d09b5acb856392af47a4054fef8a863016c15ce395fcf3213ba26794",
+      "tokens": 897
     },
     {
       "path": "workflows/delivery-depth/intake-notes.md",

@@ -4,7 +4,7 @@ Prefix commands with `os-optics-kit`.
 
 ## Start a design
 
-- `tools/architecture.md` — `architecture` — build lens starts.
+- `tools/architecture.md` — `architecture` — lens starts.
 - `workflows/delivery-depth.md` — none — depth, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — published lenses.
@@ -18,14 +18,14 @@ Prefix commands with `os-optics-kit`.
 
 ## Edit and run
 
-- `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
+- `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — units, by ID.
 - `tools/summary.md` — `summary RUN` — targets, power, integrity.
 - `tools/compare.md` — `compare A B` — an edit's effect.
-- `workflows/design-tree.md` — `node` — requirement, solutions, nodes: the steps.
+- `workflows/design-tree.md` — `node` — solutions and nodes.
 - `tools/node.md` — `node status|commit|solution|mark` — the design tree.
-- `tools/requirement.md` — `requirement list|new|use|set` — outside a host.
+- `tools/requirement.md` — `requirement list|new|use|set` — standalone.
 - `tools/mode.md` — `mode` — design mode.
-- `workflows/design-team.md` — `team` — coordinated design and review, `workflows/optical-review.md`,
+- `workflows/design-team.md` — `team` — teamwork and review, `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
 - `guides/context-budget.md` — none — small output. `guides/project-schema.md` — Project fields.
 - `tools/view.md` — `view P.json|RUN` — 3D viewer; `--live`.
@@ -38,7 +38,7 @@ Prefix commands with `os-optics-kit`.
 - `tools/tolerance.md` — `tolerance SPEC.json` — seeded samples.
 - `tools/optimize.md` — `optimize SPEC.json` — bounded, robust.
 - `tools/zoom.md` — `zoom SPEC.json` — group positions.
-- `tools/study.md` — `study run|status|aggregate|candidates` — resumable runs.
+- `tools/study.md` — `study run|status|aggregate|candidates` — resume.
 - `tools/jobs.md` — `jobs run STATE` — CPU budget.
 
 ## Imaging analysis
@@ -46,7 +46,7 @@ Prefix commands with `os-optics-kit`.
 - `tools/zos.md` — `zos` — OpticStudio reports, jobs.
 - `tools/mtf.md` — `mtf RUN --monitor PLANE` — per line, polychromatic.
 - `tools/field.md` — `field RUN` — curvature, distortion.
-- `tools/field-points.md` — `field-points P.json` — field points, MTF.
+- `tools/field-points.md` — `field-points P.json` — MTF.
 - `tools/fans.md` — `fans RUN` — ray fans and OPD.
 - `tools/image.md` — `image simulate RUN IMG` — field PSFs.
 - `tools/sfr.md` — `sfr IMG` — slanted-edge SFR vs MTF.
@@ -67,6 +67,7 @@ Prefix commands with `os-optics-kit`.
 
 ## Domain guides
 
+- `guides/optomechanical-assembly.md` — receivers, board, supports.
 - `guides/delivery.md` — portfolios, imaging. `guides/infrared.md` — infrared.
 
 ## Contribute
