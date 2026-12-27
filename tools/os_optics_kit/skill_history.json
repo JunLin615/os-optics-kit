@@ -378,16 +378,22 @@
       "a78935577138943f8146278dffbce2081632dfb2025b39b73d1af07ab522d220"
     ],
     "guides/optomechanical-assembly.md": [
+      "0cda6994b30675a6fd5c6949d30b797867ba4942b7143ce7168493920770a30d",
       "7cd08a36957891f5991af12447ada522b8fb2e43896ef4f73cdf2882303a8e68"
+    ],
+    "guides/optomechanical-assembly/board.md": [
+      "8db5adf866f26066611bdfc254d09521bd45e56b74b6886d02aaa64a390c0168"
     ],
     "guides/optomechanical-assembly/receivers.md": [
       "870f17f801d925589655763bee00e4b070a4011f771cbfa4fac5e0b1ada12101"
     ],
     "guides/optomechanical-assembly/replan.md": [
+      "2b21e4fe1572459a4bbd84e9dbc69cfca0378d234d223363725b17a6cfa0188d",
       "80d075dce5309dca29452616e991f31c6d343c434de48fe9c140f129e2186c53"
     ],
     "guides/optomechanical-assembly/verification.md": [
-      "8d1599e7b457ad9003c82129a1388ccf242320a5a703905a927a829ae7a6a0a3"
+      "8d1599e7b457ad9003c82129a1388ccf242320a5a703905a927a829ae7a6a0a3",
+      "a8427ce81ffa32517460ccc4f03c21b91dcb810afe3e9d8291807a3b4fe36de3"
     ],
     "guides/project-schema.md": [
       "0edd0ddc1e53cc9d704c687dafc673cee9c8c4a2b6fdd0898d542ae79c1a2cc0",

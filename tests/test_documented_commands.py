@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import re
 import shlex
 import unittest
@@ -115,6 +116,8 @@ class DocumentedCommandTests(unittest.TestCase):
         if help_error and "invalid choice: 'compose'" in help_error:
             self.skipTest("This Engine lacks assembly plan compose")
         self.assertIsNone(help_error)
+        from os_optics.assembly_plan import EditRequestV1
+
         guides = ROOT / "skills" / "optical-design" / "guides"
         guide = guides / "optomechanical-assembly.md"
         for page in [guide, *sorted(guide.with_suffix("").glob("*.md"))]:
@@ -125,6 +128,12 @@ class DocumentedCommandTests(unittest.TestCase):
             for command in examples:
                 with self.subTest(page=page, command=command):
                     self.assertIsNone(parse(argv_of(command), main))
+
+        # Parsing --ops checks only a filename. Validate the actual ordered operation list too.
+        board = guide.with_suffix("") / "board.md"
+        ops, = [json.loads(block) for kind, block in _code(board.read_text(encoding="utf-8")) if kind == "json"]
+        request = EditRequestV1.model_validate({"ops": ops})
+        self.assertEqual([action.op for action in request.ops], ["set_board", "set_frame"])
 
     def test_python_examples_compile(self):
         for name, body in documented("python"):

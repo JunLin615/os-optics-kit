@@ -30,14 +30,16 @@ planes. Record allowed changes to board, global transform, hardware and any supp
 
 For every source, optic, iris and receiving endpoint record the required function, placement, support,
 adjustment and unknown dimensions. Plan the least flexible footprints first, including the source
-housing, receiver travel and nearby clamps. Preserve access to adjusters. Check actual thread, pitch,
-hole origin and selected board size. `--max-board-size-mm X Y` sets a size limit.
-`--beam-height-mm` sets the height of design z = 0 above the board.
+housing, receiver travel and nearby clamps. Preserve access to adjusters.
+`--beam-height-mm` sets the height of design z = 0. `--max-board-size-mm X Y` is only a cap.
+For a specific board and frame see `guides/optomechanical-assembly/board.md`.
 
 ## Outputs
 
-The base PLAN directory contains the revision and its findings. Read `support_search.instances` and
-the item list. For gaps and functional upgrades use `guides/optomechanical-assembly/replan.md`.
+The default summary of a saved plan lists `support_search.instances` only for catalog optics left as
+`ANCHOR`. `derive --json` and `show --json` return the full revision without this hint.
+Use `show PLAN --items` to inspect `design_instance_id`, `mounting` and any `chain`. For missing
+supports or upgrades use `guides/optomechanical-assembly/replan.md`.
 Keep the whole plan, requests and separate composition snapshot. Verify the pair and report unresolved
 requirements with `guides/optomechanical-assembly/verification.md`.
 
@@ -59,7 +61,8 @@ os-optics assembly plan compose list --plan PLAN
 ## Limits
 
 For derive/show/check, 0 means ready, possibly with warnings. 1 reports errors and 2 means `INCOMPLETE`.
-Both can leave useful output. A snapshot can still be `INCOMPLETE` after a successful solve. Inspect diagnostics for 64 (usage or I/O), 65 (refused input or operation),
+Both can leave useful output. A successful solve can still yield an `INCOMPLETE` snapshot.
+Inspect diagnostics for 64 (usage or I/O), 65 (refused input or operation),
 66 (inconsistent plan) or 70 (internal error). Never reuse an earlier result after a failed request.
 
 The agent chooses among permitted options. The Engine screens only the submitted geometry and constraints.

@@ -186,7 +186,7 @@ class RepositorySkillsTests(unittest.TestCase):
             guide = entry / "guides" / f"{name}.md"
             for page in ("SKILL.md", "commands.md"):
                 self.assertIn(f"`guides/{name}.md`", (entry / page).read_text(encoding="utf-8"))
-            for topic in ("receivers", "replan", "verification"):
+            for topic in ("board", "receivers", "replan", "verification"):
                 path = f"guides/{name}/{topic}.md"
                 with self.subTest(path=path):
                     self.assertIn(f"`{path}`", guide.read_text(encoding="utf-8"))

@@ -15,9 +15,9 @@ Replace 25 with the optic diameter in mm. Check the actual shape, thickness, sea
 aperture, interfaces and adjustment ranges. A size match only shortlists a part. A composition-only
 part needs its reviewed recipe. An empty fixture gives no loaded evidence.
 
-For an existing support compare `alternatives` and each proposal's `ranges`. Save the permitted
-proposal's `ops` array and use `os-optics assembly plan edit PLAN --ops OPS.json --expect-base DIGEST --require-check`.
-Verify `result_digest`. Every base edit requires fresh listings and a new solve of all groups.
+For an existing support compare `alternatives` and each proposal's `ranges`. For applying one
+`accepted[i].ops` array, checking the edit's `content_digest` against `accepted[i].result_digest`
+or changing board and frame see `guides/optomechanical-assembly/board.md`.
 
 For a bare anchor use the actual `--instance`. Review `optic_dimensions`,
 `rejected` and `diagnosis`. For an authorized fit study, try `--geometry-only` with that instance.
@@ -60,5 +60,5 @@ Wrap the full request as `composition`. Give absolute `translation_mm` and `yaw_
 `frames`. Use `clear_fixations` only for movable holes and top-level `keep_fixations` for protected IDs.
 For a single source clamp choice optionally set `align_source` with its `group` and permitted `radius_mm`.
 Review `frame_budget`, per-frame `composition.budget` and `truncated` in the search record.
-Verify the selected `NEW/plan` with `NEW/composition.json`. If a larger board is allowed, derive
-a fresh plan and repeat the fit checks. Preserve unresolved requirements when no sampled layout works.
+Verify `NEW/plan` with `NEW/composition.json`. If a larger board is allowed, try `set_board` with
+`set_frame` and repeat the fit checks. Report any unresolved requirements.

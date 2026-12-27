@@ -22,10 +22,11 @@ the composition independently. A successful command can return a partial plan or
    remaining unverified items. Identify the colliding pair. A coarse envelope may include a through-hole.
    Seek a supported refinement or move the part. Preserve unresolved overlap. Report applied
    `part_settings` allowances and residual margins, without silently loosening limits.
-4. Verify branch identities in `screening.chief_axes` and inspect `screening.openings` at each supported
-   aperture. With a current matching run, `RUN_CHIEF_AXIS_ONLY` covers the traced chief axis. For
-   `NOMINAL_AXIS_ONLY` check run binding, then relist and solve after any revision. Positive axis clearance
-   alone leaves beam edges, oblique passage and motion unchecked. Report any full-beam checks separately.
+4. Inspect `screening.openings[].scope` and `groups.<id>.receiver.basis` where present. An empty
+   openings array reports no aperture checks. `screening.chief_axes` is optional. It maps branches to
+   traced paths only when all routes match. `CURRENT` alone cannot establish that match. For
+   `NOMINAL_AXIS_ONLY` check the run binding, then relist and solve after any revision.
+   `RUN_CHIEF_AXIS_ONLY` covers just the traced axis. Report beam edges, oblique passage and motion separately.
 
 ## Review the Viewer and deliver
 
