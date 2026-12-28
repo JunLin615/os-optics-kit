@@ -8,7 +8,7 @@ Prefix commands with `os-optics-kit`.
 - `workflows/delivery-depth.md` — none — depth, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
 - `workflows/lens-starting-point.md` — `os-optics-lens search|project` — on or requested.
-- `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len.
+- `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len, JSON.
 - `tools/export.md` — `export zmx|compare|manufacturing` — .zmx, check, lens table.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL.
 - `tools/cad/export.md` — `cad export P.json --lens ID` — STEP, ISO 10110.

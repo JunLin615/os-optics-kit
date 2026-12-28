@@ -13,8 +13,8 @@
     "description": "Optical design and simulation with os-optics and os-optics-kit. Use for lens design, optical layout, optical path design, ray tracing, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 888,
-    "sha256": "becc234e2a77c0abd6b9a51cfa1d3c119652427e2a64827bc4d626056aba5e99"
+    "tokens": 891,
+    "sha256": "c33333ce84a05d40a843b9ed9888c095f2aa9c4070d2272ddc548c3fe0e2f136"
   },
   "references": [
     {
@@ -302,14 +302,14 @@
     {
       "name": "import-prescription",
       "kind": "tool",
-      "description": "Open sequential .zmx, .seq or .len prescriptions as native Projects. Audit optical identity, explicitly selected materials and rims, or check one focus of a five-line camera example.",
-      "version": "0.3.0",
+      "description": "Import .zmx, .seq, .len, generative_optical_design or five-line camera JSON as native Projects. Audit optical identity, materials and rims.",
+      "version": "0.4.0",
       "command": "os-optics-kit import-prescription",
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/import-prescription.md",
       "pages": [],
-      "tokens": 765,
-      "sha256": "008b0084f700680922bd2e28f9d56fddb84cb635343da315a7de1c16795247d1"
+      "tokens": 878,
+      "sha256": "c7ef968edbcc76a61ab3d5ebafadf6d913ef819008bd94599a823fe08465caa0"
     },
     {
       "name": "infrared",
@@ -743,13 +743,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "becc234e2a77c0abd6b9a51cfa1d3c119652427e2a64827bc4d626056aba5e99",
-      "tokens": 888
+      "sha256": "c33333ce84a05d40a843b9ed9888c095f2aa9c4070d2272ddc548c3fe0e2f136",
+      "tokens": 891
     },
     {
       "path": "commands.md",
-      "sha256": "a9600a9e53b8ca6ca56fa46b9c28dee46624a1be5d11e286e674aa1eb8ac7a73",
-      "tokens": 898
+      "sha256": "aff4f367e49ec6dd93c305e5faa80ef4e3daf074ab6018679333acc9942de63a",
+      "tokens": 900
     },
     {
       "path": "contrib/contrib-case.md",
@@ -953,8 +953,8 @@
     },
     {
       "path": "tools/import-prescription.md",
-      "sha256": "008b0084f700680922bd2e28f9d56fddb84cb635343da315a7de1c16795247d1",
-      "tokens": 765
+      "sha256": "c7ef968edbcc76a61ab3d5ebafadf6d913ef819008bd94599a823fe08465caa0",
+      "tokens": 878
     },
     {
       "path": "tools/jobs.md",
