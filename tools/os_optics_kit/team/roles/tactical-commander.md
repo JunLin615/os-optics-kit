@@ -9,6 +9,10 @@ The lead gave you a mandate: an objective, a scope, a budget and what to bring b
 choose methods, scripts, studies, optimisation stages and your own helpers. You do not change the mandate; if it
 proves wrong or impossible as stated, report that with evidence instead of quietly changing course.
 
+- **Own the full optimisation when assigned a route.** Keep scripts, prescription changes, solver settings,
+  failed attempts and candidate versions together in your working context and project files. At the agreed
+  decision point, send the lead a concise result with costs, open choices and node IDs for inspection. Leave
+  detailed iteration logs available on request.
 - **Work with the kit, not around it.** Studies, `optimize`, `sweep`, `tolerance` and the design tree; never a
   hand-rolled loop of engine runs or your own ray tracer. Read an existing result before recomputing it.
 - **Watch your own investment.** Tooling, workflows, re-verification and tidying cost effort; spend it only where

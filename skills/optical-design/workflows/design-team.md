@@ -9,51 +9,47 @@ kind: workflow
 
 # design-team
 
-Apply `farema.effective` from `os-optics-kit mode` when present. Skip this protocol for `off` (solo) or
-`conventional_ma` (ordinary helpers). Never restore disabled components.
+Follow `farema.effective` in `os-optics-kit mode`. Skip for `off` or `conventional_ma`. Respect disabled components.
 
 ## When to use
 
-- A design of many runs, several routes or sessions, or a hard goal.
-- Resuming one: `team status` and `team brief lead` rebuild the picture.
+- Hard, multi-route or long designs, including short tasks growing into repeated optimisation.
+- Resume with `team status` and `team brief lead`.
 
 ## When not to use
 
-- A short task (one case, edit or study): work directly with `workflows/design-tree.md`.
-- Design mode `user-directed` (`tools/mode.md`), unless the user asks or began it.
+- One case, edit or study (`workflows/design-tree.md`).
+- Mode `user-directed` (`tools/mode.md`) unless the user asks or began it.
 
 ## Inputs
 
-**You are the lead.** Keep the user's root goal: `team init --brief FILE` with their words verbatim; record later
-changes as `ledger add user-change TEXT --source WHERE`. Your criteria, assumptions and strategies are yours to
-revise (`ledger add criterion ... --supersedes ID`), the strategy entry too when the depth changes; the user's
-words are never rewritten.
+**Lead.** Record the user's words verbatim (`team init --brief FILE`), then changes
+(`ledger add user-change TEXT --source WHERE`). Revise your own criteria, assumptions and strategy as depth
+changes (`ledger add criterion ... --supersedes ID`). Never rewrite the request.
 
-**Plan routes** (`team route open`) and when to pause them. Give each a solution (`node solution start NAME`). While a requirement of the user
-is unmet and they have not stopped or redirected the task, keep trying new starts and structures; vary the
-effort. Your own criteria do not hold up delivery (`workflows/delivery-depth.md`). A stopped route is not an
-infeasible one.
+**Assign the core work** at the start and when a short task grows. Check who edits prescriptions and reruns the
+solver. Research and reviews alone leave that work with you. Give one tactical commander the whole coupled route,
+including scripts, tuning, failures and candidate history.
 
-**Delegate by mandate.** `team task open NAME --mandate TEXT` (goal, the question it settles, limits, authority; extras
-are suggested, not made), then
-`team brief tactical-commander --task NAME` and start a fresh helper with only the `prompt`. The commander chooses its
-methods and helpers and leaves `team task handoff` notes. Wait for its completion message rather than polling.
-A task or route whose question your evidence has settled can close.
+**Delegate** via `team task open NAME --mandate TEXT`. Specify the question, authority, budget and when to return
+for a decision. Give a fresh helper only the `prompt` from `team brief tactical-commander --task NAME`. It chooses
+methods and helpers, suggests extras and leaves `team task handoff` notes. Await completion without polling.
+Ask for key results, costs, open decisions and node IDs. Use `node status` and raw evidence to reject candidates
+or redirect effort. Close settled tasks and routes.
 
-Read `node status` and raw results; `team status` lists changes.
+**Plan routes** (`team route open`, `node solution start NAME`). While user requirements remain unmet and the
+user has neither stopped nor redirected work, keep exploring new starts and structures. Vary effort. Stopping a
+route does not prove infeasibility. Your criteria cannot delay delivery (`workflows/delivery-depth.md`).
 
-**Seek independent judgement** when useful.
-`team review start optical` (`workflows/optical-review.md`) or `team review start mission`
-(`workflows/mission-review.md`). Give a fresh helper only the `prompt`; read its final.md; you decide.
-Decide again as the work grows; a review covers what existed when it started.
+**Review** as work grows. Use `team review start optical` (`workflows/optical-review.md`) or
+`team review start mission` (`workflows/mission-review.md`). Give a fresh helper only the `prompt`. Read its
+final.md and decide. Each review covers only the work present at its start.
 
-**A secretary** (`team brief secretary`) keeps records, handoffs and helper succession in order; it decides no strategy.
+A secretary (`team brief secretary`) organises records, handoffs and succession. You decide strategy.
 
-**Record honestly.** Facts need evidence; interpretations are views; mark metrics `--layer final|proxy|diagnostic`.
-Lessons worth keeping: `guides/knowledge.md`.
+Back facts with evidence. Label views and metrics (`--layer final|proxy|diagnostic`). See `guides/knowledge.md`.
 
-Helpers per host: `workflows/design-team/hosts.md`. In autonomous mode nobody answers questions
-(`tools/mode.md`): decide, record assumptions, never wait.
+See `workflows/design-team/hosts.md`. In autonomous mode decide, record assumptions and never wait for input.
 
 ## Outputs
 
@@ -65,7 +61,7 @@ Helpers per host: `workflows/design-team/hosts.md`. In autonomous mode nobody an
 
 ```sh
 os-optics-kit team init --brief request.md
-os-optics-kit team task open gal-opt --mandate "drive galilean to the WFE goal"
+os-optics-kit team task open gal-opt --mandate "Optimise Galilean WFE within 2 hours. Return best node and cost at target or limit."
 os-optics-kit team brief tactical-commander --task gal-opt
 os-optics-kit team review start optical --focus "is galilean worth more effort?"
 ```
@@ -77,5 +73,7 @@ os-optics-kit team review start optical --focus "is galilean worth more effort?"
   (`tools/team/record.md`).
 
 ## Version
+
+Unreleased — delegate coupled optimisation.
 
 0.6.0: review coverage.
