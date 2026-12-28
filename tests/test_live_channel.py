@@ -1218,6 +1218,35 @@ class RunDirLockTests(unittest.TestCase):
                 finally:
                     capture._release(first)
 
+    def test_run_directory_case_aliases_on_a_case_insensitive_volume(self):
+        """Use the actual volume's case rule independently of the Kit's detection (kit#148)."""
+        def assert_busy(path):
+            with self.assertRaises(capture.LiveRunError) as caught:
+                capture._release(capture._run_dir_lock(path.resolve()))
+            self.assertEqual(caught.exception.code, "RUN_DIR_BUSY")
+
+        with TempDir() as tmp, mock.patch.dict(os.environ, fake_env(tmp, "ok")):
+            (tmp / "Bench").mkdir()
+            if not (tmp / "bench").is_dir():
+                self.skipTest("the temporary directory is on a case-sensitive volume")
+            run, alias = tmp / "Bench" / "R1", tmp / "bench" / "r1"
+            first = capture._run_dir_lock(run.resolve())
+            try:
+                self.assertTrue(first)
+                assert_busy(alias)
+                self.assertFalse(run.exists())
+                run.mkdir()  # the Engine creates its output while the lock is held
+                self.assertTrue(run.samefile(alias))
+                assert_busy(alias)
+            finally:
+                capture._release(first)
+            second = capture._run_dir_lock(alias.resolve())  # an existing folder at acquisition
+            try:
+                self.assertTrue(second)
+                assert_busy(run)
+            finally:
+                capture._release(second)
+
     def test_the_lock_holds_across_a_workspace_created_between_two_runs(self):
         """A run that began before the first ``node commit`` created a workspace around its folder still makes a later
         run of the same directory RUN_DIR_BUSY, and a run that may write only its workspace (the cache unwritable, as
