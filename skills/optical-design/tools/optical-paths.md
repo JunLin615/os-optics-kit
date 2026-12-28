@@ -23,13 +23,17 @@ kind: tool
 - `optical-paths INPUT --source ID --state STATE --frame JSON --out FILE`. The frame maps DESIGN mm to assembly
   world. Supply origin and perpendicular unit x and z. JSON arguments also accept `@FILE`.
 - `ray_data.json` includes chief and recorded pupil rays. Branches inherit the matching parent's prefix unless
-  `--branch-local`. Repeat `--ray-index` (0 chief), `--termination` or `--wavelength-nm` to select.
+  `--branch-local`. Repeat `--ray-index` (0 chief), `--termination` or `--wavelength-nm` to select. A pupil
+  sample stopped upstream does not inherit the chief's `DETECTED` termination. A departure incompatible with
+  the next point by more than 0.0000001 mm excludes the path, including on an inherited leg.
 - For a saved `trace_system_pupil` result, give `--observation-id` and `--expected-surfaces` (ordered JSON array
   of physical surface IDs). A counted ray can bypass the train. `--project FILE` adds a caller-attributed digest.
 - For a Project, `--sequential @launch.json` takes `observation_id`, `wavelength_nm`, `origins_mm` and unit
   `directions` arrays, optionally `optical_axis` and `stop_surface_id`. The clipped trace selects survivors.
 - For `simulation_result.json`, `--crossing-spans '{"exit":[-1,2]}'` projects sampled light crossings by signed
-  normal offsets in mm. Establish straight propagation over that span first.
+  normal offsets in mm. Establish straight propagation over that span first. The resolved plane axes are
+  in DESIGN even for device attachments. Stop at an absorber. Each offset divided by `direction_n` must
+  then be zero or negative.
 - `--per-group N` limits eligible paths per source, line, termination, monitor and surface history. Default all.
 
 ## Outputs

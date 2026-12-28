@@ -54,11 +54,19 @@ print(packet["metadata"]["coverage"]["delivered"])
 | 原生 Project 和 `sequential=...` 或 `--sequential @launch.json` | 给出顺序追迹发射条件，例如 `{"observation_id":"image","wavelength_nm":550,"origins_mm":[[0,0,-20]],"directions":[[0,0,1]]}`。可给引擎传入 `optical_axis` 和 `stop_surface_id`。只恢复 `trace.passed` 的光线。逐面把 `continue_rays` 的局部交点还原到 DESIGN 坐标，与裁剪追迹的像面位置、方向核对，无衍射面时还会核对光程。到达像面本身不能证明被探测器有效面接纳。 |
 | 原生 `simulation_result.json` 和 `crossing_spans={"exit":[-1,2]}` 或 `--crossing-spans @spans.json` | 对每个被计数的 `sampled_light` 交点，沿记录方向投影到相对 `exit` 观测面法向偏移 −1 mm 和 +2 mm 的两个平面。先确认该区间内是直线传播。不同观测面的线段彼此独立，不跨越折射、衍射或反射拼接。 |
 
+无论观测面原先用 `DESIGN` 还是 `DEVICE_LOCAL` 声明位姿，引擎返回的原点和坐标轴都已换算到 DESIGN。
+吸收面上被计数的交点，要求每个偏移量除以 `direction_n` 后都不大于零。
+`direction_n` 为正时用 `[-1,0]` 取入射侧，为负时用 `[0,1]`。越过吸收点的区间以 `past_absorber` 排除。
+
 ## 分支和覆盖范围
 
 默认向上追溯到源头。在每个分支点，只取父路径到共同面的那一段，比对采样身份、位置和有定义的累计光程。
 这能处理同一分光面被两次经过的情况，也能接续光栅的父路径和衍射级次。用 `join=False` 或
-`--branch-local` 可只导出各分支本身记录的部分。`terminations=["DETECTED"]` 选取以探测为终点的路径。
+`--branch-local` 可只导出各分支本身记录的部分。对提供了原生出射方向的线段，Kit 逐段核对下一交点，
+包括继承的父路径。位移误差大于 0.0000001 mm 时，以 `direction_mismatch` 排除该光路。这能识别
+主光线被挡后切换到另一条样本的情形。`directions_checked` 记录核对的段数。
+`terminations=["DETECTED"]` 选取到达探测器的光线。提前在其他面终止的瞳光线会记为
+`termination="STOPPED_AT_SURFACE"`，主光线的终止情况保留在 `path_termination`。
 `wavelengths_nm` 可选定发射线或探测波长。在命令行可多次使用 `--termination`、`--ray-index` 和
 `--wavelength-nm`。面序和目标观测面分别用 `--expected-surfaces`、`--observation-id`。
 物理面序不含观测面。对没有单条光线计数标志的 ray_data，只能确认几何相交。

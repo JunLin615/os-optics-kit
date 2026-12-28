@@ -55,12 +55,21 @@ caller. This attribution does not verify that the saved run is current. Verify r
 | Native Project with `sequential=...` or `--sequential @launch.json` | Supply a direct train launch, e.g. `{"observation_id":"image","wavelength_nm":550,"origins_mm":[[0,0,-20]],"directions":[[0,0,1]]}`. Optional `optical_axis` and `stop_surface_id` go to the Engine. Probe only `trace.passed` rows. Local hits from `continue_rays` are reconstructed on each face and checked against the clipped trace's image point, directions and, for non-diffractive trains, optical length. A plane intersection alone does not establish active detector acceptance. |
 | Native `simulation_result.json` with `crossing_spans={"exit":[-1,2]}` or `--crossing-spans @spans.json` | For each counted `sampled_light` crossing, project along the recorded direction to planes 1 mm behind and 2 mm ahead along the `exit` normal. Establish straight propagation throughout that local interval before using it. Each plane contributes independent segments. No inference across refraction, diffraction or reflection. |
 
+The Engine resolves the observation plane's origin and axes in DESIGN for both `DESIGN` and `DEVICE_LOCAL`
+pose declarations. For a counted absorbing crossing, each requested offset divided by `direction_n` must
+be nonpositive. With positive `direction_n`, use `[-1,0]` for the incident side. With negative `direction_n`,
+use `[0,1]`. A span extending beyond absorption is excluded as `past_absorber`.
+
 ## Branches and coverage
 
 The default walks back to the source. At each split, it takes just the prefix through the common surface,
 matching sample identity, position and optical length when defined. This handles a beam splitter visited
 twice and a grating whose child starts on its parent. `join=False` or `--branch-local` exports only each
-branch's recorded part. `terminations=["DETECTED"]` retains the paths ending at a detector.
+branch's recorded part. The Kit compares every available native departure direction with the following point,
+including inherited segments. A displacement error above 0.0000001 mm excludes that route as
+`direction_mismatch`. This catches a clipped chief replaced by another sample. `directions_checked` counts
+the legs checked. `terminations=["DETECTED"]` retains rays reaching a detector. A pupil ray removed at an
+earlier surface has `termination="STOPPED_AT_SURFACE"` and keeps the chief's outcome in `path_termination`.
 `wavelengths_nm` restricts the emitted or probe lines. Repeat `--termination`, `--ray-index` and
 `--wavelength-nm` to select several. Use `--expected-surfaces` and `--observation-id` for the Python selections
 above. Omit observation IDs from the physical surface list. On ray data the monitor check establishes

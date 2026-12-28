@@ -53,10 +53,21 @@ def _selection(row: Record, options: dict, meta: dict) -> str | None:
         return row.reason
     if len(points) < 2:
         return "no_finite_segment"
-    for a, b in zip(points, points[1:]):
+    if row.departures:
+        ray["directions_checked"] = 0
+    for i, (a, b) in enumerate(zip(points, points[1:])):
         length = math.dist(a, b)
         if not math.isfinite(length) or length <= 2e-6:
             return "degenerate_segment"
+        # A clipped chief can be replaced by a representative pupil ray between two points.
+        # Check the actual legs, including only the inherited prefix up to each split.
+        if row.departures and (direction := row.departures[i]) is not None:
+            residual = math.dist(b, [x + length * d for x, d in zip(a, direction, strict=True)])
+            ray["directions_checked"] += 1
+            if not residual <= 1e-7:
+                ray.update(segment=i, departure=direction,
+                           direction_residual_mm=residual if math.isfinite(residual) else None)
+                return "direction_mismatch"
     if target:
         hit = "observation/" + target
         if hit not in surfaces or (meta["kind"] == "trace_system_pupil" and ray["counted"] is None):

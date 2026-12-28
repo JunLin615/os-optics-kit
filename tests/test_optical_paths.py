@@ -102,6 +102,52 @@ def test_pupil_samples_stitch_by_ray_index_and_keep_rejections(tmp_path, capsys)
     assert packet["path_ids"] == ["p/0", "q/0"]
 
 
+def test_only_stitched_legs_must_agree_with_their_own_departures():
+    start, a, b, c = [0, 0, -1], [0, 0, 0], [1, 0, 1], [1, 0, 2]
+    z = [0, 0, 1]
+    root = path("p", [start, a, b, c], [None, "A", "B", "C"], [0, 1, 2, 3])
+    root["chief"]["directions"] = [z] * 4  # the A to B leg is inconsistent
+    early = path("early", [a, [0, 2, 0]], ["A", "out"], [1, 3], "p")
+    early["chief"]["directions"] = [[0, 1, 0]] * 2
+    late = path("late", [b, c], ["B", "out"], [2, 3], "p")
+    late["chief"]["directions"] = [z] * 2
+    doc = beam(root, early, late)
+    pkt = optical_paths(doc, **ARGS)
+    assert pkt["path_ids"] == ["early/0"]
+    assert pkt["metadata"]["rays"]["early/0"]["directions_checked"] == 2
+    assert pkt["metadata"]["coverage"]["by_reason"] == {"direction_mismatch": 2}
+    assert {r["segment"] for r in pkt["metadata"]["excluded"]} == {1}
+    assert optical_paths(doc, **ARGS, join=False)["path_ids"] == ["early/0", "late/0"]
+
+
+@pytest.mark.parametrize("offset, detected, stopped", [(0.6, 66, 31), (1.2, 25, 71)])
+def test_shifted_stop_clips_individual_pupils_and_can_replace_the_chief(offset, detected, stopped, tmp_path, capsys):
+    engine = pytest.importorskip("os_optics.local")
+    import lens_export_fixtures as fx
+    from os_optics.validation.ray_paths import ray_paths_document, validate_with_ray_paths
+
+    stop = fx.component("STOP", "STOP", 0.0, role="aperture")
+    stop["nominal_pose"]["position_mm"][0] = offset
+    sensor = dict(fx.observation("image", 60.0, 50.0), absorbing=True)
+    project = fx.project([fx.source(), stop], [fx.stop_model("STOP", "1", "4")], [sensor])
+    _, trace = validate_with_ray_paths(engine.lower_project(project).request)
+    doc = ray_paths_document(trace)
+    packet = optical_paths(doc, **ARGS, terminations=["DETECTED"])
+    assert len(packet["paths"]) == detected
+    assert all(r["surface_ids"][-1] == "observation/image" for r in packet["metadata"]["rays"].values())
+    clipped = [r for r in packet["metadata"]["excluded"] if r["reason"] == "filtered_termination"]
+    assert len(clipped) == stopped
+    assert all(r["termination"] == "STOPPED_AT_SURFACE" and r["termination_surface_id"] == "STOP/stop"
+               and r["path_termination"] == "DETECTED" for r in clipped)
+    if offset > 1:
+        error = run(tmp_path, capsys, doc, "--ray-index", "0", "--observation-id", "image",
+                    "--expected-surfaces", '["STOP/stop"]')
+        assert error["code"] == "NO_OPTICAL_PATHS"
+        chief = error["metadata"]["excluded"][0]
+        assert chief["ray_index"] == 0 and chief["reason"] == "direction_mismatch"
+        assert chief["direction_residual_mm"] > 0.64
+
+
 def test_no_packet_for_empty_evidence(tmp_path, capsys):
     doc = beam(path("orphan", [[1, 0, 0], [1, 0, 1]], ["BS", "image"], [1, 2], "missing"),
                path("short", [[1, 0, 0], [1, 0, 2e-6]], [None, "image"], [0, 2e-6]))
@@ -145,6 +191,22 @@ def test_project_each_crossing_in_design_axes_without_bridging_planes(tmp_path, 
     c["v_mm"].pop()
     with pytest.raises(ValueError, match="misaligned"):
         optical_paths(doc, **ARGS, crossing_spans=spans)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_absorption_uses_signed_time_and_device_frame_is_already_resolved(sign):
+    plane = dict(origin_mm=[0, 40, 24], u_axis=[-1, 0, 0], v_axis=[0, 0, 1], normal=[0, 1, 0],
+                 pose_frame="DEVICE_LOCAL", device_id="sensor", absorbing=True, absorbing_extent="ACTIVE_AREA")
+    c = dict(sample_index=[0], u_mm=[1], v_mm=[4], direction_u=[0], direction_v=[0],
+             direction_n=[sign], counted=[True])
+    light = dict(source_id="slit", spectral_index=2, wavelength_nm=510, sample_count=1, crossing_count=1, crossings=c)
+    doc = dict(observations=[dict(observation_id="die", sampled_light=[light], plane=plane)])
+    with pytest.raises(OpticalPathError) as exc:
+        optical_paths(doc, **ARGS, crossing_spans={"die": [-1, 1]})
+    assert exc.value.metadata["coverage"]["by_reason"] == {"past_absorber": 1}
+    pkt = optical_paths(doc, **ARGS, crossing_spans={"die": [0, -sign]})
+    assert pkt["paths"][0]["vertices_mm"] == [[-1, 40 - sign, 28], [-1, 40, 28]]
+    assert pkt["metadata"]["samples"][0]["pose_frame"] == "DEVICE_LOCAL"
 
 
 def bench():

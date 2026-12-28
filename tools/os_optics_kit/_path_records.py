@@ -53,6 +53,8 @@ class Record:
     vertices: list
     reason: str | None = None
     opl: list = field(default_factory=list)
+    # One departure per finite leg. A joined prefix can have directions even when its child lacks them.
+    departures: list = field(default_factory=list)
 
 
 def _join(record: Record, branches: dict) -> Record:
@@ -62,6 +64,7 @@ def _join(record: Record, branches: dict) -> Record:
     vertices = record.vertices
     surfaces = ray["surface_ids"]
     events = ray.get("events", [])
+    departures = record.departures
     lineage = [ray["path_id"]]
     while (parent_id := child.ray["parent_path_id"]) is not None:
         if parent_id in lineage:
@@ -88,12 +91,25 @@ def _join(record: Record, branches: dict) -> Record:
         vertices = parent.vertices[:i] + vertices
         surfaces = parent.ray["surface_ids"][:i] + surfaces
         events = parent.ray.get("events", [])[:i] + events
+        departures = parent.departures[:i] + departures
         lineage.append(parent_id)
         child = parent
     ray.update(surface_ids=surfaces, ancestry=lineage[::-1])
     if events:
         ray["events"] = events
-    return Record(ray, vertices, record.reason)
+    return Record(ray, vertices, record.reason, departures=departures)
+
+
+def _beam_termination(ray: dict, surfaces: list) -> None:
+    """A pupil sample removed upstream cannot inherit the chief's later detector or escape."""
+    end = ray["end"]
+    terminal = ray.get("termination_surface_id")
+    last = surfaces[-1] if surfaces else None
+    if (end == "NOT_FOLLOWED" or (terminal is not None and last != terminal)
+            or (end == "STOPPED_AT_SURFACE" and
+                (terminal is None or ray.get("end_surface_id") != terminal))):
+        ray.update(path_termination=ray["termination"], path_termination_surface_id=terminal,
+                   termination=end, termination_surface_id=ray.get("end_surface_id"))
 
 
 def _indexed(paths: list) -> dict:
@@ -147,6 +163,11 @@ def beam_records(doc: dict, metadata: dict, join: bool):
                 raise ValueError(f"invalid pupil end at {pid}/{k}")
             if k and "launch_offset" in sample:
                 vector(sample["launch_offset"], 2)
+            departures: list = [None] * (len(points) - 1)
+            if "directions" in sample:
+                if len(sample["directions"]) != len(points):
+                    raise ValueError(f"misaligned directions at {pid}/{k}")
+                departures = [vector(d) for d in sample["directions"][:-1]]
             ray = dict(
                 id=f"{pid}/{k}", path_id=pid, parent_path_id=path["parent_path_id"], ray_index=k,
                 source_id=path["source_id"], wavelength_nm=path["wavelength_nm"], surface_ids=surfaces,
@@ -155,8 +176,10 @@ def beam_records(doc: dict, metadata: dict, join: bool):
                 **fields(sample, "launch_offset", "ring_index", "ring_position_index", "end", "end_surface_id",
                          "next_surface_id", "counted_with_chief"),
             )
+            if k:
+                _beam_termination(ray, surfaces)
             reason = "not_followed" if sample.get("end") == "NOT_FOLLOWED" else None
-            branches[pid, k] = Record(ray, points, reason, opl)
+            branches[pid, k] = Record(ray, points, reason, opl, departures)
     for record in branches.values():
         yield _join(record, branches) if join else record
 
@@ -232,8 +255,14 @@ def crossing_records(doc: dict, metadata: dict, spans: dict):
         plane = obs["plane"]
         frame = checked_frame(dict(origin=plane["origin_mm"], x=plane["u_axis"], z=plane["normal"]))
         u, n, v = frame["x"], frame["z"], vector(plane["v_axis"])
-        if plane["pose_frame"] != "DESIGN" or math.dist(cross(n, u), v) > 1e-9:
+        # ObservationPlaneFrame always resolves origin and axes in DESIGN. pose_frame records
+        # how the Project specified the pose, so a device attachment needs no second transform.
+        if plane["pose_frame"] not in ("DESIGN", "DEVICE_LOCAL") or math.dist(cross(n, u), v) > 1e-9:
             raise ValueError("crossing plane must have right-handed DESIGN axes")
+        absorbing = plane.get("absorbing", False)
+        extent = plane.get("absorbing_extent", "NONE")
+        if not isinstance(absorbing, bool) or extent not in ("NONE", "ACTIVE_AREA", "UNBOUNDED_PLANE"):
+            raise ValueError("invalid observation plane absorption")
         for group, light in enumerate(obs["sampled_light"]):
             c = light["crossings"]
             count = index(light["sample_count"])
@@ -244,8 +273,10 @@ def crossing_records(doc: dict, metadata: dict, spans: dict):
                 raise ValueError("inconsistent counted crossing total")
             common = dict(observation_id=name, source_id=text(light["source_id"], "source_id"), wavelength_nm=light["wavelength_nm"],
                           spectral_index=index(light["spectral_index"]), path_id=None, termination=None)
-            metadata["samples"].append({**common, **fields(light, "sample_count", "samples_traced",
-                                                             "crossing_count", "counted_crossing_count")})
+            metadata["samples"].append({
+                **common, **fields(plane, "pose_frame", "device_id", "absorbing", "absorbing_extent"),
+                **fields(light, "sample_count", "samples_traced", "crossing_count", "counted_crossing_count"),
+            })
             seen = set()
             for i, sample_index in enumerate(c["sample_index"]):
                 if index(sample_index) >= count or not isinstance(c["counted"][i], bool):
@@ -260,6 +291,8 @@ def crossing_records(doc: dict, metadata: dict, spans: dict):
                            counted=c["counted"][i], position_mm=position, direction=direction)
                 if not ray["counted"] or abs(dn) <= 1e-12:
                     yield Record(ray, [], "not_counted" if not ray["counted"] else "parallel_to_plane")
+                elif (absorbing or extent != "NONE") and any(z / dn > 0 for z in bounds):
+                    yield Record(ray, [], "past_absorber")
                 else:
                     yield Record(ray, [add(position, scale(direction, t)) for t in sorted(z / dn for z in bounds)])
             for j in sorted(set(range(count)) - seen):

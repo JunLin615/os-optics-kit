@@ -483,8 +483,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/optical-paths.md",
       "pages": [],
-      "tokens": 701,
-      "sha256": "0707971659053f394cc4b89c28daac877b18a30c4d767909d4302c22c115ae7b"
+      "tokens": 794,
+      "sha256": "116c8bca2d587969d8b72e04e487289be373d32cf424ce0b977413f951e0d6bb"
     },
     {
       "name": "optical-review",
@@ -1028,8 +1028,8 @@
     },
     {
       "path": "tools/optical-paths.md",
-      "sha256": "0707971659053f394cc4b89c28daac877b18a30c4d767909d4302c22c115ae7b",
-      "tokens": 701
+      "sha256": "116c8bca2d587969d8b72e04e487289be373d32cf424ce0b977413f951e0d6bb",
+      "tokens": 794
     },
     {
       "path": "tools/optimize.md",
