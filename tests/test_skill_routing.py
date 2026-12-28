@@ -21,23 +21,24 @@ AREAS = ("tools", "contrib", "workflows", "guides")
 LINK = re.compile(r"`([a-z0-9-]+(?:/[a-z0-9-]+)*\.md)`")
 
 EN_TRIGGERS = ("lens design", "optical design", "optical layout", "optical path design", "ray tracing",
-               "optical simulation", "beam expander", "gaussian beam", "mtf", "tolerance", "optimization",
+               "optical simulation", "from scratch", "beam expander", "gaussian beam", "mtf", "tolerance", "optimization",
                "catalog parts", "starting point", "prescription", "spatial light modulator", "slm", "lcos", "dmd")
-ZH_TRIGGERS = ("镜头设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构", "空间光调制器")
+ZH_TRIGGERS = ("镜头设计", "从零设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构", "空间光调制器")
 
-#: route-table rows, named by the first page they link, with the keywords (lower case, matched as substrings, so
-#: "trac" covers "trace" and "tracing") that the row's own text must contain
+#: Route rows keyed by a linked page. Match the visible task label only, so a path such as
+#: tools/plot.md cannot stand in for a missing keyword. "trac" covers "trace" and "tracing".
 ROW_KEYWORDS = {
-    "workflows/run-case.md": ("beam expander", "光学设计", "光路设计", "扩束"),
-    "workflows/lens-starting-point.md": ("lens design", "starting point", "prescription", "镜头设计", "初始结构"),
-    "tools/import-prescription.md": (".zmx", ".seq", "import", "导入"),
+    "workflows/run-case.md": ("worked case", "beam expander", "案例", "光学设计", "光路设计", "扩束"),
+    "workflows/design-from-scratch.md": ("lens design", "from scratch", "imaging brief", "no match", "镜头设计", "从零设计"),
+    "workflows/lens-starting-point.md": ("optional lens", "on or requested", "starting point", "prescription", "初始结构"),
+    "tools/import-prescription.md": (".zmx", ".seq", ".len", "camera json", "import", "导入"),
     "tools/cad.md": ("cad", "step", "stl", "mount", "镜架"),
     "tools/barrel.md": ("barrel", "镜筒"),
     "tools/edit.md": ("edit", "修改"),
     "tools/summary.md": ("trac", "spot", "光路仿真", "光线追迹", "光斑"),
     "tools/sweep.md": ("sweep", "tolerance", "sensitivity", "扫描", "公差"),
     "tools/optimize.md": ("optimiz", "zoom", "优化", "变焦"),
-    "workflows/design-tree.md": ("history", "branch", "roll", "设计树"),
+    "workflows/design-tree.md": ("history", "branch", "roll back", "设计树", "分支"),
     "tools/mtf.md": ("mtf", "distortion", "sfr", "像质", "畸变"),
     "tools/candidates.md": ("catalog", "选型", "目录"),
     "tools/plot.md": ("plot", "report", "slides", "作图", "报告", "演示"),
@@ -50,6 +51,10 @@ ROW_KEYWORDS = {
 #: representative requests and the page the entry should route each to (half of them in Chinese)
 REQUESTS = (
     ("design a 532 nm beam expander", "workflows/run-case.md"),
+    ("build a lens from scratch for this imaging brief", "workflows/design-from-scratch.md"),
+    ("there was no match for my lens design", "workflows/design-from-scratch.md"),
+    ("use Lens to find a published prescription", "workflows/lens-starting-point.md"),
+    ("import my spherical camera JSON", "tools/import-prescription.md"),
     ("optimize a multi-element imaging lens", "tools/optimize.md"),
     ("trace rays through my optical layout", "tools/summary.md"),
     ("find a starting point for a 50 mm f/2 lens", "workflows/lens-starting-point.md"),
@@ -64,7 +69,11 @@ REQUESTS = (
     ("simulate a DMD pattern", "tools/modulator.md"),
     ("roll back to the design before the last change", "workflows/design-tree.md"),
     ("vortex phase on an LCOS SLM", "tools/modulator.md"),
-    ("帮我做镜头设计", "workflows/lens-starting-point.md"),
+    ("帮我做镜头设计", "workflows/design-from-scratch.md"),
+    ("不用检索，从零设计一个成像物镜", "workflows/design-from-scratch.md"),
+    ("用 Lens 找已发表的初始结构", "workflows/lens-starting-point.md"),
+    ("导入这份相机 JSON", "tools/import-prescription.md"),
+    ("用扫描结果作图并做演示", "tools/present.md"),
     ("做一个光学设计", "workflows/run-case.md"),
     ("光路设计：把激光扩束到 10 mm", "workflows/run-case.md"),
     ("光路仿真 看一下光斑", "tools/summary.md"),
@@ -125,10 +134,10 @@ class RouteTableTests(unittest.TestCase):
 
     def test_keywords_are_in_their_rows(self):
         for first, keywords in ROW_KEYWORDS.items():
-            row = row_linking(first).lower()
+            task = row_linking(first).split("|")[1].lower()
             for keyword in keywords:
                 with self.subTest(row=first, keyword=keyword):
-                    self.assertIn(keyword, row)
+                    self.assertIn(keyword, task)
 
     def test_requests_route_to_their_pages(self):
         self.assertGreaterEqual(len(REQUESTS), 16)

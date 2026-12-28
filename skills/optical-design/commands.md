@@ -4,10 +4,10 @@ Prefix commands with `os-optics-kit`.
 
 ## Start a design
 
-- `tools/architecture.md` — `architecture` — lens starts.
-- `workflows/delivery-depth.md` — none — depth, when to stop.
+- `workflows/design-from-scratch.md` — `architecture` (`tools/architecture.md`) — imaging briefs.
+- `workflows/delivery-depth.md` — delivery depth.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
-- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — on or requested.
+- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — optional, on or explicitly requested.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len, JSON.
 - `tools/export.md` — `export zmx|compare|manufacturing` — .zmx, check, lens table.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL.
@@ -18,16 +18,16 @@ Prefix commands with `os-optics-kit`.
 
 ## Edit and run
 
-- `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — IDs, units, edits by ID.
+- `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — edit by ID.
 - `tools/summary.md` — `summary RUN` — targets, power, integrity.
 - `tools/compare.md` — `compare A B` — an edit's effect.
-- `workflows/design-tree.md` — `node` — requirement, solutions, nodes: the steps.
+- `workflows/design-tree.md` — `node` — requirements and solutions.
 - `tools/node.md` — `node status|commit|solution|mark` — the design tree.
 - `tools/requirement.md` — `requirement list|new|use|set` — outside a host.
 - `tools/mode.md` — `mode` — mode, Lens.
-- `workflows/design-team.md` — `team` — coordinated design and review, `workflows/optical-review.md`,
+- `workflows/design-team.md` — `team` — reviews, `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
-- `guides/context-budget.md` — none — small output. `guides/project-schema.md` — Project fields.
+- `guides/context-budget.md` — output limits. `guides/project-schema.md` — Project fields.
 - `tools/view.md` — `view P.json|RUN` — 3D viewer; `--live`.
 - `tools/live.md` — `live run P.json` — feed, scene style.
 
@@ -62,8 +62,7 @@ Prefix commands with `os-optics-kit`.
 ## Measurements and devices
 
 - `tools/measurements.md` — `measurements DATA.csv` — detector data.
-- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM: LCOS, DMD;
-  which package: `tools/modulator/lcos-dmd.md`.
+- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM, LCOS, DMD. See `tools/modulator/lcos-dmd.md`.
 
 ## Domain guides
 
