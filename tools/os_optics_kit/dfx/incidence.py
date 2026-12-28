@@ -47,7 +47,8 @@ OBSERVATION_PREFIX = "observation/"
 
 _CONTEXT = ("surface_shape", "material", "element_shape", "outline_diameter_mm", "clear_diameter_mm", "coating_kind")
 _RAYS = ("Rays: the chief ray and the pupil rays of every path in the saved run's ray_data.json, all sources and "
-         "wavelengths; a ray stopped at the surface or reflected inside the glass is not counted. The value holds for "
+         "wavelengths. The check excludes reference steps (chief.physical[k] = false), rays stopped at the surface "
+         "and rays reflected inside the glass. The value holds for "
          "these rays only (details: their number, the largest ray height and the clear radius). BOUNDED from below "
          "when the run did not record every ray, or did not follow a ray that parts from its chief ray on to the "
          "surface (a ray a branch of its path records again from there, such as the light beside a lens smaller than "
@@ -273,7 +274,10 @@ def _collect(bodies: Sequence[GlassBody], document: Mapping[str, Any]) -> dict[t
                 tallies.setdefault((at.body.element_id, at.face.surface_id), _Tally()).unfollowed = True
         for record, name, stopped_at in _rays(path):
             ids, points, directions = record["surface_ids"], record["points_mm"], record["directions"]
+            physical = record.get("physical")  # absent on pupil rays and in older ray documents
             for k in range(1, len(ids)):  # step 0 is the source, or the surface the path branched at (its parent's)
+                if physical is not None and not physical[k]:  # the chief arriving here is only a reference
+                    continue
                 at = faces.get(ids[k] or "")
                 if at is None or at.face.surface is None:
                     continue
