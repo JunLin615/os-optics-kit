@@ -10,7 +10,7 @@ policy and its sources.
 
 Checks are opt-in and never modify their inputs. The bundled profile
 holds published typical capabilities and stated assumptions, so a report is a screening against stated limits, not
-a supplier's approval. Prices, quotes, lead times, supplier commitments and yield are out of scope.
+a supplier's approval. Prices, quotes, lead times, supplier commitments and actual process yield are out of scope.
 
 ## Install and entry points
 
@@ -27,6 +27,7 @@ os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F 
 os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
 os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
 os-optics-kit dfx profile show [--format json|md] [--out FILE]
+os-optics-kit dfx profile tolerance SPEC.json --mapping MAPPING.json --out STUDY.json
 os-optics-kit dfx profile export --out DIR | profile import DIR --out PROFILE.json
 os-optics-kit dfx metrics
 ```
@@ -629,6 +630,35 @@ Limits are scoped by process. `CONVENTIONAL_POLISHING` is the default for `PLANE
 ```bash
 os-optics-kit dfx profile show --format md --out profile.md
 ```
+
+## Use a tolerance row in a sampling study
+
+Use `dfx profile tolerance` with the usual `--profile` and `--overlay` options, or call
+`os_optics_kit.dfx.tolerance.tolerance_spec(profile, spec, mapping)` with an effective profile.
+Prepare an independent tolerance spec with its seed, sample count and parameter edits. Leave out
+`distribution` only for the parameters to fill. Pick an enabled centre thickness, outline or vertex
+radius tolerance row for each. Check its scope against the part and the process and check that the
+edit changes the intended dimension. The converter reads the named rows without inspecting a Project.
+
+For example, put this mapping in `map.json` for a length parameter `R1` with a stated nominal radius.
+The hard uniform band is an illustrative assumption. No distribution is selected by default.
+
+```json
+{"parameters":{"R1":{"limit_id":"SCR.RADIUS_TOL.PRECISION.CONVENTIONAL","center_offset":0}},
+ "by_basis":{"PUBLISHED_TYPICAL":{"kind":"uniform","coverage":"hard"}}}
+```
+
+`center_offset` is the band centre relative to nominal in parameter units. State it even for a
+symmetric band. Radius percentages scale with the absolute nominal radius. A nominal of 32.73212 mm
+and 0.1% give a half-band of 0.03273212 mm. To use a truncated normal, give the basis a model such as
+`{"kind":"normal","coverage_sigma":2,"truncate_sigma":4}`. This example sets sigma to half the
+half-band and truncates at four sigma from the centre. Choose both numbers from your own assumptions.
+
+Run `dfx profile tolerance spec.json --mapping map.json --out filled.json`. Use `filled.json`
+with `tolerance` as usual. To check just the draws, use `--draw-only` and then `tolerance --verify-seed`
+on the study directory. The filled spec, sampling record and summary preserve `dfx_assumptions`,
+including the profile digest, scope, sources and chosen mapping. Regenerate the spec after editing
+parameters. The reported PASS fraction applies to the simulated offsets under those assumptions.
 
 ## Your own limits
 
