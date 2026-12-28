@@ -475,6 +475,18 @@
       "sha256": "d05a7b3752291741d68dbfba4cb46f10b7f4e56afe165706fb51d7c368a8e346"
     },
     {
+      "name": "optical-paths",
+      "kind": "tool",
+      "description": "Export finite optical segments with parent branches, pupil samples, ordered hits, exclusions and evidence for an assembly probe.",
+      "version": "0.1.0",
+      "command": "os-optics-kit optical-paths",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "tools/optical-paths.md",
+      "pages": [],
+      "tokens": 701,
+      "sha256": "0707971659053f394cc4b89c28daac877b18a30c4d767909d4302c22c115ae7b"
+    },
+    {
       "name": "optical-review",
       "kind": "workflow",
       "description": "An independent optical review by temporary staff: the routes, the design tree and the physics behind them judged from a fresh context, in two stages, with optional methods and experiments proposed rather than run.",
@@ -751,8 +763,8 @@
     },
     {
       "path": "contributed.md",
-      "sha256": "272d1d8527acf6a1e04c20172283852cd961a8263921a90e5c95b99a84217a07",
-      "tokens": 59
+      "sha256": "11b6565a9a869075de2d151c22802b359f80c814c60735690f850db278fa33b7",
+      "tokens": 84
     },
     {
       "path": "guides/context-budget.md",
@@ -1013,6 +1025,11 @@
       "path": "tools/node/solutions.md",
       "sha256": "c0923087a64a25d35abaac6688ab5c9378a651f8529da8239c62b62928f155f8",
       "tokens": 900
+    },
+    {
+      "path": "tools/optical-paths.md",
+      "sha256": "0707971659053f394cc4b89c28daac877b18a30c4d767909d4302c22c115ae7b",
+      "tokens": 701
     },
     {
       "path": "tools/optimize.md",

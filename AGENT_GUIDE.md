@@ -23,6 +23,7 @@ With Lens off, skip suggestions, search and use of Lens data unless requested.
 | Optional Lens (on or requested) | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
 | CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
+| Trace to assembly | `tools/optical-paths.md` for finite ray segments, branches and sampling coverage |
 | DFM, DFA, DFT | `dfx check P.json` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer | `view PATH` (`--run DIR`, `--evaluate`); follows edits |
