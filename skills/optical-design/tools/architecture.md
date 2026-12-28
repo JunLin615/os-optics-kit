@@ -11,12 +11,12 @@ kind: tool
 
 ## When to use
 
-Build a starting point for an imaging lens. Reserve the same recovery allowance for independent designs
+Build an imaging lens from a brief (`workflows/design-from-scratch.md`). Reserve the same recovery allowance for independent designs
 or compare a mutation with an unchanged donor under the same conditions.
 
 ## When not to use
 
-Search the Lens index with `workflows/lens-starting-point.md`. Refine mature designs with
+Optional Lens retrieval (guidance on or explicit request) uses `workflows/lens-starting-point.md`. Refine mature designs with
 `tools/optimize.md`. Check real fields with `tools/field-points.md`.
 
 ## Inputs

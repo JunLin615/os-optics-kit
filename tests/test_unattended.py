@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 
 from tests.workflow_fixtures import TempDir
 
@@ -134,6 +135,14 @@ class BriefTests(unittest.TestCase):
 
     def lead_brief(self) -> str:
         return (self.ws / api.brief("lead", workspace=self.ws)["path"]).read_text(encoding="utf-8")
+
+    def test_lens_guidance_in_lead_helper_and_review_briefs(self):
+        with patch.dict(os.environ, {design_mode.ENV_LENS: "off"}):
+            for text in [self.lead_brief(), *self.helper_briefs().values()]:
+                self.assertIn("Lens guidance off", text)
+                self.assertIn("do not suggest, search or use", text)
+                self.assertIn("explicitly requests", text)
+                self.assertIn("design-from-scratch", text)
 
     def test_every_helper_brief_says_nobody_waits_to_answer_in_both_modes(self):
         for mode in ("autonomous", "user-directed"):

@@ -38,6 +38,20 @@ ENV_SETTINGS = "OS_OPTICS_USER_SETTINGS"
 SETTINGS_SCHEMA = "os-optics-kit.settings"
 SETTINGS_VERSION = 1
 KEY = "design_mode"
+LENS_KEY = "lens_guidance"
+ENV_LENS = "OS_OPTICS_LENS_GUIDANCE"
+LENS_GUIDANCE = {
+    "on": "Lens guidance on. Within your task, you may suggest or use os-optics-lens when helpful. Retrieval is optional.",
+    "off": "Lens guidance off. Unless the user explicitly requests it, do not suggest, search or use "
+           "os-optics-lens or its data, even indirectly via helpers.",
+}
+
+
+def lens_instruction(value: str) -> str:
+    return (LENS_GUIDANCE[value] + " For an imaging brief you can always start with os-optics-kit skills show "
+            "design-from-scratch or use a supplied Project or prescription. Honor a one-off request without "
+            "changing preferences. Pass this guidance to any helpers.")
+
 
 LABELS = {
     AUTONOMOUS: {"en": "Autonomous", "zh": "自主设计"},
@@ -121,25 +135,41 @@ def _read(path: Path) -> tuple[dict | None, str | None]:
     return document, None
 
 
+def _lens(document: dict, warnings: list[str]) -> tuple[str, str]:
+    override = os.environ.get(ENV_LENS, "").strip().lower()
+    if override:
+        if override in LENS_GUIDANCE:
+            return override, "env"
+        warnings.append(f"{ENV_LENS} must be on or off, ignored")
+    if LENS_KEY in document:
+        value = document[LENS_KEY]
+        if isinstance(value, str) and value in LENS_GUIDANCE:
+            return value, "user"
+        warnings.append(f"{LENS_KEY} must be on or off, using the default")
+    return "on", "default"
+
+
 def resolve() -> dict:
-    """The mode in force: ``{"mode", "source": env|user|default, "path", "warnings"}``."""
+    """Resolve design mode and independent Lens guidance from one settings snapshot."""
     warnings: list[str] = []
     path = settings_path()
+    document, warning = _read(path)
+    if warning:
+        warnings.append(warning)
+    lens, source = _lens(document or {}, warnings)
+    state = {"path": path.as_posix(), "warnings": warnings, LENS_KEY: lens, "lens_guidance_source": source}
     env = os.environ.get(ENV_MODE)
     if env is not None and env.strip():
         mode = normalize(env)
         if mode:
-            return {"mode": mode, "source": "env", "path": path.as_posix(), "warnings": warnings}
+            return dict(state, mode=mode, source="env")
         warnings.append(f"{ENV_MODE}={env!r} is not a design mode ({', '.join(MODES)}); ignored")
-    document, warning = _read(path)
-    if warning:
-        warnings.append(warning)
     if document is not None and KEY in document:
         mode = normalize(document[KEY])
         if mode:
-            return {"mode": mode, "source": "user", "path": path.as_posix(), "warnings": warnings}
+            return dict(state, mode=mode, source="user")
         warnings.append(f"{KEY}={document[KEY]!r} in {path.as_posix()} is not a design mode; using the default")
-    return {"mode": DEFAULT, "source": "default", "path": path.as_posix(), "warnings": warnings}
+    return dict(state, mode=DEFAULT, source="default")
 
 
 def current() -> str:
@@ -159,6 +189,9 @@ def describe(state: dict | None = None) -> dict:
         if mode == AUTONOMOUS:
             report["interaction"] = "unattended" if trial.policy.unattended else "interactive"
             report["guidance"] = trial.policy.guidance() + " " + PROVENANCE
+    report[LENS_KEY] = state[LENS_KEY]
+    report["lens_guidance_source"] = state["lens_guidance_source"]
+    report["guidance"] += " " + lens_instruction(state[LENS_KEY])
     if state["source"] == "env":
         report["note"] = f"{ENV_MODE} overrides the saved setting for this session"
     if state["warnings"]:
@@ -236,3 +269,15 @@ def clear() -> dict:
     if warning or (document is not None and KEY in document):
         _write(lambda stored: stored.pop(KEY, None))
     return _after_override(describe(), f"the default ({DEFAULT})")
+
+
+def save_lens(value: str) -> dict:
+    """Change only the Lens guidance preference, preserving design mode and other settings."""
+    farema.resolve()
+    if value not in LENS_GUIDANCE:
+        raise wc.WorkflowError("ARGUMENTS_INVALID", "Lens guidance must be on or off")
+    _write(lambda document: document.__setitem__(LENS_KEY, value))
+    report = dict(describe(), saved_lens_guidance=value)
+    if report["lens_guidance_source"] == "env":
+        return _with_note(report, f"{ENV_LENS} overrides Lens guidance for this session")
+    return report

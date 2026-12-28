@@ -4,10 +4,10 @@ Prefix commands with `os-optics-kit`.
 
 ## Start a design
 
-- `tools/architecture.md` — `architecture` — build lens starts.
+- `tools/architecture.md` — `architecture` — lens starts.
 - `workflows/delivery-depth.md` — none — depth, when to stop.
 - `workflows/run-case.md` — `cases list|show|copy|verify` — cases.
-- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — published lenses.
+- `workflows/lens-starting-point.md` — `os-optics-lens search|project` — on or requested.
 - `tools/import-prescription.md` — `import-prescription FILE|DIR` — .zmx, .seq, .len.
 - `tools/export.md` — `export zmx|compare|manufacturing` — .zmx, check, lens table.
 - `tools/cad.md` — `cad inspect|import FILE` — STEP, IGES, STL.
@@ -24,7 +24,7 @@ Prefix commands with `os-optics-kit`.
 - `workflows/design-tree.md` — `node` — requirement, solutions, nodes: the steps.
 - `tools/node.md` — `node status|commit|solution|mark` — the design tree.
 - `tools/requirement.md` — `requirement list|new|use|set` — outside a host.
-- `tools/mode.md` — `mode` — design mode.
+- `tools/mode.md` — `mode` — mode, Lens.
 - `workflows/design-team.md` — `team` — coordinated design and review, `workflows/optical-review.md`,
   `workflows/mission-review.md`, `guides/knowledge.md`, `tools/team.md`.
 - `guides/context-budget.md` — none — small output. `guides/project-schema.md` — Project fields.

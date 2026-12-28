@@ -92,6 +92,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "bounded optimization of a Project from a JSON spec, with history and the best feasible Project",
     ),
     "architecture": ("architecture", "build and recover lens starting points under a first-order budget"),
+    "materials": ("materials", "discover local native materials and check wavelength coverage"),
     "zos": ("zos", "audit saved OpticStudio illumination and MTF reports or run a local bridge"),
     "zoom": ("zoom_study", "two moving groups' positions per focal length with the focus held on a fixed image plane"),
     "render": (
@@ -124,7 +125,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "requirement": ("requirement_tool", "the workspace's requirements outside a host: list, new, use, set"),
     "team": ("team_tool", "design team record: mission ledger, routes, tasks, role briefs, independent reviews, "
                           "private skills"),
-    "mode": ("mode_tool", "show, set or clear autonomous or user-directed mode, inspect FAREMA trials"),
+    "mode": ("mode_tool", "design mode, Lens guidance and FAREMA controls"),
     "cases": ("cases", "list, show, copy and verify the engine-reproducible cases"),
     "skills": ("skills", "show and install the vendor-neutral optical-design agent skill and its references"),
     "contrib": ("contrib", "prepare a case or tool contribution as a PR-ready patch or bundle"),

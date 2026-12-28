@@ -1,6 +1,6 @@
 ---
 name: lens-starting-point
-description: Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.
+description: Optionally retrieve and check a published lens Project or study a reference layout.
 version: 0.1.1
 command: none
 requires: os-optics-lens; os-optics>=0.19,<0.20
@@ -11,12 +11,13 @@ kind: workflow
 
 ## When to use
 
-- A new imaging design needs a published prescription to start from (镜头初始结构): for example a camera lens
-  with a focal length, f-number, image format, band and back focus.
-- A design needs a reference layout: how a known lens arranges its groups, stop and cemented elements.
+- For published starting points or reference layouts when `lens_guidance` is on
+  or the user explicitly requests Lens. With guidance off, skip unsolicited
+  suggestions, searches and use of Lens data. Leave the preference unchanged.
 
 ## When not to use
 
+- Starting fresh, unavailable index or poor matches? Use `workflows/design-from-scratch.md`.
 - A worked kit case is already close: `workflows/run-case.md`.
 - You hold a .zmx, .seq or .len file: `tools/import-prescription.md`.
 - Free-space paths or catalog parts: the collection holds lens prescriptions.

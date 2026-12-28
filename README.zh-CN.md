@@ -58,7 +58,13 @@ os-optics-kit summary run
 
 `os-optics-kit import-prescription objective.zmx` 使用随 Kit 安装的引擎，将顺序光学处方（`.zmx`、`.seq` 或 `.len`）转换为 `objective.project.json`。运行 `os-optics project check objective.project.json` 检查生成的 Project。[处方导入步骤（英文）](docs/workflow-recipes.md#import-a-sequential-prescription)说明如何指定玻璃目录并追迹导入的设计。
 
-设计从哪里开始：需要完整、已验证的 Project 时用案例（`os-optics-kit cases list`、`cases copy`）；需要已发表的镜头处方作初始结构时用
+从需求出发，用 `os-optics-kit skills show design-from-scratch` 查看原生设计与视场测试示例。
+运行 `os-optics-kit materials` 获取离线玻璃库路径，按 `os-optics-kit skills show materials` 的说明一次配置。
+Lens 引导默认开启。用 `os-optics-kit mode lens off` 或 `os-optics-kit mode lens on` 保存偏好。
+单次会话可设置 `OS_OPTICS_LENS_GUIDANCE=off` 或 `on`。关闭后，除非用户明确要求，助手不会主动推荐、
+搜索或使用 Lens 数据。单次请求不会改变偏好，命令行仍可用。
+
+其他起点：需要完整、已验证的 Project 时用案例（`os-optics-kit cases list`、`cases copy`）；需要已发表的镜头处方作初始结构时用
 [os-optics-lens](https://github.com/JunLin615/os-optics-lens)（`os-optics-lens search`，再 `os-optics-lens project ID --out P.json`；
 `os-optics-kit skills show lens-starting-point`）；手上有 .zmx、.seq 或 .len 文件时用 `import-prescription`。
 

@@ -10,13 +10,17 @@ See the [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main
 read one before its command. `skills show [NAME [PAGE]]` prints any of them;
 `skills list` the index.
 
+Run `os-optics-kit mode` and `os-optics-kit materials`. Pass guidance to helpers.
+With Lens off, skip suggestions, search and use of Lens data unless requested.
+
 ## Route by task
 
 | Task | Reference / command |
 | --- | --- |
 | Start from a worked design | `run-case`: `cases list --class lens`, `cases copy NAME --dest .`, `cases verify NAME` |
 | Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens: `--section ALL`; kit checkout: `cases images NAME` |
-| Lens starting point | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json` |
+| Brief or no match | `workflows/design-from-scratch.md` |
+| Optional Lens (on or requested) | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json` |
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
 | CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
 | DFM, DFA, DFT | `dfx check P.json` |
@@ -78,9 +82,5 @@ runs; Project budget caps each run. Size `--workers N` from a pilot (`skills sho
 
 ## Contribute a case
 
-`skills show contrib-case`, then `contrib case P.json --name NAME --class lens --domain imaging --tags mtf
---dry-run` runs it, renders the views, writes the case, `cases.json` and README tables.
-By hand: `cases images NAME`, `cases index --write`,
-`python scripts/case_tables.py --write`, `cases index --check`. Values: `cases vocabulary`.
-`--open-pr` opens the PR from the user's account, else a bundle holds the patch.
-A helper script: `contrib-tool`. See [contributing with an agent](docs/contributing-with-an-agent.md).
+Use `skills show contrib-case` or `skills show contrib-tool`. Preview with `--dry-run`.
+`--open-pr` publishes from the user's account. See [contributing with an agent](docs/contributing-with-an-agent.md).
