@@ -66,7 +66,15 @@ every command.
 
 `os-optics-kit import-prescription objective.zmx` uses the Engine installed with the Kit to write `objective.project.json`. The command accepts `.zmx`, `.seq` and `.len` files. Inspect the Project with `os-optics project check objective.project.json`. The [prescription import recipe](https://github.com/JunLin615/os-optics-kit/blob/main/docs/workflow-recipes.md#import-a-sequential-prescription) covers glass catalogs and tracing the saved design.
 
-Where a design starts: a worked case for a complete, verified Project (`os-optics-kit cases list`, `cases copy`);
+From a brief, run `os-optics-kit skills show design-from-scratch` for a worked native design and field test.
+Run `os-optics-kit materials` to locate the offline glass library. Provision it once with
+`os-optics-kit skills show materials` as a guide.
+Lens guidance defaults to on. Save your preference with `os-optics-kit mode lens off` or
+`os-optics-kit mode lens on`. Set `OS_OPTICS_LENS_GUIDANCE=off` or `on` for a session.
+With guidance off the assistant skips Lens suggestions, searches and data unless explicitly requested.
+One-off requests leave the preference unchanged. The CLI stays available.
+
+Other starting points include a worked case for a complete, verified Project (`os-optics-kit cases list`, `cases copy`);
 [os-optics-lens](https://github.com/JunLin615/os-optics-lens) for a published lens prescription (`os-optics-lens
 search`, then `os-optics-lens project ID --out P.json`; `os-optics-kit skills show lens-starting-point`); or your own
 .zmx, .seq or .len file with `import-prescription`.

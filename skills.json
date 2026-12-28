@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Local optical design and simulation with os-optics and the os-optics-kit CLI. Use for lens design, optical design, optical layout or optical path design, ray tracing, optical simulation, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
+    "description": "Optical design and simulation with os-optics and os-optics-kit. Use for lens design, optical layout, optical path design, ray tracing, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "f1c802af793a6ba0d4b3226dcf1fb218cc2450eefd2a687e066c24c2a649eb5b"
+    "tokens": 888,
+    "sha256": "becc234e2a77c0abd6b9a51cfa1d3c119652427e2a64827bc4d626056aba5e99"
   },
   "references": [
     {
@@ -26,8 +26,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/architecture.md",
       "pages": [],
-      "tokens": 764,
-      "sha256": "091c0de7ddc4f7efa93601c49052c42dd5a83d2be002889a21fde921803af246"
+      "tokens": 780,
+      "sha256": "a0816dc193e4bbc55bd261f08a56b7628177f582cfbb680f779e4c04e0834b43"
     },
     {
       "name": "barrel",
@@ -144,6 +144,20 @@
       ],
       "tokens": 900,
       "sha256": "d656ffc972200831ae2db158c222aea01307e68fe58729895ab7dd328b5c836e"
+    },
+    {
+      "name": "design-from-scratch",
+      "kind": "workflow",
+      "description": "Turn an imaging brief into a self-authored native Project, recover first-order goals and evaluate image quality across fields and wavelengths without a prescription or search. 从零开始设计镜头。",
+      "version": "0.1.0",
+      "command": "os-optics-kit architecture",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "workflows/design-from-scratch.md",
+      "pages": [
+        "workflows/design-from-scratch/measure.md"
+      ],
+      "tokens": 815,
+      "sha256": "ecc626a7afd1d10d6920b3f6930eac8797e9ab72faeb65d3ef26cb86117731a3"
     },
     {
       "name": "design-team",
@@ -313,7 +327,7 @@
         "guides/infrared/thermal-focus.md"
       ],
       "tokens": 690,
-      "sha256": "1df27618c82917013fa8cf510a009f8e3926e9648122280a41807f28b3aef66c"
+      "sha256": "3e832263b2e29f67e29b850b971f72759fe0524adbdcd0bf01c21c816e9a0dbb"
     },
     {
       "name": "jobs",
@@ -342,7 +356,7 @@
     {
       "name": "lens-starting-point",
       "kind": "workflow",
-      "description": "Turn a lens brief into an os-optics-lens query with units, hard constraints, targets and preferences; compare and inspect candidates; retrieve a native Project, check it with os-optics and hand an editable copy with its source record to the kit; or study a reference layout.",
+      "description": "Optionally retrieve and check a published lens Project or study a reference layout.",
       "version": "0.1.1",
       "command": "none",
       "requires": "os-optics-lens; os-optics>=0.19,<0.20",
@@ -353,8 +367,8 @@
         "workflows/lens-starting-point/reference-layout.md",
         "workflows/lens-starting-point/start-design.md"
       ],
-      "tokens": 895,
-      "sha256": "1370af3369561449fd66e7a3479d7acf89a0d50a1adf6b0783cfa2593eb09f8e"
+      "tokens": 860,
+      "sha256": "4b399bf627c323dca4644e0516e244b14b4016d73526eee7dde5940a667f3059"
     },
     {
       "name": "live",
@@ -367,6 +381,18 @@
       "pages": [],
       "tokens": 897,
       "sha256": "e21c0c489f3ed736f58ee2bdb64dd4d4a6446fc647f2eb404af2ab06760f8884"
+    },
+    {
+      "name": "materials",
+      "kind": "tool",
+      "description": "Discover standalone native optical materials offline, filter by wavelength and select a complete glass record by ID. 离线材料库。",
+      "version": "0.1.0",
+      "command": "os-optics-kit materials",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "tools/materials.md",
+      "pages": [],
+      "tokens": 774,
+      "sha256": "da9c3d9e959b94b3255ea74256e261e8fa80b638e1a500fa8f9ce2d18d3fb18e"
     },
     {
       "name": "measurements",
@@ -395,14 +421,14 @@
     {
       "name": "mode",
       "kind": "tool",
-      "description": "Read the design mode, interaction and any FAREMA trial controls at each new request.",
-      "version": "0.3.0",
+      "description": "Design mode, interaction, Lens guidance and FAREMA.",
+      "version": "0.4.0",
       "command": "os-optics-kit mode",
       "requires": "none",
       "path": "tools/mode.md",
       "pages": [],
-      "tokens": 847,
-      "sha256": "95f48117d43efb737ac908c158a26a6b6b45b7b21a81438f880807d216d7d235"
+      "tokens": 855,
+      "sha256": "797cb78827c06d177acf88e53d57b701f8bc3b90a9e0cd811fc37ca82b6ed87b"
     },
     {
       "name": "modulator",
@@ -567,8 +593,8 @@
       "pages": [
         "workflows/run-case/local.md"
       ],
-      "tokens": 893,
-      "sha256": "cb070f21baf5dfb6da3b68128208ef066cfc5b713fd7b86df9515fec24df1672"
+      "tokens": 891,
+      "sha256": "45d0b110e3e45f56f90e64f0203e9b2adcb23cdb292b4c0a0b53044d48894aa2"
     },
     {
       "name": "sensitivity",
@@ -705,13 +731,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f1c802af793a6ba0d4b3226dcf1fb218cc2450eefd2a687e066c24c2a649eb5b",
-      "tokens": 900
+      "sha256": "becc234e2a77c0abd6b9a51cfa1d3c119652427e2a64827bc4d626056aba5e99",
+      "tokens": 888
     },
     {
       "path": "commands.md",
-      "sha256": "12c0001f1b54134ba6bd4afca077ce9b02d1346a7046a2deae7d2df706a9c428",
-      "tokens": 900
+      "sha256": "a9600a9e53b8ca6ca56fa46b9c28dee46624a1be5d11e286e674aa1eb8ac7a73",
+      "tokens": 898
     },
     {
       "path": "contrib/contrib-case.md",
@@ -725,8 +751,8 @@
     },
     {
       "path": "contributed.md",
-      "sha256": "c52fa6abc41a66fc92ea809dfede3d9f496d9e623a33fcbf48ac866bfb24e5bf",
-      "tokens": 45
+      "sha256": "272d1d8527acf6a1e04c20172283852cd961a8263921a90e5c95b99a84217a07",
+      "tokens": 59
     },
     {
       "path": "guides/context-budget.md",
@@ -745,7 +771,7 @@
     },
     {
       "path": "guides/infrared.md",
-      "sha256": "1df27618c82917013fa8cf510a009f8e3926e9648122280a41807f28b3aef66c",
+      "sha256": "3e832263b2e29f67e29b850b971f72759fe0524adbdcd0bf01c21c816e9a0dbb",
       "tokens": 690
     },
     {
@@ -785,8 +811,8 @@
     },
     {
       "path": "tools/architecture.md",
-      "sha256": "091c0de7ddc4f7efa93601c49052c42dd5a83d2be002889a21fde921803af246",
-      "tokens": 764
+      "sha256": "a0816dc193e4bbc55bd261f08a56b7628177f582cfbb680f779e4c04e0834b43",
+      "tokens": 780
     },
     {
       "path": "tools/barrel.md",
@@ -929,14 +955,19 @@
       "tokens": 897
     },
     {
+      "path": "tools/materials.md",
+      "sha256": "da9c3d9e959b94b3255ea74256e261e8fa80b638e1a500fa8f9ce2d18d3fb18e",
+      "tokens": 774
+    },
+    {
       "path": "tools/measurements.md",
       "sha256": "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e",
       "tokens": 582
     },
     {
       "path": "tools/mode.md",
-      "sha256": "95f48117d43efb737ac908c158a26a6b6b45b7b21a81438f880807d216d7d235",
-      "tokens": 847
+      "sha256": "797cb78827c06d177acf88e53d57b701f8bc3b90a9e0cd811fc37ca82b6ed87b",
+      "tokens": 855
     },
     {
       "path": "tools/modulator.md",
@@ -1144,6 +1175,16 @@
       "tokens": 624
     },
     {
+      "path": "workflows/design-from-scratch.md",
+      "sha256": "ecc626a7afd1d10d6920b3f6930eac8797e9ab72faeb65d3ef26cb86117731a3",
+      "tokens": 815
+    },
+    {
+      "path": "workflows/design-from-scratch/measure.md",
+      "sha256": "530a6dc7de59aca943047c60925c33584d5f577554bc451e87d011165ac21ec7",
+      "tokens": 662
+    },
+    {
       "path": "workflows/design-team.md",
       "sha256": "acd9f7ede732afa22805820b868566a13b5b76cebd92b7b1366082fcf4ca66db",
       "tokens": 895
@@ -1170,8 +1211,8 @@
     },
     {
       "path": "workflows/lens-starting-point.md",
-      "sha256": "1370af3369561449fd66e7a3479d7acf89a0d50a1adf6b0783cfa2593eb09f8e",
-      "tokens": 895
+      "sha256": "4b399bf627c323dca4644e0516e244b14b4016d73526eee7dde5940a667f3059",
+      "tokens": 860
     },
     {
       "path": "workflows/lens-starting-point/brief.md",
@@ -1210,8 +1251,8 @@
     },
     {
       "path": "workflows/run-case.md",
-      "sha256": "cb070f21baf5dfb6da3b68128208ef066cfc5b713fd7b86df9515fec24df1672",
-      "tokens": 893
+      "sha256": "45d0b110e3e45f56f90e64f0203e9b2adcb23cdb292b4c0a0b53044d48894aa2",
+      "tokens": 891
     },
     {
       "path": "workflows/run-case/local.md",

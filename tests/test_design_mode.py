@@ -232,5 +232,43 @@ class DesignModeTest(unittest.TestCase):
         self.assertTrue((skill / "tools" / "mode.md").is_file())
 
 
+def test_lens_preference_is_independent(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setenv(design_mode.ENV_SETTINGS, str(path))
+    monkeypatch.delenv(design_mode.ENV_LENS, raising=False)
+    monkeypatch.setenv(design_mode.ENV_MODE, "autonomous")
+    monkeypatch.setenv("OS_OPTICS_FAREMA", '{"team_arch":"conventional_ma","unattended":false}')
+
+    def mode(*args):
+        code, result, err = invoke(cli.main, ["mode", *args])
+        assert code == 0, err
+        return result
+
+    assert mode()["lens_guidance"] == "on"
+    assert not path.exists()
+    path.write_text('{"design_mode":"user-directed","keep":5}', encoding="utf-8")
+    old = mode()
+    assert old["lens_guidance"] == "on" and old["lens_guidance_source"] == "default"
+    off = mode("lens", "off")
+    assert off["lens_guidance"] == "off" and off["lens_guidance_source"] == "user"
+    assert "do not suggest, search or use" in off["guidance"]
+    assert "one-off" in off["guidance"]
+    for key in ("mode", "source", "interaction", "farema"):
+        assert off[key] == old[key]
+    assert json.loads(path.read_bytes())["design_mode"] == "user-directed"
+    saved = path.read_bytes()
+    monkeypatch.setenv(design_mode.ENV_LENS, "on")
+    assert mode()["lens_guidance"] == "on" and mode()["lens_guidance_source"] == "env"
+    monkeypatch.setenv(design_mode.ENV_LENS, "invalid")
+    assert mode()["lens_guidance"] == "off" and mode()["warnings"]
+    assert path.read_bytes() == saved
+    monkeypatch.delenv(design_mode.ENV_LENS)
+    assert mode("clear")["lens_guidance"] == "off"
+    assert mode("set", "autonomous")["lens_guidance"] == "off"
+    assert mode("lens", "on")["lens_guidance"] == "on"
+    assert mode()["lens_guidance_source"] == "user"
+    assert json.loads(path.read_bytes())["keep"] == 5
+
+
 if __name__ == "__main__":
     unittest.main()

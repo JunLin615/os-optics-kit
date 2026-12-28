@@ -950,6 +950,7 @@ def _build(store: TeamStore, state: dict, role: str, *, task: str | None, focus:
     # the second-stage review material (stage "history") is the lead's view of the record, read by a reviewer who
     # already has the helper section from stage one: it gets neither section
     if stage != "history":
+        parts.append(design_mode.lens_instruction(design_mode.resolve()[design_mode.LENS_KEY]))
         parts.append(_lead_mode_section() if role == "lead" else HELPER_UNATTENDED)
     return "\n\n".join(p for p in parts if p).rstrip() + "\n", withheld
 

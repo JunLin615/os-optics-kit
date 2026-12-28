@@ -1,7 +1,7 @@
 ---
 name: mode
-description: Read the design mode, interaction and any FAREMA trial controls at each new request.
-version: 0.3.0
+description: Design mode, interaction, Lens guidance and FAREMA.
+version: 0.4.0
 command: os-optics-kit mode
 requires: none
 kind: tool
@@ -13,19 +13,18 @@ kind: tool
 
 - At each new request run `os-optics-kit mode`. Follow `interaction`, `guidance` and any `farema.effective`
   controls before the defaults below. Never change the trial or restore a disabled component.
-- The user asks to change how much you do on your own: `mode set autonomous|user-directed`; in OS Optics Agent,
-  point them to Design mode in the workbench header (its sandbox refuses `mode set` unless they chose Full access).
+- For design mode in OS Optics Agent use the workbench header.
 
 ## When not to use
 
-- A helper working from a `team brief`: follow the brief; the mode is for the agent the user talks to.
+- Helpers follow their brief including Lens guidance.
 - The user just told you how to work on this task: their words win.
 
 ## Inputs
 
 - `mode` or `mode show`: the mode in force.
 - `mode set MODE`: save MODE (`autonomous`, `user-directed`, `自主设计`, `用户主导`), only when the user asks.
-- `mode clear`: remove the saved setting; autonomous applies.
+- `mode clear`: remove only design mode.
 
 The mode in force: `OS_OPTICS_DESIGN_MODE` (host session override), else `design_mode` in
 `$OS_OPTICS_USER_SETTINGS` (default `~/.os-optics/settings.json`), else `autonomous`. A non-mode value is ignored
@@ -35,6 +34,14 @@ The mode in force: `OS_OPTICS_DESIGN_MODE` (host session override), else `design
 
 One JSON line: `mode`, `interaction` (`unattended`, `interactive`), `label` (`en`, `zh`), `source` (`env`, `user`, `default`), `settings` (the
 file), `guidance`, optional `note` and `warnings`; `set` adds `saved` (not for `autonomous` with nothing saved: no write).
+
+### Lens
+
+`lens_guidance` and `lens_guidance_source` follow `OS_OPTICS_LENS_GUIDANCE` (session),
+then `lens_guidance` in the same settings file, else `on`. Save with `mode lens on`
+or `mode lens off` only on request. On allows optional retrieval. Off forbids unsolicited
+Lens suggestions, searches and use of its data. Honor explicit requests once without
+saving. Pass this rule to helpers. Materials and the CLI remain available.
 
 ### Modes
 
@@ -66,11 +73,9 @@ os-optics-kit mode set user-directed
 
 ## Limits
 
-- The mode blocks no command. Refusals (exit 4, `{"error"}` on stderr): `ARGUMENTS_INVALID` (not a mode);
-  `SETTINGS_UNREADABLE` (nothing written); `WRITE_DENIED`: in
-  OS Optics Agent tell the person (workbench header, `workflows/design-team/hosts.md`); elsewhere a settings file
-  you may write.
+Exit 4 for invalid input or settings errors. On WRITE_DENIED tell the user to
+save from their terminal (`workflows/design-team/hosts.md`).
 
 ## Version
 
-0.3.0 adds trial controls. 0.2.1: default not written. 0.2.0: `interaction`; working unattended. 0.1.0: first version.
+0.4.0 adds Lens guidance. 0.3.0 adds trial controls. 0.2.1: default not written. 0.2.0: `interaction`; working unattended. 0.1.0: first version.

@@ -16,7 +16,7 @@ kind: workflow
 
 ## When not to use
 
-- No similar case: a lens starting point (`workflows/lens-starting-point.md`) or `os-optics project example`.
+- No similar case? Use `workflows/design-from-scratch.md` for imaging or `os-optics project example`.
 - Changing a case's recorded outcome to match a different engine result without a rerun.
 
 ## Inputs

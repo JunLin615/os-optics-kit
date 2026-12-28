@@ -2,4 +2,4 @@
 
 Commands added with `contrib tool`, one line each: page — command — use. Read the page before its command.
 
-No contributed commands yet.
+- `tools/materials.md` — `materials` — local native records and wavelength coverage.

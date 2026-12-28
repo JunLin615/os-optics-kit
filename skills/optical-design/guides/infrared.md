@@ -16,7 +16,7 @@ kind: guide
 
 ## When not to use
 
-- A visible-band imaging task: `workflows/lens-starting-point.md`.
+- A visible-band imaging task: `workflows/design-from-scratch.md`.
 - Converting a sequential prescription: `tools/import-prescription.md`.
 
 ## Inputs

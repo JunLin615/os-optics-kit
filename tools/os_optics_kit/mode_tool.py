@@ -2,6 +2,7 @@
 
   os-optics-kit mode [show]        the mode in force, where it comes from, and what it asks of the agent
   os-optics-kit mode set MODE      save MODE as the user's setting: autonomous (自主设计) or user-directed (用户主导)
+  os-optics-kit mode lens on|off   save optional Lens guidance (OS_OPTICS_LENS_GUIDANCE > lens_guidance > on)
   os-optics-kit mode farema [--config FILE]  inspect the process controls or preview a JSON file without saving
   os-optics-kit mode clear         remove the saved setting (autonomous applies)
 
@@ -32,11 +33,13 @@ from . import workflow_common as wc
 def build_parser() -> argparse.ArgumentParser:
     parser = wc.ArgumentParser(prog="os-optics-kit mode", description=__doc__,
                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    actions = parser.add_subparsers(dest="action", metavar="{show,set,clear,farema}")
+    actions = parser.add_subparsers(dest="action", metavar="{show,set,clear,lens,farema}")
     actions.add_parser("show", help="the mode in force (the default action)")
     chosen = actions.add_parser("set", help="save the user's design mode")
     chosen.add_argument("mode", help="autonomous | user-directed (also 自主设计 | 用户主导)")
     actions.add_parser("clear", help="remove the saved setting")
+    lens = actions.add_parser("lens", help="save proactive Lens guidance without changing design mode")
+    lens.add_argument("value", choices=tuple(design_mode.LENS_GUIDANCE))
     trial = actions.add_parser("farema", help="inspect OS_OPTICS_FAREMA (a JSON object) or preview a file")
     trial.add_argument("--config", metavar="FILE", help="preview this UTF-8 JSON file without activating it")
     return parser
@@ -45,6 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _dispatch(args) -> dict:
     if args.action == "farema":
         return farema.describe(args.config)
+    if args.action == "lens":
+        return design_mode.save_lens(args.value)
     if args.action == "set":
         return design_mode.save(args.mode)
     if args.action == "clear":
@@ -76,6 +81,11 @@ def _write(args) -> dict:
         if exc.code != "WRITE_DENIED" or not _in_host():
             raise
         where = design_mode.settings_path().as_posix()
+        if args.action == "lens":
+            raise wc.WorkflowError(
+                "WRITE_DENIED", f"Cannot save lens_guidance in {where}. The user can run "
+                f"os-optics-kit mode lens {args.value} in their terminal or set "
+                f"{design_mode.ENV_LENS}={args.value} for the session", path=where) from None
         state = design_mode.resolve()
         cannot = f"cannot write {where}: the design mode is the person's setting and this process may not write it here"
         if state["source"] == "env":
@@ -93,7 +103,7 @@ def _write(args) -> dict:
 def main(argv: list[str] | None = None) -> int:
     def workflow() -> dict:
         args = build_parser().parse_args(argv)
-        return _write(args) if args.action in ("set", "clear") else _dispatch(args)
+        return _write(args) if args.action in ("set", "clear", "lens") else _dispatch(args)
 
     return wc.emit(workflow)
 
