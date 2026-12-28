@@ -169,6 +169,11 @@ With a saved run as the source (`dfx check RUN`), two metrics per air-to-glass s
 recorded in `ray_data.json`: the chief ray and the pupil rays of every path, over all sources and wavelengths. Nothing is
 traced again. The normal is that of the surface the Project states, at the recorded point.
 
+At each surface the check skips a chief ray marked `chief.physical[k] = false` at that step. For example, where a
+branch carries light past the rim of a small lens, its pupil rays count and its reference axis is excluded. Older
+records without the flag count every chief as before. To distinguish them, rerun the Project with the
+[Engine source](https://github.com/JunLin615/os-optics) using the [source setup](../engine-alignment.md#develop-against-an-engine-source).
+
 - `coating_incidence_deg`: the largest angle in air between a ray and the normal. Light that comes through the glass
   counts with the angle it leaves at, so both faces of a lens read alike.
 - `coating_range_excess_deg`: how far the angles leave the range `valid_aoi_deg` of the surface's own coating record.

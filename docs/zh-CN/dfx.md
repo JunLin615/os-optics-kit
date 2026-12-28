@@ -145,6 +145,10 @@ os-optics-kit dfx check docs/examples/dfx/project.json --family dfm --out dfx-ga
 以已保存的运行为来源（`dfx check RUN`）时，对每个空气与玻璃的界面，根据运行记录在 `ray_data.json` 中的光线给出两个指标。光线
 包括每条光路的主光线和光瞳光线，涵盖所有光源和波长。这里不会重新追迹。法线取自 Project 所写曲面在记录点处的法线。
 
+检查每个曲面时，若该步标有 `chief.physical[k] = false`，则跳过此步的主光线。例如，在绕过小透镜边缘的光束分支中，
+只计入光瞳光线，排除参考轴。没有此标记的旧记录仍按原方式计入所有主光线。要区分两者，可按[源码环境配置说明](../engine-alignment.md#develop-against-an-engine-source)
+使用[引擎源码](https://github.com/JunLin615/os-optics)重新运行 Project。
+
 - `coating_incidence_deg`：光线与法线在空气中的最大夹角。从玻璃一侧射来的光按出射角计，因此透镜两面的读法相同。
 - `coating_range_excess_deg`：夹角超出该曲面自身膜层记录 `valid_aoi_deg` 范围多少。引擎只用主光线与这个范围比较。
   只写一个设计角度的膜层记录没有给出范围（`COATING_STATES_ONE_ANGLE`）。

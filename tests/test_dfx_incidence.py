@@ -183,6 +183,25 @@ class SavedRun(unittest.TestCase):
         row = self.measure(document)[incidence.INCIDENCE, "L1/S1"]
         self.assertEqual((row.state, row.reason, row.upper), (BOUNDED, "SOURCE_RAYS_SAMPLED", None))
 
+    def test_physical_chief_is_decided_at_each_arrival(self) -> None:
+        document = copy.deepcopy(self.document)
+        for path in document["paths"]:
+            path["chief"].pop("physical", None)
+        legacy = self.measure(document)
+        for path in document["paths"]:
+            ids = path["chief"]["surface_ids"]
+            path["chief"]["physical"] = [i != "L1/S2" for i in ids]
+        rows = self.measure(document)
+        for face in ("L1/S1", "L1/S2"):
+            before = legacy[incidence.INCIDENCE, face].details
+            after = rows[incidence.INCIDENCE, face].details
+            self.assertIsNotNone(before["chief_angle_deg"])
+            if face == "L1/S1":
+                self.assertEqual(after, before)
+            else:
+                self.assertIsNone(after["chief_angle_deg"])
+                self.assertEqual(after["rays"], before["rays"] - 1)
+
     def test_stopped_and_missing_rays(self) -> None:
         document = copy.deepcopy(self.document)
         for path in document["paths"]:
@@ -321,6 +340,35 @@ class RaysThatPartFromTheChief(unittest.TestCase):
                 self.assertAlmostEqual(float(row["metric"]["value"]), value, places=6)
             self.assertEqual(rows["FAB.AOI.MAX", "B/S2"]["metric"]["state"], EXACT)
             self.assertEqual(rows["FAB.AOI.MAX", "A/S1"]["outcome"], "PASS")  # they never meet the small plate
+
+    def test_beside_reference_does_not_set_the_lower_coating_angle(self) -> None:
+        # Aim the tilted beam at the centre of curvature of B/S1 (z = 16 mm). Only the
+        # reference axis goes straight through A to B at normal incidence. A bends the real chief.
+        document = bypassed_project()
+        document["optical_models"][0]["model"]["surfaces"][0]["radius_mm"] = "8"
+        tilt = math.radians(3)
+        document["components"][0]["nominal_pose"].update(
+            position_mm=[-36 * math.tan(tilt), 0, -20], quaternion_wxyz=[math.cos(tilt / 2), 0, math.sin(tilt / 2), 0])
+        document["model_coatings"] = [coating("AR-RANGE", "0.5", "60")]
+        with TempDir() as tmp:
+            run_dir = run(document, tmp)
+            rays = json.loads((run_dir / "ray_data.json").read_text(encoding="utf-8"))
+            if "physical" not in rays["paths"][0]["chief"]:
+                self.skipTest("this Engine does not mark physical chief rays")
+            beside = next(p for p in rays["paths"] if p["branch_kind"] == "BESIDE")
+            chief = beside["chief"]
+            self.assertFalse(chief["physical"][chief["surface_ids"].index("B/S1")])
+            rows = check(run_dir, tmp / "out")
+            row = rows["FAB.AOI.RANGE", "B/S1"]
+            self.assertEqual((row["metric"]["state"], row["outcome"]), (EXACT, "PASS"))
+            self.assertEqual(float(row["metric"]["value"]), 0.0)
+            at = row["details"]["at"]
+            self.assertNotEqual((at["path_id"], at["ray"]), (beside["path_id"], "chief"))
+            for face in ("B/S1", "B/S2"):
+                pupils = sum(face in r["surface_ids"] for p in rays["paths"] for r in p["pupil"]["rays"])
+                details = rows["FAB.AOI.MAX", face]["details"]
+                self.assertEqual(details["rays"], pupils + 1)  # all pupils and one physical chief
+                self.assertIsNotNone(details["chief_angle_deg"])
 
     def test_an_observation_plane_before_the_lens_does_not_hide_the_branch(self) -> None:
         """A monitor plane between the bypassed plate and the large lens (issue 334): the branch that follows the light
