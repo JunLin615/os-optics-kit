@@ -206,6 +206,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/export.md` | `os-optics-kit export zmx`、`export compare`、`export manufacturing`、`export agf` | 把同轴 Project 的整个光学系统导出为顺序 `.zmx` 子集，附写出所依据的面表和损失日志；折返、偏心或其他被拒绝的系统不写出 `.zmx` 文件。`export compare` 重新读取导出的文件，列出它与来源 Project 的差异：面形、平边、厚度、间隔、直径、玻璃和顺序。`export manufacturing` 写出透镜加工参数表（JSON、CSV、Markdown）：面表与边缘厚度、矢高以及规格文件中的公差和 ISO 10110 代码合并，每个缺失字段都在损失日志中列出；可附上研究中模拟过的公差，并可另存为 `.xlsx` 工作簿或 PDF。`export agf` 把 Project 的玻璃写为 AGF 目录，并用 Engine 的 AGF 读取器回读。`export tolerance-report` 从已保存的公差与灵敏度研究写出公差预算（贡献、RSS 占比、反向公差）、带 Wilson 区间的蒙特卡洛良率和补偿器 |
 | `tools/cad.md` | `os-optics-kit cad` | 把 STEP、IGES 或 STL 零件导入 Project 或光路平台：光学元件按精确解析曲面和指定玻璃写出，镜架写成不透明小面实体，并报告每个实体的角色和精度；把透镜元件导出为 STEP 实体和标注公差的 ISO 10110 图纸（PDF、DXF）。[使用指南](docs/zh-CN/cad.md) |
 | `tools/barrel.md` | `os-optics-kit barrel` | 按需要给同轴透镜或透镜组加一个示意性的不透明镜筒（直筒或阶梯筒，可带压边和挡光环），写成单独的派生 Project，并按视场和波长测出它挡掉哪些光、挡在哪个壁面。[使用指南](docs/zh-CN/barrel.md) |
+| `tools/optical-paths.md` | `os-optics-kit optical-paths` | 导出供装配检查使用的有限光路，保留分支、逐面命中顺序、采样覆盖和排除原因。[使用指南](docs/zh-CN/optical-paths.md) |
 | `tools/dfx.md` | `os-optics-kit dfx` | 按能力档案对 Project 的透镜元件、光学实体和装配计划做可制造性、可装配性和可测试性（DFM、DFA、DFT）筛查，需显式调用且只读：每条规则、每个对象一行，含实测值、限值、策略和出处；档案可导出为表格编辑。[使用指南](docs/zh-CN/dfx.md) |
 | `tools/measurements.md` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
 | `tools/sfr.md` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
