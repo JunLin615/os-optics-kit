@@ -446,6 +446,22 @@ def test_mtf_constraint_covers_every_curve_and_reports_the_binding_one():
     assert r.residuals == pytest.approx([0.28])
 
 
+def test_mtf_preserves_finite_object_height_and_leaves_missing_fields_absent():
+    analysis = _analysis([("A#0.mtf_tangential", "A", 500, "KNOWN", [1.0, 0.9, 0.8]),
+                          ("B#0.mtf_tangential", "B", 500, "KNOWN", [1.0, 0.6, 0.1])])
+    scope = analysis.quantities[1].scope
+    scope.field_reference = "DESIGN_Z"
+    scope.object_height_mm = 1.25
+    scope.field_angle_deg = None
+    problem = _mtf_problem(_mtf("all"), _mtf("unspecified", source_id="A"))
+    binding, unspecified = _adapter(problem, analysis=analysis).evaluate({}).constraints
+    for record in (binding, binding["members"][1]):
+        assert record["field_reference"] == "DESIGN_Z" and record["object_height_mm"] == 1.25
+        assert "field_angle_deg" not in record and "field_reference_source_id" not in record
+    for record in (unspecified, binding["members"][0]):
+        assert {"field_reference", "field_reference_source_id", "field_angle_deg", "object_height_mm"}.isdisjoint(record)
+
+
 @pytest.mark.parametrize("spec, sources, satisfied", [
     ({"source_id": "SRC0_0"}, ["SRC0_0"], True),
     ({"wavelength_nm": 587.56}, ["SRC0_1", "SRC2_1"], False),
@@ -527,6 +543,8 @@ def test_a_declined_field_stays_in_an_mtf_selection(direction):
                           ("EDGE#0.field", "EDGE", 600, "OUT_OF_MODEL_SCOPE", None),
                           (f"SRC#poly.{name}", "SRC", None, "KNOWN", [1.0, 0.9, 0.8])])
     analysis.quantities[1].reason = "PUPIL_UNDERSAMPLED"
+    analysis.quantities[1].scope.field_reference = "DESIGN_Z"
+    analysis.quantities[1].scope.field_angle_deg = 12.5
 
     def evaluate(**selector):
         problem = _mtf_problem(_mtf("floor", minimum=0.7, direction=direction, **selector))
@@ -538,6 +556,7 @@ def test_a_declined_field_stays_in_an_mtf_selection(direction):
         missing = result.reason["reading"]["members"][-1]
         assert missing["quantity_id"] == "EDGE#0.field" and missing["reason"] == "PUPIL_UNDERSAMPLED"
         assert missing["value_kind"] == "NO_VALUE" and missing["value"] is None
+        assert missing["field_reference"] == "DESIGN_Z" and missing["field_angle_deg"] == 12.5
     for selector in ({"source_id": "SRC"}, {"wavelength_nm": 500}, {"quantity_id": f"SRC#0.{name}"},
                      {"quantity_id": f"SRC#poly.{name}"}):
         assert evaluate(**selector).feasible
@@ -698,6 +717,35 @@ class _ReplaySession:
 
         return SimpleNamespace(result=ev.result, identity=ev.identity, model_scope_issues=ev.model_scope_issues,
                                results=lambda: SimpleNamespace(imaging=imaging))
+
+
+@engine
+def test_engine_mtf_floor_reports_the_project_field_and_reference():
+    from os_optics.contracts.analysis import QuantityScope
+
+    if "field_angle_deg" not in QuantityScope.model_fields:
+        pytest.skip("This Engine does not report the field angle")
+    project = _case("aspheric-lens")
+    axis, edge = "SRC0_0", "SRC2_1"
+    poses = {c["instance_id"]: c["nominal_pose"] for c in project["components"]}
+    # In this Project the reference beam points along design +X. Project the edge beam's local +Z onto it.
+    w, x, y, z = poses[edge]["quaternion_wxyz"]
+    requested = math.degrees(math.acos(2 * (x * z + w * y)))
+    assert requested == pytest.approx(25)
+    problem = ea.Problem(
+        project=project, variables=[],
+        imaging={**_imaging("aspheric-lens"), "fields": [axis, edge], "launch_grid": 48},
+        constraints=[_mtf("floor", observation="image_plane")],
+    )
+    result = ea.Adapter(problem).evaluate({})
+    assert result.valid and result.feasible is False, result.reason
+    floor = result.constraints[0]
+    members = {m["source_id"]: m for m in floor["members"]}
+    assert members[axis]["field_angle_deg"] == pytest.approx(0)
+    for record in (floor, members[edge]):
+        assert record["source_id"] == edge and record["field_angle_deg"] == pytest.approx(requested)
+        assert record["field_reference"] == "SOURCE_AXIS" and record["field_reference_source_id"] == axis
+        assert "object_height_mm" not in record
 
 
 @engine
