@@ -1,5 +1,6 @@
 """Native Project checks for the attributed Network 19 examples in tests/fixtures."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -55,9 +56,24 @@ def _check_ray(project, ray, stop_y, image_y):
 ])
 def test_internal_stop_triplet(options, efl, bfl):
     from os_optics.local import trace_system_pupil
+    from os_optics.prescription import extract_surface_table
 
     project = _import_and_run("07_90mm_f1.8_6el.json", efl, bfl, stop_radius_mm=15.02671575, **options)
     scale = options.get("scale", 1)
+    table, _ = extract_surface_table(project.payload())
+    assert table.stop_index == 6
+    assert len(table.surfaces) == 11
+    triplet = table.surfaces[2:6]
+    assert len({s.element for s in triplet}) == 1
+    assert [s.material for s in triplet[:3]] == ["N-FK51A", "SF6", "N-LAF36"]
+    factor = Decimal(str(scale))
+    for joint, radius, clear in zip(triplet[1:3], ("-112.6484", "-11877.5719"), ("22.02", "18.92"), strict=True):
+        assert joint.radius_mm == Decimal(radius) * factor
+        assert joint.clear_semi_diameter_mm == Decimal(clear) * factor
+    sf6 = table.materials_by_id["SF6"].definition["dispersion"]
+    assert tuple(map(Decimal, sf6["refractive_index"])) == tuple(map(Decimal, (
+        "1.827752113880699", "1.805182", "1.7960919378228395",
+    )))
     # A 25 mm axial launch just clears the physical iris at d. A unit
     # normalized ray would clip because the entrance pupil is paraxial.
     radius = 26.606878513347

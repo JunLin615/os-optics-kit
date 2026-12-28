@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 from os_optics_kit import import_prescription as tool
 from tests.workflow_fixtures import ROOT, TempDir, invoke, requires_engine
@@ -60,6 +61,16 @@ class GenerativeImportTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), b"previous project")
 
     @requires_engine
+    def test_native_check_failure_does_not_replace_a_project(self):
+        self.output.write_bytes(b"previous project")
+        problems = [{"code": "SURFACES_INTERSECT", "message": "Invalid solid"}]
+        with patch.object(tool.wc, "check", return_value={"ok": False, "error": {"problems": problems}}):
+            code, reply, err = self.call(EXAMPLE, *FORMAT)
+        self.assertEqual((code, reply), (4, None), err)
+        self.assertEqual(json.loads(err)["error"]["problems"], problems)
+        self.assertEqual(self.output.read_bytes(), b"previous project")
+
+    @requires_engine
     def test_report_identifies_saved_project_and_documents_scale_and_stop(self):
         from os_optics.local import load_project
 
@@ -79,9 +90,17 @@ class GenerativeImportTests(unittest.TestCase):
                 self.assertIn("CLEAR_APERTURE_PRECISION", warnings)
                 self.assertEqual("STOP_RADIUS_ESTIMATED" in warnings, method == "paraxial_estimate")
                 record = reader["generative"]
+                self.assertEqual(record["source"]["sequence"][0]["radius_front"], "62.2946")
+                self.assertEqual(record["source"]["back_focus"], "25.0159")
+                self.assertEqual(record["materials"][2]["glass"], "SF6")
+                self.assertEqual(record["apertures"]["source"], "clear_semi_diam_mm")
+                self.assertEqual(len(record["apertures"]["surfaces"]), 10)
                 self.assertEqual(record["scale"], scale)
                 self.assertEqual(record["stop"]["method"], method)
+                self.assertAlmostEqual(record["stop"]["z_mm"], 46.9253 * scale)
                 if method == "override":
                     self.assertAlmostEqual(record["stop"]["radius_mm"], 15.02671575 * scale)
+                else:
+                    self.assertAlmostEqual(record["stop"]["radius_mm"], 14.119229561)
                 self.assertAlmostEqual(record["focus"]["efl_mm"], 90.000172955 * scale, delta=1e-5)
                 self.assertAlmostEqual(record["focus"]["bfl_mm"], 25.015936075 * scale, delta=1e-5)

@@ -21,8 +21,11 @@ def _adapt(geometry: Geometry, stop_radius_mm: float | None):
         label = "STOP" if is_stop else f"S{i + 1}"
         where = SourceLocation(surface=label, section="sequence")
         glass = face.element_index
+        clear = radius if is_stop else face.semi_diameter_mm
+        if clear is None:
+            raise ValueError(f"{label} needs a clear semi-diameter in mm")
         surfaces.append(ir.IrSurface(
-            label, where, radius if is_stop else face.semi_diameter_mm,
+            label, where, clear,
             radius_mm=face.radius_mm, thickness_mm=face.thickness_mm, is_stop=is_stop,
             material=None if glass is None else ir.MaterialRef(mapping[glass]["id"], where),
         ))
@@ -61,7 +64,7 @@ def _adapt(geometry: Geometry, stop_radius_mm: float | None):
                          for s in surfaces if not s.is_stop],
         },
         "focus": {
-            "convention": "d-line paraxial image at infinity conjugate, BFL from the last glass vertex",
+            "convention": "d-line paraxial focus for an object at infinity, BFL from the last glass vertex",
             "efl_mm": geometry.efl_mm, "bfl_mm": geometry.bfl_mm, "scoring_refocus": False,
         },
     }

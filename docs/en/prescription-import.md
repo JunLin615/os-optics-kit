@@ -71,15 +71,21 @@ os-optics project check scaled.project.json
 - The first command preserves millimetres. The second scales every length, including the supplied **physical
   stop radius** in source mm. Both options take positive finite numbers. The example's JSON gives the stop
   position only. The first command estimates the radius by tracing the entrance pupil edge paraxially to
-  the stop at the d line. Supply a known physical radius to override the estimate.
+  the stop at the d line. This gives 14.11923 mm at z = 46.9253 mm for example 07. Use the reported
+  runtime radius of 15.02671575 mm for comparisons with that example.
 - The adapter reads signed spherical radii (`null` for a plane), thicknesses, air gaps and inline glass
   names and `nd`, `nF`, `nC` indices. Omit catalog, substitution and `--rx-focus` options. Each
-  `cemented_to_next` pair must agree on its shared radius. In `A BCD | E F`, B–C and C–D each contribute
+  `cemented_to_next` pair must agree on its shared radius and clear aperture. In `A BCD | E F`, B–C and C–D each contribute
   one interface, and the stop lies between D and E.
+- The native probes use the axis and half field at infinity. They use F, d and C at 486.1327, 587.5618
+  and 656.2725 nm with weights 1, 2 and 1. The supplied indices apply directly with surrounding index 1
+  (20 °C, 0 Pa). Zero absorption is a geometric tracing assumption. Inspect actual stop crossings with
+  `os-optics project pupil`. The paraxial pupil rim can be clipped.
 - Save stdout as the import report. Inspect `audit.reader.generative` for `source`, `scale`, `materials`,
   `stop` (including `method`, `z_mm` and `radius_mm`), `apertures` and `focus`. The image plane uses d-line
   paraxial focus. Expect EFL and BFL near 90.000173 and 25.015936 mm before scaling, 90 and 25.015888 mm
-  after scaling. Kit performs no upstream scoring or scoring refocus.
+  after scaling. Source dimensions, glass samples and clear radii use decimal strings. The rounded
+  `source.back_focus` is retained for reference. Kit performs no upstream scoring or scoring refocus.
 - Review `audit.reader.warnings`. Rounded `clear_semi_diam_mm` can change which rays pass. Compare clipping
   only with matching full-precision apertures, stop and launch conditions. The
   [shared-ray comparison](https://github.com/JunLin615/os-optics-kit/issues/378) checks geometric propagation.
