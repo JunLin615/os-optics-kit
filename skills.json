@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Optical design and simulation with os-optics and os-optics-kit. Use for lens design, optical layout, optical path design, ray tracing, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
+    "description": "Optical design and optical simulation. Use for lens design from scratch, optical layout, optical path design, ray tracing, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 891,
-    "sha256": "c33333ce84a05d40a843b9ed9888c095f2aa9c4070d2272ddc548c3fe0e2f136"
+    "tokens": 899,
+    "sha256": "d8ca6176af05f882479e1f79e7c009920c6962505cbcf65140b38f1eea2e1a46"
   },
   "references": [
     {
@@ -743,13 +743,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "c33333ce84a05d40a843b9ed9888c095f2aa9c4070d2272ddc548c3fe0e2f136",
-      "tokens": 891
+      "sha256": "d8ca6176af05f882479e1f79e7c009920c6962505cbcf65140b38f1eea2e1a46",
+      "tokens": 899
     },
     {
       "path": "commands.md",
-      "sha256": "aff4f367e49ec6dd93c305e5faa80ef4e3daf074ab6018679333acc9942de63a",
-      "tokens": 900
+      "sha256": "adde42d5bd800cbf6bd7c1226303fffa32b75f74c3ade3a462476ac0e6265e6c",
+      "tokens": 895
     },
     {
       "path": "contrib/contrib-case.md",
