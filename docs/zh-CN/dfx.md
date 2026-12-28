@@ -521,9 +521,14 @@ Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does no
 
 ## 内置档案
 
-`public-screening` 2026.12.3 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
+`public-screening` 2026.12.4 是基于公开数据的筛查，未经供应商认可。每个限值都是公开的典型能力、公开的仪器量程或
 明示的筛查假设，并附出处；推导出的行（`DERIVED_SCREENING`）写明它依据的假设。它不含扩展不确定度，因此在你补充之前
 `T / (2U)` 规则为 `NOT_EVALUATED`。标为 `DISABLED` 的行是没有公开来源的范围，它们不产生行，只出现在覆盖记录中。
+
+[Forbes（2011）第 1 节](https://opg.optica.org/oe/fulltext.cfm?uri=oe-19-10-9923) 将
+`FAB.DEPART_SLOPE.MAX.SUBAPERTURE` 采用的 2 µm/mm 斜率参考值归于 Kumler。两条引文指向同一依据。
+第 2 节用法向偏离量斜率的均方根估算干涉条纹密度。套件筛查的是轴向偏离量径向导数的绝对值峰值。
+图 5 的偏离量取决于干涉仪设置，不能用来给 `FAB.DEPART.MAX` 增加限值。
 
 筛查行（`SCR.*`：中心厚度、外径、半径、面形和斜率误差公差）的范围限定为 `element_shape` `ROUND`：所引出处列出的
 都是圆形透镜。矩形元件的要求为 `NOT_EVALUATED` `NO_LIMIT_IN_SCOPE`，直到你依据适用于矩形零件的出处添加限值行。

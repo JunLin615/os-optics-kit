@@ -635,7 +635,8 @@
     "process": "CNC_ASPHERE|MRF_FINISHING"
    },
    "source_refs": [
-    "S-KUMLER-2005"
+    "S-KUMLER-2005",
+    "S-FORBES-2011"
    ],
    "unit": "um/mm",
    "value": "2"
@@ -2269,7 +2270,7 @@
   }
  ],
  "profile_id": "public-screening",
- "profile_version": "2026.12.3",
+ "profile_version": "2026.12.4",
  "rules": [
   {
    "comparator": "<=",
@@ -3035,6 +3036,17 @@
    "source_id": "S-EO-TIPS",
    "title": "Tips for Designing Manufacturable Lenses and Assemblies",
    "url": "https://www.edmundoptics.com/knowledge-center/application-notes/optics/tips-for-designing-manufacturable-lenses-and-assemblies/"
+  },
+  {
+   "accessed": "2026-12-29",
+   "evidence_type": "PAPER",
+   "excerpt": "2 microns per mm",
+   "locator": "Section 1, discussion of Kumler [6]. Section 2, Eqs. (2.5)-(2.9). Section 6, Fig. 5.",
+   "note": "Forbes attributes the reference slope of departure from a best-fit sphere to Kumler. This secondary citation adds no independent capability measurement. The RMS normal-departure slope used for interferometry differs from the checker's peak radial derivative of axial departure. The departures near 5 and 8 um in the Fig. 5 discussion illustrate a specific full-aperture test and provide no general polish-in limit.",
+   "publisher": "Optical Society of America",
+   "source_id": "S-FORBES-2011",
+   "title": "G. W. Forbes, Manufacturability estimates for optical aspheres, Optics Express 19, 9923-9942 (2011), DOI 10.1364/OE.19.009923",
+   "url": "https://opg.optica.org/oe/fulltext.cfm?uri=oe-19-10-9923"
   },
   {
    "accessed": "2026-12-06",
