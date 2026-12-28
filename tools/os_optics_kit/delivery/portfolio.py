@@ -12,7 +12,7 @@ from uuid import uuid4
 from .. import farema, workflow_common as wc
 from ..team.store import actor as host_actor
 from ..tree import api, store
-from . import native
+from . import native, organization
 from .ledger import EVENTS, State, fold
 from .validation import require, token
 
@@ -97,6 +97,11 @@ def _check(tree: store.TreeStore, operation: str, *, evaluator_only: bool = Fals
     state = follow(path)
     if state.separated:
         portfolio = Portfolio._in(tree)
+        role = state.role(portfolio.instance)
+        if (not organization.executes(state, role)
+                and operation not in ("node", "tree", "history", "summary", "read_record", "read_study", "replay",
+                                      "portfolio", "requirement", "team", "mode", "skills")):
+            portfolio._write("access", operation=operation)
         if evaluator_only or portfolio._outside(portfolio._assigned(state)):
             portfolio._visible(operation, evaluator_only=evaluator_only)  # reads the ledger anew and records the refusal
 
@@ -252,12 +257,14 @@ class Portfolio:
             return {"status": "COMPLETED", **event, "event_id": event["id"]}
 
     def init(self, ref: str, *, task: str = "delivery", capacity: int | None = None, budget_us: int | None = None,
-             arm: str = "B0", host: str | None = None, meter: str = "manual", public: dict | None = None) -> dict:
+             arm: str = "B0", host: str | None = None, meter: str = "manual", public: dict | None = None,
+             assignment: dict | None = None) -> dict:
         """Issue one design. Capacity, a CPU budget with its percentage cuts, an arm and a host are independent options."""
         guard_access("init")
         return self._write("init", ref=ref, spent_us=0, config={
             "task": task, "capacity": capacity, "budget_us": budget_us, "arm": arm, "run_id": uuid4().hex,
-            "farema": farema.resolve().metadata(), "host": host, "meter": meter, "public": public})
+            "farema": farema.resolve().metadata(), "host": host, "meter": meter, "public": public,
+            **({"assignment": assignment} if assignment is not None else {})})
 
     def event(self, action: str, data: dict, *, causes: tuple[str, ...] = (), ref: str | None = None) -> dict:
         """Apply a typed operation. The host binds the actor, supplies receipts and delivers isolated views."""

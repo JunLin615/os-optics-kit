@@ -23,12 +23,12 @@ READING = {"quantity": "mtf", "unit": "1", "value": .36, "field": 0, "axis": "x"
 
 
 class Run:
-    def __init__(self, folder, arm="Full", budget=1000):
+    def __init__(self, folder, arm="Full", budget=1000, assignment=None):
         self.folder = folder
         self.lead = self.client("one")
         self.host = self.client("meter")
         self.root = self.lead.init(commit(folder), task="lens", capacity=2, budget_us=budget, arm=arm,
-                                   host="meter", meter="synthetic", public=BRIEF)
+                                   host="meter", meter="synthetic", public=BRIEF, assignment=assignment)
         self.run_id = self.lead.list()["run_id"]
 
     def client(self, name):
@@ -54,6 +54,111 @@ class Run:
 
     def receipt(self, *args, **kwargs):
         return self.host.event("receipt", self.data(*args, **kwargs))
+
+
+def assignment(roster="fixed", reviews=False, secretary=False):
+    return {"schema": "os-optics.assignment.v1", "roster": roster,
+            "execution": "owner" if roster == "single" else "posts",
+            "reviews": ["optical", "mission"] if reviews else [], "secretary": secretary}
+
+
+@pytest.mark.parametrize("reviews,secretary", [(False, False), (True, False), (False, True), (True, True)])
+def test_fixed_assignment_keeps_execution_separate_from_optional_support(tmp_path, monkeypatch, reviews, secretary):
+    from os_optics_kit import cli
+
+    commit(tmp_path)
+    config = assignment(reviews=reviews, secretary=secretary)
+    r = Run(tmp_path, "B1", assignment=config)
+    roles = r.lead.list()["capabilities"]
+    assert roles["mission"] == roles["optical"] == reviews and roles["secretary"] == secretary
+    assert not roles["reorganize"] and not roles["owner_executes"]
+    refuse("DELIVERY_DENIED", r.job, "lead")
+    refuse("DELIVERY_DENIED", r.assign, "helper", "third")
+    worker = r.assign("executor", "worker")
+    refuse("DELIVERY_DENIED", r.job, "orphan", worker)
+    r.lead.event("delegate", {"task_id": "lens", "post": "executor"})
+    refuse("DELIVERY_DENIED", r.lead.event, "reassign", {"task_id": "lens", "post": "helper"})
+    if secretary:
+        clerk = r.assign("secretary", "clerk")
+        clerk.event("record", {"kind": "brief", "sha256": "a" * 64})
+        refuse("DELIVERY_DENIED", clerk.event, "job", {})
+        refuse("DELIVERY_DENIED", clerk.close, expect=0)
+    else:
+        refuse("DELIVERY_DENIED", r.assign, "secretary", "clerk")
+    invite = {"kind": "optical", "review": "review", "instance": "reviewer"}
+    if reviews:
+        r.lead.event("invite", invite)
+    else:
+        refuse("DELIVERY_DENIED", r.lead.event, "invite", invite)
+    r.job("measure", worker, task_id="lens")
+    r.receipt("measure", 20)
+    candidate = commit(tmp_path, delta=0.01)
+    refuse("DELIVERY_DENIED", worker.add, candidate, expect=0)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DSH_SESSION_ID", "one")
+    assert cli.main(["edit", "--help"]) == 4
+    assert cli.main(["jobs", "--help"]) == 4
+    assert cli.main(["node", "reproduce", "HEAD"]) == 4
+    r.lead.add(candidate, expect=0)
+    r.lead.close(expect=1)
+    result = replay(r.lead.ledger())
+    assert result["assignment"] == config and result["spent_us"] == 20
+    assert result["attribution"][0]["task_id"] == "lens"
+    assert result["attribution"][0]["unattributed_us"] == 20
+
+
+def test_flexible_assignment_moves_task_and_refuses_retry_by_previous_post(tmp_path):
+    commit(tmp_path)
+    r = Run(tmp_path, assignment=assignment("flexible", True, True))
+    worker = r.assign("executor", "worker")
+    r.lead.event("delegate", {"task_id": "shape", "post": "executor"})
+    r.job("work", worker, task_id="shape")
+    transient = r.receipt("work", 1, "transient", reconciled=True)
+    r.lead.event("reassign", {"task_id": "shape", "post": "helper"})
+    helper = r.assign("helper", "next")
+    refuse("DELIVERY_DENIED", worker.event, "retry", {"job": "work"}, causes=(transient["id"],))
+    r.job("next", helper, task_id="shape")
+    r.receipt("next", 5)
+    assert r.lead.list()["spent_us"] == 6
+
+
+def test_assignment_cli_solo_replays_once_per_attempt_including_interrupted_work(tmp_path, capsys):
+    from os_optics_kit import cli
+
+    commit(tmp_path)
+    config = assignment("single")
+    assert cli.main(["node", "portfolio", "init", "HEAD", "--workspace", str(tmp_path), "--assignment",
+                     json.dumps(config), "--budget-us", "1000", "--meter", "synthetic", "--host", "meter",
+                     "--instance", "one"]) == 0
+    issued = json.loads(capsys.readouterr().out)
+    p = Portfolio(workspace=tmp_path, instance="one")
+    host = Portfolio(workspace=tmp_path, instance="meter")
+    decision = p.event("decision", {"decision": "choose"}, causes=(issued["id"],))
+    for name, design, operation in [("measure", "a", "nominal"), ("combine", "b", "mixed")]:
+        source = {"action": "action-" + name, "origin": "team", "operation": operation, "design_sha256": design * 64}
+        if name == "combine":
+            source.update(origin="automatic", parent_job="measure")
+        p.event("job", {"job": name, "kind": "external", "input_sha256": "a" * 64, "attribution": source},
+                causes=(decision["id"],))
+    args = {"run_id": p.list()["run_id"], "job": "measure", "execution": "first", "attempt": 1,
+            "input_sha256": "a" * 64, "started_us": 0, "user_us": 5, "system_us": 2, "wall_us": 10, "verified": True}
+    host.event("receipt", dict(args, status="running"))
+    first = host.event("receipt", dict(args, status="transient", user_us=6, reconciled=True))
+    p.event("retry", {"job": "measure"}, causes=(first["id"],))
+    host.event("receipt", dict(args, attempt=2, execution="second", started_us=10, status="cancelled"))
+    final = dict(args, job="combine", execution="mix", status="succeeded", result_sha256="c" * 64)
+    refuse("DELIVERY_INVALID", host.event, "receipt", dict(final, exclusive_us={"nominal": 5, "search": 5}))
+    refuse("DELIVERY_INVALID", host.event, "receipt", dict(final, evidence={"evaluated": 2, "passed": 2, "unknown": 1}))
+    evidence = {"evaluated": 5, "passed": 2, "unknown": 1, "sample_set_sha256": "d" * 64}
+    host.event("receipt", dict(final, exclusive_us={"tolerance-evaluation": 4}, evidence=evidence))
+    p.close(expect=0)
+    view = replay(p.ledger())
+    rows = view["attribution"]
+    assert [x["status"] for x in rows] == ["transient", "cancelled", "succeeded"]
+    assert sum(x["inclusive_us"] for x in rows) == view["spent_us"] == 22
+    assert [x["unattributed_us"] for x in rows] == [0, 0, 3]
+    assert rows[-1]["parent_job"] == "measure" and rows[-1]["evidence"] == evidence
+    assert rows[0]["design_sha256"] != rows[-1]["design_sha256"]
 
 
 def start(person, name, at=1):

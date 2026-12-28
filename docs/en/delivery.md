@@ -249,3 +249,35 @@ while that child is still alive and returns a neutral reply. The probe cancels t
 publication and charges both executions. Expect one request, no human reply, a denied reviewer
 write and the same balance after lead replacement. The ledger labels the host `synthetic`.
 These measurements cover only the two local children.
+
+## Explicit assignments and execution costs
+
+Pass an inline JSON object to `node portfolio init --assignment` or a dict to `Portfolio.init(assignment=...)`.
+Omitting it keeps the arm presets. For example, this fixed team uses `--arm B1`.
+
+```json
+{"schema":"os-optics.assignment.v1","roster":"fixed","execution":"posts","reviews":["optical","mission"],"secretary":true}
+```
+
+A `single` roster needs B0, `owner` execution, no reviews and no secretary. With `fixed` (B1) and
+`flexible` (Full), assign an `executor` and delegate it a task. Only a flexible team can add posts or
+move tasks. Each post needs its live `task_id` to dispatch work. With `posts` execution, the lead
+inspects evidence, selects existing nodes and closes. With `owner` it can also run jobs.
+Choose either review, both or neither. The optional `secretary` can submit `record` events with
+`kind` (`brief`, `decisions` or `open_items`) and `sha256` of the saved record. It cannot execute jobs.
+If process controls are set, they must agree. Keep host reminders off. The host must still bind sessions
+and restrict shell, script, file and direct Engine access. The ledger checks the operations it receives.
+Compare `assignment` with `capabilities` and inspect accepted and refused events in the replay.
+
+An optional `job.attribution` object names the initiating `action` ID, `origin` (`team`, `host` or
+`automatic`) and `operation` (`nominal`, `search`, `edit`, `dfx`, `tolerance-sampling`, `tolerance-evaluation`,
+`report`, `mixed` or `other`). Add `design_sha256` of the actual input and `parent_job` when known.
+A parent link identifies a separately charged job. Workers already inside a charge never submit another
+receipt. A final receipt may give `exclusive_us`, a map of individual operations to disjoint CPU shares.
+Use `mixed` for unresolved splits. A single known operation takes the final charge unless shares are explicit.
+A successful receipt may include `evidence` with `evaluated` (all outcomes), `passed`, `unknown` and optional
+`sample_set_sha256` and `conditions_sha256`. These are observations and carry no acceptance rule.
+
+With an assignment or annotated work, replay returns `attribution` with one row per execution, including
+cancelled and retried work. Sum only `inclusive_us` for total spend. Each row splits that charge into
+`exclusive_us` and `unattributed_us`. A live row has no end time. Missing observations stay unknown.
