@@ -1337,6 +1337,7 @@ def checkout(ref: str, out: PathLike, *, overwrite: bool = False, move_head: boo
     the tree's HEAD alone (its own commits go to its solution whatever HEAD names; HEAD is the line of the
     conversations that have no solution of their own). Outside a host, checking out a solution of the workspace's
     current requirement also makes it the current solution (the next commit continues it)."""
+    design_scope.guard_delivery("checkout", workspace=workspace, requirement=requirement)
     store = _open(workspace, requirement)
     node_id = _resolve(store, ref)
     node = store.read_node(node_id)
@@ -2067,6 +2068,7 @@ def reproduce(ref: str, *, keep: PathLike | None = None, workspace: PathLike | N
     time) or ``NOT_COMPARABLE`` with a ``reason`` that says what to do: the node records no metrics, its metrics come
     from another Engine build or from other Engine input (another catalog release), it cannot be checked out (a
     resource or an object is missing), or none of its metrics is a target of the design."""
+    design_scope.guard_delivery("reproduce", workspace=workspace, requirement=requirement)
     store = _open(workspace, requirement)
     node_id = _resolve(store, ref)
     node = store.read_node(node_id)

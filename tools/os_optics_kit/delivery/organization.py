@@ -3,23 +3,65 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .validation import fields, integer, require, token
+from .validation import digest, fields, integer, require, token
 
 if TYPE_CHECKING:
     from .ledger import State
 
-ROSTER = {"assign", "delegate", "reassign", "finish-task", "call-start", "call-end"}
+ROSTER = {"assign", "delegate", "reassign", "finish-task", "call-start", "call-end", "record"}
 RESERVED = {"host", "designer", "mission", "optical"}
+ARMS = {"single": "B0", "fixed": "B1", "flexible": "Full"}
+
+
+def capabilities(arm: str, metadata: dict, assignment: dict) -> dict:
+    """Explicit host assignments have their own starting posts, independent of the arm presets."""
+    fields(assignment, "schema roster execution reviews secretary")
+    roster = token(assignment["roster"])
+    reviews, secretary = assignment["reviews"], assignment["secretary"]
+    execution = assignment["execution"]
+    require(assignment["schema"] == "os-optics.assignment.v1" and roster in ARMS and arm == ARMS[roster]
+            and execution in ("owner", "posts") and type(secretary) is bool and isinstance(reviews, list)
+            and all(r in ("mission", "optical") for r in reviews) and len(set(reviews)) == len(reviews),
+            "DELIVERY_INVALID", "invalid assignment or arm does not match roster")
+    solo = roster == "single"
+    require(not solo or (execution == "owner" and not reviews and not secretary),
+            "DELIVERY_INVALID", "a single designer executes alone")
+    policy = metadata.get("farema", {}).get("effective")
+    if policy:
+        required: dict[str, object] = {"team_arch": "off" if solo else "farema", "unattended": True}
+        if not solo:
+            required.update(host_guard=False, role_isolation=True, task_persistence=True, secretary_handoff=secretary,
+                            mission_review="staged" if "mission" in reviews else "off", optical_review="optical" in reviews)
+        require(all(policy.get(k) == value for k, value in required.items()),
+                "FAREMA_PROFILE_MISMATCH", "the process controls conflict with the delivery assignment")
+    posts = ["designer"] if solo else ["lead", "executor"]
+    if secretary:
+        posts.append("secretary")
+    return {"posts": posts, "owner": posts[0], "max_calls": 1 if solo else 4, "shared_history": not solo,
+            "parallel_jobs": True, "reorganize": roster == "flexible", "owner_executes": execution == "owner",
+            "secretary": secretary, "optical": "optical" in reviews, "mission": "mission" in reviews}
+
+
+def executes(state: State, role: str | None) -> bool:
+    """Secretary and non-executing lead are special only for the opt-in assignment."""
+    return "assignment" not in state.config or (
+        role != "secretary" and (role != state.owner or state.rights["owner_executes"]))
 
 
 def _open(state: State, role: str | None, post: str) -> None:
+    if "assignment" in state.config and post == "secretary":
+        require(state.rights["secretary"], "DELIVERY_DENIED", "no secretary in this assignment")
     require(post in state.posts or role == state.owner and state.rights["reorganize"] and post not in RESERVED,
             "DELIVERY_DENIED", "only the lead of a reorganizable team can add a post")
 
 
 def change(state: State, action: str, actor: str, data: dict, available_us: int) -> None:
     role = state.role(actor)
-    if action == "assign":
+    if action == "record":
+        fields(data, "kind sha256")
+        require(data["kind"] in ("brief", "decisions", "open_items"), "DELIVERY_INVALID", "unknown record")
+        digest(data["sha256"])
+    elif action == "assign":
         fields(data, "post previous instance")
         post, new = token(data["post"]), token(data["instance"])
         _open(state, role, post)
@@ -32,6 +74,8 @@ def change(state: State, action: str, actor: str, data: dict, available_us: int)
     elif action in ("delegate", "reassign"):
         fields(data, "task_id post")
         name, post = token(data["task_id"]), token(data["post"])
+        if "assignment" in state.config:
+            require(post != state.owner, "DELIVERY_DENIED", "delegate to a team post")
         _open(state, role, post)
         if action == "delegate":
             require(name not in state.tasks, "TASK_EXISTS", "a persistent task already has this ID")

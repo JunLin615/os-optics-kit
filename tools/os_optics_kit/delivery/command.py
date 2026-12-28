@@ -25,6 +25,7 @@ def register(commands, shared) -> None:
             parser.add_argument("--task", default="delivery", help="short name of the task")
             parser.add_argument("--budget-us", type=int, help="optical CPU allowance in microseconds (default: none)")
             parser.add_argument("--arm", default="B0", choices=("B0", "B1", "Full"))
+            parser.add_argument("--assignment", type=json.loads, help="inline os-optics.assignment.v1 JSON")
             parser.add_argument("--host", help="separate host instance authorized to submit resource receipts")
             parser.add_argument("--meter", choices=("manual", "host", "synthetic"), default="manual")
             parser.add_argument("--public", type=json.loads, help="inline JSON with original brief and constraints")

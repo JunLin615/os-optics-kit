@@ -13,6 +13,7 @@ WORK = {"decision", "observe", "job", "cancel", "retry", "receipt", "candidate"}
 ACTIVE = {"pending", "running", "cancelling"}
 END = {"succeeded", "failed", "cancelled", "transient"}
 KINDS = {"optics", "external", "optimizer", "proxy", "tolerance", "cache"}
+OPERATIONS = {"nominal", "search", "edit", "dfx", "tolerance-sampling", "tolerance-evaluation", "report"}
 UNITS = {"mtf": "1", "illumination": "1", "distortion": "1", "ttl": "mm", "rear": "mm", "efl": "mm",
          "f_number": "1", "yield": "1", "throughput": "1"}
 
@@ -34,9 +35,30 @@ def _metrics(rows: list) -> None:
         require(x is None or type(x) in (int, float) and math.isfinite(x), "DELIVERY_INVALID", "raw numbers only")
 
 
+def _source(state: State, data: dict) -> None:
+    fields(data, "action origin operation", "design_sha256 parent_job")
+    token(data["action"])
+    require(data["origin"] in ("team", "host", "automatic")
+            and token(data["operation"]) in OPERATIONS | {"mixed", "other"},
+            "DELIVERY_INVALID", "unknown job source or operation")
+    if "parent_job" in data:
+        require(token(data["parent_job"]) in state.jobs, "JOB_MISSING", "unknown parent job")
+    if "design_sha256" in data:
+        digest(data["design_sha256"])
+
+
+def _evidence(data: dict) -> None:
+    fields(data, "evaluated passed unknown", "conditions_sha256 sample_set_sha256")
+    require(integer(data["passed"]) + integer(data["unknown"]) <= integer(data["evaluated"]),
+            "DELIVERY_INVALID", "inconsistent outcome counts")
+    for key in ("conditions_sha256", "sample_set_sha256"):
+        if key in data:
+            digest(data[key])
+
+
 def _receipt(state: State, data: dict, job: dict) -> None:
     fields(data, "run_id job attempt execution input_sha256 status verified started_us wall_us user_us system_us",
-           "result_sha256 measurements step reconciled")
+           "result_sha256 measurements step reconciled evidence exclusive_us")
     status = data["status"]
     require(data["verified"] is True and data["run_id"] == state.config["run_id"]
             and data["input_sha256"] == job["input_sha256"], "UNMETERED", "need a matching verified host receipt")
@@ -54,6 +76,14 @@ def _receipt(state: State, data: dict, job: dict) -> None:
     if "measurements" in data:
         require(status == "succeeded", "DELIVERY_INVALID", "raw evidence needs a completed result")
         _metrics(data["measurements"])
+    if "evidence" in data:
+        require(status == "succeeded", "DELIVERY_INVALID", "outcome counts need a completed result")
+        _evidence(data["evidence"])
+    if "exclusive_us" in data:
+        parts = data["exclusive_us"]
+        require(status in END and isinstance(parts, dict) and parts.keys() <= OPERATIONS
+                and sum(integer(x) for x in parts.values()) <= integer(data["user_us"]) + integer(data["system_us"]),
+                "DELIVERY_INVALID", "exclusive operation charges must fit one final execution")
     if "step" in data:
         integer(data["step"])
     key = token(data["execution"])
@@ -102,7 +132,11 @@ def work(state: State, action: str, actor: str, data: dict, causes: list[str]) -
             "CAUSE_MISSING", "name a new decision and its observed inputs")
         state.decisions.add(name)
     elif action == "job":
-        fields(data, "job kind input_sha256", "task_id revises call")
+        fields(data, "job kind input_sha256", "task_id revises call attribution")
+        if "assignment" in state.config and role != state.owner:
+            require("task_id" in data, "DELIVERY_DENIED", "a post needs a live delegated task")
+        if "attribution" in data:
+            _source(state, data["attribution"])
         key = token(data["job"])
         digest(data["input_sha256"])
         require(state.config.get("host") and data["kind"] in KINDS, "UNMETERED", "bind a host before dispatch")
@@ -118,6 +152,8 @@ def work(state: State, action: str, actor: str, data: dict, causes: list[str]) -
         require(job and role in (state.owner, job["role"]), "DELIVERY_DENIED", "not the owning post")
         assert job is not None
         if action == "retry":
+            if "assignment" in state.config and role != state.owner:
+                state.task(job["task_id"], role)
             require(job["attempt"] == 1 and job["status"] == "transient" and
                     causes == [state.events[job["last_seq"]]["id"]],
                     "RETRY_DENIED", "one retry for a reconciled transient no-result fault")
@@ -156,7 +192,43 @@ def intervals(state: State) -> list[dict]:
     return results
 
 
+def attribution(state: State) -> list[dict]:
+    """One row per execution from its last accepted counter. Never add a child split to the total."""
+    rows = []
+    attempts = {}
+    last = {e["args"]["execution"]: e["seq"] for e in state.events if e["accepted"] and e["action"] == "receipt"}
+    for event in state.events:
+        if not event["accepted"] or event["action"] not in ("job", "retry", "receipt"):
+            continue
+        data = event["args"]
+        name = data["job"]
+        if event["action"] != "receipt":
+            attempts[name] = event
+            continue
+        if last[data["execution"]] != event["seq"]:
+            continue
+        job, dispatch = state.jobs[name], attempts[name]
+        source = job.get("attribution", {})
+        total = data["user_us"] + data["system_us"]
+        # An operation label alone cannot partition a mixed job or a running counter.
+        split = data.get("exclusive_us", {})
+        if "exclusive_us" not in data and source.get("operation") in OPERATIONS and data["status"] in END:
+            split = {source["operation"]: total}
+        rows.append({"run_id": data["run_id"], "task": event["task"], "task_id": job.get("task_id"),
+                     "role": dispatch["role"], "instance": dispatch["instance"], "dispatch_id": dispatch["id"],
+                     "decision_id": job["decision"], "receipt_id": event["id"], "kind": job["kind"],
+                     **{k: source.get(k) for k in ("action", "origin", "operation", "design_sha256", "parent_job")},
+                     **{k: data.get(k) for k in ("job", "attempt", "execution", "status", "input_sha256",
+                                                "result_sha256", "started_us", "user_us", "system_us", "evidence")},
+                     "ended_us": data["started_us"] + data["wall_us"] if data["status"] in END else None,
+                     "inclusive_us": total, "exclusive_us": split, "unattributed_us": total - sum(split.values())})
+    return rows
+
+
 def telemetry(state: State) -> dict:
     rows = intervals(state)
     counts = {value: sum(r["state"] == value for r in rows) for value in ("exact", "bracketed", "missing")}
-    return {"cpu_intervals": rows, "interval_counts": {**counts, "with_step": sum(r["step"] is not None for r in rows)}}
+    annotated = ("assignment" in state.config or any("attribution" in j for j in state.jobs.values())
+                 or any("exclusive_us" in e or "evidence" in e for e in state.executions.values()))
+    return {**({"attribution": attribution(state)} if annotated else {}),
+            "cpu_intervals": rows, "interval_counts": {**counts, "with_step": sum(r["step"] is not None for r in rows)}}

@@ -61,7 +61,7 @@ class State:
     def separated(self) -> bool:
         """Whether the caller asked for separate actors, with a host or a team. Otherwise there is one designer, whichever
         session does the work, and nobody to keep out."""
-        return bool(self.config.get("host")) or self.config["arm"] != "B0"
+        return bool(self.config.get("host")) or self.config["arm"] != "B0" or "assignment" in self.config
 
     def role(self, instance: str) -> str | None:
         if self.config and not self.separated:
@@ -84,10 +84,13 @@ class State:
         for limit in ("capacity", "budget_us"):
             if config[limit] is not None:
                 integer(config[limit], 1)
-        fields(config, "arm task capacity budget_us run_id farema", "host meter public")
+        fields(config, "arm task capacity budget_us run_id farema", "host meter public assignment")
         token(config["run_id"])
         self.config = config
-        self.rights = farema.delivery_capabilities(config["arm"], config["farema"])
+        if "assignment" in config:
+            self.rights = organization.capabilities(config["arm"], config["farema"], config["assignment"])
+        else:
+            self.rights = farema.delivery_capabilities(config["arm"], config["farema"])
         self.posts = dict.fromkeys(self.rights["posts"])
         self.posts[self.owner] = actor
         self.instances.add(actor)
@@ -117,8 +120,14 @@ class State:
             allowed = role in ("mission", "optical")
         elif action in ("call-start", "call-end"):
             allowed = role in self.posts or role in ("mission", "optical") or action == "call-end" and role == "host"
-        elif action in ("decision", "observe", "job", "cancel", "retry", "candidate", "finish-task"):
+        elif action == "record":
+            allowed = role == "secretary" and self.rights.get("secretary", False)
+        elif action in ("job", "retry"):
+            allowed = role in self.posts and organization.executes(self, role)
+        elif action in ("decision", "observe", "cancel", "candidate", "finish-task"):
             allowed = role in self.posts
+            if "assignment" in self.config and role == "secretary":
+                allowed = action in ("observe", "finish-task")
         else:
             allowed = role == self.owner or action == "assign" and role == "host"
         require(allowed, "DELIVERY_DENIED", "operation denied for this live instance")
@@ -277,7 +286,8 @@ class State:
         return {"schema": SCHEMA, "events": self.events, "head": self.events[-1]["id"]}
 
     def view(self) -> dict:
-        return {"status": "COMPLETED", "task": self.config["task"], "capacity": self.config["capacity"],
+        assignment = {"assignment": self.config["assignment"]} if "assignment" in self.config else {}
+        return {**assignment, "status": "COMPLETED", "task": self.config["task"], "capacity": self.config["capacity"],
                 "revision": self.revision, "spent_us": self.spent, "budget_us": self.config["budget_us"],
                 "stop": self.stop, "event_id": self.events[-1]["id"], "keys": self.active,
                 "members": [self.retained[k] for k in self.active],

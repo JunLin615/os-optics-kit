@@ -252,7 +252,7 @@ def _dispatch(args: argparse.Namespace) -> Any:
     if args.command != "portfolio" or args.action == "replay":
         from .delivery.portfolio import guard_access
 
-        guard_access("tree", **where)
+        guard_access(args.command if args.command in ("checkout", "reproduce", "verify", "gc") else "tree", **where)
     if args.command == "commit":
         return tree.commit(args.project, branch=args.branch, parents=args.parent, message=args.message,
                            metrics=args.metrics, run=args.run, artifacts=args.artifact,

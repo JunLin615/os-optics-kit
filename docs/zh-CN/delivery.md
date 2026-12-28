@@ -227,3 +227,33 @@ os-optics-kit study budget --delivery run-meter/closed/ledger.json
 第一个返回约 22.27486 mm 的有效焦距。第二个计算后停在检查点。此时模拟宿主记录一条被拦截的用户请求，
 并给出中性回复。示例在结果发布前取消第二个子进程，两次执行都计费。预期有一条请求、零条用户回复、
 一次被拒绝的评审者写入，负责人换人后余额不变。账本将宿主标为 `synthetic`，测量仅涵盖这两个本地子进程。
+
+## 显式分工与执行开销
+
+给 `node portfolio init --assignment` 传入内联 JSON 对象，或给 `Portfolio.init(assignment=...)` 传入字典。
+省略时仍用原有预设。以下固定团队搭配 `--arm B1`。
+
+```json
+{"schema":"os-optics.assignment.v1","roster":"fixed","execution":"posts","reviews":["optical","mission"],"secretary":true}
+```
+
+单人配置 `single` 需要 B0，执行权为 `owner`，无评审和秘书。固定团队 `fixed`（B1）和灵活团队
+`flexible`（Full）均可指定 `executor` 并委派任务。只有灵活团队能新增岗位或转派任务。
+执行岗位提交作业时须提供自己仍在负责的 `task_id`。执行权为 `posts` 时，负责人可查阅证据、
+选择已有节点和结束交付。设为 `owner` 时负责人还能执行作业。两类评审可分别开关。
+可选的 `secretary` 岗位能提交 `record` 事件，写入 `kind`（`brief`、`decisions` 或 `open_items`）
+和所存记录的 `sha256`，无权提交数值作业。已设置的进程控制须与分工一致。关闭宿主的自动提醒。
+宿主仍须绑定会话并限制 shell、脚本、文件和直接调用 Engine 的权限。账本检查收到的操作。
+在回放中对照 `assignment` 与 `capabilities`，查看获准或拒绝的事件。
+
+`job.attribution` 为可选对象，记录触发动作编号 `action`、`origin`（`team`、`host` 或 `automatic`）
+以及 `operation`（`nominal`、`search`、`edit`、`dfx`、`tolerance-sampling`、`tolerance-evaluation`、
+`report`、`mixed` 或 `other`）。若已知，写入实际输入的 `design_sha256` 与 `parent_job`。
+父作业关联仅用于独立计费的作业。已计入总额的子进程不再提交回执。最终回执可用 `exclusive_us`
+按单项操作列出互不重叠的 CPU 开销。无法拆分的混合作业填 `mixed`。已知的单项操作默认使用
+最终总额，也可明确给出份额。成功回执可用 `evidence` 记录 `evaluated`（全部结果）、`passed`、
+`unknown` 和可选的 `sample_set_sha256`、`conditions_sha256`。这些观测值不设验收门槛。
+
+有显式分工或作业标注时，回放在 `attribution` 中按执行逐行列出开销，包括取消和重试。
+只累加 `inclusive_us` 即为实际总额。每行总额分为 `exclusive_us` 和 `unattributed_us`。
+运行中的作业没有结束时间。缺失的观察保留为未知。
