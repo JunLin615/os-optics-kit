@@ -646,6 +646,36 @@ def test_a_sys_exit_in_a_file_the_script_of_python_i_runs_is_not_the_exit_code(t
     assert recorded == (None if legacy or sys.version_info < (3, 12) else 0), done.stderr[-2000:]
 
 
+@pytest.mark.parametrize("existing", [True, False])
+def test_legacy_exit_watch_preserves_a_scripts_trace(tmp_path, existing):
+    """Leave a trace installed before or after sys.exit in place when the script ends."""
+    source = _EXCEPT_SEEN + textwrap.dedent(f"""
+        main()
+
+        def trace(frame, event, arg):
+            return trace
+
+        atexit.register(lambda: print("TRACE", sys.gettrace() is trace))
+        if {existing}:
+            sys.settrace(trace)
+        try:
+            sys.exit(3)
+        except SystemExit:
+            if not {existing}:
+                sys.settrace(trace)
+    """)
+    done, recorded = _run_script(tmp_path, "file", source, "", legacy=True)
+    assert done.returncode == recorded == 0, done.stderr[-2000:]
+    assert "TRACE True" in done.stdout
+
+
+def test_legacy_exit_watch_releases_the_trace_before_the_next_prompt(tmp_path):
+    typed = "try:\n    sys.exit(3)\nexcept SystemExit:\n    pass\n\nprint('FREE', sys.gettrace() is None)\nsys.exit(7)\n"
+    done, recorded = _run_script(tmp_path, "file", _EXCEPT_SEEN + "main()\n", typed, "-i", "-q", legacy=True)
+    assert done.returncode == recorded == 7, done.stderr[-2000:]
+    assert "FREE True" in done.stdout
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_a_prompt_error_after_a_caught_sys_exit_does_not_revive_its_code(tmp_path, legacy):
     """kit#367, 1(b). The same prompt statement catches the exit and fails. EOF ends the session."""
@@ -675,6 +705,7 @@ def test_a_new_system_exit_after_a_caught_sys_exit_has_its_own_code(tmp_path, le
 @pytest.mark.parametrize("how", ["file", "-c", "-m"])
 @pytest.mark.parametrize("legacy", [False, True])
 @pytest.mark.parametrize("ending", [
+    "try:\n    sys.exit(3)\nexcept SystemExit:\n    try: raise SystemExit(5)\n    except SystemExit: pass\n    raise\n",
     "try:\n    sys.exit(3)\nexcept SystemExit as exc:\n    saved = exc\nraise saved\n",
     "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e\n",
     "try:\n    sys.exit(3)\nexcept SystemExit as e:\n    raise e from None\n",
