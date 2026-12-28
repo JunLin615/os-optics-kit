@@ -213,6 +213,14 @@ class BundledProfileEvidence(unittest.TestCase):
         self.assertEqual([lim["limit_id"] for lim in self.profile["limits"] if lim["basis"] == "DERIVED_SCREENING"
                           and not str(lim.get("assumption") or "").strip()], [])
 
+    def test_forbes_is_a_secondary_slope_reference_only(self) -> None:
+        rows = [row for row in self.profile["limits"] if "S-FORBES-2011" in row["source_refs"]]
+        self.assertEqual([row["limit_id"] for row in rows], ["FAB.DEPART_SLOPE.MAX.SUBAPERTURE"])
+        slope = rows[0]
+        self.assertIn("S-KUMLER-2005", slope["source_refs"])
+        self.assertEqual((slope["value"], slope["unit"], slope["policy"], slope["basis"]),
+                         ("2", "um/mm", "ADVISORY", "DERIVED_SCREENING"))
+
     def test_every_cited_source_has_a_url_and_evidence_type(self) -> None:
         sources = {source["source_id"]: source for source in self.profile["sources"]}
         cited = {ref for entry in self.profile["limits"] + self.profile["methods"] + self.profile["processes"]

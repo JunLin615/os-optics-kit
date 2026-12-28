@@ -612,11 +612,17 @@ measured values only. To decide them, add limit rows with `domain` `OVERRUN` in 
 
 ## The bundled profile
 
-`public-screening` 2026.12.3 is a public-data screening, not supplier approved. Each limit is a published typical
+`public-screening` 2026.12.4 uses public data and carries no supplier approval. Each limit is a published typical
 capability, a published instrument range or a stated screening assumption, with its sources; a derived row
 (`DERIVED_SCREENING`) states the assumption it rests on. It carries no expanded uncertainty, so the `T / (2U)` rule
 is `NOT_EVALUATED` until you add one. Rows marked `DISABLED` are scopes with no public source; they give no row and
 show in coverage.
+
+[Forbes (2011), §1](https://opg.optica.org/oe/fulltext.cfm?uri=oe-19-10-9923) attributes the 2 µm/mm slope
+reference in `FAB.DEPART_SLOPE.MAX.SUBAPERTURE` to Kumler. Both citations describe the same evidence.
+Section 2 estimates fringe density from RMS normal-departure slope. The Kit screens the peak radial
+derivative of axial departure. The departures in Fig. 5 depend on the interferometer settings and
+provide no additional limit for `FAB.DEPART.MAX`.
 
 The screening rows (`SCR.*`: centre thickness, outline, radius, form and slope-error tolerances) are scoped to
 `element_shape` `ROUND`: every cited source tabulates round lenses. A rectangular element's requests are
