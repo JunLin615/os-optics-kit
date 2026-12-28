@@ -459,7 +459,7 @@ class CatalogBeamExpanderDemoTests(unittest.TestCase):
         cls._tmp = TempDir()
         cls.dir = d = cls._tmp.__enter__()
         run_optical_project(load_project(CASES / "beam-expander" / "project.json"), output_dir=str(d / "base-run"))
-        cls.base = load_run(d / "base-run").describe()["status"]
+        cls.base = load_run(d / "base-run")
         cls.candidates = invoke(cc.main, [
             "--category", "LENS", "--form", "PLANO_CONVEX_LENS", "--wavelength-nm", "780",
             "--range", "focal_length_mm=95..105", "--range", "outer_diameter_mm=12.7..12.7",
@@ -477,18 +477,38 @@ class CatalogBeamExpanderDemoTests(unittest.TestCase):
         cls._tmp.__exit__(None, None, None)
 
     def test_case_project_meets_its_target(self):
-        """os-optics 0.14.0, catalog 2026-10-28.1: the target is MET and the requirement outcome PASS; the run status
-        is UNKNOWN because the catalog states no bulk absorption for the lenses' N-BK7 at 780 nm
-        (BULK_LOSS_NOT_ESTABLISHED), so the power at the output plane is not known (os-optics 0.13 assumed lossless
-        glass and reported PASS)."""
-        self.assertEqual(self.base.get("validation_status") or self.base["engine_status"], "UNKNOWN")
-        self.assertEqual([(t["target_id"], t["assessment"], t["status"]) for t in self.base["targets"]],
+        status = self.base.describe()["status"]
+        self.assertEqual(status["validation_status"], "PASS")
+        self.assertEqual([(t["target_id"], t["assessment"], t["status"]) for t in status["targets"]],
                          [("expanded_waist", "MET", "PASS")])
-        from os_optics.results import load_run
+        target = self.base.targets()["targets"][0]
+        self.assertAlmostEqual(target["value"], 1.996221, places=6)
+        self.assertAlmostEqual(target["bounds"]["target_value"], 1.996124, places=6)
+        self.assertAlmostEqual(target["bounds"]["tolerance"], 0.019961, places=6)
 
-        issues = load_run(self.dir / "base-run").describe()["issues"]
-        self.assertIn("BULK_LOSS_NOT_ESTABLISHED", {i["code"] for i in issues})
-        self.assertTrue((self.dir / "base-run" / "project.json").is_file())
+    def test_nbk7_loss_and_bounded_output_power(self):
+        from os_optics.local import load_public_catalog
+        from os_optics.optics.materials.physics import bulk_alpha_per_mm
+
+        catalog = load_public_catalog(catalog_version=self.base.identity()["catalog_version"])
+        alpha, reason = bulk_alpha_per_mm(catalog.material("N-BK7"), 780.0)
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(alpha, 0.00015142426, places=11)
+        self.assertNotIn("BULK_LOSS_NOT_ESTABLISHED", {i["code"] for i in self.base.describe()["issues"]})
+        output = self.base.monitor("output")
+        self.assertEqual((output["status"], output["quantity_state"]), ("PASS", "BOUNDED"))
+        self.assertFalse(output["power_complete"])
+        self.assertAlmostEqual(output["total_power_W"], 0.000959897948, places=12)
+        self.assertAlmostEqual(output["power_upper_bound_W"], 0.000960318167, places=12)
+
+    def test_vacuum_at_the_same_spacing_misses_the_waist(self):
+        project = wc.read_json(self.dir / "base-run" / "project.json")
+        self.assertEqual(project["environment"]["pressure_pa"], "101325")
+        project["environment"]["pressure_pa"] = "0"
+        vacuum = D.design_outcome(D.run_design(project))
+        waist = vacuum["targets"]["expanded_waist"]
+        self.assertEqual((vacuum["status"], waist["assessment"]), ("FAIL", "UNMET"))
+        self.assertAlmostEqual(waist["value"], 1.974100, places=6)
 
     def test_bounded_candidate_query_lists_the_swapped_lens(self):
         code, out, err = self.candidates
@@ -503,12 +523,13 @@ class CatalogBeamExpanderDemoTests(unittest.TestCase):
         targets = {t["id"]: t for t in out["run"]["targets"]}
         self.assertEqual((targets["expanded_waist"]["status"], targets["output_beam_radius"]["status"]),
                          ("FAIL", "PASS"))
+        self.assertAlmostEqual(targets["expanded_waist"]["value"], 1.441971, places=6)
+        self.assertAlmostEqual(targets["output_beam_radius"]["value"], 2.010187, places=6)
         code, out, err = self.sweep
         self.assertEqual(code, 0, err)
         self.assertEqual(out["best"]["parameters"]["l2_shift"]["value"], 0.54)
         by = out["counts"]["by_outcome"]
-        self.assertGreater(by["FAIL"], 0)
-        self.assertGreater(by["PASS"], 0)
+        self.assertEqual((by["FAIL"], by["PASS"]), (7, 5))
         rows = wc.read_json(self.dir / "l2-sweep" / "summary.json")["rows"]
         waist = [r["target:expanded_waist"] for r in rows]
         radius = [r["target:output_beam_radius"] for r in rows]
@@ -517,15 +538,15 @@ class CatalogBeamExpanderDemoTests(unittest.TestCase):
         code, out, err = self.move
         self.assertEqual((code, out["run"]["outcome"]), (0, "PASS"), err)
         self.assertEqual(out["run"]["targets"][0]["value"], rows[6]["target:expanded_waist"])
+        self.assertAlmostEqual(rows[6]["target:expanded_waist"], 1.996915, places=6)
+        # The size requirements pass even though the replacement silica has no stated bulk loss.
+        self.assertEqual(out["run"]["status"], "UNKNOWN")
+        self.assertEqual(out["run"]["targets"][0]["observation_power_state"], "UNKNOWN")
 
     def test_budget_partial_run_is_not_a_pass(self):
-        """A run whose trace budget runs out is PARTIAL while its targets are MET: the calculation did not
-        complete, so the class is UNKNOWN and the exit code 3, as under the Engine's requirements exit contract; the
-        targets stay MET and the execution with the exhausted budget is stated beside the class; a sweep constraint
-        on the execution or on the class marks such a sample infeasible. Recorded with os-optics 0.14.0: five trace
-        steps let the main beam reach the plane (expanded_waist MET) and stop the rest of the trace. (On os-optics
-        0.13 a max_return_analysis_work of 1 did this; os-optics 0.14 runs no return-light analysis for this design,
-        and an exhausted return-analysis budget no longer makes a run PARTIAL.)"""
+        """Five steps let the main beam reach the plane (waist MET) but leave execution PARTIAL.
+        MAX_PATHS raises a validation WARNING. The requirement outcome stays UNKNOWN (exit 3)
+        and a sweep can exclude the sample by either execution or requirement outcome."""
         from os_optics_kit import result_summary
 
         with TempDir() as d:
@@ -538,7 +559,7 @@ class CatalogBeamExpanderDemoTests(unittest.TestCase):
             self.assertIn("max_trace_steps", out["run"]["execution"]["budgets"]["exhausted"])
             self.assertEqual({t["assessment"] for t in out["run"]["targets"]}, {"MET"})
             code, summary, err = invoke(result_summary.main, [str(d / "limited-run")])
-            self.assertEqual((code, summary["status"], summary["requirement_outcome"]), (3, "UNKNOWN", "UNKNOWN"), err)
+            self.assertEqual((code, summary["status"], summary["requirement_outcome"]), (3, "WARNING", "UNKNOWN"), err)
             self.assertIn("MAX_PATHS", {issue["code"] for issue in summary["issues"]})
             from os_optics_kit.study import aggregate as agg
 

@@ -1,13 +1,13 @@
 ---
 name: beam-expander
 title: Catalog beam expander: swap a lens, sweep its spacing, restore collimation
-summary: A Keplerian beam expander of two catalog plano-convex lenses (f = 50 mm and 100 mm, 780 nm, 1 mm waist) reaches its 1.99612 mm output waist. The studies swap L2 for a 100.3 mm fused-silica lens, sweep L2 along the beam and apply the best shift.
+summary: Two catalog plano-convex lenses (50 and 100 mm) expand a 780 nm Gaussian beam from a 1 mm waist radius to 1.99622 mm in air. Swap L2 for a 100.3 mm fused-silica lens, sweep its position and apply the best shift.
 class: free-space
 domain: gaussian-beam
 provenance: self-built
 publication: own-work
 engine: 0.19.0
-catalog: 2026-10-28.1
+catalog: 2026-12-03.1
 project: project.json
 tools: candidates, edit, sweep, compare, plot, report
 tags: beam-expander, lens-swap, parameter-sweep, edit-by-id
@@ -16,15 +16,17 @@ license: MIT
 
 ## What it shows
 
-`project.json` is the os-optics 0.13 design `os-optics project example --kind beam_expander` in vacuum, pinned to
-catalog release 2026-10-28.1. The target `expanded_waist` (output waist radius, a collimation measure) asks for
-1.99612 mm ± 1 %. The studies edit the design by ID: swapping L2 for the 100.3 mm lens breaks collimation
-(`expanded_waist` 1.4407 mm, UNMET; `output_beam_radius` stays MET); a twelve-sample sweep of the L2 position finds
-+0.54 mm (1.99645 mm, 5 of 12 samples PASS); applying it passes.
+Standard air (20 °C, 101325 Pa) matches the N-BK7 index reference. At fixed spacing (152.841 mm), vacuum gives
+1.97410 mm, UNMET. Swapping L2 in air drops the waist to 1.4420 mm (exit 1) while `output_beam_radius` stays MET.
+Five of twelve shifts meet both size targets. The closest waist is 1.99691 mm at +0.54 mm. Fused-silica bulk loss
+is unspecified, so power and validation status after the move remain UNKNOWN.
 
 ## Run
 
+For `candidates`, select 2026-12-03.1 with `os-optics catalog use 2026-12-03.1` if a different release is active after sync.
+
 ```bash
+os-optics catalog sync --release 2026-12-03.1
 os-optics project run project.json --out-dir run
 os-optics results targets run
 os-optics-kit candidates --category LENS --form PLANO_CONVEX_LENS --wavelength-nm 780 \
@@ -41,16 +43,14 @@ os-optics-kit report l2-sweep --project final.json --plots l2-sweep/plots --chan
 
 | Target | Metric | Plane | Bound | Verified |
 | --- | --- | --- | --- | --- |
-| `expanded_waist` | `waist_radius_x_mm` | `output` | 1.99612 mm ± 1 % | 1.99607 mm, MET |
+| `expanded_waist` | `waist_radius_x_mm` | `output` | 1.99612 mm ± 1 % | 1.99622 mm, MET |
 
 ## Baseline
 
-os-optics 0.19.0, catalog 2026-10-28.1: MET (`expected.json`); run status UNKNOWN: no N-BK7 bulk loss in the
-catalog (0.13.0: PASS). `os-optics-kit cases verify beam-expander` repeats the run.
+os-optics 0.19.0, catalog 2026-12-03.1. Run PASS. N-BK7 loss covers 780 nm. Output power is BOUNDED
+(0.959898 mW traced, 0.960318 mW upper bound). Run `os-optics-kit cases verify beam-expander` to compare.
 
 ## Files
 
-- `project.json`, `expected.json`: the design and its verified outcome.
-- `studies/beam_expander_swap_l2.json`, `studies/beam_expander_l2_sweep.json`, `studies/beam_expander_move_l2.json`:
-  the lens swap, the L2 sweep and the final move.
-- `README.md`, `README.zh-CN.md`: the illustrated pages; `images.json` records the system views in `images/`.
+- `project.json`, `expected.json` and the swap, sweep and move in `studies/`.
+- `README.md`, `README.zh-CN.md` and the views in `images/` recorded in `images.json`.

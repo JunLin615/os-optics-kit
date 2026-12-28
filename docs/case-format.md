@@ -294,15 +294,19 @@ name, with domain, scale and catalog), `--check` exits 1 when they are stale.
 
 ## Catalog snapshot in CI
 
-Catalog cases run on the release named in `baseline.json`. CI fetches that release from the public catalog service
-and checks its digest before it verifies every case, when a run with the cases is requested
-([In CI](engine-alignment.md#in-ci)). By hand:
+CI fetches the release named in `baseline.json` and checks its digest for release alignment
+([In CI](engine-alignment.md#in-ci)). A development case can record a different catalog. To reproduce it, sync
+the release in its `expected.json`. A plain sync fetches the service's current release, which may differ.
+From the repository root, verify the beam expander with automatic catalog checks disabled.
 
 ```bash
-os-optics catalog sync --release 2026-10-28.1
-os-optics catalog status        # active.sha256 must equal catalog.sha256 in baseline.json
-os-optics-kit cases verify --all
+release=$(python -c 'import json; print(json.load(open("cases/beam-expander/expected.json"))["catalog"])')
+os-optics catalog sync --release "$release"
+OPENSCI_CATALOG_CHECK_INTERVAL=0 os-optics-kit cases verify beam-expander
 ```
+
+The pinned release only needs to be stored for verification. To reproduce a candidate search, check
+`os-optics catalog status` and select that release with `os-optics catalog use "$release"` if another is active.
 
 ## Updating cases
 

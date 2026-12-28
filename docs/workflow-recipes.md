@@ -4,7 +4,8 @@
 (`os-optics-kit <command>`) and the case workflows; read only the section the task needs.
 Each command's `--help` holds its complete specification. os-optics-kit 0.10.x requires
 `os-optics>=0.19,<0.20` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
-the quoted results come from os-optics 0.15.0 and catalog release `2026-10-28.1`. Human
+the beam-expander results use os-optics 0.19.0 and catalog release `2026-12-03.1`.
+Other results use os-optics 0.15.0 unless indicated. Human
 walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).
 
 ## Conventions
@@ -235,7 +236,8 @@ file to native `--ops` or to `os-optics-kit edit --edits`.
 
 ## Find objects
 
-In the copied beam-expander case (`os-optics-kit cases copy beam-expander --dest .`):
+Copy the case with `os-optics-kit cases copy beam-expander --dest .`, sync its catalog with
+`os-optics catalog sync --release 2026-12-03.1` and run these commands inside `beam-expander`.
 
 ```bash
 os-optics-kit edit project.json --describe
@@ -303,8 +305,8 @@ waist target by an interval. Save as `edits.json`:
 os-optics-kit edit project.json --edits edits.json --out run-edit/project.json --run run-edit/run
 ```
 
-Result with os-optics 0.15.0 on catalog `2026-10-28.1`: exit 1, `run.outcome` `FAIL`, `expanded_waist`
-1.1148985411200965 mm outside 1.8–2.2 mm (a design that misses its target). The output
+Result with os-optics 0.19.0 on catalog `2026-12-03.1`: exit 1, `run.outcome` `FAIL`, `expanded_waist`
+1.113624039039574 mm outside 1.8–2.2 mm (a design that misses its target). The output
 is `run-edit/project.json` (the Engine-normalized Project),
 `run-edit/project.changes.json` (every op as given and normalized, before/after of each
 affected field, project hashes before and after, output sha256) and the run directory.
@@ -588,7 +590,7 @@ catalog's decimal strings exactly (either side may be empty); `--near FIELD=VALU
 `--sort FIELD [--descending]` order the rows; `--limit` ≤ 100. The output states
 `catalog_version`, `engine_matches`, `matched`, `excluded_missing_field` (products
 without a `--range`, `--near` or `--sort` field, per field), `shown` and `omitted`;
-`--out` writes every matched row. The command above returns 8 of
+`--out` writes every matched row. With the beam-expander catalog active, the command above returns 8 of
 471 plano-convex lenses valid at 780 nm. Use a returned `optical_sku` in
 `set_component_product`.
 

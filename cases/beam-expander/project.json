@@ -52,7 +52,7 @@
       },
       "optical_role": "lens",
       "product": {
-        "catalog_version": "2026-10-28.1",
+        "catalog_version": "2026-12-03.1",
         "optical_sku": "OS-OPT-LENS-PCX-D12P7-F50-T2P6-R25P8-NBK7-AR400-1100-W587P6"
       },
       "retained_dofs": [
@@ -91,7 +91,7 @@
       },
       "optical_role": "lens",
       "product": {
-        "catalog_version": "2026-10-28.1",
+        "catalog_version": "2026-12-03.1",
         "optical_sku": "OS-OPT-LENS-PCX-D12P7-F100-T2P2-R51P5-NBK7-AR400-1100-W587P6"
       },
       "retained_dofs": [
@@ -116,7 +116,7 @@
   ],
   "environment": {
     "air_model": "EDLEN_1953_OPTICSTUDIO",
-    "pressure_pa": "0",
+    "pressure_pa": "101325",
     "temperature_c": "20"
   },
   "materials": [],

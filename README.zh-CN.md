@@ -35,7 +35,8 @@ os-optics doctor
 `--section ALL`）；套件的演示级图片（`render`、`present`）需要 `render` 扩展和 Chrome 或 Chromium；MP4 动画
 需要 `media` 扩展。在有对应 wheel 的平台上（Windows x64、macOS、Linux x86_64 或 aarch64 上的 CPython 3.11 到
 3.14），套件会安装 STEP 和 IGES 的 CAD 读取器（`cadquery-ocp-novtk`，Open CASCADE）；STL 不需要它。
-使用目录元件的案例需要光学元件目录：`os-optics catalog sync`。虚拟环境和升级方法见引擎的
+对于使用目录元件的案例，请将案例 `expected.json` 中的 `catalog` 值代入 `VERSION`，执行
+`os-optics catalog sync --release VERSION`。虚拟环境和升级方法见引擎的
 [安装指南](https://github.com/JunLin615/os-optics/blob/main/docs/zh-CN/installation.md)。
 
 ## 快速开始

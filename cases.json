@@ -155,7 +155,7 @@
     {
       "name": "beam-expander",
       "title": "Catalog beam expander: swap a lens, sweep its spacing, restore collimation",
-      "summary": "A Keplerian beam expander of two catalog plano-convex lenses (f = 50 mm and 100 mm, 780 nm, 1 mm waist) reaches its 1.99612 mm output waist. The studies swap L2 for a 100.3 mm fused-silica lens, sweep L2 along the beam and apply the best shift.",
+      "summary": "Two catalog plano-convex lenses (50 and 100 mm) expand a 780 nm Gaussian beam from a 1 mm waist radius to 1.99622 mm in air. Swap L2 for a 100.3 mm fused-silica lens, sweep its position and apply the best shift.",
       "path": "cases/beam-expander",
       "class": "free-space",
       "domain": [
@@ -170,7 +170,7 @@
         "branches": 0
       },
       "engine": "0.19.0",
-      "catalog": "2026-10-28.1",
+      "catalog": "2026-12-03.1",
       "tools": [
         "candidates",
         "edit",
@@ -210,7 +210,7 @@
         "studies/beam_expander_move_l2.json",
         "studies/beam_expander_swap_l2.json"
       ],
-      "project_sha256": "472a97da48d165902bc582c9f75f028b34d8e416069c1d71582c9bdcc1318f1b"
+      "project_sha256": "db21c7875e81388585db15b77b45d9e65021924c088a6c818656489256c0a148"
     },
     {
       "name": "bounded-aberration-correction",

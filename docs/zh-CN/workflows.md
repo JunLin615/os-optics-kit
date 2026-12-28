@@ -21,10 +21,11 @@
 python -m pip install "os-optics[protected]" "os-optics-kit[plot]"
 ```
 
-os-optics-kit 0.10.x 需要 `os-optics>=0.19,<0.20`；下文数值来自 os-optics 0.15.0，涉及目录元件的设计采用
-目录版本 `2026-10-28.1`。每一节先用 `os-optics-kit cases copy NAME --dest .` 复制一个案例，再在案例
-目录中运行命令。第 1–3 节使用目录元件，需要 `os-optics catalog sync`；第 4、5 节使用无需目录的理想
-元件。每次新运行仍应读取其实际标识与目标判定：引擎或目录改变时，目录内容和结果标识可能不同。
+每一节先用 `os-optics-kit cases copy NAME --dest .` 复制案例，再在案例目录中运行命令。
+第 1–3 节使用 os-optics 0.19.0 和目录版本 `2026-12-03.1`。即使关闭了自动检查，也可同步案例
+`expected.json` 指定的版本。若启用的是其他版本，查询候选产品前可用
+`os-optics catalog use 2026-12-03.1` 切换。第 4、5 节使用无需目录的理想元件，结果由
+os-optics 0.15.0 生成。请查看每次新运行的标识与目标判定。
 
 ### 修改、检查、运行并读取精简结果
 
@@ -57,11 +58,12 @@ os-optics results freshness run --project project.json
 ```bash
 os-optics-kit cases copy beam-expander --dest .
 cd beam-expander
+os-optics catalog sync --release 2026-12-03.1
 os-optics project run project.json --out-dir run
 os-optics-kit edit project.json --describe --ids L2
 ```
 
-运行结果为 1.99607 mm，判定 PASS。`--describe` 按标识列出所有元件、观测平面和目标；加上 `--ids` 后，
+在空气中（20 °C、101325 Pa），运行结果为 1.99622 mm，判定 PASS。`--describe` 按标识列出所有元件、观测平面和目标；加上 `--ids` 后，
 还会显示 L2 当前的位姿、其局部坐标轴在设计坐标系中的方向、所用目录产品及其有效波段，以及可用于修改
 它的操作。元件带有声明的
 光学模型时，还会按 `set_optical_model_value` 所用的 `path` 列出模型中的数值；组合单元则列出其成员，成员的
@@ -90,7 +92,7 @@ os-optics-kit edit project.json --edits studies/beam_expander_swap_l2.json --out
 
 修改在写入任何文件之前先由引擎验证。新项目写入 `swapped.json`，记录每个字段修改前后数值的变更记录写入
 `swapped.changes.json`，原项目保持不变。运行完成，结果为 `FAIL`（退出码 1）：`expanded_waist` 降到
-1.4407 mm，而 `output_beam_radius` 以 2.0102 mm 通过。两个目标衡量的是不同的量。光腰半径反映准直程度：
+1.4420 mm，而 `output_beam_radius` 以 2.0102 mm 通过。两个目标衡量的是不同的量。光腰半径反映准直程度：
 输出光束接近准直，瑞利长度达数米，焦距的微小变化会把光腰移到很远处，并显著改变光腰大小；而平面上的
 光束半径几乎不变。
 
@@ -114,10 +116,10 @@ os-optics-kit plot sweep l2-sweep --y target:expanded_waist
 
 | L2 位移 (mm) | −1 | −0.5 | 0 | 0.25 | 0.4 | 0.5 | 0.54 | 0.55 | 0.6 | 0.7 | 1 | 2 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| expanded_waist (mm) | 0.7323 | 0.9911 | 1.4407 | 1.7410 | 1.9034 | 1.9780 | 1.9964 | 1.9999 | 2.0098 | 1.9923 | 1.7162 | 0.8340 |
+| expanded_waist (mm) | 0.7327 | 0.9917 | 1.4420 | 1.7424 | 1.9045 | 1.9787 | 1.9969 | 2.0003 | 2.0099 | 1.9917 | 1.7145 | 0.8331 |
 | 结果类别 | FAIL | FAIL | FAIL | FAIL | FAIL | PASS | PASS | PASS | PASS | PASS | FAIL | FAIL |
 
-12 个样本中有 5 个通过（通过比例 5/12）；最佳样本为位移 +0.54 mm，光腰半径 1.99645 mm。每个样本在
+12 个样本中有 5 个通过（通过比例 5/12）；最佳样本为位移 +0.54 mm，光腰半径 1.99691 mm。每个样本在
 `l2-sweep/samples/` 下保存各自的项目和运行，`table.csv` 列出带单位的参数值、结果类别、每个目标的数值和
 判定、身份信息（哈希、引擎构建和目录版本）以及运行路径。图
 `l2-sweep/plots/sweep_target_expanded_waist.png`（及 `.svg`）用结果类别标记显示每个样本，并画出目标范围。
@@ -128,7 +130,8 @@ os-optics-kit plot sweep l2-sweep --y target:expanded_waist
 os-optics-kit edit swapped.json --edits studies/beam_expander_move_l2.json --out final.json --run final-run
 ```
 
-运行通过，`expanded_waist` 为 1.99645 mm，与扫描样本完全一致。
+最终修改满足两个尺寸要求（`run.outcome` 为 PASS），束腰半径为 1.99691 mm，与扫描样本一致。
+替换用的熔融石英缺少 780 nm 处的体损耗数据，因此输出功率和 `run.status` 仍为 UNKNOWN。
 
 ## 3. 比较与报告
 
