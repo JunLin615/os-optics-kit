@@ -68,6 +68,13 @@ result = adapter.evaluate({"refocus": 0.3})   # 或 adapter.evaluate([0.3])，�
 即使其他视场全部达标，也不能据此判定整组通过。但只要有一条 `EXACT` 曲线违反约束，就足以判定：约束为
 `satisfied: false`，裕量取自被采用的曲线；未被采用的曲线仍列在 `members` 中，其 `margin` 为 null。
 
+约束结果和 `members` 中的每条记录都从引擎对应量的作用域中读取视场。当 `field_reference` 为
+`SOURCE_AXIS` 时，`field_angle_deg` 是相对于 `field_reference_source_id` 指定光束轴线的无符号夹角（度）。
+当参考轴为 `DESIGN_Z` 时，引擎给出相对于设计坐标系 Z 轴正方向的夹角，有限物距时则用
+`object_height_mm` 表示物点到该轴的径向距离（毫米）。适配器省略缺失的坐标，只有明确给出零才表示轴上。
+要使用这些字段，请按[源码安装说明](../engine-alignment.md#develop-against-an-engine-source)安装
+[引擎 main 分支](https://github.com/JunLin615/os-optics/tree/main)。
+
 `Problem.imaging` 是成像请求（`launch_grid`、`psf_half_width_um`、`psf_samples` 等）。不给出时适配器使用
 `launch_grid` 24，这对许多光瞳采样不足：曲线随之为 `OUT_OF_MODEL_SCOPE`。请传入案例自己的请求，例如
 `cases/achromatic-imaging/imaging-request.json`。当某个平面的每个 MTF 约束都指定了 `source_id`（至多 32 个）时，

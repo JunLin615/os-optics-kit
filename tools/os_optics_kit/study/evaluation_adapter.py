@@ -25,7 +25,8 @@ of that direction. Only an explicit ``quantity_id`` such as ``SRC#poly.mtf_tange
 spectral sum from a polychromatic analysis.
 The constraint holds when it holds on every selected curve: its ``margin`` is the smallest member margin, its
 ``value``, ``quantity_id``, ``source_id``, ``field_id`` and ``wavelength_nm`` are those of that binding curve, and
-``members`` lists every selected curve with its own value and margin. A selection that matches no curve is
+``members`` lists every selected curve with its own value and margin. The binding curve and each member retain
+the Engine's field reference and angle or object height when stated. A selection that matches no curve is
 ``MTF_SOURCE_NOT_FOUND``, with the curves the analysis states. When every MTF constraint of a plane names its
 ``source_id`` (at most ``MAX_IMAGING_FIELDS`` sources), the imaging request asks for those fields only, and when every
 one names ``wavelength_nm``, for the Engine's spectral lines within ``WAVELENGTH_MATCH_NM`` of them only (a request
@@ -983,9 +984,10 @@ def _satisfied(members: list[dict[str, Any]], margins: list[float]) -> bool | No
     return None
 
 
+_FIELD_KEYS = ("field_reference", "field_reference_source_id", "field_angle_deg", "object_height_mm")
 _FACT_KEYS = ("value_kind", "codes", "status", "assessment", "state", "unit", "metric", "quantity_id", "source_id",
-              "field_id", "wavelength_nm", "value_basis", "basis_note", "pupil_rays_launched", "pupil_rays_arrived",
-              "binding")
+              "field_id", *_FIELD_KEYS, "wavelength_nm", "value_basis", "basis_note", "pupil_rays_launched",
+              "pupil_rays_arrived", "binding")
 
 
 def _reading_key(source: dict[str, Any], index: int | None = None) -> str:
@@ -1121,8 +1123,10 @@ def _selected(q: Any, spec: dict[str, Any]) -> bool:
 
 def _curve_scope(q: Any) -> dict[str, Any]:
     scope = q.scope
+    coordinates = {key: value for key in _FIELD_KEYS if (value := getattr(scope, key, None)) is not None}
     return {"quantity_id": q.quantity_id, "source_id": getattr(scope, "source_id", None),
-            "field_id": getattr(scope, "field_id", None), "wavelength_nm": getattr(scope, "wavelength_nm", None)}
+            "field_id": getattr(scope, "field_id", None), "wavelength_nm": getattr(scope, "wavelength_nm", None),
+            **coordinates}
 
 
 def _mtf_member(analysis: Any, q: Any, frequency: float) -> dict[str, Any]:

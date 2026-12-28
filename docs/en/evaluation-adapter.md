@@ -75,6 +75,14 @@ fields cannot establish that constraint. An `EXACT` curve that violates it does 
 `satisfied: false` with the margin of the used curves, and a curve that is not used is listed under `members` with a
 null `margin`.
 
+The result and each entry in `members` copy the field from the corresponding Engine quantity scope.
+For `field_reference: SOURCE_AXIS`, `field_angle_deg` is the unsigned angle from the beam named by
+`field_reference_source_id`. For `DESIGN_Z`, the Engine gives the angle from the positive design Z axis
+or, for a finite object, its radial distance from that axis in `object_height_mm`. The adapter omits
+missing coordinates. Only an explicit zero means on axis. To use these fields, follow the
+[source installation instructions](../engine-alignment.md#develop-against-an-engine-source)
+with [Engine main](https://github.com/JunLin615/os-optics/tree/main).
+
 `Problem.imaging` is the imaging request (`launch_grid`, `psf_half_width_um`, `psf_samples`, ...). Without it
 the adapter uses `launch_grid` 24, which undersamples many pupils: the curves then read `OUT_OF_MODEL_SCOPE`.
 Pass the case's own request, for example `cases/achromatic-imaging/imaging-request.json`. When every MTF constraint
