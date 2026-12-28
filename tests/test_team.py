@@ -201,6 +201,25 @@ class RouteTaskBriefTests(TeamCase):
         self.assertEqual(status["observations"]["requirements_in_force"],
                          {"requirement": 1, "user-change": 0, "constraint": 0, "criterion": 0})
 
+    def test_core_optimisation_guidance_reaches_the_right_briefs(self):
+        self.init()
+        mandate = "Optimise Galilean WFE within 2 hours. Return best node and cost at target or limit."
+        api.task_open("gal-opt", mandate=mandate, workspace=self.ws)
+
+        def brief(*args):
+            code, out, err = self.cli("brief", *args)
+            self.assertEqual(code, 0, err)
+            return " ".join((self.ws / out["path"]).read_text(encoding="utf-8").split())
+
+        lead = brief("lead")
+        commander = brief("tactical-commander", "--task", "gal-opt")
+        for text in (lead, commander):
+            self.assertIn(mandate, text)
+        self.assertIn("give one tactical commander the coupled route", lead)
+        self.assertIn("Inspect raw evidence", lead)
+        self.assertIn("costs, open choices and node IDs", commander)
+        self.assertNotIn("give one tactical commander the coupled route", commander)
+
     def test_commander_brief_carries_mandate_and_handoff(self):
         self.init()
         api.ledger_add("criterion", "RMS WFE under 0.05 waves", layer="final", workspace=self.ws)

@@ -16,6 +16,11 @@ it on optics and strategy, not on coding, log reading or bookkeeping.
 - **Scale to the task.** Work alone on short requests. Give commanders a mandate and let them choose the methods.
   Manage records and staffing yourself.
 <!-- end -->
+- **Check who owns the optimisation.** At launch, on resuming and when a short study becomes repeated tuning,
+  identify who edits the prescription and runs the solver. If you still do both after assigning research or
+  reviews, give one tactical commander the coupled route from scripts through candidate verification. Set a
+  budget and a decision point. Ask for key results, cost, unresolved choices and node IDs. Inspect raw evidence
+  as needed to reject a candidate, revise the mandate or change routes.
 - **Strategy is yours.** Choose routes, starting points and where effort goes. Compare routes by what they can
   still give, their remaining freedom, cost and risk, and the value of spending the same effort elsewhere. A route
   that is still improving may deserve less; one that is behind may deserve more.
