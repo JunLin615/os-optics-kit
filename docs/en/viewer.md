@@ -520,10 +520,12 @@ in that folder and the folders directly in it are fed to it.
   asked for no requirements) is no "0/4": it counts, but it is never the best and draws no step on the history
   strip; while no evaluation has assessed them, the row shows the count alone and its tooltip says the targets were
   not assessed. The attempt ends when the process exits, with its exit code; when the last evaluation failed and the
-  process still exits with 0, the attempt shows failed (4). On Python 3.11 only a code given to `sys.exit` after the
-  first evaluation is seen: when a command returns its code to a `sys.exit` looked up before that (as console
-  scripts do), or raises `SystemExit`, the attempt ends with an unknown exit code (`exit_code` null,
-  `exit_code_known` false, shown as finished), never 0; after a failed last evaluation it stays failed (exit code 4,
+  process still exits with 0, the attempt shows failed (4). On Python 3.11 a call to `sys.exit` looked up
+  after the first evaluation starts watching for `SystemExit` in the outermost frame. If the script catches it
+  and later raises a new `SystemExit`, the new code counts. An existing trace (such as a debugger), a `sys.exit`
+  looked up before the first evaluation (as in console scripts), or a `raise SystemExit` alone can leave the
+  exit code unknown (`exit_code` null, `exit_code_known` false, shown as finished). An attempt whose last
+  evaluation failed stays failed (exit code 4,
   `exit_code_known` false, `failed 4 (exit code unknown)` in the tree of `live case show`). A script that ends
   normally, also after a `SystemExit` it caught, ends with 0. Under `python -i` (also `PYTHONINSPECT` with a
   terminal for input, which opens the prompt after the script in the same way) or in a REPL the exit code is the one
@@ -534,9 +536,10 @@ in that folder and the folders directly in it are fed to it.
   `KeyboardInterrupt` that Python shows itself (one that ends a statement at the prompt or the script of `python
   -i`, or Ctrl-C at the prompt), or after a `sys.exit` at the prompt of the REPL that follows a script, is unknown,
   never a wrong number.
-  Before Python 3.12 only the code of a `sys.exit` that ends the session is seen, else it is unknown, also at a plain
-  end of input. An exception at an interactive prompt, a `sys.exit` caught there, or one that leaves the script of
-  `python -i` (also from a file the script runs) is no exit code: the session goes on after it. In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
+  Before Python 3.12 the watch must see the exit in the same statement as the `sys.exit` call.
+  Otherwise the code is unknown, including at a plain end of input. The session continues after an exception
+  at an interactive prompt, a `sys.exit` caught there, or one that leaves the script of `python -i` (including
+  from a file the script runs). In a notebook, a REPL or a Viewer started with `--evaluate` it ends after a minute without an evaluation, and
   the next evaluation opens a new attempt. The `multiprocessing` workers of a script share its one attempt; when `Pool`
   kills its workers and the script evaluates nothing itself, the attempt shows as lost. It registers no version and
   never becomes a node: scripts are exploration. AUTO never puts it on the stage (it names no Project).

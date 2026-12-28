@@ -218,6 +218,9 @@ that are not in a release yet come first, under "Unreleased".
   `runpy.run_path` is no exit code (the session goes on). With `PYTHONINSPECT` and a terminal for input, which opens
   the prompt after the script as `-i` does (also when the script sets it), a `sys.exit` that leaves the script or an
   exception there no longer gives exit code 1 when the session then exits 0.
+- On Python 3.11 the Live feed drops a caught `sys.exit` code when the same prompt statement fails and the
+  session reaches EOF. If a script catches the exit and raises a new `SystemExit`, the new code counts.
+  Re-raising the original exception preserves its code. (#367)
 - Live feed: on Python 3.14 an interactive session's attempt no longer gets a wrong exit code (#367). Python 3.14's
   patch releases differ in how a session ends after a `KeyboardInterrupt` it shows itself, or after a `sys.exit` at
   the prompt of the REPL that follows a script (3.14.6 and 3.14.11 do not agree), so the Kit records the code as

@@ -289,6 +289,9 @@ def _hook_exit() -> None:
         with contextlib.suppress(Exception):
             if not _at_a_prompt(traceback):
                 _STATE["exit_code"] = 130 if isinstance(value, KeyboardInterrupt) else 1
+            elif _STATE.get("root") is not None and _interactive():
+                # A statement that caught sys.exit and failed went back to the prompt (kit#367).
+                _STATE["exit_code"] = None
             elif _STICKY and isinstance(value, KeyboardInterrupt):
                 _shown(sys._getframe().f_back)
         if previous is not sys.__excepthook__ or _STICKY:
@@ -317,10 +320,10 @@ def _hook_exit() -> None:
 def _watch_exit(legacy: bool | None = None) -> None:
     """Note the code of the ``SystemExit`` that ends the process: neither ``atexit`` nor ``sys.excepthook`` sees it.
     ``sys.monitoring`` tells of an exception that leaves the outermost frame, and costs nothing while none is raised.
-    Before Python 3.12 (``legacy``), which has none, ``sys.exit`` notes the code it is called with, and the main
-    thread's outermost frame is kept: once it is done, its last instruction tells a return (exit 0, also after a
-    ``SystemExit`` that was caught) from an exception that left it. One no ``sys.exit`` noted (a ``raise SystemExit``,
-    or a ``sys.exit(main())`` looked up before the first evaluation, as console scripts do) leaves the exit code
+    Before Python 3.12 (``legacy``), ``sys.exit`` starts watching the main thread's outermost frame for ``SystemExit``,
+    including a later one that replaces it. Once the frame is done, its last instruction tells a return (exit 0, also
+    after a ``SystemExit`` that was caught) from an exception that left it. One the watch missed (a ``raise SystemExit``
+    alone, or a ``sys.exit(main())`` looked up before the first evaluation, as console scripts do) leaves the exit code
     unknown (``exit_code``), never 0 (kit#336). Only that outermost frame is kept, never the frames ``sys.exit`` was
     called from, which would keep their locals alive after the ``SystemExit`` was caught. Under ``python -i`` a
     ``SystemExit`` that leaves the script (a file, ``-c`` or ``-m``: ``_the_script``) ends no process: the session
@@ -354,13 +357,42 @@ def _watch_exit(legacy: bool | None = None) -> None:
 
         leave = sys.exit
 
+        def ignore_calls(*_args: Any) -> None:
+            # Enable the outer frame's local trace only. Never trace calls made by the script.
+            return None
+
+        def observe(frame: Any, event: str, arg: Any) -> Any:
+            # A named re-raise and a new SystemExit both move the last instruction. Read the exception
+            # that actually reaches this frame, keeping only its code.
+            with contextlib.suppress(Exception):
+                if event == "exception" and isinstance(arg[1], SystemExit):
+                    note(arg[1].code, frame)
+                    # A bare raise emits no exception event. If exits nest, follow the handler until
+                    # it resumes the outer exception (or leaves both handlers).
+                    if isinstance(sys.exception(), SystemExit):
+                        frame.f_trace_lines = True
+                elif event == "line":
+                    handled = sys.exception()
+                    if isinstance(handled, SystemExit):
+                        note(handled.code, frame)
+                    elif handled is None:
+                        frame.f_trace_lines = False
+                elif event == "return" and sys.gettrace() is ignore_calls:
+                    sys.settrace(None)
+            return observe
+
         def leaving(code: Any = None, /) -> Any:
             with contextlib.suppress(Exception):
-                outer = sys._getframe(1)
-                while outer.f_back is not None:
-                    outer = outer.f_back
-                note(code, outer)
-                del outer
+                if threading.current_thread() is main and sys.gettrace() is None:
+                    outer = sys._getframe(1)
+                    while outer.f_back is not None:
+                        outer = outer.f_back
+                    # Leave a debugger's trace alone. Without a trace an unseen exit stays unknown.
+                    if outer.f_trace is None and not (_inspected() and _the_script(outer)):
+                        sys.settrace(ignore_calls)
+                        outer.f_trace_lines = False
+                        outer.f_trace = observe
+                    del outer
             leave(code)
 
         sys.exit = leaving
@@ -523,8 +555,8 @@ def _returned(frame: Any) -> bool | None:
 def exit_code() -> int | None:
     """The exit code the attempts end with (``_hook_exit``): the code noted, 0 when none was; None when the process is
     known to end by a ``SystemExit`` whose code was not seen (``_watch_exit``, before Python 3.12). In a REPL or under
-    ``python -i`` before Python 3.12 only a code ``sys.exit`` noted counts, and only when the statement it was called
-    in did not go on (one caught there is none), else the code is unknown (None), also at a plain end of input; an
+    ``python -i`` before Python 3.12 only a code observed after a ``sys.exit`` in that statement counts, and only
+    when it ended the session. Otherwise the code is unknown (None), also at a plain end of input. An
     exception at the prompt is noted as nothing, since the session goes on after it, and so is a ``SystemExit`` that
     leaves the script of ``python -i``. From Python 3.12 a session that ends right after an interrupted statement at
     the prompt dies by SIGINT, 130 (``_watch_exit``, kit#367); from Python 3.14, whose patch releases differ there,
