@@ -5314,6 +5314,9 @@ def test_live_compact_settings_menu_switches_in_place_persists_and_closes_with_e
                     page.evaluate("() => window.__live.hold('alpha')")
                     page.evaluate("id => { window.OSOpticsTree.select(id); window.OSOpticsTree.close(); }", m02)
                     page.wait_for_function("id => window.OSOpticsTree.state().selected === id", arg=m02, timeout=5000)
+                    # The case is selected before its scene loads. The home bench can already have a resting
+                    # camera, so wait for the selected attempt's own model before sampling the stage and its pose.
+                    page.wait_for_function("() => window.__live.show.model?.attemptKey === 'alpha/1'", timeout=30000)
                     page.evaluate("() => { window.__marker = 7; }")
                     before = page.evaluate(_LIVE_PREFS_STATE_JS)
                     assert (before["lang"], before["theme"], before["storedTheme"], before["storedLocale"]) == (
