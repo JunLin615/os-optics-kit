@@ -111,7 +111,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "live_tool",
         "opt-in live telemetry: run a Project with a progress feed for 'view --live'; a demo broadcast",
     ),
-    "import-prescription": ("import_prescription", "convert a .zmx, .seq or .len prescription to a native Project"),
+    "import-prescription": ("import_prescription", "convert .zmx, .seq, .len or camera JSON to a native Project"),
     "export": (
         "export_tool",
         "a .zmx subset of the system and its check, a manufacturing table or a tolerance report",

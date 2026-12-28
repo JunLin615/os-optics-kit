@@ -11,7 +11,7 @@ os-optics-kit import-prescription lenses --out projects --agf-map materials.json
 ```
 
 加 `--audit` 后，单文件的成功响应和目录报告中各条导入成功记录都会包含下列信息。
-指定材料策略、AGF 映射、完整机械边缘或案例焦位时也自动提供这些信息。
+指定材料策略、AGF 映射、完整机械边缘或相机 JSON 选项时也自动提供这些信息。
 
 | `audit` 下的字段 | 含义 |
 | --- | --- |
@@ -50,6 +50,37 @@ os-optics-kit import-prescription lenses --out projects --agf-map materials.json
 若面形有独立的终止半径，请核对 `reader.members[].profiled_edges`。清孔半径控制通光。
 声明的机械外缘可能超出原生玻璃轮廓，`MECHANICAL_RIM_NOT_MODELLED` 会标出差异。
 可用 `--require-full-rims` 拒绝有差异的导入。用于机械设计前还需单独检查追迹结果和装配间隙。
+
+## generative_optical_design 球面相机 JSON
+
+用 `--format generative-optical-design` 读取单个本地 JSON 文件。无需 Torch、模型权重或上游运行环境。
+将 [natsuiroazusa 的 Network 19 示例 07](https://github.com/natsuiroazusa/generative_optical_design/blob/8abbe4f560fc600a32beae863b1d575cec1980c4/examples/net19/07_90mm_f1.8_6el.json)
+（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）保存为 `lens.json`。再分发时请保留署名、来源和许可，并说明改动。
+
+```sh
+os-optics-kit import-prescription lens.json --format generative-optical-design > raw-report.json
+os-optics-kit import-prescription lens.json --format generative-optical-design \
+  --scale 0.99999807828207 --stop-radius-mm 15.02671575 --out scaled.project.json > scaled-report.json
+os-optics project check scaled.project.json
+```
+
+- 第一条命令保留原始毫米尺寸。第二条命令按统一比例缩放所有长度，包括按原始毫米尺寸输入的**实体光阑半径**。
+  两个数值都必须是有限正数。示例 JSON 只给出了光阑位置。第一条命令将入瞳边缘光线沿 d 线近轴追迹到光阑，
+  示例 07 在 z = 46.9253 mm 处的估算半径为 14.11923 mm。与该示例对比时请指定上游运行时的半径 15.02671575 mm。
+- 适配器读取有符号球面半径（`null` 表示平面）、厚度、空气间隔、玻璃名称和内嵌的 `nd`、`nF`、`nC` 折射率。
+  请省略材料目录、替代策略和 `--rx-focus` 选项。每对以 `cemented_to_next` 标记的相邻镜片，其共用面的半径和清孔必须一致。
+  在 `A BCD | E F` 中，B–C 和 C–D 分别合并为一个界面，光阑位于 D 和 E 之间。
+- 原生工程使用无限远物体的轴上和半视场角探针。F、d、C 三条谱线的波长分别为 486.1327、587.5618 和
+  656.2725 nm，权重为 1、2、1。环境折射率为 1（20 °C、0 Pa），直接使用给出的折射率。
+  零吸收仅为几何追迹假设。请用 `os-optics project pupil` 查看光线实际通过光阑的位置，近轴入瞳边缘的光线可能被截断。
+- 请将标准输出保存为导入报告。查看 `audit.reader.generative` 下的 `source`、`scale`、`materials`、
+  `stop`（含 `method`、`z_mm` 和 `radius_mm`）、`apertures` 和 `focus`。像面取 d 线近轴焦面。
+  缩放前有效焦距和后焦距约为 90.000173 和 25.015936 mm，缩放后约为 90 和 25.015888 mm。
+  原始尺寸、玻璃折射率和清孔半径以十进制字符串记录。舍入后的 `source.back_focus` 仅供参考。
+  Kit 不执行上游评分或评分时的重新调焦。
+- 请核对 `audit.reader.warnings`。舍入后的 `clear_semi_diam_mm` 可能改变光线通过情况。
+  比较截光结果时，应使用一致的全精度清孔、光阑和发射条件。
+  [共用光线的对比](https://github.com/JunLin615/os-optics-kit/issues/378)验证了几何传播，尚未验证独立的入瞳瞄准和衍射 MTF。
 
 ## 五色相机案例
 

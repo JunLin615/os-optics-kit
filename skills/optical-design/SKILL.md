@@ -28,7 +28,7 @@ Use `os-optics` for physics. Never write a ray tracer. Skip non-optical tasks.
 | Worked case (案例) | `workflows/run-case.md` |
 | Imaging brief or no match (从零设计) | `workflows/design-from-scratch.md` |
 | Optional Lens (on or requested) | `workflows/lens-starting-point.md` |
-| Import .zmx, .seq, .len (导入) | `tools/import-prescription.md` |
+| Import .zmx, .seq, .len, camera JSON (导入) | `tools/import-prescription.md` |
 | CAD parts: STEP, STL, mounts (镜架) | `tools/cad.md` |
 | Barrel (镜筒) | `tools/barrel.md` |
 | Edit by ID, units (修改) | `tools/edit.md` |

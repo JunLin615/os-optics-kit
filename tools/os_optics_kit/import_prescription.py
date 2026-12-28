@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import inspect
+import math
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ from . import _engine, workflow_common as wc
 
 #: Source formats the Engine readers open (the suffix selects the reader).
 SOURCE_SUFFIXES = (".zmx", ".seq", ".len")
+GENERATIVE = "generative-optical-design"
 #: The Project this tool writes for a source named ``<stem>.<suffix>``.
 PROJECT_SUFFIX = ".project.json"
 #: The table of a directory import: the source that was read, the Project it became, and the reader's codes for what it
@@ -117,7 +119,7 @@ def _audit(project, report: dict) -> dict:
     return {"reader": report or None, "project_hash": project.content_hash(), "identities": identities}
 
 
-def _import_project(source: Path, catalog, report: dict | None = None, *, rx_focus=None, **options):
+def _import_project(source: Path, catalog, report: dict | None = None, *, rx_focus=None, source_format=None, **options):
     """The Engine's import of ``source`` with materials already loaded (``catalog``: catalog or None).
 
     ``report`` is filled with the reader's own report when the installed Engine offers it (``read_prescription_project(
@@ -125,6 +127,10 @@ def _import_project(source: Path, catalog, report: dict | None = None, *, rx_foc
     ``report`` untouched (``_reader_reports_warnings`` tells the two apart)."""
     prescription, reader = _reader()
     try:
+        if source_format == GENERATIVE:
+            from .prescription_generative import generative_project
+
+            return generative_project(source, report if report is not None else {}, **options)
         if rx_focus is not None:
             from .prescription_case import case_project
 
@@ -208,7 +214,23 @@ def in_working_folder(default: Path) -> Path:
 
 def convert(source: Path, output: Path | None, *, catalog: Path | None = None, overwrite: bool = False,
             audit: bool = False, agf_map: Path | None = None, unknown_glass: str | None = None,
-            require_full_rims: bool = False, rx_focus: str | None = None) -> dict:
+            require_full_rims: bool = False, rx_focus: str | None = None, source_format: str | None = None,
+            scale: float | None = None, stop_radius_mm: float | None = None) -> dict:
+    if source_format not in (None, GENERATIVE):
+        raise wc.WorkflowError("OPTIONS_INVALID", f"Unknown prescription format {source_format!r}.")
+    if source_format == GENERATIVE and rx_focus is not None:
+        raise wc.WorkflowError("OPTIONS_INVALID", "Choose either --format or --rx-focus for a single JSON file.")
+    for flag, value in (("--scale", scale), ("--stop-radius-mm", stop_radius_mm)):
+        if value is not None:
+            if source_format != GENERATIVE:
+                raise wc.WorkflowError("OPTIONS_INVALID", f"{flag} requires --format {GENERATIVE}.")
+            if not math.isfinite(value) or value <= 0:
+                raise wc.WorkflowError("OPTIONS_INVALID", f"{flag} must be positive and finite.")
+    json_adapter = source_format == GENERATIVE or rx_focus is not None
+    if json_adapter and (source.suffix.lower() != ".json" or catalog is not None or agf_map is not None
+                         or unknown_glass is not None):
+        raise wc.WorkflowError("OPTIONS_INVALID", "Camera imports require a single JSON file with inline indices. "
+                               "Omit --catalog, --agf-map and --unknown-glass.")
     output = (output or in_working_folder(source.absolute().with_suffix(".project.json"))).absolute()
     for path in (source, catalog, agf_map):
         if path is None:
@@ -220,16 +242,17 @@ def convert(source: Path, output: Path | None, *, catalog: Path | None = None, o
             raise wc.WorkflowError("OUTPUT_IS_INPUT", f"Choose an output different from the input file {path}.")
     if output.is_dir():
         raise wc.WorkflowError("OUTPUT_IS_DIRECTORY", f"Choose a Project file path for --out: {output} is a directory.")
-    if rx_focus is not None and (source.suffix.lower() != ".json" or catalog is not None or agf_map is not None
-                                 or unknown_glass is not None):
-        raise wc.WorkflowError("OPTIONS_INVALID", "--rx-focus requires a single JSON case with inline indices. "
-                               "Omit --catalog, --agf-map and --unknown-glass.")
+    if source.suffix.lower() == ".json" and not json_adapter:
+        raise wc.WorkflowError("OPTIONS_INVALID", f"Specify --format {GENERATIVE} for spherical camera JSON "
+                               "or --rx-focus KEY for a five-line camera case.")
     reply: dict = {"status": "IMPORTED", "project": str(output), "next_command": ["os-optics", "project", "check", str(output)]}
-    if audit or agf_map is not None or unknown_glass is not None or require_full_rims or rx_focus is not None:
+    if audit or agf_map is not None or unknown_glass is not None or require_full_rims or json_adapter:
         materials, inputs, options = _inputs(catalog, agf_map, unknown_glass, require_full_rims)
         if output.exists() and any(path.samefile(output) for path in inputs):
             raise wc.WorkflowError("OUTPUT_IS_INPUT", "Choose an output different from the material inputs.")
         report: dict = {}
+        if source_format == GENERATIVE:
+            options.update(source_format=source_format, scale=1.0 if scale is None else scale, stop_radius_mm=stop_radius_mm)
         project = _import_project(source, materials, report, rx_focus=rx_focus, **options)
         reply["audit"] = _audit(project, report)
     else:
@@ -421,7 +444,7 @@ def main(argv=None) -> int:
     def workflow():
         parser = wc.ArgumentParser(prog="os-optics-kit import-prescription", description=__doc__)
         parser.add_argument("source", type=Path, help="Source prescription (.zmx, .seq or .len), a directory of "
-                                                      "them, or a camera JSON file with --rx-focus")
+                                                      "them, or one camera JSON with --format or --rx-focus")
         parser.add_argument("--out", type=Path, help="Project JSON path (a file), or the output directory for a source "
                                                     "directory (default: <stem>.project.json beside the source, or "
                                                     "<directory>-projects beside it; bound to a design, in its "
@@ -433,7 +456,11 @@ def main(argv=None) -> int:
                             help="Engine material policy (default: Engine setting, refuse with --agf-map)")
         parser.add_argument("--require-full-rims", action="store_true", help="Refuse unmodelled mechanical rims")
         parser.add_argument("--audit", action="store_true", help="Include Engine report and identities when available "
-                            "(automatic for --agf-map, --unknown-glass, --require-full-rims and --rx-focus)")
+                            "(automatic for camera JSON, --agf-map, --unknown-glass and --require-full-rims)")
+        parser.add_argument("--format", choices=(GENERATIVE,), help="Import spherical generative_optical_design JSON")
+        parser.add_argument("--scale", type=float, help="Uniform length multiplier for --format (default: 1)")
+        parser.add_argument("--stop-radius-mm", type=float, help="Physical stop radius before scaling for --format "
+                            "(default: paraxial estimate)")
         parser.add_argument("--rx-focus", metavar="KEY", help="Adapt one five-line rx.json case at its exact focus "
                             "key (inf or object distance in mm), verifying the native surface table")
         parser.add_argument("--overwrite", action="store_true", help="Replace an existing output after a successful import")
@@ -441,10 +468,12 @@ def main(argv=None) -> int:
         options = dict(catalog=args.catalog, overwrite=args.overwrite, audit=args.audit, agf_map=args.agf_map,
                        unknown_glass=args.unknown_glass, require_full_rims=args.require_full_rims)
         if args.source.is_dir():
-            if args.rx_focus is not None:
-                raise wc.WorkflowError("OPTIONS_INVALID", "--rx-focus requires a single JSON file.")
+            if any(v is not None for v in (args.rx_focus, args.format, args.scale, args.stop_radius_mm)):
+                raise wc.WorkflowError("OPTIONS_INVALID", "--rx-focus, --format, --scale and --stop-radius-mm "
+                                       "require a single JSON file.")
             out_dir = args.out or in_working_folder(args.source.absolute().with_name(f"{args.source.name}-projects"))
             return convert_directory(args.source, out_dir, **options)
-        return convert(args.source, args.out, rx_focus=args.rx_focus, **options)
+        return convert(args.source, args.out, rx_focus=args.rx_focus, source_format=args.format,
+                       scale=args.scale, stop_radius_mm=args.stop_radius_mm, **options)
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), {"IMPORTED": 0, "INCOMPLETE": 2})
