@@ -4304,7 +4304,8 @@ def _hue_gap(a: float | None, b: float | None) -> float:
 class _StagePixels:
     """Reads the Live stage's rendered pixels for ``page`` (a blank page of the same browser context decodes them)."""
 
-    def __init__(self, context) -> None:
+    def __init__(self, context, *, hold_frame: bool = False) -> None:
+        self.hold_frame = hold_frame
         self.reader = context.new_page()
         self.reader.goto("about:blank")
 
@@ -4321,7 +4322,8 @@ class _StagePixels:
             # a headless capture now and then holds a frame without the 3D stage's drawing (the backdrop, floor and
             # bench all missing, the canvases over it drawn): a stage with no drawn pixel at any hardware point (or
             # beam, for optics alone) is captured again, two frames later
-            target.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            if not self.hold_frame:
+                target.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             out = self._measure(page, target, clip_to, win, beams)
             drawn = out["hardware"] or [q for b in out["beams"] for q in b["path"]]
             if any(q["c"] >= 1.1 for q in drawn) or not drawn:
@@ -4336,9 +4338,18 @@ class _StagePixels:
     def _measure(self, page, target, clip_to, win, beams):
         import base64
 
-        rect = target.evaluate(_LIVE_STAGE_RECT_JS)
-        pts = target.evaluate(_LIVE_STAGE_POINTS_JS) if beams else None
-        png = clip_to.screenshot() if clip_to is not None else page.screenshot()
+        # Sample projected positions and the compositor's pixels from the very same rendered frame.
+        held = target.wait_for_function(_HOLD_STAGE_JS, timeout=60000) if self.hold_frame else None
+        try:
+            rect = target.evaluate(_LIVE_STAGE_RECT_JS)
+            pts = target.evaluate(_LIVE_STAGE_POINTS_JS) if beams else None
+            png = clip_to.screenshot() if clip_to is not None else page.screenshot()
+        finally:
+            if held is not None:
+                initial, before, after = held.evaluate("resume => resume()")
+                held.dispose()
+        if held is not None:
+            assert initial < before == after, ("expected one fresh, stable frame", initial, before, after)
         sets: dict[str, list] = {}
         if pts:
             for i, b in enumerate(pts["beams"]):
@@ -4373,9 +4384,6 @@ class _StagePixels:
         try:
             for i in range(n):
                 target.evaluate(_LIVE_SOLO_JS, i)
-                # Swapping the visible meshes only schedules a change. Wait for a frame with that beam
-                # to finish on the GPU before asking the compositor for pixels (kit#353).
-                target.wait_for_function(_SOLO_DRAWN_JS, timeout=60000)
                 shot = shots.with_name(f"{shots.stem}-beam{i}.png") if shots is not None else None
                 m = self.measure(page, frame=frame, clip_to=clip_to, shot=shot, keep_png=True)
                 b = m["beams"][i]
@@ -4454,22 +4462,34 @@ _LIVE_SOLO_JS = """(i) => { (window.__live.stage.model.tracedGroups || []).forEa
   g.meshes.forEach(x => { x.visible = i < 0 || i === j; })); }"""
 
 
-#: The Live loop schedules its next frame before drawing. On the next animation frame, fence that draw
-#: and poll across event-loop turns so the browser can submit it even under software WebGL.
-_SOLO_DRAWN_JS = """async () => {
+#: Live queues a new WebGL draw every frame. Waiting for a draw to finish still lets later frames
+#: compete with the screenshot on a software compositor (kit#353). Let two real frames run, holding
+#: callbacks scheduled by the second until the screenshot finishes. Keep browser compositing, clocks
+#: and timers live. Resume through native rAF so each subsequent sample gets a fresh animated frame.
+_HOLD_STAGE_JS = """async () => {
   await new Promise(requestAnimationFrame);
-  const gl = window.__live.stage.renderer.getContext();
-  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!fence) throw new Error('Could not fence single-beam draw');
+  const native = window.requestAnimationFrame, next = native.bind(window);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  window.requestAnimationFrame = fn => next(() => held.then(() => next(fn)));
+  const renderer = window.__live.stage.renderer, initial = renderer.info.render.frame;
+  const resume = () => { window.requestAnimationFrame = native; release(); };
   try {
-    gl.flush();
-    while (true) {
-      await new Promise(requestAnimationFrame);
-      const result = gl.clientWaitSync(fence, 0, 0);
-      if (result === gl.WAIT_FAILED) throw new Error('Single-beam draw failed');
-      if (result !== gl.TIMEOUT_EXPIRED) return true;
-    }
-  } finally { gl.deleteSync(fence); }
+    await new Promise(next);
+    const frame = renderer.info.render.frame, gl = renderer.getContext();
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) throw new Error('Could not fence stage draw');
+    try {
+      gl.flush();
+      while (true) {
+        await new Promise(next);
+        const result = gl.clientWaitSync(fence, 0, 0);
+        if (result === gl.WAIT_FAILED) throw new Error('Stage draw failed');
+        if (result !== gl.TIMEOUT_EXPIRED) break;
+      }
+    } finally { gl.deleteSync(fence); }
+    return () => { resume(); return [initial, frame, renderer.info.render.frame]; };
+  } catch (error) { resume(); throw error; }
 }"""
 
 
@@ -4959,7 +4979,7 @@ def test_live_stage_draws_real_benches_legibly_in_both_themes(tmp_path):
                 for theme in ("light", "dark"):
                     ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US",
                                               color_scheme=theme)
-                    px = _StagePixels(ctx)
+                    px = _StagePixels(ctx, hold_frame=True)
                     page = ctx.new_page()
                     errors: list[str] = []
                     page.on("pageerror", lambda e: errors.append(str(e)))
