@@ -10,6 +10,7 @@ evaluates them against the effective profile (``evaluate.evaluate``) and writes 
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -372,6 +373,26 @@ def _check_out_file(out: Path, overwrite: bool, args: Any) -> None:
         if path == out.resolve() or (path.is_dir() and path in out.resolve().parents):
             raise wc.WorkflowError("OUTPUT_IS_INPUT", f"{out.as_posix()} is or lies inside the input {path.name}; "
                                    "inputs are never modified", out=out.as_posix(), input=path.name)
+
+
+def profile_tolerance(args: Any) -> dict[str, Any]:
+    from .tolerance import tolerance_spec
+
+    spec = tolerance_spec(_profile(args), wc.read_json(args.target), wc.read_json(args.mapping))
+    out = args.out
+    _check_out_file(out, False, args)
+    if spec.get("base_project"):
+        if not isinstance(spec["base_project"], str):
+            raise wc.WorkflowError("SPEC_INVALID", "base_project must be a path")
+        base = (args.target.parent / spec["base_project"]).resolve()
+        if out.resolve() == base:
+            raise wc.WorkflowError("OUTPUT_IS_INPUT", "choose an output separate from the base Project")
+        try:
+            spec["base_project"] = Path(os.path.relpath(base, out.parent)).as_posix()
+        except ValueError:  # different Windows drives
+            spec["base_project"] = base.as_posix()
+    wc.write_text_atomic(out, wc.canonical_json(spec) + "\n")
+    return {"status": "WRITTEN", "out": out.as_posix(), "dfx_assumptions": spec["dfx_assumptions"]}
 
 
 def profile_export(args: Any) -> dict[str, Any]:

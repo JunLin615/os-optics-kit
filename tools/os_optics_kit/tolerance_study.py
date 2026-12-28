@@ -142,7 +142,8 @@ PROG = "os-optics-kit tolerance"
 #: ``sensitivity_analysis.resolve_base``); any other is reported (``spec_warning``), never refused, so that a spec
 #: that carries notes of its own still runs.
 SPEC_KEYS = ("description", "base_project", "design", "configuration", "targets", "samples", "seed",
-             "max_evaluations", "value_use", "parameters", "physical_groups", "cohort", "yield_goal", "compensation")
+             "max_evaluations", "value_use", "parameters", "physical_groups", "cohort", "yield_goal", "compensation",
+             "dfx_assumptions")
 EXIT_CODES = {**wc.WORKFLOW_EXIT_CODES, "DRAWN": 0, "REPRODUCED": 0, "MISMATCH": 1, **opts.EXIT_CODES}
 PERCENTILES = (5, 25, 50, 75, 95)
 
@@ -567,6 +568,7 @@ def aggregate_tolerance(study_dir, *, plots=None, report=None):
         "sampling": {"generator": _generator(normalized), "seed": normalized["seed"], "samples": normalized["samples"],
                      "zero_tolerance": normalized["zero_tolerance"], "samples_csv_sha256": digest,
                      "assumptions": _assumptions(normalized),
+                     **({"dfx_assumptions": normalized["dfx_assumptions"]} if "dfx_assumptions" in normalized else {}),
                      **({k: sampling[k] for k in ("version", "input_sha256", "basis_sha256", "physical_groups",
                                                   "cohort", "numpy_version", "replayed_from") if k in sampling}
                         if "physical_groups" in normalized else {})},

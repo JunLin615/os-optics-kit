@@ -10,6 +10,7 @@ against a capability profile. All checks leave the inputs unchanged.
   os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
   os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
   os-optics-kit dfx profile show [--format json|md] [--out FILE]
+  os-optics-kit dfx profile tolerance SPEC.json --mapping MAPPING.json --out STUDY.json
   os-optics-kit dfx profile export --out DIR | profile import DIR --out PROFILE.json
   os-optics-kit dfx metrics
 
@@ -128,7 +129,12 @@ def build_parser() -> argparse.ArgumentParser:
     profile = commands.add_parser("profile", help="validate, show, export or import a capability profile",
                                   description="Capability profiles and their table form.")
     profile_commands = profile.add_subparsers(dest="profile_command", required=True,
-                                              metavar="{validate,show,export,import}")
+                                              metavar="{validate,show,tolerance,export,import}")
+    tolerance = profile_commands.add_parser("tolerance", help="fill tolerance distributions under explicit assumptions")
+    tolerance.add_argument("target", type=Path, metavar="SPEC.json")
+    tolerance.add_argument("--mapping", type=Path, required=True, help="parameter bindings and coverage by basis")
+    tolerance.add_argument("--out", type=Path, required=True, help="new tolerance spec")
+    _profile_options(tolerance)
     validate = profile_commands.add_parser("validate", help="validate a bundled profile, a profile file or a table "
                                            "directory")
     validate.add_argument("target", type=Path, metavar="NAME|FILE|DIR")
@@ -178,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
             return command.profile_validate(args)
         if args.profile_command == "show":
             return command.profile_show(args)
+        if args.profile_command == "tolerance":
+            return command.profile_tolerance(args)
         if args.profile_command == "export":
             return command.profile_export(args)
         return command.profile_import(args)

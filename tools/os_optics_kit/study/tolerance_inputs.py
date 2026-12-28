@@ -160,6 +160,16 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
             raise wc.WorkflowError("SPEC_INVALID", "declare distributions only on physical_groups when present")
         out.append(common)
     physical = {}
+    if "dfx_assumptions" in spec:
+        mapping = spec["dfx_assumptions"]
+        if ("physical_groups" in spec or not isinstance(mapping, dict)
+                or mapping.get("parameters_sha256") != wc.canonical_digest(parameters)
+                or not isinstance(mapping.get("rows"), dict) or not mapping["rows"]
+                or not mapping["rows"].keys() <= names
+                or any(not isinstance(row, dict) or not {"limit_id", "basis", "assumption"} <= row.keys()
+                       for row in mapping["rows"].values())):
+            raise wc.WorkflowError("SPEC_INVALID", "regenerate the DFX assumptions for the current parameters")
+        physical["dfx_assumptions"] = mapping
     if "physical_groups" in spec:
         physical = {"cohort": cohort, "physical_groups": groups.normalize(
             spec["physical_groups"], out, cohort=cohort, zero_tolerance=zero_tolerance, base=base)}
@@ -255,7 +265,14 @@ def _generator(normalized):
 
 
 def _assumptions(normalized):
-    return [groups.ASSUMPTION, *ASSUMPTIONS[1:]] if "physical_groups" in normalized else list(ASSUMPTIONS)
+    assumptions = [groups.ASSUMPTION, *ASSUMPTIONS[1:]] if "physical_groups" in normalized else list(ASSUMPTIONS)
+    if "dfx_assumptions" in normalized:
+        assumptions.append("DFX distributions are caller assumptions. Actual process yield remains unknown")
+        if normalized["zero_tolerance"]:
+            assumptions.append("zero tolerance overrides the mapped offsets")
+        for name, row in normalized["dfx_assumptions"]["rows"].items():
+            assumptions.append(f"{name} uses {row['limit_id']} ({row['basis']}) under {wc.canonical_json(row['assumption'])}")
+    return assumptions
 
 
 def sampling_record(normalized, digest, physical=None):
@@ -276,6 +293,7 @@ def sampling_record(normalized, digest, physical=None):
             "zero_tolerance": normalized["zero_tolerance"],
             "draw_order": order,
             "assumptions": _assumptions(normalized),
+            **({"dfx_assumptions": normalized["dfx_assumptions"]} if "dfx_assumptions" in normalized else {}),
             "parameters": [{"name": p["name"], "unit": p["unit"], "nominal": p["nominal"],
                             "distribution": p["distribution"], "description": p["description"]}
                            for p in normalized["parameters"]],

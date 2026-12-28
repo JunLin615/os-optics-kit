@@ -7,7 +7,7 @@
 与能力档案（capability profile）中的限值行逐一比较，每条规则、每个对象写一行：实测值、所用限值、其策略和出处。
 
 筛查需要显式启用，不修改输入。内置档案收录的是公开的典型能力和明示的
-假设，因此报告是对明示限值的筛查，不是供应商的认可。价格、报价、交期、供应商承诺和良率都不在范围内。
+假设，因此报告只用于对照明示限值筛查。价格、报价、交期、供应商承诺和实际生产良率都不在范围内。
 
 ## 安装与入口
 
@@ -24,6 +24,7 @@ os-optics-kit dfx pose PROJECT.json --identity | --assembly A.json --focus-mm F 
 os-optics-kit dfx rules list [--family F] | rules show RULE_ID | rules validate PACK.json|DIR
 os-optics-kit dfx profile validate NAME|FILE|DIR [--base NAME|FILE]
 os-optics-kit dfx profile show [--format json|md] [--out FILE]
+os-optics-kit dfx profile tolerance SPEC.json --mapping MAPPING.json --out STUDY.json
 os-optics-kit dfx profile export --out DIR | profile import DIR --out PROFILE.json
 os-optics-kit dfx metrics
 ```
@@ -534,6 +535,32 @@ Surface form PV tolerance: tighter than the precision grade: 136.5175 nm does no
 ```bash
 os-optics-kit dfx profile show --format md --out profile.md
 ```
+
+## 将公差行用于抽样研究
+
+`dfx profile tolerance` 沿用 `--profile` 和 `--overlay` 选项。Python 可将合并后的档案传入
+`os_optics_kit.dfx.tolerance.tolerance_spec(profile, spec, mapping)`。先准备独立抽样的公差规格，
+写明种子、样本数和参数编辑操作。只给需要自动填入的参数留空 `distribution` 字段（省略该键）。
+每个参数选一条已启用的中心厚度、外形尺寸或顶点半径公差行。请核对零件和工艺在适用范围内，
+并确认编辑操作改变所需尺寸。转换器只读取指定的行，不检查 Project。
+
+例如，长度参数 `R1` 已明确给出名义半径，可在 `map.json` 中写入以下映射。
+硬边界内均匀分布只用于演示。该命令没有默认分布。
+
+```json
+{"parameters":{"R1":{"limit_id":"SCR.RADIUS_TOL.PRECISION.CONVENTIONAL","center_offset":0}},
+ "by_basis":{"PUBLISHED_TYPICAL":{"kind":"uniform","coverage":"hard"}}}
+```
+
+`center_offset` 表示公差带中心相对名义值的偏移，采用参数单位。对称公差带也要写明。
+半径百分比按名义半径的绝对值换算。例如 32.73212 mm 的 0.1% 对应半带宽 0.03273212 mm。
+若使用截断正态分布，可为该依据指定 `{"kind":"normal","coverage_sigma":2,"truncate_sigma":4}`。
+此例将标准差设为半带宽的一半，在距中心四个标准差处截断。这两个数值都由调用方指定。
+
+运行 `dfx profile tolerance spec.json --mapping map.json --out filled.json`，将 `filled.json` 交给
+`tolerance`。只核对抽样可使用 `--draw-only`，再对研究目录运行 `tolerance --verify-seed`。
+输出规格、抽样记录和汇总在 `dfx_assumptions` 中保留档案摘要、适用范围、来源和映射假设。
+修改参数后应重新生成规格。报告中的 PASS 比例仅适用于这些假设下的模拟偏移。
 
 ## 自定义限值
 
