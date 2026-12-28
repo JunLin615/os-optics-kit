@@ -774,6 +774,25 @@ class CommitSolutionTests(SolutionCase):
                          [("s1", None), ("fresh", None), ("deep", {"node": base["node_id"], "solution": "s1"})])
         self.assertEqual(document["current"], "deep")
 
+    def test_a_first_commit_can_lose_its_name_before_reading_the_journal(self):
+        self.commit("base", 12.5)
+        tree.solution_start("race", workspace=self.ws)
+        lines = sol.lines
+        rival = []
+
+        def race(store, **kwargs):
+            # The ref was absent when read. A rival now writes both the ref and its journal entry.
+            if not rival:
+                with mock.patch.object(sol, "lines", lines):
+                    rival.append(self.commit("rival", 7.0, branch="race")["node_id"])
+            return lines(store, **kwargs)
+
+        with mock.patch.object(sol, "lines", race):
+            mine = self.commit("mine", 8.0, branch="race")
+        self.assertEqual((mine["renamed_from"], mine["solution"]), ("race", "race-2"))
+        self.assertEqual(tree.resolve("race", workspace=self.ws), rival[0])
+        self.assertEqual(tree.resolve("race-2", workspace=self.ws), mine["node_id"])
+
     def test_a_first_commit_that_loses_its_name_takes_the_next_one(self):
         base = self.commit("base", 12.5)
         rival = self.project("rival", 7.0)

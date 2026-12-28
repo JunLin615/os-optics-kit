@@ -135,6 +135,8 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Two writers making the first commit to the same solution can no longer mistake a newly created branch for a
+  missing one when the other writer commits between the branch read and the journal read. (#353)
 - Live page, **Recompute in the app**: a request stays open across a new challenge or a passing end of the
   authentication by the same workbench, so its final status is still shown. A workbench that asks the viewer to confirm
   first may answer `confirming`: the card then asks to confirm in the app and waits, instead of saying after 10 s that

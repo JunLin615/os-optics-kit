@@ -471,7 +471,9 @@ def _refuse_lost_branch(store: st.TreeStore, target: str) -> None:
         nodes = [node_id for node_id in sol.lines(store).nodes.get(target) or () if store.has_node(node_id)]
     except (wc.WorkflowError, OSError, ValueError, KeyError, TypeError):
         return
-    if nodes:
+    # A rival can create the ref and journal its first commit between our initial ref read and lines().
+    # If the ref now exists, the usual check under the writer lock settles the contested name.
+    if nodes and store.read_ref(target) is None:
         last = nodes[-1]
         raise wc.WorkflowError(
             "SOLUTION_BRANCH_MISSING", f"solution {target!r} has {len(nodes)} stored node(s) but its branch file is "
