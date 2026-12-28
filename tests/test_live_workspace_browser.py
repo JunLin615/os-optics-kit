@@ -849,17 +849,31 @@ def test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear(tmp_pa
             page.evaluate("() => window.setFrame(0)")
             frame = vb._viewer_frame(page, server.url.rstrip("/"))
             frame.wait_for_function(vb._LIVE_READY_JS, timeout=30000)
-            # before the proof: the host's layout is ignored
+            # Observe delivery after the bridge's message handler, even on a busy renderer.
+            frame.evaluate("""() => {
+              window.addEventListener('message', function seen(e) {
+                if (e.source !== parent || e.data?.type !== 'os-optics.layout') return;
+                window.removeEventListener('message', seen);
+                window.__layoutDelivered = true;
+              });
+            }""")
             page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
-            page.wait_for_timeout(800)
+            frame.wait_for_function("() => window.__layoutDelivered", polling=100)
             assert frame.evaluate("() => window.__live.workspace.state().layout") == "workspace"
-            # a layout set after the proof, while the page still reads its example list, is the one ready names
+            # The bridge starts the 5 s example deadline when it posts proof. Have the host reply in that
+            # event handler, without waiting for another animation frame and a round trip through Python.
             held: list = []
             page.route("**/api/examples", lambda route: held.append(route))
-            page.evaluate("m => window.toViewer(m)", vb._challenge(vb._nonce(), instance_id))
-            page.wait_for_function("() => window.__msgs.some(m => m.fromViewer "
-                                   "&& m.data.type === 'os-optics.auth.proof')", timeout=10000)
-            page.evaluate("m => window.toViewer(m)", {"type": "os-optics.layout", "v": 1, "layout": "presentation"})
+            with page.expect_request("**/api/examples"):
+                page.evaluate("""challenge => {
+                  window.addEventListener('message', function reply(e) {
+                    if (e.source !== viewer.contentWindow || e.data?.type !== 'os-optics.auth.proof'
+                        || e.data.nonce !== challenge.nonce) return;
+                    window.removeEventListener('message', reply);
+                    window.toViewer({type: 'os-optics.layout', v: 1, layout: 'presentation'});
+                  });
+                  window.toViewer(challenge);
+                }""", vb._challenge(vb._nonce(), instance_id))
             _wait_layout(frame, "presentation")
             assert held and not page.evaluate("() => window.__msgs.some(m => m.data.type === 'os-optics.ready')")
             for route in held:

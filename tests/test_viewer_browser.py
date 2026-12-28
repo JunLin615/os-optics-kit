@@ -4373,6 +4373,9 @@ class _StagePixels:
         try:
             for i in range(n):
                 target.evaluate(_LIVE_SOLO_JS, i)
+                # Swapping the visible meshes only schedules a change. Wait for a frame with that beam
+                # to finish on the GPU before asking the compositor for pixels (kit#353).
+                target.wait_for_function(_SOLO_DRAWN_JS, timeout=60000)
                 shot = shots.with_name(f"{shots.stem}-beam{i}.png") if shots is not None else None
                 m = self.measure(page, frame=frame, clip_to=clip_to, shot=shot, keep_png=True)
                 b = m["beams"][i]
@@ -4449,6 +4452,25 @@ _CENTRE_JS = """async ({png, rect, points, normals, ref, r}) => {
 #: show only the traced beam ``i`` (all of them for -1): the other beams' meshes are hidden, nothing else changes
 _LIVE_SOLO_JS = """(i) => { (window.__live.stage.model.tracedGroups || []).forEach((g, j) =>
   g.meshes.forEach(x => { x.visible = i < 0 || i === j; })); }"""
+
+
+#: The Live loop schedules its next frame before drawing. On the next animation frame, fence that draw
+#: and poll across event-loop turns so the browser can submit it even under software WebGL.
+_SOLO_DRAWN_JS = """async () => {
+  await new Promise(requestAnimationFrame);
+  const gl = window.__live.stage.renderer.getContext();
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) throw new Error('Could not fence single-beam draw');
+  try {
+    gl.flush();
+    while (true) {
+      await new Promise(requestAnimationFrame);
+      const result = gl.clientWaitSync(fence, 0, 0);
+      if (result === gl.WAIT_FAILED) throw new Error('Single-beam draw failed');
+      if (result !== gl.TIMEOUT_EXPIRED) return true;
+    }
+  } finally { gl.deleteSync(fence); }
+}"""
 
 
 #: the shown texts matching a selector: text, colour, the opacity they are drawn at (theirs and their ancestors'),
