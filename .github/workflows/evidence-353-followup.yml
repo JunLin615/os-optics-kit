@@ -1,0 +1,72 @@
+name: Windows stage follow-up for 353
+on:
+  push:
+    branches: [agent/gpt/kit-queue-20261228-1953-w08-evidence-2]
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    defaults:
+      run:
+        shell: bash
+        working-directory: kit
+    env:
+      OPENSCI_CATALOG_CHECK_INTERVAL: "0"
+      OPENSCI_CATALOG_DIR: ${{ github.workspace }}/store
+      OS_OPTICS_KIT_REQUIRE_VIEWER_BROWSER: "1"
+      OS_OPTICS_KIT_REQUIRE_CATALOG: "1"
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          repository: JunLin615/os-optics
+          run-id: 52289173472
+          name: public-catalog
+          path: pinned
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: adc038cddb708639800da6f391975bfb1975ba53
+          path: kit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: JunLin615/os-optics
+          ref: b44a33d23a0570e1cec385b791cf21ddf06bafed
+          path: engine
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - name: Verify baseline and install both source builds
+        run: |
+          python - <<'PY'
+          import json, pathlib, hashlib
+          baseline=json.loads(pathlib.Path('baseline.json').read_bytes())['catalog']
+          raw=pathlib.Path('../pinned/public_optical_catalog.2026-10-28.1.json').read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==baseline['sha256']
+          assert json.loads(raw)['catalog_version']==baseline['version']
+          print(baseline['version'], baseline['sha256'])
+          PY
+          python -m pip install "../engine[protected]" ".[render,image]" pytest
+          os-optics catalog import ../pinned/public_optical_catalog.2026-10-28.1.json
+      - name: Run two fresh single-worker pytest sessions
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          tests=(tests/test_viewer_browser.py::test_live_stage_draws_real_benches_legibly_in_both_themes)
+          if [[ "$GROUP" -le 2 ]]; then
+            tests+=(tests/test_live_workspace_browser.py::test_host_switches_the_layout_and_its_insets_keep_the_workspace_clear)
+          fi
+          for i in 1 2; do
+            echo "Iteration $i"
+            python -m pytest -v -p no:cacheprovider --junitxml=report.xml --durations=2 "${tests[@]}"
+            python -c 'from xml.etree import ElementTree as ET; import sys; root=ET.parse("report.xml"); assert len(root.findall(".//testcase")) == int(sys.argv[1]) and not root.findall(".//skipped")' "${#tests[@]}"
+          done
