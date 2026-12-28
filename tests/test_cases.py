@@ -102,7 +102,7 @@ class IndexTests(unittest.TestCase):
             expected = load(CASES / entry["name"] / "expected.json")
             self.assertEqual((expected["engine"], expected["catalog"]), (entry["engine"], entry["catalog"]))
         catalog = {e["name"]: e["catalog"] for e in load(ROOT / "cases.json")["cases"]}
-        self.assertEqual(catalog["beam-expander"], "2026-10-28.1")
+        self.assertEqual(catalog["beam-expander"], "2026-12-03.1")
         self.assertIsNone(catalog[CATALOG_FREE])
 
     def test_list_show_and_tags(self):

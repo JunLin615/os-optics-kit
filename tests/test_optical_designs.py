@@ -358,9 +358,15 @@ class AlignmentTests(unittest.TestCase):
 class CatalogVariantTests(unittest.TestCase):
     def test_beam_expander_spacing_moves_the_waist_not_the_radius(self):
         nominal = outcome(D.catalog_beam_expander())
-        # The design takes the active catalog release. One that states no bulk absorption for the lenses' N-BK7 at
-        # 780 nm (2026-10-28.1) leaves the output power, and so the run status, unknown; a later one gives PASS.
-        self.assertIn((nominal["status"], nominal["issues"]), (("UNKNOWN", ["BULK_LOSS_NOT_ESTABLISHED"]), ("PASS", [])))
+        # The Engine example recomputes spacing with the active catalog. Its 152.840 mm separation
+        # on this release differs slightly from the saved case's fixed 152.841 mm.
+        if nominal["catalog_version"] == "2026-12-03.1":
+            self.assertEqual((nominal["status"], nominal["issues"]), ("PASS", []))
+            self.assertAlmostEqual(nominal["targets"]["expanded_waist"]["value"], 1.996106, places=6)
+        else:
+            # Older catalogs can lack bulk loss at 780 nm even though both size targets pass.
+            self.assertIn((nominal["status"], nominal["issues"]),
+                          (("UNKNOWN", ["BULK_LOSS_NOT_ESTABLISHED"]), ("PASS", [])))
         self.assertEqual({t["status"] for t in nominal["targets"].values()}, {"PASS"})
         self.assertIsNotNone(nominal["catalog_version"])
         shifted = outcome(D.catalog_beam_expander(l2_shift_mm=1.0))

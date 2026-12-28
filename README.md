@@ -38,9 +38,10 @@ os-optics doctor
 Python 3.11 or newer. Plots need the `plot` extra: `python -m pip install "os-optics-kit[plot]"`. System views and
 case images come from the engine without a browser (`os-optics view RUN --no-browser --snapshot DIR --views iso`,
 `--section ALL` for a lens section); the kit's presentation-grade figures (`render`, `present`) need the `render`
-extra and Chrome or Chromium; MP4 animations need the `media` extra. Cases that use catalog components need the
-catalog: `os-optics catalog sync`. The kit installs the CAD reader for STEP and IGES (`cadquery-ocp-novtk`, Open
-CASCADE) where a wheel exists: CPython 3.11 to 3.14 on Windows x64, macOS and Linux x86_64 or aarch64; STL needs none. The engine's
+extra and Chrome or Chromium; MP4 animations need the `media` extra. For cases with catalog components, run
+`os-optics catalog sync --release VERSION` with the `catalog` value from the case's `expected.json`.
+The kit installs the CAD reader for STEP and IGES (`cadquery-ocp-novtk`, Open CASCADE) where a wheel exists
+(CPython 3.11 to 3.14 on Windows x64, macOS and Linux x86_64 or aarch64). STL needs none. The engine's
 [installation guide](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md) covers virtual
 environments and upgrades.
 

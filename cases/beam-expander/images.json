@@ -9,7 +9,7 @@
         "--size",
         "960x540"
       ],
-      "sha256": "7abd1bb7d71dbd6594614382e4e733f0b878936c153ce90931fd4ffc6495c544",
+      "sha256": "35d4364f3ccfc37127b16a96324ee6be7e59e4202107b84e5d463dd0a162630d",
       "view": "iso"
     },
     {
@@ -22,17 +22,17 @@
         "--size",
         "1200x420"
       ],
-      "sha256": "cc35bb076f7e223e2218c3fbc2538eb15fe1e8f4f1c774a75daeca81b31af82e",
+      "sha256": "734116604f53880efb4faf7b49563882df85a1cf0bec6e09242d6f7eb69b9aff",
       "view": "section"
     }
   ],
-  "project_sha256": "472a97da48d165902bc582c9f75f028b34d8e416069c1d71582c9bdcc1318f1b",
+  "project_sha256": "db21c7875e81388585db15b77b45d9e65021924c088a6c818656489256c0a148",
   "run": {
-    "catalog": "2026-10-28.1",
+    "catalog": "2026-12-03.1",
     "engine": "0.19.0",
-    "engine_input_hash": "9a4ae8e14ade9ca372c5242ec10afcb109246d5b67aa1c23025577a62352c54c",
-    "project_hash": "3a4de2813e93631b69e84214e0fa51885bcf5cef4d527310f856a708719b1036",
-    "scene_content_hash": "4664865de05f06adc1930739d308f0a64c9bbfb9a757ee788ef79231a4e175ca"
+    "engine_input_hash": "6c178c28b7232150b7a4dea1d4a3fbff29ea6251c20936043546ac458feff133",
+    "project_hash": "2dfaa77d93b1bf3478c5e011960d7f5b090f631d97c8297c2b9e0104b6309959",
+    "scene_content_hash": "7c8ff3fd9c077cd792e64e594e0cb4a904de4a07514d639ddd79d2dc16401eba"
   },
   "schema": "os-optics-kit.case-images",
   "schema_version": 1

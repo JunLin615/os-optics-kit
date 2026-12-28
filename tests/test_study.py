@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from tests.workflow_fixtures import HAS_ENGINE, TempDir, expander, invoke, quiet_environment, requires_engine
+from tests.workflow_fixtures import HAS_ENGINE, TempDir, expander, invoke, pinned_catalog, quiet_environment, requires_engine
 
 quiet_environment()
 
@@ -544,7 +544,9 @@ class DefaultEvaluatorTests(unittest.TestCase):
         pinned release once per set of pins (the fetch is replaced here: nothing leaves the machine)."""
         from os_optics.catalog import service
 
-        project = wc.read_json(REPO / "cases" / "beam-expander" / "project.json")
+        case = REPO / "cases" / "beam-expander" / "project.json"
+        release = pinned_catalog(case)
+        project = wc.read_json(case)
         saved = {name: os.environ.get(name) for name in ("OPENSCI_CATALOG_DIR", "OPENSCI_CATALOG_URL",
                                                          "OPENSCI_CATALOG_CHECK_INTERVAL")}
         fetched = []
@@ -572,7 +574,7 @@ class DefaultEvaluatorTests(unittest.TestCase):
                         os.environ[name] = value
         self.assertEqual(summary.states, {"COMPLETED": 2})
         self.assertTrue(fetched)  # the fake evaluator never calls the Engine: these are the parent's own requests
-        self.assertEqual(set(fetched), {("2026-10-28.1", os.getpid())})
+        self.assertEqual(set(fetched), {(release, os.getpid())})
 
     def test_a_first_project_refused_before_the_catalog_does_not_skip_its_pins(self):
         """The first Project of a set of pins is refused when it is loaded (before the catalog binding): the next
@@ -580,7 +582,9 @@ class DefaultEvaluatorTests(unittest.TestCase):
         later check would try again)."""
         from os_optics.catalog import service
 
-        project = wc.read_json(REPO / "cases" / "beam-expander" / "project.json")
+        case = REPO / "cases" / "beam-expander" / "project.json"
+        release = pinned_catalog(case)
+        project = wc.read_json(case)
         refused = json.loads(json.dumps(project))
         refused["components"][0]["source_model"]["waist_radius_mm"] = -1.0
         saved = {name: os.environ.get(name) for name in ("OPENSCI_CATALOG_DIR", "OPENSCI_CATALOG_URL",
@@ -609,8 +613,8 @@ class DefaultEvaluatorTests(unittest.TestCase):
                         os.environ.pop(name, None)
                     else:
                         os.environ[name] = value
-        self.assertEqual(pins, [("2026-10-28.1",)])
-        self.assertEqual(fetched, [("2026-10-28.1", os.getpid())])
+        self.assertEqual(pins, [(release,)])
+        self.assertEqual(fetched, [(release, os.getpid())])
 
 
 class FakeProcessScheduler:

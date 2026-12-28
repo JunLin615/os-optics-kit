@@ -23,11 +23,11 @@ and can run the solved configurations as a study.
 python -m pip install "os-optics[protected]" "os-optics-kit[plot]"
 ```
 
-os-optics-kit 0.10.x requires `os-optics>=0.19,<0.20`; the numbers below come from os-optics 0.15.0 and, for catalog
-designs, catalog release `2026-10-28.1`. Each section copies a case with `os-optics-kit cases copy NAME --dest .`
-and runs its commands inside the case directory. Sections 1–3 use catalog components and need
-`os-optics catalog sync`; sections 4 and 5 use catalog-free ideal elements. Read each new run's own identities and
-assessments: catalog contents and result identities can differ when the engine or catalog changes.
+Each section copies a case with `os-optics-kit cases copy NAME --dest .` and runs commands inside the case
+directory. Sections 1–3 use os-optics 0.19.0 and catalog release `2026-12-03.1`. Use the release in the case's
+`expected.json` even when automatic checks are off. If another release is active, select this one with
+`os-optics catalog use 2026-12-03.1` for the candidate search. Sections 4 and 5 use catalog-free ideal elements
+with results recorded on os-optics 0.15.0. Check the identities and assessments in each new run.
 
 ### Edit, check, run and read compact results
 
@@ -63,12 +63,13 @@ of 1.9961 mm within ±1 %.
 ```bash
 os-optics-kit cases copy beam-expander --dest .
 cd beam-expander
+os-optics catalog sync --release 2026-12-03.1
 os-optics project run project.json --out-dir run
 os-optics-kit edit project.json --describe --ids L2
 ```
 
-The run passes with 1.99607 mm. `--describe` lists every component, observation plane and target by ID; with
-`--ids` it shows the current pose of L2, its local axes in the design frame, its catalog product with the valid
+The run passes with 1.99622 mm in air (20 °C, 101325 Pa). `--describe` lists components, planes and targets by ID.
+With `--ids` it shows the current pose of L2, its local axes in the design frame, its catalog product with the valid
 wavelength band, and the operations that can change it. For a component with a declared optical model it also lists the
 model's numbers by the `path` that `set_optical_model_value` takes, and for a compound unit its members, whose
 `optical_model_id` works with `--ids` too. `transform_member` moves or tilts one member of such a unit in its own axes,
@@ -96,7 +97,7 @@ os-optics-kit edit project.json --edits studies/beam_expander_swap_l2.json --out
 
 The edit is validated by the engine before anything is written. The new project goes to `swapped.json`, the change
 record with every field's previous and new value to `swapped.changes.json`, and the original project stays
-untouched. The run completes with `FAIL` (exit code 1): `expanded_waist` drops to 1.4407 mm while
+untouched. The run completes with `FAIL` (exit code 1): `expanded_waist` drops to 1.4420 mm while
 `output_beam_radius` passes with 2.0102 mm. The two targets measure different things. The waist radius describes
 collimation: the output beam is nearly collimated, with a Rayleigh range of metres, so a small focal-length change
 moves its waist far away and changes the waist size strongly. The beam radius at the plane barely changes.
@@ -123,10 +124,10 @@ os-optics-kit plot sweep l2-sweep --y target:expanded_waist
 
 | L2 shift (mm) | −1 | −0.5 | 0 | 0.25 | 0.4 | 0.5 | 0.54 | 0.55 | 0.6 | 0.7 | 1 | 2 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| expanded_waist (mm) | 0.7323 | 0.9911 | 1.4407 | 1.7410 | 1.9034 | 1.9780 | 1.9964 | 1.9999 | 2.0098 | 1.9923 | 1.7162 | 0.8340 |
+| expanded_waist (mm) | 0.7327 | 0.9917 | 1.4420 | 1.7424 | 1.9045 | 1.9787 | 1.9969 | 2.0003 | 2.0099 | 1.9917 | 1.7145 | 0.8331 |
 | outcome | FAIL | FAIL | FAIL | FAIL | FAIL | PASS | PASS | PASS | PASS | PASS | FAIL | FAIL |
 
-Five of the twelve samples pass (pass fraction 5/12); the best is a shift of +0.54 mm with 1.99645 mm. Each sample
+Five of the twelve samples pass (pass fraction 5/12); the best is a shift of +0.54 mm with 1.99691 mm. Each sample
 keeps its own project and run under `l2-sweep/samples/`, and `table.csv` lists parameter values with units,
 outcome, every target's value and status, identities (hashes, engine build and catalog release) and run paths. The
 plot `l2-sweep/plots/sweep_target_expanded_waist.png` (and `.svg`) shows every sample with its outcome marker and
@@ -138,7 +139,8 @@ Apply the best shift, given in micrometres:
 os-optics-kit edit swapped.json --edits studies/beam_expander_move_l2.json --out final.json --run final-run
 ```
 
-The run passes with `expanded_waist` 1.99645 mm, identical to the sweep sample.
+The final edit meets both size requirements (`run.outcome` PASS), with the same 1.99691 mm waist as the sweep
+sample. The replacement fused silica lacks bulk loss at 780 nm, so output power and `run.status` remain UNKNOWN.
 
 ## 3. Compare and report
 

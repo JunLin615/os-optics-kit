@@ -4,8 +4,8 @@
 getting-started walkthrough is available in
 [English](https://github.com/JunLin615/os-optics/blob/main/docs/en/getting-started.md) and
 [Simplified Chinese](https://github.com/JunLin615/os-optics/blob/main/docs/zh-CN/getting-started.md).
-These recipes use os-optics-kit 0.10, which requires `os-optics>=0.19,<0.20`; the quoted results
-come from os-optics 0.15.0 and catalog release `2026-10-28.1`.
+These recipes use os-optics-kit 0.10, which requires `os-optics>=0.19,<0.20`; the beam-expander results
+come from os-optics 0.19.0 and catalog release `2026-12-03.1`.
 The same edits by ID, with unit conversion, a change record and retry safety, are
 available without writing Python through `os-optics-kit edit`
 ([workflow recipes](workflow-recipes.md#edit-a-project-by-id)).
@@ -17,6 +17,7 @@ First copy the beam-expander case and run it:
 ```bash
 os-optics-kit cases copy beam-expander --dest .
 cd beam-expander
+os-optics catalog sync --release 2026-12-03.1
 os-optics project run project.json --out-dir run
 ```
 
@@ -88,8 +89,8 @@ validity in `issues` and `model_scope_issues`, the saved inputs in
 `run-adapted/project.json` and each target's assessment in `targets`. The original pinned
 catalog references and original run remain unchanged.
 
-With os-optics 0.15.0 on catalog `2026-10-28.1`, the combined edits above produce a waist radius near
-`1.1149 mm`: the `1.8–2.2 mm` interval is **not met**, so the recipe and saved
+With os-optics 0.19.0 on catalog `2026-12-03.1`, the combined edits above produce a waist radius near
+`1.1136 mm`: the `1.8–2.2 mm` interval is **not met**, so the recipe and saved
 summary exit with code `1`. This is a completed simulation with a failing design,
 not a command error. Another engine version or catalog release can give another number.
 
