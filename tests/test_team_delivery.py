@@ -979,9 +979,9 @@ def test_an_edit_that_keeps_size_and_times_of_the_ledger_is_still_read(tmp_path,
     # As on a file system with coarse times, or on one that lets a program set them back.
     monkeypatch.setattr(Path, "stat", lambda self, **how: before if self.name == path.name else stat(self, **how))
     guard_delivery("measure")
-    text = path.read_text()
-    path.write_text(text.replace("choose-long", "choose-song"))
-    assert len(path.read_bytes()) == before.st_size and path.read_text() != text
+    data = path.read_bytes()
+    path.write_bytes(data.replace(b"choose-long", b"choose-song"))
+    assert len(path.read_bytes()) == before.st_size and path.read_bytes() != data
     refuse("DELIVERY_CORRUPT", guard_delivery, "measure")
 
 

@@ -552,13 +552,15 @@ class OwnSkillTests(unittest.TestCase):
     def test_shipped_route_pages_match_contrib_tool(self):
         entry = ROOT / "skills" / "optical-design"
         pages = tool_mod.read_route_pages(entry)
-        self.assertEqual(pages["contributed.md"],
-                         tool_mod.CONTRIBUTED_HEADER + "\n" + tool_mod.CONTRIBUTED_EMPTY + "\n")
+        self.assertTrue(pages["contributed.md"].startswith(tool_mod.CONTRIBUTED_HEADER))
+        for name in ("materials", "optical-paths"):
+            self.assertIn(f"`tools/{name}.md`", pages["contributed.md"])
         self.assertTrue(pages["commands.md"].endswith(
             f"\n{tool_mod.CONTRIBUTED_HEADING}\n\n{tool_mod.CONTRIBUTED_LINK}\n"))
         self.assertEqual(tool_mod.link_contributed(pages["commands.md"]), pages["commands.md"])
         changed = tool_mod.add_route(pages, "probe", tool_mod.route_line("probe", "probe", "a probe"))
-        self.assertEqual(list(changed), ["contributed.md"])  # the first line replaces the "none yet" note
+        self.assertNotIn("commands.md", changed)
+        self.assertEqual(sum(text.count("`tools/probe.md`") for text in changed.values()), 1)
 
 
 class CliArgumentTests(unittest.TestCase):
@@ -1128,7 +1130,10 @@ class PatchTests(unittest.TestCase):
             first = entry / "contributed.md"
             # a nearly full first page: room for one more route line and the link to a next page
             filler = ("Notes kept by the maintainers about contributed commands and their review. " * 60)[:3260]
-            C.write_text(first, first.read_text("utf-8").replace(tool_mod.CONTRIBUTED_EMPTY, filler))
+            routes = first.read_text("utf-8")
+            target = len(tool_mod.CONTRIBUTED_HEADER) + 1 + len(filler)
+            self.assertLess(len(routes), target)
+            C.write_text(first, routes + filler[:target - len(routes)] + "\n")
             git("commit", "--quiet", "-am", "a nearly full contributed.md", cwd=repo)
             _out, doc = self._contribute(repo, tmp, "probe-one")
             self.assertIn("skills/optical-design/contributed.md", doc["files"])

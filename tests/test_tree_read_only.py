@@ -588,12 +588,10 @@ class OtherWritersTests(unittest.TestCase):
         skill = Path(__file__).resolve().parents[1] / "skills" / "optical-design"
         mode_page = (skill / "tools" / "mode.md").read_text(encoding="utf-8")
         limits = mode_page.split("## Limits", 1)[1].split("## Version", 1)[0]
-        self.assertIn("`WRITE_DENIED`", limits)
-        self.assertIn("workbench header", limits)
+        self.assertIn("On WRITE_DENIED tell the user to save from their terminal", " ".join(limits.split()))
         self.assertIn("`workflows/design-team/hosts.md`", limits)
         when = " ".join(mode_page.split("## When to use", 1)[1].split("## When not to use", 1)[0].split())
-        self.assertIn("in OS Optics Agent, point them to Design mode in the workbench header", when)
-        self.assertIn("unless they chose Full access", when)
+        self.assertIn("For design mode in OS Optics Agent use the workbench header", when)
         from os_optics_kit import mode_tool
 
         self.assertIn("unless the person chose Full access", " ".join((mode_tool.__doc__ or "").split()))
