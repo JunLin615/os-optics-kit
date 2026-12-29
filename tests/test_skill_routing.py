@@ -22,8 +22,10 @@ LINK = re.compile(r"`([a-z0-9-]+(?:/[a-z0-9-]+)*\.md)`")
 
 EN_TRIGGERS = ("lens design", "optical design", "optical layout", "optical path design", "ray tracing",
                "optical simulation", "from scratch", "beam expander", "gaussian beam", "mtf", "tolerance", "optimization",
-               "catalog parts", "starting point", "prescription", "spatial light modulator", "slm", "lcos", "dmd")
-ZH_TRIGGERS = ("镜头设计", "从零设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构", "空间光调制器")
+               "catalog parts", "optomechanical assembly", "receivers", "breadboards",
+               "starting point", "prescription", "spatial light modulator", "slm", "lcos", "dmd")
+ZH_TRIGGERS = ("镜头设计", "从零设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构", "空间光调制器",
+               "光机装配", "面包板", "观察屏")
 
 #: Route rows keyed by a linked page. Match the visible task label only, so a path such as
 #: tools/plot.md cannot stand in for a missing keyword. "trac" covers "trace" and "tracing".
@@ -32,6 +34,8 @@ ROW_KEYWORDS = {
     "workflows/design-from-scratch.md": ("lens design", "from scratch", "imaging brief", "no match", "镜头设计", "从零设计"),
     "workflows/lens-starting-point.md": ("optional lens", "on or requested", "starting point", "prescription", "初始结构"),
     "tools/import-prescription.md": (".zmx", ".seq", ".len", "camera json", "import", "导入"),
+    "guides/optomechanical-assembly.md": ("optomechanical assembly", "receivers", "breadboards", "光机装配",
+                                         "面包板", "观察屏"),
     "tools/cad.md": ("cad", "step", "stl", "mount", "镜架"),
     "tools/barrel.md": ("barrel", "镜筒"),
     "tools/edit.md": ("edit", "修改"),
@@ -59,6 +63,8 @@ REQUESTS = (
     ("trace rays through my optical layout", "tools/summary.md"),
     ("find a starting point for a 50 mm f/2 lens", "workflows/lens-starting-point.md"),
     ("import this .zmx prescription", "tools/import-prescription.md"),
+    ("place both receivers on the shared board", "guides/optomechanical-assembly.md"),
+    ("把观察屏装到面包板上", "guides/optomechanical-assembly.md"),
     ("trace my lens STEP file in its mount", "tools/cad.md"),
     ("put a barrel around my lens and see the vignetting", "tools/barrel.md"),
     ("tolerance analysis of my doublet", "tools/tolerance.md"),
