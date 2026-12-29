@@ -282,6 +282,22 @@ class ExportCompareTests(unittest.TestCase):
         self.assertIn(("source", "NON_COAXIAL_POSE", "M1"),
                       [(r["side"], r["code"], r["where"]) for r in report["refusals"]])
 
+    def test_changed_mirror_opening_or_placement_cannot_match(self):
+        project = self.imported(PRESCRIPTIONS / "Keck_f13.zmx", "keck.json", GLASSES)
+        for change in ("opening", "shift"):
+            with self.subTest(change):
+                doc = json.loads(project.read_bytes())
+                if change == "opening":
+                    doc["optical_models"][0]["model"]["surfaces"][0]["holes"][0]["radius_mm"] = "1580"
+                else:
+                    primary = next(c for c in doc["components"] if c["instance_id"] == "M1")
+                    primary["nominal_pose"]["position_mm"][0] += 1
+                other = self.temp / f"{change}.json"
+                other.write_text(json.dumps(doc), encoding="utf-8")
+                code, reply, report, err = self.compare(project, other)
+                self.assertEqual((code, reply["status"]), (1, "REFUSED"), err)
+                self.assertIn("REFLECTION_UNSUPPORTED", [r["code"] for r in report["refusals"]])
+
     def test_a_run_directory_is_read_and_inputs_are_protected(self):
         project, text = self.flat_rim()
         run = self.temp / "run"
