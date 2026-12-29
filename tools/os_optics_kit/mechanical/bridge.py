@@ -20,6 +20,7 @@ _REPORTS: dict[str, tuple[str, dict[str | None, int]]] = {
     "paths": ("path-report", {"clear": 0, "blocked": 1, "unknown": 3}),
     "gauges": ("gauge-report", {"pass": 0, "fail": 1, "unknown": 3}),
     "observe": ("observation", {None: 0}),
+    "pick": ("pick", {"ok": 0, "unknown": 3}),
 }
 
 
@@ -101,6 +102,44 @@ def _identity(value: dict) -> str:
     return "sha256:" + hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
 
+def _options(positions, timeout):
+    if type(timeout) not in (int, float) or not 0 < timeout <= threading.TIMEOUT_MAX:
+        raise ValueError("OS Mech timeout must be a positive finite duration within the platform limit")
+    if not isinstance(positions, dict):
+        raise ValueError("positions must map joint names to numbers")
+    pose = []
+    for name, value in positions.items():
+        if not isinstance(name, str) or type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError("positions must map joint names to finite numbers")
+        pose.append(f"--position={name}={value}")
+    return pose
+
+
+def pick(assembly: dict, observation: dict, selection: dict, *, mech: str | Path = "os-mech",
+         timeout: float = 120) -> dict:
+    """Rebuild this observed pose in OS Mech and project the display pick onto the original CAD face."""
+    from .._path_records import index, text, vector
+
+    instance = text(selection.get("instance"), "instance")
+    triangle = index(selection.get("triangle"))
+    weights = vector(selection.get("weights"))
+    if (not selection.get("observation_id") or selection["observation_id"] != observation.get("observation_id")
+            or observation.get("subject") != "assembly"):
+        raise ValueError("pick requires the matching assembly observation")
+    pose = _options(observation.get("positions"), timeout)
+    command = _command(mech)
+    with TemporaryDirectory(prefix="os-optics-pick-") as tmp:
+        root = Path(tmp)
+        for name, data in (("assembly", assembly), ("observation", observation)):
+            (root / f"{name}.json").write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+        args = ["assembly.json", "observation.json", f"--instance={instance}", "--triangle", str(triangle),
+                "--weights", *map(str, weights), *pose]
+        result = _report(command, root, "pick", args, timeout)
+    if any(result.get(k) != selection[k] for k in ("instance", "triangle", "observation_id")):
+        raise ValueError("OS Mech pick does not match the selected triangle")
+    return result
+
+
 def measure(assembly: dict, packet: dict, roles: dict, *, positions: dict | None = None,
             requirements: dict | None = None, observe: bool = False, gauges: dict | None = None,
             executable: str | Path = "os-mech", timeout: float = 120) -> dict:
@@ -110,19 +149,11 @@ def measure(assembly: dict, packet: dict, roles: dict, *, positions: dict | None
     when authorized to retain the mesh. Blocked paths, failed checks and unresolved measurements
     remain in the original reports. Missing or inconsistent evidence raises ValueError.
     """
-    if type(timeout) not in (int, float) or not 0 < timeout <= threading.TIMEOUT_MAX:
-        raise ValueError("OS Mech timeout must be a positive finite duration within the platform limit")
     if not isinstance(observe, bool):
         raise ValueError("observe must be boolean")
     if positions is None:
         positions = {}
-    if not isinstance(positions, dict):
-        raise ValueError("positions must map joint names to numbers")
-    pose = []
-    for name, value in positions.items():
-        if not isinstance(name, str) or type(value) not in (int, float) or not math.isfinite(value):
-            raise ValueError("positions must map joint names to finite numbers")
-        pose.append(f"--position={name}={value}")
+    pose = _options(positions, timeout)
     command = _command(executable)
     with TemporaryDirectory(prefix="os-optics-mech-") as tmp:
         root = Path(tmp)
