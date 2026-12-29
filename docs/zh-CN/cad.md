@@ -164,7 +164,7 @@ Project 中没有的 ID 会使请求被拒绝（`ELEMENT_NOT_FOUND`，并列出�
 | 问题 | 元件 |
 | --- | --- |
 | `THIN_LENS_HAS_NO_BODY` | 理想或查表薄透镜：没有曲面和厚度 |
-| `SURFACE_SHAPE_UNSUPPORTED` | Zernike、XY 多项式、双锥面或环面曲面 |
+| `SURFACE_SHAPE_UNSUPPORTED` | Zernike、XY 多项式、双锥面、环面曲面、奇次非球面项或显式声明的平坦边缘 |
 | `CLEAR_APERTURE_UNSUPPORTED` | 异形、带孔或偏心的通光孔径 |
 | `SURFACE_NOT_TRANSMITTING` | 反射面（曼金镜） |
 | `MATERIAL_UNSUPPORTED` | 梯度折射率或双折射介质 |
@@ -191,8 +191,8 @@ Project 没有说明浮雕刻在曲面的哪一侧，需要与加工厂商定。
 给出的浮雕：只有相位或只有 `ideal_efficiency` 时，得到的是报价草图。这些文件只传递设计所给出的内容，不表明加工厂能够制造
 该结构。
 
-Project 对该透镜给出、但这些文件没有包含的其他内容，列在 `export.json` 中该元件的 `omitted` 里。其中三项可能关系到零件
-如何制造，还会写入图纸注释和摘要的 `omitted`：曲面的 `scatter`、模型自带的外形体（`design_geometry`，仅重复镜片自身外形时除外）
+Project 对该透镜给出、但这些文件没有包含的其他内容，列在 `export.json` 中该元件的 `omitted` 里。其中五项可能关系到零件
+如何制造，还会写入图纸注释和摘要的 `omitted`：曲面的 `surface_quality`、`scatter`、材料的 `model_glass`、模型自带的外形体（`design_geometry`，仅重复镜片自身外形时除外）
 和 `power_ratings`。
 
 其他命令读取同一个基面。`dfx check` 测量基面，并在 `notices` 中注明：不检查环带、台阶和浮雕深度。`export manufacturing`
@@ -201,8 +201,9 @@ Project 对该透镜给出、但这些文件没有包含的其他内容，列在
 
 ### 制造规格
 
-Project 给出名义几何、玻璃、通光孔径和膜层的光学性能，但不给出任何公差、面形、表面质量、倒角或零件号，导出也
-从不臆造这些值。它们来自 `--spec`，一个 JSON 文件：
+Project 给出名义几何、玻璃、通光孔径和膜层的光学性能。CAD 会列明未导出的材料来源和表面质量。
+模型玻璃描述色散，无法确定可采购的玻璃牌号。请在图纸规格中写明牌号、所需的表面疵病和粗糙度要求，
+以及公差、面形、倒角和零件号。通过 `--spec` 提供这些信息，文件格式为 JSON。
 
 ```json
 {

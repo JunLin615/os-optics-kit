@@ -20,7 +20,8 @@ is the model frame shifted so that the gap's front vertex is at the origin.
 An element that cannot be manufactured from the model is an ``ElementProblem`` (the other selected elements are still
 exported): ``NOT_A_LENS`` (a stop, mirror, prism, source or any model without glass between two surfaces),
 ``THIN_LENS_HAS_NO_BODY`` (an ideal or tabulated thin lens), ``SURFACE_SHAPE_UNSUPPORTED`` (a two-variable ``sag``:
-Zernike, XY polynomial, biconic, toroid), ``CLEAR_APERTURE_UNSUPPORTED`` (a shaped or off-centre clear aperture, holes),
+Zernike, XY polynomial, biconic, toroid, or an odd asphere or explicit flat rim),
+``CLEAR_APERTURE_UNSUPPORTED`` (a shaped or off-centre clear aperture, holes),
 ``SURFACE_NOT_TRANSMITTING`` (a reflecting surface), ``MATERIAL_UNSUPPORTED`` (a gradient-index or birefringent
 medium), ``FIELD_UNSUPPORTED`` (a surface or element field this kit does not know),
 ``OWN_EDGE_UNSUPPORTED`` (a rectangular own edge smaller than the outline: the Engine holds it flat along the ray from the axis, which is no manufacturable shape), ``GLASS_BODY_INVALID`` (a profile not defined over the outline,
@@ -427,12 +428,19 @@ def solid_gaps(report: Mapping[str, Any]) -> dict[tuple[str, str | None, str, st
             for body in report.get("elements") or () for gap in body.get("gaps") or ()}
 
 
+def _unsupported_profile(surface: Any) -> str | None:
+    for name in ("odd_aspheric_coefficients", "rim_finish"):
+        if getattr(surface, name, None) is not None:
+            return name
+    return None
+
+
 def _shape_problem(surface: Any, outline: tuple[Decimal, Decimal]) -> str | None:
     """The code of a surface whose shape ``LensSurface`` does not describe."""
 
     if lens_fields.unknown("surface", surface):
         return "FIELD_UNSUPPORTED"
-    if surface.sag is not None:
+    if surface.sag is not None or _unsupported_profile(surface):
         return "SURFACE_SHAPE_UNSUPPORTED"
     if surface.holes:
         return "CLEAR_APERTURE_UNSUPPORTED"
@@ -614,6 +622,11 @@ class _Builder:
                                       {"field": name})
         for s in (front, back):
             sid = s.surface_id
+            field = _unsupported_profile(s)
+            if field:
+                return ElementProblem(glass_id, "SURFACE_SHAPE_UNSUPPORTED",
+                                      f"surface {sid} states {field}, which the CAD profile cannot represent",
+                                      sid, {"field": field})
             if s.sag is not None:
                 shape = str(_value(s.sag.kind))
                 return ElementProblem(glass_id, "SURFACE_SHAPE_UNSUPPORTED", f"surface {sid} is a {shape} sag surface: "

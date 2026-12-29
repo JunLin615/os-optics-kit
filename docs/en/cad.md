@@ -185,7 +185,7 @@ is reported against its id as `UNSUPPORTED` with its problems, and gets no files
 | Problem | Element |
 | --- | --- |
 | `THIN_LENS_HAS_NO_BODY` | an ideal or tabulated thin lens: it has no surfaces or thickness |
-| `SURFACE_SHAPE_UNSUPPORTED` | a Zernike, XY polynomial, biconic or toroidal surface |
+| `SURFACE_SHAPE_UNSUPPORTED` | a Zernike, XY polynomial, biconic or toroidal surface, odd aspheric terms or an explicit flat rim finish |
 | `CLEAR_APERTURE_UNSUPPORTED` | a shaped, holed or off-centre clear aperture |
 | `SURFACE_NOT_TRANSMITTING` | a reflecting surface (a Mangin mirror) |
 | `MATERIAL_UNSUPPORTED` | a gradient-index or birefringent medium |
@@ -216,8 +216,8 @@ spec's `diffractive_tolerance`, and a relief stated in the Project: a phase alon
 quotation draft. The files pass on what the design states. They do not show that a shop can make the structure.
 
 Anything else the Project states of the lens that these files do not hold is listed in the element's `omitted` list in
-`export.json`. Three values that may concern how the part is made are also a note on the drawing and in the summary's
-`omitted`: a surface's `scatter`, a model's own outer body (`design_geometry`, unless it only restates the outline) and
+`export.json`. Five values that may concern how the part is made are also a note on the drawing and in the summary's
+`omitted`: `surface_quality`, `scatter`, `model_glass`, a model's own outer body (`design_geometry`, unless it only restates the outline) and
 its `power_ratings`.
 
 The other commands read the same base surface. `dfx check` measures it and says so in its `notices`: zones, steps and
@@ -227,9 +227,10 @@ order and the relief.
 
 ### The manufacturing spec
 
-A Project states the nominal geometry, the glass, the clear apertures and the coatings' optical performance. It
-states no tolerance, surface form, surface quality, chamfer or part number, and the export never invents one. Those
-come from `--spec`, a JSON file:
+A Project states nominal geometry, glass, apertures and coating performance. CAD reports material provenance
+and surface quality as omissions. A model glass describes dispersion and does not identify a purchasable grade.
+Specify the grade and any required imperfections and roughness in the drawing spec along with tolerances,
+surface form, chamfers and part number. Supply these with `--spec`, a JSON file:
 
 ```json
 {
