@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import inspect
 import io
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -101,6 +102,10 @@ def _extractor():
             "ENGINE_FEATURE_UNAVAILABLE", "The installed os-optics has no surface table extraction "
             "(os_optics.prescription.extract_surface_table); install an os-optics build that provides it to export a "
             "manufacturing table.", installed=_engine.engine_version())
+    # Both manufacturing and nominal comparison require a coaxial sequence.
+    # Engines predating placed tables already enforce that constraint.
+    if "placed" in inspect.signature(extract).parameters:
+        return functools.partial(extract, placed=False)
     return extract
 
 
