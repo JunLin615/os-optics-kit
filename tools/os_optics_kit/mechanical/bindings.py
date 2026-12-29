@@ -42,7 +42,7 @@ def plan_frames(plan: dict) -> dict:
     return _frames(AssemblyPlanRevisionV1.model_validate(plan))
 
 
-def _match(actual: dict, expected: dict, name: str) -> None:
+def _match(actual: object, expected: dict, name: str) -> None:
     measured = checked_frame(actual)
     if (math.dist(measured["origin"], expected["origin"]) > _POSITION_MM
             or any(math.dist(measured[key], expected[key]) > _DIRECTION for key in ("x", "z"))):

@@ -70,9 +70,10 @@ def sequential_records(project: dict, launch: dict, metadata: dict):
         points = {int(i): xyz[k].tolist() for k, i in enumerate(kept) if ok[k]}
     for i, passed in enumerate(trace.passed):
         end = LOSS_NAMES[int(trace.loss[i])]
-        ray = dict(id=f"launch/{i}", path_id=None, source_id=None, sample_index=i, wavelength_nm=wave,
-                   origin_mm=p[i].tolist(), direction=d[i].tolist(), termination=end,
-                   passed=bool(passed), counted=None, lost_at=int(trace.lost_at[i]) if not passed else None)
+        ray: dict[str, object] = dict(
+            id=f"launch/{i}", path_id=None, source_id=None, sample_index=i, wavelength_nm=wave,
+            origin_mm=p[i].tolist(), direction=d[i].tolist(), termination=end,
+            passed=bool(passed), counted=None, lost_at=int(trace.lost_at[i]) if not passed else None)
         if not passed:
             yield Record(ray, [], end)
         elif i not in points:

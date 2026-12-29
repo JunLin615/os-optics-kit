@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    import numpy as np
     from os_optics.viewer import ViewerScene
 
 
@@ -147,7 +148,7 @@ def write_views(out: Path, scene: ViewerScene, report: dict, *,
     cases = [("After" if previous else "Current", "current", "view.html", scene, report)]
     if previous:
         cases.insert(0, ("Before", "previous", "previous.html", *previous))
-    bounds = []
+    bounds: list[tuple[np.ndarray, np.ndarray]] = []
     for _, _, _, view, result in cases:
         evidence = view.identity.get("mechanical", {})
         if evidence.get("export_authorized") is not True:

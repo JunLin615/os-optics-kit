@@ -62,10 +62,11 @@ def _cell() -> dict:
     stock = dict(id="stock", op="extrude", z=-4, height=12,
                  profile=[[-16, -8], [-11, -13], [11, -13], [16, -8],
                           [16, 8], [11, 13], [-11, 13], [-16, 8]])
-    aperture = dict(id="aperture", op="revolve",
-                    profile=[[0, -5], [11.5, -5], [10.1, -3.6], [10.1, 5],
-                             [9, 5], [9, 7.4], [10.6, 9], [0, 9]])
-    features = [stock, aperture, dict(id="bored", op="cut", left="stock", right="aperture")]
+    aperture: dict[str, object] = dict(
+        id="aperture", op="revolve",
+        profile=[[0, -5], [11.5, -5], [10.1, -3.6], [10.1, 5],
+                 [9, 5], [9, 7.4], [10.6, 9], [0, 9]])
+    features: list[dict[str, object]] = [stock, aperture, dict(id="bored", op="cut", left="stock", right="aperture")]
     for hole, x in (("left", -13), ("right", 13)):
         tool = dict(id=hole, op="cylinder", radius=1.65, origin=[x, 0, -5], height=14)
         cut = dict(id=f"{hole}_cut", op="cut", left=features[-1]["id"], right=hole)
@@ -102,8 +103,10 @@ def _assembly(radius: float) -> dict:
 
 
 def _scene(position: float) -> dict:
-    checks = [dict(id=f"gap_{part}", kind="clearance", left="baffle", right=part, minimum_mm=0.5)
-              for part in ("cell", "bolt_L", "bolt_R")]
+    checks: list[dict[str, object]] = [
+        dict(id=f"gap_{part}", kind="clearance", left="baffle", right=part, minimum_mm=0.5)
+        for part in ("cell", "bolt_L", "bolt_R")
+    ]
     checks.extend(dict(id=f"travel_{bolt}", kind="path", left="baffle", right=bolt, minimum_mm=0.5,
                        start=dict(baffle=18), end=dict(baffle=position), segments=3, refine=3)
                   for bolt in ("bolt_L", "bolt_R"))
