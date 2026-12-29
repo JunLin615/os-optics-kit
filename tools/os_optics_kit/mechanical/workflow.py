@@ -29,12 +29,16 @@ def read_object(path: Path) -> dict:
     return data
 
 
-def _optics(run, scene, per_group, ray_indices):
+def _verified_run(run):
     from os_optics.results import load_run
 
     results = load_run(run, verify=True)
     if results.integrity_problems != ():
         raise ValueError(f"optical run verification failed: {results.integrity_problems}")
+    return results
+
+
+def _optics(results, scene, per_group, ray_indices):
     if not results.has_ray_data:
         raise ValueError("this run has no traced ray_data; run the Project with full ray recording")
     identity = results.identity()
@@ -104,24 +108,35 @@ def _view(base, packet, reports, report):
                            occurrences=(report["bindings"] or {}).get("occurrences", {}))
 
 
-def _previous(directory, report, view):
+def _read_evidence(directory, *, view):
+    """Verify one completed check, following only known document names."""
     old = read_object(directory / "report.json")
     if old.get("schema") != _SCHEMA or old.get("report_sha256") != _digest(
             {k: v for k, v in old.items() if k != "report_sha256"}):
-        raise ValueError("invalid or modified comparison report")
-    for key in ("run", "input_id", "scene_content_hash", "roles"):
-        if old[key] != report[key]:
-            raise ValueError(f"comparison requires the same optical sample, registration and roles (different {key})")
-    if view and not old["observation_id"]:
-        raise ValueError("visual comparison requires an earlier check with --view")
-    reports = {}
+        raise ValueError("invalid or modified mechanical check report")
+    if view and not old.get("observation_id"):
+        raise ValueError("a registered view requires mechanical check --view --allow-export")
+    required = {"packet", "paths", "assembly"}
+    if old.get("observation_id"):
+        required.add("observation")
+    if not isinstance(old.get("documents"), dict) or not required <= old["documents"].keys():
+        raise ValueError("incomplete mechanical check evidence")
+    documents = {}
     for name in ("packet", "paths", "assembly", "gauges", "observation"):
         if name in old["documents"]:
             doc = read_object(directory / f"{name}.json")
             if _digest(doc) != old["documents"][name]:
                 raise ValueError(f"modified comparison evidence: {name}")
-            if name != "packet":
-                reports[name] = doc
+            documents[name] = doc
+    return old, documents
+
+
+def _previous(directory, report, view):
+    old, reports = _read_evidence(directory, view=view)
+    for key in ("run", "input_id", "scene_content_hash", "roles"):
+        if old[key] != report[key]:
+            raise ValueError(f"comparison requires the same optical sample, registration and roles (different {key})")
+    reports.pop("packet")
     return old, reports
 
 
@@ -152,7 +167,7 @@ def check(run: Path, assembly: dict, scene: dict, *, out: Path, mech: str | Path
     if out.exists() or out.is_symlink() or run.resolve() in out.resolve().parents:
         raise ValueError("choose a new output directory outside the optical run")
 
-    optical, packet = _optics(run, scene, per_group, ray_indices)
+    optical, packet = _optics(_verified_run(run), scene, per_group, ray_indices)
     reports = measure(assembly, packet, scene["roles"], positions=scene.get("positions"),
                       requirements=scene.get("requirements"), gauges=scene.get("gauges"),
                       observe=view, executable=mech, timeout=timeout)

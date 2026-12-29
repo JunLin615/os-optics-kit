@@ -95,6 +95,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "materials": ("materials", "discover local native materials and check wavelength coverage"),
     "zos": ("zos", "audit saved OpticStudio illumination and MTF reports or run a local bridge"),
     "zoom": ("zoom_study", "two moving groups' positions per focal length with the focus held on a fixed image plane"),
+    "render3d": ("render3d", "inspect verified optics, measured paths and CAD or make Studio stills with OS Render"),
     "render": (
         "render_views",
         "render reproducible 3D figures with camera angles, roll and framing",

@@ -34,6 +34,7 @@ With Lens off, skip suggestions, search and use of Lens data unless requested.
 | Design tree; team work | `node status`; `node commit P.json --run RUN`; `workflows/design-team.md` |
 | Plots and a report | `plot sweep STUDY --y target:ID`; `report STUDY --project CURRENT.json` |
 | Presentation 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22 --background transparent` |
+| Local OS Render stills and picks | `tools/render3d.md` for [section, product and matched views](docs/en/render3d.md) with explicit export consent |
 | Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json [--set theme.language=zh-CN]`; `present list`/`bundle`/`settings` |
 | Sensitivity, tolerance, optimization | `sensitivity`, `tolerance` or `optimize` `SPEC.json --out DIR` |
 | Zoom positions, fixed image plane | `zoom SPEC.json --out DIR [--study]` |
