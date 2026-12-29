@@ -13,6 +13,7 @@ kind: tool
 
 - Check where a traced ray may meet hardware. Supply a separate packet for each optical state.
 - Retain both output ports, grating orders, polarization paths and observations excluded by the selected train.
+- For a verified run and a posed CAD assembly read `tools/mechanical.md` to measure and show clips.
 
 ## When not to use
 

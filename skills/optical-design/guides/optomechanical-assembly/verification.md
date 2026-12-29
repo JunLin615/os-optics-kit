@@ -27,6 +27,7 @@ the composition independently. A successful command can return a partial plan or
    traced paths only when all routes match. `CURRENT` alone cannot establish that match. For
    `NOMINAL_AXIS_ONLY` check the run binding, then relist and solve after any revision.
    `RUN_CHIEF_AXIS_ONLY` covers just the traced axis. Report beam edges, oblique passage and motion separately.
+   For solid checks with OS Mech see `tools/mechanical.md`.
 
 ## Review the Viewer and deliver
 

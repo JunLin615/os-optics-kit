@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Optical design, optical simulation, lens design from scratch, optical layout, optical path design, ray tracing, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, receivers, breadboards, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、空间光调制器、数字微镜。",
+    "description": "Optical design, optical simulation, lens design from scratch, optical layout, optical path design, ray tracing, beam expanders, Gaussian beams, imaging and MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, receivers, breadboards, OS Mech, lens starting points and prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots and reports. 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、挡光、装配干涉、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "b94b19562cd217c81647bc11e73ee894c35c3c2d84b214d93838809f2325e1c0"
+    "tokens": 898,
+    "sha256": "dd986f3eb7411c34b2428b211273573de9527d3f682793ace4417c08a0ee25e1"
   },
   "references": [
     {
@@ -407,6 +407,18 @@
       "sha256": "6c66e2edd54bbc815033e42b1faebfa401880b9f96f299f79517c68b57ffff0e"
     },
     {
+      "name": "mechanical",
+      "kind": "tool",
+      "description": "Use OS Mech to locate clips and check posed assembly fit against CAD solids. Compare two bores in 3D. 光机装配、挡光、干涉与间隙。",
+      "version": "0.1.0",
+      "command": "os-optics-kit mechanical",
+      "requires": "os-optics>=0.19,<0.20; os-mech",
+      "path": "tools/mechanical.md",
+      "pages": [],
+      "tokens": 798,
+      "sha256": "356732d25c5417561e340e4c44fd03eba6fc2ae4120fc7ff99377c80ac36cae3"
+    },
+    {
       "name": "mission-review",
       "kind": "workflow",
       "description": "An independent mission review: does the design work still serve the user's root goal? Staff judge first from the user's own words and the raw results only, then compare with the team's criteria history, resource allocation and opportunity cost, and recommend; the lead decides.",
@@ -483,8 +495,8 @@
       "requires": "os-optics>=0.19,<0.20",
       "path": "tools/optical-paths.md",
       "pages": [],
-      "tokens": 794,
-      "sha256": "116c8bca2d587969d8b72e04e487289be373d32cf424ce0b977413f951e0d6bb"
+      "tokens": 819,
+      "sha256": "c3e3057cb797c3e3e8ea3bf3b3989903bb676d8fe891952a79a6ece5737df4b5"
     },
     {
       "name": "optical-review",
@@ -760,8 +772,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "b94b19562cd217c81647bc11e73ee894c35c3c2d84b214d93838809f2325e1c0",
-      "tokens": 900
+      "sha256": "dd986f3eb7411c34b2428b211273573de9527d3f682793ace4417c08a0ee25e1",
+      "tokens": 898
     },
     {
       "path": "commands.md",
@@ -780,8 +792,8 @@
     },
     {
       "path": "contributed.md",
-      "sha256": "11b6565a9a869075de2d151c22802b359f80c814c60735690f850db278fa33b7",
-      "tokens": 84
+      "sha256": "d9ef090f0472825e95ead169ea562411b829a9477941477bac9a91379539df08",
+      "tokens": 106
     },
     {
       "path": "guides/context-budget.md",
@@ -855,8 +867,8 @@
     },
     {
       "path": "guides/optomechanical-assembly/verification.md",
-      "sha256": "0631d943834feb1956f151ab2f688addb957787e799a0e8a47d6e4bca8bc5062",
-      "tokens": 875
+      "sha256": "791c7fbc328c55d45956d3f0ba2b3e9bd90bb4fa10600aea36d2c0f28ac25c20",
+      "tokens": 890
     },
     {
       "path": "guides/project-schema.md",
@@ -1019,6 +1031,11 @@
       "tokens": 582
     },
     {
+      "path": "tools/mechanical.md",
+      "sha256": "356732d25c5417561e340e4c44fd03eba6fc2ae4120fc7ff99377c80ac36cae3",
+      "tokens": 798
+    },
+    {
       "path": "tools/mode.md",
       "sha256": "797cb78827c06d177acf88e53d57b701f8bc3b90a9e0cd811fc37ca82b6ed87b",
       "tokens": 855
@@ -1070,8 +1087,8 @@
     },
     {
       "path": "tools/optical-paths.md",
-      "sha256": "116c8bca2d587969d8b72e04e487289be373d32cf424ce0b977413f951e0d6bb",
-      "tokens": 794
+      "sha256": "c3e3057cb797c3e3e8ea3bf3b3989903bb676d8fe891952a79a6ece5737df4b5",
+      "tokens": 819
     },
     {
       "path": "tools/optimize.md",

@@ -24,6 +24,7 @@ With Lens off, skip suggestions, search and use of Lens data unless requested.
 | Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
 | CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
 | Trace to assembly | `tools/optical-paths.md` for finite ray segments, branches and sampling coverage |
+| CAD obstruction or fit | `tools/mechanical.md` for OS Mech solids, posed checks and [before/after views](docs/en/mechanical.md) |
 | DFM, DFA, DFT | `dfx check P.json` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer | `view PATH` (`--run DIR`, `--evaluate`); follows edits |

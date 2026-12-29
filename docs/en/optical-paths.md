@@ -6,6 +6,8 @@ Use `optical-paths` to ask which recorded light paths intersect a housing, lip o
 Export one packet per optical state. A narrow aperture can pass a chief ray and obstruct marginal rays. Recheck
 near the limiting opening with denser pupil samples, including the relevant field angles and wavelengths.
 
+For a saved Engine run and CAD assembly, [check the solids and inspect the clips in 3D](mechanical.md).
+
 ## A light sheet
 
 From a Kit checkout, choose a fresh run directory. This example assumes the assembly and DESIGN axes coincide.
@@ -68,7 +70,9 @@ twice and a grating whose child starts on its parent. `join=False` or `--branch-
 branch's recorded part. The Kit compares every available native departure direction with the following point,
 including inherited segments. A displacement error above 0.0000001 mm excludes that route as
 `direction_mismatch`. This catches a clipped chief replaced by another sample. `directions_checked` counts
-the legs checked. `terminations=["DETECTED"]` retains rays reaching a detector. A pupil ray removed at an
+the legs checked. With ray data 2.1, a reference-only chief point anywhere on the joined route
+excludes the whole path as `nonphysical_chief` if the direction checks pass. Ray data 2.0 lacks these flags.
+`terminations=["DETECTED"]` retains rays reaching a detector. A pupil ray removed at an
 earlier surface has `termination="STOPPED_AT_SURFACE"` and keeps the chief's outcome in `path_termination`.
 `wavelengths_nm` restricts the emitted or probe lines. Repeat `--termination`, `--ray-index` and
 `--wavelength-nm` to select several. Use `--expected-surfaces` and `--observation-id` for the Python selections

@@ -5,6 +5,8 @@
 用 `optical-paths` 导出光线的有限线段，供装配检查定位光路与壳体、压边或挡板的交点。每个光学工位单独导出。
 小开口可能放过主光线却挡住边缘光线。接近通光极限时，应加密瞳面采样，覆盖相关视场和波长。
 
+已有引擎运行目录和 CAD 装配时，可[检查实体并在三维视图中定位挡光位置](mechanical.md)。
+
 ## 光片示例
 
 从 Kit 仓库根目录运行，使用新的输出目录。这里假设装配坐标系与 DESIGN 坐标系重合。
@@ -65,6 +67,7 @@ print(packet["metadata"]["coverage"]["delivered"])
 `--branch-local` 可只导出各分支本身记录的部分。对提供了原生出射方向的线段，Kit 逐段核对下一交点，
 包括继承的父路径。位移误差大于 0.0000001 mm 时，以 `direction_mismatch` 排除该光路。这能识别
 主光线被挡后切换到另一条样本的情形。`directions_checked` 记录核对的段数。
+光线记录 2.1 中，若拼接后的主光路包含仅供参考的点，即使方向检查通过，也会以 `nonphysical_chief` 为由排除整条光路。光线记录 2.0 没有这些标志。
 `terminations=["DETECTED"]` 选取到达探测器的光线。提前在其他面终止的瞳光线会记为
 `termination="STOPPED_AT_SURFACE"`，主光线的终止情况保留在 `path_termination`。
 `wavelengths_nm` 可选定发射线或探测波长。在命令行可多次使用 `--termination`、`--ray-index` 和
