@@ -275,6 +275,10 @@ class PlanMeasurementTests(unittest.TestCase):
             ("INTERFACE_MISMATCH", "CLEAR_APERTURE"): ("plan_beam_clearance_count", dm.EXACT),
             ("INSERTION_OUT_OF_RANGE", None): ("plan_interface_mismatch_count", dm.EXACT),
             ("BEAM_CLIPPED_AT_INCIDENCE", None): ("plan_beam_clearance_count", dm.EXACT),
+            ("CUBE_SEAT_PREVIEW_ASSUMPTION", None): ("plan_interface_mismatch_count", dm.BOUNDED),
+            ("ROTATION_SEAT_PREVIEW_ASSUMPTION", None): ("plan_interface_mismatch_count", dm.BOUNDED),
+            ("LENS_SEAT_PREVIEW_ASSUMPTION", None): ("plan_interface_mismatch_count", dm.BOUNDED),
+            ("DECLARED_OPTIC_BEAM_PATH_UNDEFINED", None): ("plan_beam_clearance_count", dm.BOUNDED),
             ("BEAM_AXIS_NOT_EVALUATED", None): ("plan_beam_clearance_count", dm.BOUNDED),
             ("OBLIQUE_CLEARANCE_UNVERIFIED", None): ("plan_oblique_clearance_unverified_count", dm.EXACT),
             ("PART_INTERFERENCE", None): ("plan_collision_count", dm.EXACT),
@@ -319,6 +323,9 @@ class PlanMeasurementTests(unittest.TestCase):
         self.assertEqual(sorted(f["role"] for f in pair.details["findings"]), [dfa.COUNTED, dfa.OPEN])
         whole = by_id["plan:r0002"]
         self.assertEqual((whole.state, whole.lower, whole.upper), (dm.BOUNDED, Decimal(0), Decimal(1)))
+
+    def test_vertical_axis_is_a_layout_note(self):
+        self.assertEqual(dfa.classify({"code": "OPTICAL_AXIS_VERTICAL"}), ("plan_board_placement_count", dfa.NOTE))
 
     def test_info_findings_are_listed_not_counted(self):
         facts = fa.plan_facts([fa.finding("CUSTOMER_SUPPLIED_COMPONENT", ["cmp-1"], "INFO"),
