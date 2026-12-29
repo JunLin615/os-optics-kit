@@ -72,3 +72,24 @@ def test_reject_unavailable_or_non_tolerance_limit(ident):
     mapping["parameters"]["thickness"]["limit_id"] = ident
     with pytest.raises(wc.WorkflowError):
         tolerance_spec(profile.load(), SPEC, mapping)
+
+
+@pytest.mark.parametrize("change", [
+    {"assumption": {"kind": "normal", "coverage_sigma": 2, "truncate_sigma": 4}},
+    {"unit": "mm"}, {"center_offset": 150}, {"half_band": 20}, {"half_band": None},
+])
+def test_mapped_rows_must_describe_the_draws(change):
+    spec = tolerance_spec(profile.load(), SPEC, MAPPING)
+    spec["dfx_assumptions"]["rows"]["thickness"].update(change)
+    with pytest.raises(wc.WorkflowError) as caught:
+        sampling.normalize_spec(spec)
+    assert caught.value.code == "SPEC_INVALID"
+
+
+@pytest.mark.parametrize("key", ["coverage_sigma", "truncate_sigma"])
+def test_normal_coverage_must_match_the_distribution(key):
+    model = {"kind": "normal", "coverage_sigma": 2, "truncate_sigma": 4}
+    spec = tolerance_spec(profile.load(), SPEC, dict(MAPPING, by_basis={"PUBLISHED_TYPICAL": model}))
+    spec["dfx_assumptions"]["rows"]["radius"]["assumption"][key] = 3
+    with pytest.raises(wc.WorkflowError, match="regenerate"):
+        sampling.normalize_spec(spec)
