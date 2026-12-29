@@ -40,13 +40,21 @@ Planned = rehearsal.Planned
 class Case(unittest.TestCase):
     def setUp(self):
         self._tmp = TempDir()
-        self.root = Path(self._tmp.__enter__())
+        self._base = Path(self._tmp.__enter__())
+        self.root = self._base
+        self._roots = 0
         self.addCleanup(self._tmp.__exit__, None, None, None)
         clean = patch.dict(os.environ)
         clean.start()
         self.addCleanup(clean.stop)
         for name in store.SESSION_ENVS:
             os.environ.pop(name, None)
+
+    def next_root(self):
+        """Point ``self.root`` at a fresh sibling directory under the test's temporary root."""
+        self._roots += 1
+        self.root = self._base / str(self._roots)
+        return self.root
 
     def refused(self, code, fn, *args, **kwargs):
         with self.assertRaises(wc.WorkflowError) as caught:
@@ -296,13 +304,12 @@ class QueueTests(Case):
         self.assertEqual(sorted(seen), [1, 2])
 
     def test_a_catalog_that_changed_or_went_missing_stops_the_next_step(self):
-        for i, code in enumerate(("CATALOG_MISMATCH", "CATALOG_UNAVAILABLE", None, "UNCHECKED")):
+        for code in ("CATALOG_MISMATCH", "CATALOG_UNAVAILABLE", None, "UNCHECKED"):
             for done in (0, 2):  # between create and run, and on a resume
                 with self.subTest(code=code, done=done):
-                    self.root = self.root / f"{i}{done}"
+                    self.next_root()
                     folder, _, reader = self.queue({"c": self.small()}, [Planned()])
                     verified = {**reader.identify({}, {}), "materials_checked": True}
-                    self.root = self.root.parent
                     evaluation = store.load(folder)
                     for entry in evaluation["entries"]:
                         entry["materials_checked"] = True
@@ -378,7 +385,7 @@ class QueueTests(Case):
 
     def test_kept_evidence_is_checked_and_dropped_evidence_is_only_named(self):
         for keep in (True, False):
-            self.root = self.root / str(keep)
+            self.next_root()
             folder, (key,), reader = self.queue({"c": self.small(count=1)}, [Planned()])
             original = reader.unit
             with patch.object(reader, "unit", lambda p, c, i: {**original(p, c, i), "evidence": {"raw": [1, 2]}}):
@@ -402,7 +409,7 @@ class QueueTests(Case):
 
     def test_records_are_flushed_unless_told_otherwise(self):
         for durable in (True, False):
-            self.root = self.root / str(durable)
+            self.next_root()
             folder, _, reader = self.queue({"c": self.small(count=1)}, [Planned()])
             with patch.object(store.wc, "write_json_atomic", wraps=wc.write_json_atomic) as write:
                 ie.run(folder, reader, durable=durable)
@@ -412,6 +419,11 @@ class QueueTests(Case):
         folder, _, reader = self.queue({"c": self.small()}, [Planned()])
         ticks = iter(range(100))
         self.assertEqual(ie.run(folder, reader, time_limit_s=3, clock=lambda: next(ticks))["steps_done"], 1)
+
+    def test_subtest_roots_are_siblings_under_the_temporary_root(self):
+        roots = [self.next_root() for _ in range(7)]
+        self.assertEqual(len(set(roots)), 7)
+        self.assertEqual({root.parent for root in roots}, {self._base})
 
 
 def two_grids(condition):
@@ -607,14 +619,14 @@ class ReadingTests(Case):
         base = self.small(min_passes=1)
         condition = {**base, "profile": {**base["profile"], "target_max_ttl_mm": 95.1}}
         cases = {95.10000001: "FAIL", 95.1: "UNKNOWN", 95: "UNKNOWN", None: "UNKNOWN"}
-        for i, (ttl, target) in enumerate(cases.items()):
+        for ttl, target in cases.items():
             with self.subTest(ttl=ttl):
                 absent = blank("UNSUPPORTED", ["DIFFRACTION_UNAVAILABLE"], condition, unit=False,
                                values={"ttl_mm": ttl})
                 self.assertEqual(absent["target"], target)
                 other = {**absent, "target": "FAIL" if target == "UNKNOWN" else "UNKNOWN"}
                 self.assertRaises(contract.ReadingRefused, check_reading, other, condition, unit=False)
-                self.root = self.root / str(i)
+                self.next_root()
                 folder, (key,), reader = self.queue({"c": condition}, [Planned()])
                 with patch.object(reader, "nominal", return_value=absent):
                     ie.run(folder, reader)
@@ -655,9 +667,9 @@ class ReadingTests(Case):
             "an assembly used before": (veto(sample="own", assembly="other"),
                                         ([51, 52], "UNKNOWN", ["ASSEMBLY_REPEATED"])),
         }
-        for i, (name, (last, expected)) in enumerate(cases.items()):
+        for name, (last, expected) in cases.items():
             with self.subTest(name):
-                self.root = self.root / str(i)
+                self.next_root()
                 self.assertEqual(self.batch_of_128(last), expected)
 
     def test_a_unit_that_its_own_grid_contradicts_decides_nothing(self):
@@ -703,7 +715,8 @@ class ReadingTests(Case):
         for last in (unnamed_pass, undecided_failure, unmoved_pass, unmoved_pass_undecided,
                      pass_of_the_one_failed_position, pass_of_the_one_undecided_position, undecided_original):
             with self.subTest(last.__name__):
-                self.root = self.root / last.__name__
+                self.next_root()
+                self.assertEqual(self.root.parent, self._base)
                 self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", ["READING_INVALID"]))
 
     def test_a_decimal_residual_of_the_original_position_decides_nothing(self):
@@ -724,7 +737,7 @@ class ReadingTests(Case):
                                             (unmoved_pass(1e-17), "READING_INVALID"),
                                             (unmoved_pass(-1e-17), "READING_INVALID"), (unresolved, "NOT_CONVERGED")]):
             with self.subTest(i):
-                self.root = self.root / str(i)
+                self.next_root()
                 self.assertEqual(self.batch_of_128(last), ([51, 52], "UNKNOWN", [reason]))
 
         condition = self.small()
@@ -810,9 +823,9 @@ class ReadingTests(Case):
 
     def test_unsettled_units_decide_no_delivery(self):
         """Whatever a reader calls them, grids that disagree or were not compared pass and fail nothing."""
-        for i, (converged, passed) in enumerate(((False, 4), (False, 0), (None, 4), (None, 0))):
+        for converged, passed in ((False, 4), (False, 0), (None, 4), (None, 0)):
             with self.subTest(converged=converged, passed=passed):
-                self.root = self.root / str(i)
+                self.next_root()
                 folder, (key,), reader = self.queue(
                     {"c": {**two_grids(self.small(count=4)), "min_passes": 2}}, [Planned(passed=passed)])
                 settled = reader.unit
@@ -1032,7 +1045,7 @@ class CompareTests(Case):
         def unit(row, condition, index):
             return change(row) if change and index == 5 and condition == conditions["fine"] else row
 
-        self.root = self.root / "next"
+        self.next_root()
         return self.compared([Planned(passed=4)], unit, conditions=conditions)
 
     def test_more_field_directions_or_pupil_samples_that_agree(self):
@@ -1172,11 +1185,8 @@ class CompareTests(Case):
         _, row = self.compared([Planned(passed=20)], flip)
         self.assertEqual((row["state"], row["differs"], row["units"]["decisions"]["loss"]),
                          ("DIFFERS", ["UNIT_FLIPS"], 1))
-        wc_root, self.root = self.root, self.root / "second"
-        try:
-            _, row = self.compared([Planned(passed=20)], drift)
-        finally:
-            self.root = wc_root
+        self.next_root()
+        _, row = self.compared([Planned(passed=20)], drift)
         self.assertEqual((row["state"], row["differs"], row["units"]["within"]), ("DIFFERS", ["UNIT_MTF"], 30))
 
     def test_a_shortfall_that_open_units_could_mend_is_not_a_difference(self):
@@ -1231,12 +1241,12 @@ class CompareTests(Case):
                  "INFEASIBLE": ("AGREES", [], (31, 0, 0))}
         for finer, (state, differs, counts) in cases.items():
             with self.subTest(finer):
-                self.root = self.root / "next"
+                self.next_root()
                 _, row = self.compared([Planned(passed=1)], narrow(finer))
                 units = row["units"]
                 self.assertEqual((row["state"], row["differs"], units["comparable"]), (state, differs, 1))
                 self.assertEqual((units["infeasible"], units["infeasible_on_one_side"], units["unresolved"]), counts)
-        self.root = self.root / "next"
+        self.next_root()
         _, row = self.compared([Planned(passed=1)], narrow("KNOWN"), {"max_flips": 31})
         self.assertEqual(row["state"], "AGREES")  # only when the evaluator says so
         self.refused("BAD_ARGUMENT", ie.compare, self.root / "evaluation", "coarse", "fine", [])
@@ -1248,14 +1258,14 @@ class CompareTests(Case):
         self.assertEqual((report["state"], report["not_comparable"]), ("UNRESOLVED", ["profile.azimuths_deg"]))
         apart = {**base, "profile": {**base["profile"], "field_radii": [0.41, 0.99]}}
         conditions = {"coarse": {**base, "profile": {**base["profile"], "field_radii": [0.4, 1]}}, "fine": apart}
-        self.root = self.root / "next"
+        self.next_root()
         _, row = self.compared([Planned(passed=4)], conditions=conditions)
         self.assertEqual((row["state"], "NO_COMMON_DIRECTION" in row["open"]), ("UNRESOLVED", True))
 
     def test_a_veto_on_both_sides_is_settled_without_travel(self):
         row = self.fixed(Planned(passed=20))
         self.assertEqual((row["state"], row["units"]["infeasible"], row["units"]["comparable"]), ("AGREES", 1, 19))
-        self.root = self.root / "next"
+        self.next_root()
         row = self.fixed(Planned(passed=20), causes=("TTL", "OBSTRUCTED"))
         self.assertEqual((row["state"], row["differs"], row["units"]["infeasible"]), ("DIFFERS", ["VETO_CAUSES"], 1))
 
@@ -1299,7 +1309,7 @@ class CompareTests(Case):
                 return fine(row, condition) if steps == 8 else veto(row, condition, both, near)
 
             with self.subTest(name):
-                self.root = self.root / "next"
+                self.next_root()
                 _, row = self.compared([Planned(passed=1)], change)
                 self.assertEqual((row["state"], row["differs"], row["open"]), (state, differs, open_))
                 self.assertEqual((row["units"]["infeasible"], row["units"]["comparable"]), (31, 1))
@@ -1324,8 +1334,8 @@ class CompareTests(Case):
 
         self.assertEqual(self.nominal_pair(lowered)["differs"], ["FIELD_MTF", "NOMINAL_MIN_MTF"])
         open_ = {"outcome": "UNKNOWN", "reasons": ["X"]}
-        for i, levels in enumerate(([], [64, 128])):
-            self.root = self.root / str(i)
+        for levels in ([], [64, 128]):
+            self.next_root()
 
             def fine(row, levels=levels):
                 counts = {"planned": 1, "measured": 0, "vetoed": 0, "unknown": 1, "unreached": 0}
@@ -1339,8 +1349,8 @@ class CompareTests(Case):
 
     def test_nominal_designs_vetoed_for_different_causes_differ(self):
         """Both fail. That alone is no agreement."""
-        for i, (cause, differs) in enumerate((("REHEARSED", []), ("TTL", ["VETO_CAUSES"]))):
-            self.root = self.root / str(i)
+        for cause, differs in (("REHEARSED", []), ("TTL", ["VETO_CAUSES"])):
+            self.next_root()
             original = rehearsal.SyntheticReader.nominal
 
             def nominal(reader, project, condition, cause=cause, original=original):
@@ -1378,7 +1388,7 @@ class CompareTests(Case):
     def test_two_vetoed_designs_compare_nothing(self):
         row = self.fixed(Planned(nominal="FAIL"), batch=False)
         self.assertEqual((row["state"], row["open"]), ("UNRESOLVED", ["NO_COMPARABLE_READING"]))
-        self.root = self.root / "good"
+        self.next_root()
         self.assertEqual(self.fixed(Planned(), batch=False)["state"], "AGREES")
 
     def test_one_project_speaks_for_a_design_under_every_condition(self):
