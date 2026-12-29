@@ -33,7 +33,7 @@ def vector(value: Any, size: int = 3) -> list[float]:
     return [number(x) for x in value]
 
 
-def checked_frame(value: dict) -> dict:
+def checked_frame(value: object) -> dict:
     if not isinstance(value, dict) or set(value) != {"origin", "x", "z"}:
         raise ValueError("frame requires origin, x and z in assembly coordinates")
     result = {key: vector(v) for key, v in value.items()}
