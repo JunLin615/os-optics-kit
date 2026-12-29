@@ -12,7 +12,8 @@ import math
 from pathlib import Path
 import time
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from zipfile import ZipFile
 
 from ... import workflow_common as wc
@@ -48,9 +49,9 @@ def installed_producer(revision: str, wheel: str | Path | None = None) -> dict:
     dist = distribution("os-optics")
     if wheel is None:
         url = urlsplit(json.loads(dist.read_text("direct_url.json") or "{}").get("url", ""))
-        require(url.scheme == "file" and url.path.endswith(".whl"),
+        require(url.scheme == "file" and url.netloc.lower() in ("", "localhost") and url.path.endswith(".whl"),
                 "the Engine was not installed from a local wheel, so name its wheel file")
-        wheel = unquote(url.path)
+        wheel = url2pathname(url.path)
     path = Path(wheel)
     with ZipFile(path) as archive:
         for name in archive.namelist():

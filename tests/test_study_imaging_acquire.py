@@ -6,6 +6,8 @@ from importlib.metadata import distribution
 import json
 import math
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from zipfile import ZipFile
 
 import pytest
@@ -448,12 +450,34 @@ def test_a_report_on_another_lens_is_refused(answer):
         acquire.receipt(sample, other, 0.0)
 
 
+def test_local_wheel_uri_matches_native_path(tmp_path, monkeypatch):
+    dist = distribution("os-optics")
+    wheel = tmp_path / "local build %23.whl"
+    member = "os_optics/__init__.py"
+    with ZipFile(wheel, "w") as archive:
+        archive.write(str(dist.locate_file(member)), member)
+
+    class Local:
+        locate_file = staticmethod(dist.locate_file)
+
+        @staticmethod
+        def read_text(name):
+            return json.dumps({"url": wheel.as_uri()})
+
+    monkeypatch.setattr(acquire, "distribution", lambda name: Local)
+    assert acquire.installed_producer("a" * 40) == acquire.installed_producer("a" * 40, wheel)
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr(member, "changed = True\n")
+    with pytest.raises(wc.WorkflowError, match="differs from its wheel"):
+        acquire.installed_producer("a" * 40)
+
+
 def test_a_named_wheel_identifies_an_engine_installed_another_way(tmp_path, monkeypatch):
     dist = distribution("os-optics")
     url = json.loads(dist.read_text("direct_url.json") or "{}").get("url", "")
     if not url.endswith(".whl"):
         pytest.skip("the Engine was not installed from a local wheel")
-    wheel = Path(url.removeprefix("file://"))
+    wheel = Path(url2pathname(urlsplit(url).path))
     known = acquire.installed_producer("a" * 40)
 
     class Index:
