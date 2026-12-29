@@ -93,6 +93,11 @@ SAMPLES = {
         "radius_mm": (lens(radius_mm="-60"), lens()),
         "conic": (lens(conic="-0.5"), lens()),
         "aspheric_coefficients": (lens(aspheric_coefficients=["0.000001"]), lens()),
+        "odd_aspheric_coefficients": (lens(odd_aspheric_coefficients=["0.00001"]), lens()),
+        "rim_finish": (lens(edge_radius_mm="12", rim_finish="FLAT"), lens(edge_radius_mm="12")),
+        "surface_quality": (lens(surface_quality={"scratch_dig": "60-40"}), lens()),
+        "substrate_free": (edited(lambda p: p["optical_models"][0]["model"].update(
+            surfaces=[fx.surface("S1", "0", clear="10", substrate_free=True)], media=[])), None),
         "linear_sag_coefficient": (lens(linear_sag_coefficient="0.001"), lens()),
         "cylinder_axis": (lens(cylinder_axis="X"), lens()),
         "sag": (lens(sag=ZERNIKE), lens()),
@@ -135,6 +140,7 @@ SAMPLES = {
     },
     "material": {
         "absorption_coefficient_per_mm": (lens(), in_material(absorption_coefficient_per_mm=None)),
+        "material_source": (in_material(material_source={"source": "test data"}), lens()),
         "basis": (lens(), in_material(basis=None)),
         "scattering_coefficient_per_mm": (in_material(scattering_coefficient_per_mm="0.01"), lens()),
         "anisotropy_g": (in_material(scattering_coefficient_per_mm="0.01", anisotropy_g="0.9"), lens()),
@@ -153,7 +159,8 @@ SAMPLES = {
 }
 #: Optional fields without a sample: no lens states them, or only a record these Projects cannot hold.
 WITHOUT_SAMPLE = {
-    "material": {"index_reference", "bulk_loss", "thermo_optic", "copied_from",  # copied from a catalog release
+    "material": {"model_glass",  # tested separately with matching Cauchy dispersion below
+                 "index_reference", "bulk_loss", "thermo_optic", "copied_from",  # copied from a catalog release
                  "identity"},  # of catalog materials (test_cad_export_source: the maker)
     "unit": {"ports", "joints"},  # joints: members of plane faces only
     "component": {"product",  # a catalog lens (test_cad_export_source)
@@ -203,9 +210,10 @@ class EveryField(unittest.TestCase):
                 self.assertEqual(optional - set(SAMPLES.get(scope, {})) - WITHOUT_SAMPLE.get(scope, set()), set())
 
     def test_a_stated_field_is_carried_stated_as_omitted_or_refused(self):
+        available = records()
         for scope, fields in SAMPLES.items():
             for name, (document, without) in fields.items():
-                if not HAS_DIFFRACTIVE and (scope in ("diffractive", "relief") or name == "diffractive"):
+                if scope not in available or name not in available[scope].model_fields:
                     continue
                 with self.subTest(f"{scope}.{name}"):
                     self.check(lf.FIELDS[scope][name], name, document, without, "OBJ/LA" if scope == "member" else "L1")
@@ -237,6 +245,27 @@ class EveryField(unittest.TestCase):
                     continue
                 with self.subTest(f"{scope}.{name}"):
                     self.assertNotEqual(selection(document).parts[0].part_id, selection(without).parts[0].part_id)
+
+    def test_model_glass_is_not_a_grade(self):
+        if "model_glass" not in records()["material"].model_fields:
+            self.skipTest("the installed Engine has no model glass")
+        from os_optics.prescription import import_prescription
+
+        imported = import_prescription("""#! format = csv-surface-table/1
+surface,radius,thickness,material,semi_diameter,stop
+OBJ,inf,inf,,,
+1,50,4,LAB,5,yes
+2,-50,45,,5,
+IMA,,,,,
+[materials]
+name,kind,nd,vd,index_reference,min_nm,max_nm
+LAB,CAUCHY_ND_VD,1.52,60,AIR,390,710
+""", glass_source="inline")
+        material, = imported.as_dict()["model_materials"]
+        project = lens()
+        project["model_materials"] = [material]
+        project["optical_models"][0]["model"]["media"] = [material["material_id"]]
+        self.check(lf.FIELDS["material"]["model_glass"], "model_glass", project, lens(), "L1")
 
     def test_a_lens_cannot_state_the_medium_a_source_starts_in(self):
         """``medium`` has no sample on a lens: the Engine refuses the Project, so no lens part ever carries one."""
