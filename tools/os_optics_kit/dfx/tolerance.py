@@ -30,6 +30,18 @@ def _distribution(model: dict, half: float, center: float) -> dict:
     return {"kind": "normal", "sigma": sigma, "truncate_sigma": truncation, "mean_offset": center}
 
 
+def validate_row(row: dict, parameter: dict) -> None:
+    """Rebuild the mapping before any zero-tolerance override changes the draws."""
+    name = parameter["name"]
+    _check(row.get("unit") == parameter.get("unit") and isinstance(row.get("unit"), str),
+           f"{name}: regenerate the DFX assumptions for the parameter unit")
+    half = parameters.quantity(row.get("half_band"), None, f"{name} half_band")
+    center = parameters.quantity(row.get("center_offset"), None, f"{name} center_offset")
+    expected = _distribution(row["assumption"], half, center)
+    _check(expected == parameter.get("distribution"),
+           f"{name}: regenerate the DFX assumptions for the parameter distribution")
+
+
 def tolerance_spec(profile: EffectiveProfile, spec: dict, mapping: dict) -> dict:
     """Fill selected independent distributions without choosing a process, coverage, centring or edit."""
     _check(isinstance(spec, dict) and isinstance(spec.get("parameters"), list), "need a tolerance spec with parameters")

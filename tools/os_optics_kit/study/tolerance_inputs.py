@@ -169,6 +169,11 @@ def normalize_spec(spec, *, build=None, base=None, seed=None, samples=None, zero
                 or any(not isinstance(row, dict) or not {"limit_id", "basis", "assumption"} <= row.keys()
                        for row in mapping["rows"].values())):
             raise wc.WorkflowError("SPEC_INVALID", "regenerate the DFX assumptions for the current parameters")
+        from ..dfx.tolerance import validate_row
+
+        for parameter in parameters:
+            if parameter["name"] in mapping["rows"]:
+                validate_row(mapping["rows"][parameter["name"]], parameter)
         physical["dfx_assumptions"] = mapping
     if "physical_groups" in spec:
         physical = {"cohort": cohort, "physical_groups": groups.normalize(
