@@ -21,6 +21,7 @@ Agent 技能 `optical-design`，任何编程 Agent 都可以加载：它的入�
 | [`os-optics-lens`](https://github.com/JunLin615/os-optics-lens) | GitHub、PyPI | 已发表的镜头处方，作为镜头设计的初始结构（`python -m pip install os-optics-lens`）；见技能中的 `workflows/lens-starting-point.md` |
 | [`os-optics-lc`](https://github.com/JunLin615/os-optics-lc) | GitHub, PyPI | 可选：LCOS 相位调制器的液晶盒物理（`python -m pip install os-optics-lc`），为 `os-optics-kit modulator` 计算响应表。一般的 SLM 任务不需要它，DMD 永远不用它。[选用哪个包](docs/zh-CN/modulator.md#选用哪个包) |
 | [`os-mech`](https://github.com/JunLin615/os-mech) | GitHub | 可选工具，在独立进程中检查 CAD 实体。[在三维视图中定位挡光位置，扩大通光孔并复查](docs/zh-CN/mechanical.md)。 |
+| [`os-render`](https://github.com/JunLin615/os-render) | GitHub | 可选工具，在独立进程中进行本地渲染。[对比实测挡光区间、检查非球面并用 Studio 渲染产品图](docs/zh-CN/render3d.md)。 |
 
 **[Agent 指南（英文）](AGENT_GUIDE.md) · [本地查看器](docs/zh-CN/viewer.md) · [需求、方案与节点](docs/zh-CN/requirements-and-solutions.md) · [设计研究](docs/zh-CN/workflows.md) · [变焦研究](docs/zh-CN/zoom.md) · [CAD 导入与导出](docs/zh-CN/cad.md) · [镜筒](docs/zh-CN/barrel.md) · [DFX 筛查](docs/zh-CN/dfx.md) · [测量数据](docs/zh-CN/measurements.md) · [斜边 SFR](docs/zh-CN/sfr.md) · [独立评估](docs/zh-CN/independent-evaluation.md) · [演示材料](docs/zh-CN/presentation.md) · [外部工具](docs/zh-CN/interop.md) · [工作流程步骤（英文）](docs/workflow-recipes.md) · [参与贡献（英文）](CONTRIBUTING.md)**
 
@@ -197,6 +198,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/report.md` | `os-optics-kit report` | 生成 Markdown 和 JSON 报告，含计数、诊断信息和产物哈希 |
 | `tools/figure.md` | `os-optics-kit figure` | 用追迹结果绘制[可编辑光路图](docs/zh-CN/viewer.md#制图工作台)，导出论文插图、图文配图和视频透明图层 |
 | `tools/render.md` | `os-optics-kit render` | 按指定相机角度渲染运行的演示级三维图，可对准单个元件，并输出清单文件（需要 Chrome 或 Chromium） |
+| `tools/render3d.md` | `os-optics-kit render3d` | 用 OS Render 生成[配准剖视图和产品图](docs/zh-CN/render3d.md)，选取光学面、追迹线段与机械实例。 |
 | `tools/present.md` | `os-optics-kit present` | 依据已保存的结果生成带主题的视图、结果图、比较图和动画，附图库和材料包 |
 | `tools/sensitivity.md` | `os-optics-kit sensitivity` | 以两种步长的有限差分灵敏度对设计参数排序 |
 | `tools/tolerance.md` | `os-optics-kit tolerance` | 在声明的分布下运行带种子的公差研究 |
