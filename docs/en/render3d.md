@@ -147,20 +147,39 @@ print(x, y, pick("detail", x, y, layer="clips", renderer=exe))
 - Repeat `--hide` or `--only` with IDs from the object map (mesh, surface, member, part or kind).
   Use `--rays chief` to reduce clutter, `viewer` for displayed chief and pupil samples,
   `checked` for measured paths or `none` for bare geometry.
-- `product` uses Studio lighting, display finishes and approximate glass interfaces
-  (nominal index, 1.5 if missing). `product.png` is smoothed for display. Keep the original
-  `frame/rgb.png` for comparison. Open `hardware/product.png` to see the assembly. Inspect
-  geometry with an engineering frame at the same camera. Refraction in the color image cannot
-  identify a unique surface or establish optical performance.
+- Add `--roll -15` to `--angles 132 79` to turn the picture 15° counterclockwise. Roll requires
+  both angles. Reuse the resolved camera with `--camera-from` to inspect geometry in an engineering frame.
+
+## Studio lighting and display
+
+For `--style product`, choose `--preset precision` (default, strong rim lighting),
+`product` (warmer key and brighter fill for dark metal) or `science` (bright, low contrast).
+Try this view of both screws using the open bore check.
+
+```sh
+os-optics-kit render3d demo/run --mechanical open --out mount --allow-export --renderer "$renderer" --style product --preset product --angles 132 79 --roll -15 --perspective --denoise none --spp 32
+```
+
+| Display option | Image returned in `image` |
+|---|---|
+| `--denoise kit` (default) | Kit smooths a copy in `product.png`. OS Render's RGB remains available in `frame/rgb.png`. |
+| `--denoise none` | `frame/rgb.png` directly, without denoising. |
+| `--denoise optix` | OS Render's denoised `frame/rgb.png` directly. Requires explicit `--device cuda`. |
+
+Python accepts the same options, e.g. `preset="product", angles=(132, 79), roll=-15, perspective=True, denoise="none"`.
+The saved RGB is a tone-mapped illustration with approximate glass interfaces (nominal index, 1.5 if missing).
+Denoising affects display pixels only. It cannot establish optical performance or change the trace.
+Comparisons use the renderer's frame before any Kit smoothing. Match lighting and denoising when comparing designs.
 
 ## Optional Studio CUDA on Windows
 
 ```powershell
 & $renderer doctor --device cuda
-os-optics-kit render3d lens-run --out lens-cuda --allow-export --renderer "$renderer" --style product --device cuda --vram-mb 2048 --size 1920x1080 --spp 32
+os-optics-kit render3d lens-run --out lens-cuda --allow-export --renderer "$renderer" --style product --device cuda --denoise optix --vram-mb 2048 --size 1920x1080 --spp 128
 ```
 
-CPU is the default. `cuda` requests GPU explicitly for Studio. `auto` allows fallback.
+CPU is the default. `auto` allows fallback without OptiX. An OptiX request fails unless OS Render
+confirms `backend=cuda-studio`, no fallback and `studio_plan.denoiser=optix` in `frame/frame.json`.
 Read `backend` and `fallback` before reporting which ran. `--memory-mb` (host) and
 `--vram-mb` (GPU) are estimates. Reduce resolution or samples per pixel (`--spp`) if needed.
 Engineering and section frames support up to 4,000,000 pixels and product stills up to 16,777,216.

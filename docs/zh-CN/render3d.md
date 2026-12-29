@@ -134,18 +134,38 @@ print(x, y, pick("detail", x, y, layer="clips", renderer=exe))
 - 从对象表读取网格、光学面、成员、零件 ID 或类别，重复使用 `--hide` 或 `--only` 控制可见性。
   `--rays chief` 只保留主光线，`viewer` 显示查看器的主光线和瞳面采样，
   `checked` 显示经检查的光路，`none` 仅显示几何模型。
-- `product` 使用 Studio 布光、示意性表面材质和近似玻璃界面（采用标称折射率，缺失时取 1.5）。
-  `product.png` 做了显示平滑处理。对比时请保留原图 `frame/rgb.png`。在 `hardware/product.png` 中查看装配。检查几何形状时请用相同相机生成工程图。
-  彩色图中的折射效果无法唯一确定光学面或证明光学性能。
+- 在 `--angles 132 79` 后加 `--roll -15` 可将画面逆时针旋转 15°。指定滚转角时须同时给出前两个角度。
+  用 `--camera-from` 复用相机，在工程图中检查几何形状。
+
+## Studio 布光与显示
+
+`--style product` 可选 `--preset precision`（默认，强调轮廓光）、`product`（暖主光，补光较亮，
+适合深色金属）或 `science`（明亮、低反差）。下面用扩孔后的检查结果同时显示两颗螺钉。
+
+```sh
+os-optics-kit render3d demo/run --mechanical open --out mount --allow-export --renderer "$renderer" --style product --preset product --angles 132 79 --roll -15 --perspective --denoise none --spp 32
+```
+
+| 显示选项 | `image` 返回的图像 |
+|---|---|
+| `--denoise kit`（默认） | Kit 平滑处理后的副本 `product.png`。OS Render 输出的 RGB 保留在 `frame/rgb.png`。 |
+| `--denoise none` | 直接使用未经降噪的 `frame/rgb.png`。 |
+| `--denoise optix` | 直接使用 OS Render 降噪后的 `frame/rgb.png`。必须明确指定 `--device cuda`。 |
+
+Python 也可指定 `preset="product", angles=(132, 79), roll=-15, perspective=True, denoise="none"`。
+保存的 RGB 图像经过色调映射，玻璃界面采用近似模型（标称折射率，缺失时取 1.5）。
+降噪仅作用于显示像素，无法证明光学性能，也不会改变追迹结果。对比使用 Kit 平滑处理前的渲染帧。
+比较设计时请保持布光和降噪设置一致。
 
 ## Windows 上可选的 Studio CUDA
 
 ```powershell
 & $renderer doctor --device cuda
-os-optics-kit render3d lens-run --out lens-cuda --allow-export --renderer "$renderer" --style product --device cuda --vram-mb 2048 --size 1920x1080 --spp 32
+os-optics-kit render3d lens-run --out lens-cuda --allow-export --renderer "$renderer" --style product --device cuda --denoise optix --vram-mb 2048 --size 1920x1080 --spp 128
 ```
 
-默认使用 CPU。`cuda` 明确要求 Studio 使用 GPU，`auto` 允许回退。
+默认使用 CPU。不使用 OptiX 时，`auto` 允许回退。请求 OptiX 时，OS Render 必须在
+`frame/frame.json` 中确认 `backend=cuda-studio`、无回退且 `studio_plan.denoiser=optix`，否则命令报错。
 请根据 `backend` 和 `fallback` 报告实际执行情况。`--memory-mb`（主机内存）和 `--vram-mb`（显存）为估算预算。
 必要时调低分辨率或每像素采样数（`--spp`）。工程图和剖视图最多支持 4,000,000 像素，
 产品图最多支持 16,777,216 像素。智能体可通过 `os-optics-kit skills show render3d` 查看用法。

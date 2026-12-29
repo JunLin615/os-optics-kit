@@ -71,15 +71,20 @@ def render(run: str | Path, *, out: str | Path, allow_export: bool = False,
            style: str = "engineering", rays: str | None = None, paths: tuple[str, ...] = (),
            only: tuple[str, ...] = (), hide: tuple[str, ...] = (), size: tuple[int, int] | None = None,
            view: str | None = None, focus: str | None = None, angles: tuple[float, ...] | None = None,
-           zoom: float = 1, perspective: bool = False, offset: float = 0,
+           roll: float | None = None, zoom: float = 1, perspective: bool = False, offset: float = 0,
            camera_from: str | Path | None = None, compare: str | Path | None = None,
            device: str = "cpu", spp: int = 64, exposure: float = 0,
+           preset: str | None = None, denoise: str | None = None,
            memory_mb: int = 4096, vram_mb: int = 2048) -> dict:
     """Render a verified optical run. Return the manifest saved in the new export directory.
 
     Consent includes the selected optical and CAD geometry, diagnostic evidence and any
     previous export. Supply a trusted OS Render executable. A completed render does not
     imply a passing optical result, mechanical fit or unobstructed beam.
+
+    Use angles=(axis, elevation) with optional roll in degrees, or pass all three angles
+    together. Product lighting presets are precision (default), product and science.
+    Display denoising is kit (default), none or optix (explicit CUDA only).
     """
     if allow_export is not True:
         raise ValueError("rendering requires --allow-export and rights to export all geometry and evidence")
@@ -96,6 +101,10 @@ def render(run: str | Path, *, out: str | Path, allow_export: bool = False,
         raise ValueError("ray overlays require engineering or section style and a ray selection")
     if offset and style != "section":
         raise ValueError("only section views take a clip offset")
+    if roll is not None:
+        if angles is None or len(angles) != 2:
+            raise ValueError("--roll requires exactly two --angles values (axis and elevation)")
+        angles = (*angles, roll)
     if camera_from is not None and compare is not None:
         raise ValueError("--compare already locks the camera")
     previous = compare if compare is not None else camera_from
@@ -123,7 +132,8 @@ def render(run: str | Path, *, out: str | Path, allow_export: bool = False,
         source, visible, style=style, size=size, view=view, focus=focus, angles=angles, zoom=zoom, perspective=perspective)
     clip = camera.section_clip(cam, offset) if style == "section" else None
     request = client.frame_request(visible, cam, size, style=style, clip=clip, device=device,
-                                   spp=spp, exposure=exposure, memory_mb=memory_mb, vram_mb=vram_mb)
+                                   spp=spp, exposure=exposure, memory_mb=memory_mb, vram_mb=vram_mb,
+                                   preset=preset, denoise=denoise)
     private_mkdir(output, parents=True)
     _write(output / "objects.json", records)
     scene.write_geometry(visible, output)
@@ -141,6 +151,11 @@ def render(run: str | Path, *, out: str | Path, allow_export: bool = False,
             or not (output / "frame" / "rgb.png").is_file()):
         raise ValueError("renderer output does not match the requested frame")
     cam = frame["camera"]
+    studio = {}
+    if style == "product":
+        method = denoise or "kit"
+        finish.verify(frame, request["preset"], method)
+        studio = dict(preset=frame["settings"]["preset"], denoise=method, studio_plan=frame["studio_plan"])
     overlay = None
     if rays != "none":
         overlay = projection.overlay(source, output, cam, size, rays=rays, paths=paths, call=call)
@@ -155,7 +170,9 @@ def render(run: str | Path, *, out: str | Path, allow_export: bool = False,
                           after="frame", out="comparison", memory_mb=memory_mb))
         diff = dict(before_sha256=prior["sha256"], before=prior["source"], **delta,
                     scope="Visible frame channels only. Ray overlays excluded. No inference of fit or clearance.")
-    image = finish.product(output) if style == "product" else overlay["image"] if overlay else "frame/rgb.png"
+    image = overlay["image"] if overlay else "frame/rgb.png"
+    if studio.get("denoise") == "kit":
+        image = finish.product(output)
     manifest = dict(schema=_SCHEMA, source=identity, frame=source.frame, units="mm",
                     camera=cam, size=list(size), style=style, clip=clip, offset=offset, settings=frame["settings"],
                     notes=list(source.notes),
@@ -163,9 +180,10 @@ def render(run: str | Path, *, out: str | Path, allow_export: bool = False,
                     objects=len(visible), geometry_id=frame["geometry_id"], device=device,
                     backend=frame["backend"], fallback=frame["fallback"], outputs=frame["outputs"],
                     image=image, overlay=overlay,
-                    comparison=diff, files=_files(output),
+                    comparison=diff, files=_files(output), **studio,
                     appearance=("Illustrative Studio finishes, nominal interface IOR (1.5 if missing), "
-                                "reconstructed normals. Display copy smoothed. No optical performance inference." if style == "product" else
+                                f"reconstructed normals. Display denoising is set to {studio['denoise']}. "
+                                "No optical performance inference." if studio else
                                 "Display colours and alpha. Mesh picks refer to the original frame. "
                                 "Ray overlays ignore occlusion. Section cuts are uncapped."))
     manifest["sha256"] = _digest(manifest)
