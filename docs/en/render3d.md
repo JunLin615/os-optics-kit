@@ -63,6 +63,15 @@ For exact prescription profiles, use
 `os-optics view lens-run --no-browser --snapshot profiles --section ALL`. The rendered section
 clips the tessellation across the whole scene and leaves patches uncapped.
 
+Raise the sample count for a smoother still. Inspect the same silhouette in a registered
+engineering view with the sources and observation plane hidden. Picks follow straight
+camera rays even when Studio shows a reflection.
+
+```sh
+os-optics-kit render3d lens-run --out glass --allow-export --renderer "$renderer" --style product --size 1080x608 --spp 160
+os-optics-kit render3d lens-run --out registered --allow-export --renderer "$renderer" --camera-from glass --only AS --rays none
+```
+
 ## Compare two baffles
 
 Generate `demo`, `narrow` and `open` with the [mechanical example](mechanical.md) and its separate
@@ -125,6 +134,9 @@ print(x, y, pick("detail", x, y, layer="clips", renderer=exe))
 - `paths/rows.json` and `clips/rows.json` map ranges (`first`, `count`) to recorded IDs.
   `clips/entries.json` locates the entry markers. The overlay projects finite samples through
   occluders so internal paths stay visible. Neither overlap nor brightness measures obstruction or power.
+
+- Skip background index −1. Renderer requests and any `meshes/` arrays contain exported
+  geometry. Keep the whole directory private, including the map of hidden objects.
 
 ## Compose a view
 

@@ -26,6 +26,12 @@ def validate_camera(camera: dict) -> dict:
     return camera
 
 
+def registered(requested, resolved):
+    """Render normalizes the up vector again. Only allow roundoff."""
+    validate_camera(resolved)
+    return all(np.allclose(resolved[k], v, rtol=0, atol=1e-13) for k, v in requested.items())
+
+
 def _pose(scene, style, view, angles):
     from os_optics.viewer import camera_from_angles, camera_presets
 
@@ -34,7 +40,7 @@ def _pose(scene, style, view, angles):
     if angles is None and view is None and style == "product":
         # The back of a mounted optic often exposes the hardware. Roll slightly
         # so that the axis reads diagonally even for a perfectly level system.
-        angles = (132 if "mechanical" in scene.identity else 60, 24, -10)
+        angles = (142 if "mechanical" in scene.identity else 69, 26, -10)
     if angles is not None:
         if len(angles) not in (2, 3) or not all(math.isfinite(a) for a in angles):
             raise ValueError("expected finite angles in degrees (axis, elevation, optional roll)")

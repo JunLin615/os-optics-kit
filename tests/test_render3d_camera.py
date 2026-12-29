@@ -2,10 +2,10 @@
 
 import math
 
-import numpy as np
 import pytest
 
-from os_optics_kit.render3d.camera import camera, section_clip, validate_camera
+np = pytest.importorskip("numpy")
+from os_optics_kit.render3d.camera import camera, section_clip, validate_camera  # noqa: E402
 
 model = pytest.importorskip("os_optics.viewer.model")
 raster = pytest.importorskip("os_optics.viewer.raster")

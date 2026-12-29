@@ -3,10 +3,28 @@
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
 from urllib.parse import quote
 
 _DISPLAY_CLASSES = {"SOURCE", "OBSERVATION_PLANE", "TARGET_PLANE"}
 _DISPLAY_MATERIALS = {"element_marker", "polarization_axis", "grating_rule"}
+_INLINE_ROWS = 100_000
+
+
+def write_geometry(objects: list[dict], output: Path) -> None:
+    """Keep small exports self-contained and avoid expanding large CAD arrays into JSON."""
+    import numpy as np
+
+    folder = output / "meshes"
+    for index, obj in enumerate(objects):
+        if isinstance(obj["vertices"], list):
+            continue
+        folder.mkdir(exist_ok=True)
+        obj["mesh_npy"] = {}
+        for key in ("vertices", "triangles"):
+            path = folder / f"{index}-{key}.npy"
+            np.save(path, obj.pop(key), allow_pickle=False)
+            obj["mesh_npy"][key] = path.relative_to(output).as_posix()
 
 
 def _linear(rgb) -> list[float]:
@@ -20,15 +38,15 @@ def _studio(mesh, repeated_hardware: bool) -> dict:
         # Keep the same finish as clearance changes. Contrast recurring hardware
         # (often fasteners) in brushed silver against the satin gunmetal parts.
         color = [0.68, 0.72, 0.78] if repeated_hardware else [0.16, 0.22, 0.30]
-        return dict(kind="metal", color=color, roughness=0.34, smooth=True)
+        return dict(kind="metal", color=color, roughness=0.235, smooth=True)
     color = _linear(mesh.rgb)
     if mesh.transmission > 0:
         # Per-interface transmission compounds rapidly in a stack. Keep polished
         # glass nearly clear and reserve stronger tint and scatter for ground edges.
         ground = mesh.roughness >= 0.5
-        tint = max(mesh.tint, 0.20 if ground else 0.045)
+        tint = max(mesh.tint, 0.55 if ground else 0.27)
         return dict(kind="glass", color=[1 - (1 - c) * tint for c in color],
-                    roughness=0.32 if ground else 0.01, smooth=True,
+                    roughness=0.22 if ground else 0.01, smooth=True,
                     ior=mesh.ior if mesh.ior is not None else 1.50)
     if mesh.material == "stop_plate":
         # The stop is a single sheet. Show both sides even when seen from behind.
@@ -63,7 +81,7 @@ def meshes(scene, style: str) -> tuple[list[dict], dict[str, dict]]:
     for part in scene.parts:
         surfaces = {s["surface_id"]: s for s in part.surfaces}
         mech = part.facts.get("mechanical")
-        facts = {k: v for k, v in part.facts.items() if k not in ("mechanical", "footprints")}
+        facts = {k: v for k, v in part.facts.items() if k not in ("mechanical", "footprints", "triangle_faces")}
         repeats: Counter[str] = Counter()
         for index, mesh in enumerate(part.meshes):
             surface = surfaces[mesh.surface_id] if mesh.surface_id is not None else None
@@ -80,9 +98,13 @@ def meshes(scene, style: str) -> tuple[list[dict], dict[str, dict]]:
                 finish = _studio(mesh, mech is not None and counts[mech["design_id"]] > 1)
             else:
                 finish = dict(kind="diffuse", color=_linear(mesh.rgb), alpha=mesh.alpha)
-            obj = dict(id=key, vertices=mesh.positions.tolist(), triangles=mesh.triangles.tolist(), material=finish)
+            large = len(mesh.positions) + len(mesh.triangles) > _INLINE_ROWS
+            obj = dict(id=key, vertices=mesh.positions if large else mesh.positions.tolist(),
+                       triangles=mesh.triangles if large else mesh.triangles.tolist(), material=finish)
             if mech is not None:
                 obj.update(instance=mech["instance"], design_id=mech["design_id"])
+                if "triangle_faces" in part.facts:
+                    obj["triangle_faces"] = part.facts["triangle_faces"]
             objects.append(obj)
             record = dict(part_id=part.part_id, kind=part.part_class, label=part.label, sku=part.sku,
                           facts=facts, member_id=member, surface_id=mesh.surface_id, surface=surface,

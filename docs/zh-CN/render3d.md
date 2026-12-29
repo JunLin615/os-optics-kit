@@ -58,6 +58,14 @@ os-optics-kit render3d lens-run --out lens-still --allow-export --renderer "$ren
 若需精确处方轮廓，请使用 `os-optics view lens-run --no-browser --snapshot profiles --section ALL`。
 渲染剖视图会裁切整个场景的三角网格，切面不封口。
 
+提高采样数可减少产品图噪点。复用相机并仅显示组合镜头，便可在工程图中检查相同视角下的轮廓。
+工程图选取沿相机直线进行，即使 Studio 在该处显示反射像也是如此。
+
+```sh
+os-optics-kit render3d lens-run --out glass --allow-export --renderer "$renderer" --style product --size 1080x608 --spp 160
+os-optics-kit render3d lens-run --out registered --allow-export --renderer "$renderer" --camera-from glass --only AS --rays none
+```
+
 ## 对比两种挡光环
 
 按[光机示例](mechanical.md)使用独立的 OS Mech 环境生成 `demo`、`narrow` 和 `open`。
@@ -113,6 +121,9 @@ print(x, y, pick("detail", x, y, layer="clips", renderer=exe))
 - `paths/rows.json` 和 `clips/rows.json` 将线段范围（`first`、`count`）对应到原始标识。
   `clips/entries.json` 给出入口标记位置。叠加图会透过遮挡物投影有限采样线段，便于查看内部光路。
   不可依据图像重叠或亮度判断挡光或功率。
+
+- 跳过背景索引 −1。渲染请求以及可能生成的 `meshes/` 数组含有导出的几何数据。
+  请将整个目录（包括隐藏对象的信息）保密。
 
 ## 调整视图
 

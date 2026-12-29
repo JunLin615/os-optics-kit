@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,12 @@ def _attach(scene, results, directory):
         if key != "later_attempt_present" and report[key] != value:
             raise ValueError(f"stale mechanical evidence: different {key}")
     current = workflow._view(scene, packet, reports, report)
+    # registered_view has checked each face range against the original triangle
+    # order. Pass those ordinals through to Render without bloating Viewer HTML.
+    faces = {item["id"]: item["triangle_faces"] for item in reports["observation"]["instances"]}
+    current = replace(current, parts=tuple(
+        replace(part, facts=dict(part.facts, triangle_faces=faces[part.facts["mechanical"]["instance"]]))
+        if part.part_class == "MECHANICAL" else part for part in current.parts))
     keys = ("report_sha256", "assembly_sha256", "assembly_id", "pose_id", "query_id", "input_id", "observation_id",
             "by_path", "status", "fit_status", "gauge_status", "state", "positions", "roles", "unresolved_pairs",
             "scope", "coverage", "frame")

@@ -123,7 +123,7 @@ def frame_request(objects: list[dict], camera: dict, size: tuple[int, int], *, s
     if studio:
         # Allow transmission through stacks of lenses. Keep highlights stable for matched views.
         rig = {k: camera[k] for k in ("eye", "target", "up", "span")}
-        request.update(mode="studio", outputs=["rgb"], preset="precision", studio_rig=rig,
+        request.update(mode="studio", storage="npy", outputs=["rgb"], preset="precision", studio_rig=rig,
                        spp=spp, max_depth=32, smooth_angle=28, tile_size=512, seed=29)
     else:
         request.update(mode="outline", storage="npy", layers=16,

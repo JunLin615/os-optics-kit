@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
-import numpy as np
 import pytest
 
 from os_optics_kit.mechanical.example import create_example
 from os_optics_kit.render3d.scene import meshes
 
+np = pytest.importorskip("numpy")
 viewer = pytest.importorskip("os_optics.viewer")
 from os_optics.viewer.model import ViewMesh, ViewPart  # noqa: E402
 
