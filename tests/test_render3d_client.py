@@ -27,11 +27,16 @@ def test_appearance_separate_from_geometry_evidence():
     assert studio["camera"] == {**studio["studio_rig"], "perspective": True}
     assert studio["mode"] == "studio" and studio["outputs"] == ["rgb"]
     assert studio["device"] == "cuda" and studio["vram_mb"] == 3000
+    assert studio["preset"] == "precision" and "denoise" not in studio
+    assert not {"preset", "denoise"}.intersection(request)
 
 
 @pytest.mark.parametrize("options", [
     dict(style="product", clip=[0, 0, 1, 0]), dict(style="section"), dict(size=(3840, 2160)),
     dict(size=(0, 480)), dict(style="product", size=(4096, 4097)), dict(device="cuda"), dict(spp=0),
+    dict(preset="product"), dict(style="section", clip=[1, 0, 0, 0], denoise="kit"),
+    dict(style="product", denoise="optix", device="auto"), dict(style="product", denoise="optix", device="cpu"),
+    dict(style="product", denoise=True), dict(style="product", preset="unknown"),
 ])
 def test_incompatible_requests(options):
     with pytest.raises(ValueError):

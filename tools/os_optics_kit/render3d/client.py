@@ -14,6 +14,8 @@ from .._winjob import kill_with_this_process
 _REQUEST_BYTES = 256 * 1024**2
 _REPLY_BYTES = 8 * 1024**2
 _TIMEOUT = 3600
+PRESETS = ("precision", "product", "science")
+DENOISERS = ("kit", "none", "optix")
 
 
 def _command(renderer: str | Path) -> list[str]:
@@ -102,13 +104,22 @@ def invoke(renderer: str | Path, output: Path, request: dict) -> dict:
 
 def frame_request(objects: list[dict], camera: dict, size: tuple[int, int], *, style: str,
                   clip: list[float] | None, device: str, spp: int, exposure: float,
-                  memory_mb: int, vram_mb: int = 2048) -> dict:
+                  memory_mb: int, vram_mb: int = 2048, preset: str | None = None,
+                  denoise: str | None = None) -> dict:
     """Choose full CPU geometry evidence or a Studio still, both in DESIGN millimetres."""
     studio = style == "product"
     if style not in ("engineering", "section", "product") or (style == "section") != (clip is not None):
         raise ValueError("Expected engineering, section with a clip plane, or product")
     if device not in ("cpu", "cuda", "auto"):
         raise ValueError("Expected cpu, cuda or auto")
+    if not studio and (preset is not None or denoise is not None):
+        raise ValueError("--preset and --denoise require --style product")
+    if preset is not None and preset not in PRESETS:
+        raise ValueError("choose a Studio preset from " + ", ".join(PRESETS))
+    if denoise is not None and denoise not in DENOISERS:
+        raise ValueError("choose a display denoiser from " + ", ".join(DENOISERS))
+    if denoise == "optix" and device != "cuda":
+        raise ValueError("--denoise optix requires explicit --device cuda")
     if not studio and device == "cuda":
         raise ValueError("Full geometry evidence requires CPU. Use --style product for Studio CUDA.")
     if any(type(x) is not int or x < 1 for x in (*size, spp, memory_mb, vram_mb)):
@@ -123,8 +134,10 @@ def frame_request(objects: list[dict], camera: dict, size: tuple[int, int], *, s
     if studio:
         # Allow transmission through stacks of lenses. Keep highlights stable for matched views.
         rig = {k: camera[k] for k in ("eye", "target", "up", "span")}
-        request.update(mode="studio", storage="npy", outputs=["rgb"], preset="precision", studio_rig=rig,
+        request.update(mode="studio", storage="npy", outputs=["rgb"], preset=preset or "precision", studio_rig=rig,
                        spp=spp, max_depth=32, smooth_angle=28, tile_size=512, seed=29)
+        if denoise == "optix":
+            request["denoise"] = True
     else:
         request.update(mode="outline", storage="npy", layers=16,
                        outputs=["rgb", "object", "triangle", "weights", "world", "normal", "depth", "hits", "visibility"])

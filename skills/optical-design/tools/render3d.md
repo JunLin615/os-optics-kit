@@ -29,14 +29,16 @@ read `tools/mechanical.md`. Use Engine results for optical claims.
   `--mechanical DIR --rays checked` for a matching `mechanical check --view --allow-export`.
   Repeat `--path ID` for a subset. Update the run and checks after edits.
 - Use `--style product --device auto --spp 16` for Studio. Check the reported backend and fallback.
-- Choose `--view path_horizontal` or `--angles AZ EL`, `--focus PART`, `--zoom 1.5` or reuse
+  Choose `--preset precision|product|science` and `--denoise kit|none|optix`.
+  OptiX requires explicit `--device cuda`. Check `studio_plan.denoiser` in `render.json`.
+- Choose `--view path_horizontal` or `--angles 132 79 --roll -15`, `--focus PART`, `--zoom 1.5` or reuse
   `--camera-from DIR`. Repeat `--only ID` or `--hide ID` for visibility.
 
 ## Outputs
 
 - Read `render.json` for identities, camera and settings. Join frame IDs to `objects.json`.
-  Open `frame/rgb.png` for the raw image, `overlay.png` for projected samples or `product.png`
-  for the smoothed Studio still. Frame picks require engineering or section. For Studio use
+  Open `image` for the display result. Studio returns `product.png` for default Kit smoothing
+  or `frame/rgb.png` directly for none or native OptiX. Frame picks require engineering or section. For Studio use
   `--style engineering --camera-from DIR` to inspect the same camera.
 - `render3d pick DIR X Y --layer frame` uses pixel coordinates from the top left, starting at zero.
   Try `--layer paths` or `clips` on an overlay and consult the corresponding `rows.json`.

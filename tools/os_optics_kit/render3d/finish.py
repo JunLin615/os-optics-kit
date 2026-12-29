@@ -1,10 +1,26 @@
-"""Reduce Monte Carlo grain on the display copy only."""
+"""Verify Studio display settings and optionally smooth a separate display copy."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import numpy as np
+
+
+def verify(frame: dict, preset: str, method: str) -> None:
+    """Confirm Studio actually delivered the requested lighting and native display treatment."""
+    plan = frame.get("studio_plan")
+    settings = frame.get("settings")
+    if (not isinstance(plan, dict) or not isinstance(settings, dict) or settings.get("preset") != preset
+            or "backend" not in frame or "fallback" not in frame):
+        raise ValueError("OS Render did not confirm the requested Studio plan and lighting preset")
+    native = plan.get("denoiser")
+    if method == "optix":
+        if frame["backend"] != "cuda-studio" or frame["fallback"] or native != "optix":
+            raise ValueError(f"OS Render did not confirm native OptiX on CUDA Studio "
+                             f"(backend={frame['backend']}, fallback={frame['fallback']}, denoiser={native})")
+    elif native:
+        raise ValueError(f"OS Render applied an unexpected native denoiser: {native}")
 
 
 def _smooth(rgb):

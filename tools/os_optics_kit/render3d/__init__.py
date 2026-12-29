@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from .. import workflow_common as wc
+from .client import DENOISERS, PRESETS
 from .workflow import pick, render
 
 __all__ = ["render", "pick"]
@@ -45,6 +46,7 @@ def _parser(select):
     p.add_argument("--size", type=_size, help="WIDTHxHEIGHT, default 960x540 or saved size")
     p.add_argument("--view", help="Viewer preset, e.g. iso, front, top, path_horizontal, beam_axis")
     p.add_argument("--angles", type=float, nargs=2, metavar=("AXIS", "ELEVATION"), help="Viewer angles in degrees")
+    p.add_argument("--roll", type=float, metavar="DEG", help="rotate around the line of sight with --angles")
     p.add_argument("--focus", help="frame one part ID")
     p.add_argument("--zoom", type=float, default=1.0)
     p.add_argument("--perspective", action="store_true")
@@ -52,6 +54,9 @@ def _parser(select):
     p.add_argument("--camera-from", type=Path, help="lock to a previous render3d directory")
     p.add_argument("--compare", type=Path, help="lock camera and compare visible frame channels with this directory")
     p.add_argument("--device", choices=("cpu", "auto", "cuda"), default="cpu", help="CUDA requires product style")
+    p.add_argument("--preset", choices=PRESETS, help="Studio lighting for --style product (default precision)")
+    p.add_argument("--denoise", choices=DENOISERS, help="product display smoothing: kit (default), none, "
+                   "or native OptiX (requires --device cuda)")
     p.add_argument("--spp", type=int, default=64, help="Studio samples per pixel (default 64)")
     p.add_argument("--exposure", type=float, default=0, help="exposure in EV")
     p.add_argument("--memory-mb", type=int, default=4096, help="OS Render memory budget (default 4096)")
@@ -74,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
         source = manifest["source"]
         result = dict(status="COMPLETED", manifest=str(out / "render.json"), image=str(out / manifest["image"]),
                       optical_status=source["optical_status"], backend=manifest["backend"], fallback=manifest["fallback"])
+        if manifest["style"] == "product":
+            result.update(preset=manifest["preset"], denoise=manifest["denoise"])
         if source["mechanical"]:
             result["mechanical"] = {k: source["mechanical"][k] for k in ("status", "by_path", "fit_status")}
         if manifest["comparison"]:
