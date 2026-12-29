@@ -22,10 +22,10 @@ LINK = re.compile(r"`([a-z0-9-]+(?:/[a-z0-9-]+)*\.md)`")
 
 EN_TRIGGERS = ("lens design", "optical design", "optical layout", "optical path design", "ray tracing",
                "optical simulation", "from scratch", "beam expander", "gaussian beam", "mtf", "tolerance", "optimization",
-               "catalog parts", "optomechanical assembly", "receivers", "breadboards",
+               "catalog parts", "os mech", "optomechanical assembly", "receivers", "breadboards",
                "starting point", "prescription", "spatial light modulator", "slm", "lcos", "dmd")
 ZH_TRIGGERS = ("镜头设计", "从零设计", "光学设计", "光路设计", "光路仿真", "光学仿真", "初始结构", "空间光调制器",
-               "光机装配", "面包板", "观察屏")
+               "光机装配", "面包板", "观察屏", "挡光", "装配干涉")
 
 #: Route rows keyed by a linked page. Match the visible task label only, so a path such as
 #: tools/plot.md cannot stand in for a missing keyword. "trac" covers "trace" and "tracing".
@@ -38,6 +38,7 @@ ROW_KEYWORDS = {
                                          "面包板", "观察屏"),
     "tools/cad.md": ("cad", "step", "stl", "mount", "镜架"),
     "tools/barrel.md": ("barrel", "镜筒"),
+    "tools/mechanical.md": ("os mech", "clips", "fit", "挡光", "装配干涉"),
     "tools/edit.md": ("edit", "修改"),
     "tools/summary.md": ("trac", "spot", "光路仿真", "光线追迹", "光斑"),
     "tools/sweep.md": ("sweep", "tolerance", "sensitivity", "扫描", "公差"),
@@ -65,6 +66,8 @@ REQUESTS = (
     ("import this .zmx prescription", "tools/import-prescription.md"),
     ("place both receivers on the shared board", "guides/optomechanical-assembly.md"),
     ("把观察屏装到面包板上", "guides/optomechanical-assembly.md"),
+    ("use OS Mech to locate clips from a retainer", "tools/mechanical.md"),
+    ("检查遮光环是否挡光和装配干涉", "tools/mechanical.md"),
     ("trace my lens STEP file in its mount", "tools/cad.md"),
     ("put a barrel around my lens and see the vignetting", "tools/barrel.md"),
     ("tolerance analysis of my doublet", "tools/tolerance.md"),

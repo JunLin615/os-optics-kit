@@ -198,6 +198,17 @@ class RepositorySkillsTests(unittest.TestCase):
                     self.assertIn(f"`{path}`", guide.read_text(encoding="utf-8"))
                     self.assertEqual((entry / path).read_bytes(), (ROOT / skills.ENTRY_DIR / path).read_bytes())
 
+    def test_solid_check_route_survives_selective_install(self):
+        with TempDir() as dest:
+            result = skills.install(dest, root=ROOT, only=["mechanical"])
+            self.assertEqual(result["references"], ["mechanical"])
+            entry = dest / skills.ENTRY_NAME
+            for page in ("SKILL.md", "contributed.md"):
+                self.assertIn("`tools/mechanical.md`", (entry / page).read_text(encoding="utf-8"))
+            tool = (entry / "tools" / "mechanical.md").read_text(encoding="utf-8")
+            self.assertIn("os-optics-kit mechanical check", tool)
+            self.assertIn("--allow-export", tool)
+
     def test_every_cli_tool_has_a_reference_within_budget(self):
         catalog, _problems = skills.collect(ROOT)
         by_name = {item["name"]: item for item in catalog["references"]}

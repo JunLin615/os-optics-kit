@@ -88,6 +88,11 @@ def _join(record: Record, branches: dict) -> Record:
         if len(matches) != 1:
             return Record(ray, [], "ambiguous_branch_point" if matches else "disconnected_branch")
         i = matches[0]
+        if "physical" in ray:
+            # The split point closes the parent's incoming leg and starts the child's outgoing leg.
+            # Either side can be a reference axis. Never inherit flags from a later parent segment.
+            before, after = parent.ray["physical"], ray["physical"]
+            ray["physical"] = before[:i] + [before[i] and after[0]] + after[1:]
         vertices = parent.vertices[:i] + vertices
         surfaces = parent.ray["surface_ids"][:i] + surfaces
         events = parent.ray.get("events", [])[:i] + events
@@ -127,8 +132,8 @@ def _indexed(paths: list) -> dict:
 
 
 def beam_records(doc: dict, metadata: dict, join: bool):
-    if (doc["schema_version"], doc["length_unit"], doc["frame"]) != ("2.0", "mm", "DESIGN"):
-        raise ValueError("expected opensci.ray_data 2.0 in DESIGN mm")
+    if doc["schema_version"] not in ("2.0", "2.1") or (doc["length_unit"], doc["frame"]) != ("mm", "DESIGN"):
+        raise ValueError("expected opensci.ray_data 2.0 or 2.1 in DESIGN mm")
     recording = doc.get("recording", "full")
     if recording not in ("full", "summary"):
         raise ValueError("unknown ray recording level")
@@ -172,12 +177,19 @@ def beam_records(doc: dict, metadata: dict, join: bool):
                 id=f"{pid}/{k}", path_id=pid, parent_path_id=path["parent_path_id"], ray_index=k,
                 source_id=path["source_id"], wavelength_nm=path["wavelength_nm"], surface_ids=surfaces,
                 termination=path["termination"], counted=None,
-                **fields(path, "termination_surface_id", "source_component_id", "spectral_index"),
+                **fields(path, "termination_surface_id", "source_component_id", "spectral_index",
+                         "branch_kind", "branch_surface_id"),
                 **fields(sample, "launch_offset", "ring_index", "ring_position_index", "end", "end_surface_id",
                          "next_surface_id", "counted_with_chief"),
             )
             if k:
                 _beam_termination(ray, surfaces)
+            elif doc["schema_version"] == "2.1":
+                physical = sample.get("physical")
+                if (not isinstance(physical, list) or len(physical) != len(points)
+                        or any(not isinstance(flag, bool) for flag in physical)):
+                    raise ValueError(f"expected one physical flag per chief point at {pid}")
+                ray["physical"] = physical
             reason = "not_followed" if sample.get("end") == "NOT_FOLLOWED" else None
             branches[pid, k] = Record(ray, points, reason, opl, departures)
     for record in branches.values():
