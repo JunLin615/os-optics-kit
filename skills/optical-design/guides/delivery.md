@@ -17,6 +17,7 @@ kind: guide
 
 ## When not to use
 
+- For physical receivers, mounts and breadboards use `guides/optomechanical-assembly.md`.
 - An ordinary milestone or one successful design can use the marks in `tools/node/solutions.md`.
 - Use `tools/study/budget.md` for the worker-equivalent ledger of a standalone study.
 

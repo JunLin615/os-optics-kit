@@ -1,6 +1,6 @@
 ---
 name: delivery-depth
-description: Choose how deep a design goes from the user's intent - requirements, assumptions and optional extras kept apart; stop when the requested outcome is supported.
+description: Match delivery depth to user intent and separate assumptions from requirements.
 version: 0.3.1
 command: none
 requires: none
@@ -11,13 +11,15 @@ kind: workflow
 
 ## When to use
 
-- At intake, when the user changes direction, on evidence of a material risk, and when a usable design is ready.
+- At intake, a change of direction, material risk or delivery.
 
 ## When not to use
 
 - Who does the work and how far you lead: `tools/mode.md`, `workflows/design-team.md`.
 
 ## Inputs
+
+For a bench, plan each endpoint early (`guides/optomechanical-assembly/receivers.md`). Assemble only on request.
 
 **Intake.** Keep the user's request in their words. Separate (1) their explicit requirements, (2) the engineering
 assumptions the work needs (input beam, aperture) and (3) your own optional improvements. Criteria you

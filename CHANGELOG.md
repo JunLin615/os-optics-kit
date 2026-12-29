@@ -12,6 +12,8 @@ that are not in a release yet come first, under "Unreleased".
 - `os-optics-kit optical-paths` exports finite DESIGN-frame ray segments with the assembly transform,
   branch and pupil evidence, selected surface history and exclusions. It reads ray data, system pupil traces
   or sampled light crossings, and can trace direct launches through a Project.
+- The optical-design skill guides bench assembly from optical endpoints to mounted receivers, shared-board
+  support choices, collision and opening checks, and a replayable Viewer handoff.
 - `os-optics-kit export agf PROJECT --out DIR` writes the glasses a Project declares as an AGF glass catalog (`glasses.agf`):
   a Schott, Sellmeier (up to three terms) or Herzberger law on air wavelengths relative to air at 20 °C, with its band, a
   Schott dn/dT and internal transmittance rows, read back by the Engine's AGF reader and compared before the file is kept. A

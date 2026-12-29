@@ -177,6 +177,27 @@ class RepositorySkillsTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (ROOT / "skills").iterdir() if not p.name.startswith(".")),
                          [skills.ENTRY_NAME])
 
+    def test_assembly_handoff_survives_a_clean_selective_install(self):
+        with TempDir() as dest:
+            name = "optomechanical-assembly"
+            result = skills.install(dest, root=ROOT, only=[name])
+            self.assertEqual(result["references"], [name])
+            entry = dest / skills.ENTRY_NAME
+            guide = entry / "guides" / f"{name}.md"
+            installed = json.loads((entry / skills.INSTALL_INDEX).read_text(encoding="utf-8"))
+            reference, = installed["references"]
+            self.assertEqual(reference["name"], name)
+            self.assertEqual(reference["path"], guide.relative_to(entry).as_posix())
+            self.assertEqual(reference["sha256"], sha(guide.read_bytes()))
+            for page in ("SKILL.md", "commands.md"):
+                self.assertIn(f"`guides/{name}.md`", (entry / page).read_text(encoding="utf-8"))
+            pages = [f"guides/{name}/{topic}.md" for topic in ("board", "receivers", "replan", "verification")]
+            self.assertEqual(reference["pages"], pages)
+            for path in pages:
+                with self.subTest(path=path):
+                    self.assertIn(f"`{path}`", guide.read_text(encoding="utf-8"))
+                    self.assertEqual((entry / path).read_bytes(), (ROOT / skills.ENTRY_DIR / path).read_bytes())
+
     def test_every_cli_tool_has_a_reference_within_budget(self):
         catalog, _problems = skills.collect(ROOT)
         by_name = {item["name"]: item for item in catalog["references"]}
