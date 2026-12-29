@@ -120,6 +120,39 @@ def test_only_stitched_legs_must_agree_with_their_own_departures():
     assert optical_paths(doc, **ARGS, join=False)["path_ids"] == ["early/0", "late/0"]
 
 
+def test_physical_chief_flags_apply_only_to_joined_steps(tmp_path, capsys):
+    start, a, b, c = [0, 0, -1], [0, 0, 0], [0, 0, 1], [0, 0, 2]
+    root = path("p", [start, a, b], [None, "A", "B"], [0, 1, 2])
+    early = path("early", [a, c], ["A", "out"], [1, 3], "p")
+    late = path("late", [b, c], ["B", "out"], [2, 3], "p")
+    beside = path("beside", [a, c], ["A", "out"], [1, 3], "p")
+    beside.update(branch_kind="BESIDE", branch_surface_id="A")
+    doc = dict(beam(root, early, late, beside), schema_version="2.1")
+    for item in doc["paths"]:
+        chief = item["chief"]
+        chief["physical"] = [True] * len(chief["points_mm"])
+        chief["directions"] = [[0, 0, 1]] * len(chief["points_mm"])
+    root["chief"]["physical"][-1] = False
+    beside["chief"]["physical"] = [False, False]
+    pkt = optical_paths(doc, **ARGS)
+    assert pkt == run(tmp_path, capsys, doc)
+    assert pkt["path_ids"] == ["early/0"]
+    assert pkt["metadata"]["rays"]["early/0"]["physical"] == [True, True, True]
+    assert pkt["metadata"]["coverage"]["by_reason"] == {"nonphysical_chief": 3}
+    assert {r["id"]: r["first_nonphysical_point"] for r in pkt["metadata"]["excluded"]} == {
+        "p/0": 2, "late/0": 2, "beside/0": 1}
+    assert optical_paths(doc, **ARGS, join=False)["path_ids"] == ["early/0", "late/0"]
+
+
+@pytest.mark.parametrize("flags", [None, [True], [True, 1]])
+def test_physical_chief_flags_cannot_be_missing_or_misaligned(flags):
+    root = path("p", [[0, 0, 0], [0, 0, 1]], [None, "A"], [0, 1])
+    if flags is not None:
+        root["chief"]["physical"] = flags
+    with pytest.raises(ValueError, match="physical flag"):
+        optical_paths(dict(beam(root), schema_version="2.1"), **ARGS)
+
+
 @pytest.mark.parametrize("offset, detected, stopped", [(0.6, 66, 31), (1.2, 25, 71)])
 def test_shifted_stop_clips_individual_pupils_and_can_replace_the_chief(offset, detected, stopped, tmp_path, capsys):
     engine = pytest.importorskip("os_optics.local")

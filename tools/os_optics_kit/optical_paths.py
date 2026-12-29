@@ -68,6 +68,11 @@ def _selection(row: Record, options: dict, meta: dict) -> str | None:
                 ray.update(segment=i, departure=direction,
                            direction_residual_mm=residual if math.isfinite(residual) else None)
                 return "direction_mismatch"
+    # A reference axis may be perfectly straight. Exclude the whole path rather than
+    # attributing its termination or downstream surface history to a truncated chief.
+    if False in ray.get("physical", ()):
+        ray["first_nonphysical_point"] = ray["physical"].index(False)
+        return "nonphysical_chief"
     if target:
         hit = "observation/" + target
         if hit not in surfaces or (meta["kind"] == "trace_system_pupil" and ray["counted"] is None):
