@@ -29,9 +29,9 @@
   "run": {
     "catalog": null,
     "engine": "0.19.0",
-    "engine_input_hash": "21c8b514625134fd86189a313140e46e23b59befbeb9fb4e63abd57ca0def776",
+    "engine_input_hash": "37a24506fb20603e703ba36095a250a7d823b1355974555941bc67566c85fc91",
     "project_hash": "3ceaedd40671b93d34ef73dd4e6de708e48fc8e8e5881a577a18ca8dbe021216",
-    "scene_content_hash": "98339aa0d3cf46c3ecff6c7f8d1f2729fc4163a3388fa8861c0feffe43480f6c"
+    "scene_content_hash": "7098821ca252f46a3205bfbe2af72a3dc7408e4170d2d1d616be4cc75ef985cc"
   },
   "schema": "os-optics-kit.case-images",
   "schema_version": 1
