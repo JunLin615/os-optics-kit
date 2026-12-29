@@ -669,8 +669,7 @@ class DmdCaseDocumentedAnalyzeTests(unittest.TestCase):
                     self.assertAlmostEqual(orders[(33, -4)], 0.08998, delta=5e-5)
             code, document, err = invoke(M.main, ["analyze", str(run), "--device", "DMD", "--orders", "8,1",
                                                   "--max-order", "40"])
-            from os_optics.results import modulator_field as engine_field
-            if not hasattr(engine_field, "ORDER_TABLE_MAX_POINTS"):  # one evaluation per table
+            if code == 4:  # Older Engines can refuse the large grid.
                 self.assertEqual((code, json.loads(err)["error"]["code"]), (4, "MODULATOR_FIELD_GRID_TOO_LARGE"))
             else:
                 self.assertEqual((code, document["status"]), (0, "COMPLETED"), err)

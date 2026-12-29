@@ -173,12 +173,12 @@ class GuidanceProvenanceTests(unittest.TestCase):
             return " ".join((SKILL / path).read_text(encoding="utf-8").split())
 
         team = page("workflows/design-team.md")
-        self.assertIn("While a requirement of the user is unmet and they have not stopped or redirected the task",
+        self.assertIn("While user requirements remain unmet and the user has neither stopped nor redirected work",
                       team)
-        self.assertIn("Your own criteria do not hold up delivery (`workflows/delivery-depth.md`)", team)
+        self.assertIn("Your criteria cannot delay delivery (`workflows/delivery-depth.md`)", team)
         self.assertNotIn("never stop", team)
         self.assertNotIn("endless", team)
-        self.assertIn("the user's words are never rewritten", team)
+        self.assertIn("Record the user's words verbatim", team)
         # kit#216 acceptance (S3): a criterion the agent proposed is fixed before results; a revision is reported
         depth = page("workflows/delivery-depth.md")
         self.assertIn("fix each, with its basis, before you judge results", depth)
