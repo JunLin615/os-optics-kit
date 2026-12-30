@@ -80,6 +80,20 @@ append-only journal:
 - **Tactical commander**: carries out one mandate autonomously with the kit's tools and leaves handoff notes.
 - **Secretary**: organises records, handoffs and helper succession within the lead's authority; decides no strategy.
 
+## Choosing parallel work
+
+The lead can handle a simple request alone. At launch, on resume and when strategy changes, compare the
+value of independent optical starts, layouts and physical assumptions with the cost of pursuing them.
+For a beam expander, separate commanders could explore Galilean and Keplerian layouts in parallel.
+Give each its own solution and records. Keep each prescription, scripts, solves and candidate history
+together through tuning. Research and reviews alone leave the design work unassigned.
+
+Read available helper slots, CPU, memory, load, running jobs, model limits and user budget where known.
+When compute is busy, prepare designs concurrently and stagger solves. With few slots, prioritise the
+most informative route. Proceed with available evidence if capacity is unknown. As results arrive, work
+stalls or capacity changes, expand, pause or replace work without waiting for all routes. Use reviews,
+secretaries and further delegation when useful.
+
 ## Briefs
 
 `team brief ROLE [--task NAME]` and `team review start optical|mission` write the starting prompt for a fresh

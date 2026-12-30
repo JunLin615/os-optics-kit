@@ -1,9 +1,8 @@
 # design-team: on your host
 
-The kit writes the briefs and keeps the record; the host decides how a helper starts and what it may touch. Use the
-strongest option your host offers and report which one.
-
-In OS Optics Agent, the Design mode setting in the workbench header is the user's `os-optics-kit mode`.
+Use the host's actual limits. In OS Optics Agent read `list_agents` (`running`, `limit`) and Design mode
+(`os-optics-kit mode`). In controlled trials use `team_status` where provided. Elsewhere use available equivalents. With few slots, prioritise valuable mandates.
+Unknown capacity need not delay useful work. Free slots do not imply spare compute.
 
 ## Starting a helper
 
@@ -17,8 +16,7 @@ A helper that records designs gets its own solution (`workflows/design-tree/para
 it calls the `requirement` tool, action `solution`; elsewhere `node solution start NAME`, and pass it the name
 returned.
 
-A review's independence comes from the reviewer not seeing your reasoning. The brief already withholds the team's
-criteria and views for stage one; an inherited context would undo that.
+An inherited conversation can expose reasoning withheld from a fresh reviewer.
 
 ## Limiting what a helper may do
 

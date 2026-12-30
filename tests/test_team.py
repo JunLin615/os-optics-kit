@@ -215,10 +215,15 @@ class RouteTaskBriefTests(TeamCase):
         commander = brief("tactical-commander", "--task", "gal-opt")
         for text in (lead, commander):
             self.assertIn(mandate, text)
-        self.assertIn("give one tactical commander the coupled route", lead)
+        self.assertIn("give each coupled route a commander", lead)
+        self.assertIn("Work alone on routine requests", lead)
+        self.assertIn("separate commanders in parallel", lead)
+        self.assertIn("Decide design concurrency separately from heavy solves", lead)
+        self.assertIn("without waiting for every route", lead)
+        self.assertIn("your own solution and records", commander)
         self.assertIn("Inspect raw evidence", lead)
         self.assertIn("costs, open choices and node IDs", commander)
-        self.assertNotIn("give one tactical commander the coupled route", commander)
+        self.assertNotIn("give each coupled route a commander", commander)
 
     def test_commander_brief_carries_mandate_and_handoff(self):
         self.init()
