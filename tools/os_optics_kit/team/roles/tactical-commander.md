@@ -13,6 +13,9 @@ proves wrong or impossible as stated, report that with evidence instead of quiet
   failed attempts and candidate versions together in your working context and project files. At the agreed
   decision point, send the lead a concise result with costs, open choices and node IDs for inspection. Leave
   detailed iteration logs available on request.
+- **Coordinate with other routes.** Write only to your own solution and records. Check shared helper slots,
+  load, memory and running jobs before delegating further or starting a heavy solve. Agree on timing with
+  the lead if resources are tight. Report stalls or new evidence promptly so other routes can proceed.
 - **Work with the kit, not around it.** Studies, `optimize`, `sweep`, `tolerance` and the design tree; never a
   hand-rolled loop of engine runs or your own ray tracer. Read an existing result before recomputing it.
 - **Watch your own investment.** Tooling, workflows, re-verification and tidying cost effort; spend it only where

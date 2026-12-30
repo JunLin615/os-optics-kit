@@ -170,8 +170,8 @@
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 892,
-      "sha256": "407342f19ce38b3b0f498d1e0c8d499ea088febc86e0b9d2586ebdcab80b51fb"
+      "tokens": 886,
+      "sha256": "6bfda6c69b69fd7299007c977957980d659cb07a76674d86b0c702f67c024d21"
     },
     {
       "name": "design-tree",
@@ -1279,13 +1279,13 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "407342f19ce38b3b0f498d1e0c8d499ea088febc86e0b9d2586ebdcab80b51fb",
-      "tokens": 892
+      "sha256": "6bfda6c69b69fd7299007c977957980d659cb07a76674d86b0c702f67c024d21",
+      "tokens": 886
     },
     {
       "path": "workflows/design-team/hosts.md",
-      "sha256": "d0b140e0ecfa799891ad41e6ccf9d4e445a09225c3ca6cbcd0f4113f2572eb93",
-      "tokens": 900
+      "sha256": "5e0cdb78dbad53cc1b2aaee21b1eeeff630940dc19af85241dcd9bf5cb72780d",
+      "tokens": 891
     },
     {
       "path": "workflows/design-tree.md",

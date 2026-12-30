@@ -13,7 +13,7 @@ Follow `farema.effective` in `os-optics-kit mode`. Skip for `off` or `convention
 
 ## When to use
 
-- Hard, multi-route or long designs, including short tasks growing into repeated optimisation.
+- Complex designs or repeated optimisation.
 - Resume with `team status` and `team brief lead`.
 
 ## When not to use
@@ -24,16 +24,20 @@ Follow `farema.effective` in `os-optics-kit mode`. Skip for `off` or `convention
 ## Inputs
 
 **Lead.** Record the user's words verbatim (`team init --brief FILE`), then changes
-(`ledger add user-change TEXT --source WHERE`). Revise your own criteria, assumptions and strategy as depth
-changes (`ledger add criterion ... --supersedes ID`). Never rewrite the request.
+(`ledger add user-change TEXT --source WHERE`). Revise criteria as needed
+(`ledger add criterion ... --supersedes ID`). Never rewrite the request.
 
-**Assign the core work** at the start and when a short task grows. Check who edits prescriptions and reruns the
-solver. Research and reviews alone leave that work with you. Give one tactical commander the whole coupled route,
-including scripts, tuning, failures and candidate history.
+**Size the team** at launch, on resume and when plans change. Compare independent starts, structures and
+physical assumptions against the next best use of effort. Consider parallel mandates for promising routes.
+Research, calculations and reviews alone leave design with you. Keep coupled tuning with its commander
+(scripts, prescription, solves, failures and candidates). Use separate solutions and records per route.
 
-**Delegate** via `team task open NAME --mandate TEXT`. Specify the question, authority, budget and when to return
-for a decision. Give a fresh helper only the `prompt` from `team brief tactical-commander --task NAME`. It chooses
-methods and helpers, suggests extras and leaves `team task handoff` notes. Await completion without polling.
+Check host slots, CPU, memory, load, active jobs, model limits and user budget where known. Plan heavy solves
+separately. On stalls, results or capacity changes, add, pause, replace or stagger work as useful.
+
+**Delegate** via `team task open NAME --mandate TEXT`. Set scope, budget, authority and return point.
+Give a fresh helper only the `prompt` from `team brief tactical-commander --task NAME`. It chooses methods and helpers.
+Use `team task handoff` for succession. Act on returns as they arrive.
 Ask for key results, costs, open decisions and node IDs. Use `node status` and raw evidence to reject candidates
 or redirect effort. Close settled tasks and routes.
 
@@ -41,11 +45,11 @@ or redirect effort. Close settled tasks and routes.
 user has neither stopped nor redirected work, keep exploring new starts and structures. Vary effort. Stopping a
 route does not prove infeasibility. Your criteria cannot delay delivery (`workflows/delivery-depth.md`).
 
-**Review** as work grows. Use `team review start optical` (`workflows/optical-review.md`) or
+**Review** as needed. Use `team review start optical` (`workflows/optical-review.md`) or
 `team review start mission` (`workflows/mission-review.md`). Give a fresh helper only the `prompt`. Read its
 final.md and decide. Each review covers only the work present at its start.
 
-A secretary (`team brief secretary`) organises records, handoffs and succession. You decide strategy.
+Use a secretary for records as needed.
 
 Back facts with evidence. Label views and metrics (`--layer final|proxy|diagnostic`). See `guides/knowledge.md`.
 
@@ -54,8 +58,7 @@ See `workflows/design-team/hosts.md`. In autonomous mode decide, record assumpti
 ## Outputs
 
 - `.os-optics/team/` by the design tree: requirement, ledger, routes, tasks, reviews, briefs, skills.
-- A delivered design whose report cites node ids, keeps facts, views and open questions apart, and says what each
-  review covered.
+- Design report with node ids, facts, views, open questions and review scope.
 
 ## Minimal example
 
@@ -63,17 +66,16 @@ See `workflows/design-team/hosts.md`. In autonomous mode decide, record assumpti
 os-optics-kit team init --brief request.md
 os-optics-kit team task open gal-opt --mandate "Optimise Galilean WFE within 2 hours. Return best node and cost at target or limit."
 os-optics-kit team brief tactical-commander --task gal-opt
-os-optics-kit team review start optical --focus "is galilean worth more effort?"
 ```
 
 ## Limits
 
-- No quotas: how often to review, explore or delegate is your call.
+- No staffing or route quotas.
 - Isolation and permissions come from the host. Only a fresh helper's review, never yours, is independent
   (`tools/team/record.md`).
 
 ## Version
 
-Unreleased — delegate coupled optimisation.
+Unreleased — size parallel work by value and capacity.
 
 0.6.0: review coverage.
