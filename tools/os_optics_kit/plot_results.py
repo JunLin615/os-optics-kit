@@ -605,21 +605,23 @@ def draw_power(left, right, monitors, budget, style):
     highest = 0.0
     for index, monitor in enumerate(monitors):
         state, value = monitor["quantity_state"], monitor["total_power_W"]
-        if state == "BOUNDED" and value is None and monitor.get("power_upper_bound_W") is not None:
-            value = 0.0  # the plane receives between nothing and its upper bound
-        if state in ("KNOWN", "KNOWN_ZERO", "BOUNDED") and value is not None:
-            highest = max(highest, value, (state == "BOUNDED" and monitor.get("power_upper_bound_W")) or 0.0)
+        lower, upper = monitor.get("power_lower_bound_W"), monitor.get("power_upper_bound_W")
+        if state == "BOUNDED" and lower is None:
+            # Without a separate lower endpoint the traced power is the lower bound.
+            # An upper-only reading spans [0, upper] without supplying a nominal value.
+            lower = value if value is not None else (0.0 if upper is not None else None)
         if state in ("KNOWN", "KNOWN_ZERO") and value is not None:
+            highest = max(highest, value)
             left.bar(index, value, color=color, width=0.6, edgecolor="white")
-        elif state == "BOUNDED" and value is not None:
-            upper = monitor.get("power_upper_bound_W")
-            left.bar(index, value, color="none", hatch="//", edgecolor=color, width=0.6)
+        elif state == "BOUNDED" and lower is not None:
+            highest = max(highest, lower, upper or 0.0)
+            left.bar(index, lower, color="none", hatch="//", edgecolor=color, width=0.6)
             if upper is not None:
-                left.errorbar(index, value, yerr=[[0.0], [max(0.0, upper - value)]],
+                left.errorbar(index, lower, yerr=[[0.0], [max(0.0, upper - lower)]],
                               fmt="none", color=color, capsize=4)
             left.annotate(("bounded" if style.legacy else style.t("legend.bounded")) if upper is not None
                           else style.t("legend.lower_bound"),
-                          (index, value), xytext=(0, 4), textcoords="offset points", ha="center",
+                          (index, upper if upper is not None else lower), xytext=(0, 4), textcoords="offset points", ha="center",
                           fontsize=style.fs(7), zorder=4,
                           **({} if style.legacy or style.theme.background == "transparent" else
                              {"bbox": {"boxstyle": "round,pad=0.15", "facecolor": style.theme.colors["face"],
@@ -679,7 +681,8 @@ def plot_power(run_dir, *, out_dir=None, name="power_distribution", theme=None, 
             fig.tight_layout(rect=(0, 0.08, 1, 1))
         return {"out": finish(fig, out_dir, name, style, text, caption_text),
                 "observations": {m["observation_id"]: {key: m.get(key) for key in (
-                    "total_power_W", "quantity_state", "power_complete", "power_upper_bound_W")} for m in monitors},
+                    "total_power_W", "quantity_state", "power_complete", "power_lower_bound_W",
+                    "power_upper_bound_W")} for m in monitors},
                 "sinks_W": sinks, "conserved": budget.get("conserved")}
 
 

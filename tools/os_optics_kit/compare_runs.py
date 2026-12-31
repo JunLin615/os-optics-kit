@@ -16,7 +16,8 @@ What is compared, by ID:
 * targets: value, unit, status and value_kind per run, the difference to the reference run (first run, or
   --reference) when both have exact applicable values in the same unit (--value-use reported: any finite values;
   values_used counts the kinds per target); a target absent from a run is listed with "missing": true;
-* observation planes: received power (W) and number of arriving beams per run, missing planes listed;
+* observation planes: reported power (W), available bounds and number of arriving beams per run, missing planes listed.
+  Power bounds on target rows also describe the whole observation plane. A target may select only some beams;
 * inputs: every field of each run's project.json, keyed by object ID (pose:<id>.position_mm[0], source:<id>.<field>,
   binding:<id>.optical_sku / .catalog_version / .optical_model_id, component:<id>.<field>,
   observation:<id>.<field>, target:<id>.<field>, model:<id>.<path>, material:<id>.<path>, coating:<id>.<path>,
@@ -38,7 +39,8 @@ What is compared, by ID:
   when the study is;
 
 Writes DIR/compare.json (everything) and DIR/compare.csv (long format: section, id, field, unit, run, value,
-status, assessment, quantity_state, exact, power_complete, power_upper_bound_W, delta, reference) when --out is given. Stdout: one compact JSON document (at most eight runs and ten input
+status, assessment, quantity_state, exact, power_complete, power_lower_bound_W, power_upper_bound_W, delta,
+reference, integrity, observation_id, power_bounds_scope) when --out is given. Stdout: one compact JSON document (at most eight runs and ten input
 differences in full; the files hold everything). Exit 0 compared, 4 invalid input.
 """
 
@@ -245,6 +247,7 @@ def load_entry(label, run_dir, record, selected=None):
                                                          "arrival_count": m["arrival_count"], "status": m["status"],
                                                          "quantity_state": m["quantity_state"],
                                                          "power_complete": m["power_complete"],
+                                                         "power_lower_bound_W": m.get("power_lower_bound_W"),
                                                          "power_upper_bound_W": m.get("power_upper_bound_W")}
                                    for m in results.monitors()},
                   "elements": {}, "orders": {}})
@@ -360,7 +363,10 @@ def compare(paths, *, labels=None, reference=None, project=None, targets=None, v
             row.setdefault("metric", target["metric"])
             row.setdefault("unit", target["unit"])
             cell = {key: target.get(key) for key in ("value", "unit", "status", "assessment", "quantity_state",
-                                                       "applicability_issue_codes", "power_upper_bound_W", "power_complete")}
+                                                       "applicability_issue_codes", "observation_id", "power_complete",
+                                                       "power_lower_bound_W", "power_upper_bound_W", "power_bounds_scope")}
+            if target["metric"] == "power_W" and target.get("value_basis"):
+                cell["value_basis"] = target["value_basis"]
             kind = wc.target_value_use(target)["kind"]
             cell["exact"] = kind == "EXACT"
             cell["value_kind"] = kind
@@ -428,6 +434,9 @@ def csv_rows(document):
                          "delta": cell.get("delta"), "reference": document["reference"],
                          "assessment": cell.get("assessment"), "quantity_state": cell.get("quantity_state"),
                          "exact": cell.get("exact"), "power_complete": cell.get("power_complete"),
+                         "observation_id": cell.get("observation_id"),
+                         "power_bounds_scope": cell.get("power_bounds_scope"),
+                         "power_lower_bound_W": cell.get("power_lower_bound_W"),
                          "power_upper_bound_W": cell.get("power_upper_bound_W")})
     for row in document["observations"]:
         for label, cell in row["runs"].items():
@@ -435,6 +444,7 @@ def csv_rows(document):
                          "run": label, "value": cell.get("total_power_W"),
                          "status": "MISSING" if cell.get("missing") else cell.get("status"),
                          "quantity_state": cell.get("quantity_state"), "power_complete": cell.get("power_complete"),
+                         "observation_id": row["id"], "power_lower_bound_W": cell.get("power_lower_bound_W"),
                          "power_upper_bound_W": cell.get("power_upper_bound_W")})
     for diff in document["input_differences"]:
         for label, value in diff["values"].items():
@@ -449,7 +459,9 @@ def csv_rows(document):
     return rows
 
 
-CSV_COLUMNS = ["section", "id", "field", "unit", "run", "value", "status", "assessment", "quantity_state", "exact", "power_complete", "power_upper_bound_W", "delta", "reference", "integrity"]
+CSV_COLUMNS = ["section", "id", "field", "unit", "run", "value", "status", "assessment", "quantity_state",
+               "exact", "power_complete", "power_lower_bound_W", "power_upper_bound_W", "delta", "reference",
+               "integrity", "observation_id", "power_bounds_scope"]
 
 
 def write_outputs(document, out_dir):

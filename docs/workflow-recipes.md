@@ -469,10 +469,17 @@ bounds (a band on the curve, dashed lines on the heatmap colour bar) and every s
 outcome marker; samples without an exact value are hollow markers on a dotted line labelled
 "samples without an exact value" below the lowest value (the position carries no value), with
 their own legend entry, or a marked empty cell on the heatmap. `power` plots received
-power per plane and the power-ledger sinks. Solid bars are known powers; hatched
-bars are traced lower bounds, with an upper-bound whisker when available. An
-unknown quantity is labelled without substituting zero, and the JSON retains its
-null value and quantity state.
+power per plane and the power-ledger sinks. Solid bars show known powers. Hatched
+bars reach the lower bound, with a whisker to the upper bound when available.
+For bounded readings without a separate lower bound, the traced power is the
+lower endpoint. An upper-only interval starts at zero and leaves the reading null.
+Unknown powers are labelled without substituting zero.
+
+The plot JSON and run comparisons keep the reported `total_power_W` separate from
+`power_lower_bound_W` and `power_upper_bound_W`. On comparison target rows,
+`power_bounds_scope: "observation"` identifies bounds for the entire plane.
+A target can select a subset of beams and has its own value and assessment.
+
 `bars` and `histogram` take a small JSON file (`--help`). PNG + SVG go to
 `STUDY_DIR/plots/` or, for a run, `plots/` next to the run directory; the caption names
 the data file (sha256 prefix), Engine build and catalog release. Reports write

@@ -614,8 +614,11 @@ def targets_data(asset, ctx, theme):
                          "bounds": bounds[source_id].get(target_id) if not cell.get("missing") else None}
                 if reference is not None and "delta" in cell and source_id != reference:
                     entry["delta"] = cell["delta"]
-                if cell.get("power_upper_bound_W") is not None and row.get("metric") == "power_W":
-                    entry["power_upper_bound_W"] = cell["power_upper_bound_W"]
+                if row.get("metric") == "power_W":
+                    for key in ("observation_id", "power_bounds_scope", "power_lower_bound_W", "power_upper_bound_W",
+                                "value_basis"):
+                        if cell.get(key) is not None:
+                            entry[key] = cell[key]
                 entry["reference"] = source_id == reference
                 entries.append(entry)
             panels.append({"target": target_id, "metric": row.get("metric"), "unit": unit,

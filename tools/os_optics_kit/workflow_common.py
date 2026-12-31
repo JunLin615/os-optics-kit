@@ -1056,6 +1056,9 @@ def sample_from_summary(summary, selected=None):
         kept = {key: row.get(key) for key in ("id", "metric", "value", "unit", "status", "bounds", "observation_id",
                                                          "assessment", "quantity_state", "observation_power_state", "power_complete", "power_upper_bound_W",
                                                          "applicability_issue_codes")}
+        for key in ("power_lower_bound_W", "power_bounds_scope"):
+            if key in row:
+                kept[key] = row[key]
         for key in ("value_basis", "validity"):
             if row.get(key):
                 kept[key] = row[key]
@@ -1185,7 +1188,7 @@ def evaluator_differences(a, b, *, not_computed=()):
     ``validity``, ``applicability_issue_codes`` and ``issue_codes``, and the identity's ``project_hash``, ``input_hash``,
     ``engine_build_id`` and ``catalog_version``. Not compared, because they depend on the evaluator: the result
     hash, run directory, timing, the issues that are not warnings, the targets' plane power facts
-    (``observation_power_state``, ``power_complete``, ``power_upper_bound_W``) and ``execution.budgets`` beyond
+    (``observation_power_state``, ``power_complete``, ``power_lower_bound_W``, ``power_upper_bound_W``) and ``execution.budgets`` beyond
     the exhausted names; ``not_computed``: capabilities one of the two did not compute, so a budget only they
     exhausted is not compared either. When both records carry observation_power_states, compare every plane
     except where plane_bounds was skipped and the plane explicitly reports NOT_COMPUTED."""
