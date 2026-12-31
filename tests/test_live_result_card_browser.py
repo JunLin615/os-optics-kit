@@ -41,6 +41,19 @@ def _project(path: Path, case: str, targets) -> Path:
     return path
 
 
+def _unknown_loss_sheet(path: Path) -> Path:
+    """Keep the waist measurable while bulk loss is unknown, independently of a stock lens's catalog."""
+    doc = json.loads((vb.ROOT / "cases" / "cylindrical-light-sheet" / "project.json").read_text(encoding="utf-8"))
+    del doc["model_materials"][0]["absorption_coefficient_per_mm"]
+    doc["targets"] = [target for target in doc["targets"] if target["metric"] == "waist_radius_y_mm"]
+    # Use the plane where this case also records its pupil spot diagram.
+    doc["observations"] = [plane for plane in doc["observations"] if plane["observation_id"] == "nominal-focus"]
+    doc["targets"][0]["observation_id"] = "nominal-focus"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
 def _none(_targets):
     return []
 
@@ -69,16 +82,17 @@ def results(tmp_path_factory):
     channel = root / "channel"
     for case, title, source, targets in (
             ("wide", "Wide angle", "aspheric-lens", _none), ("asked", "Wide angle, asked", "aspheric-lens", list),
-            ("expander", "Expander", "beam-expander", list), ("lens", "Lens", "detector-measurements", _none),
+            ("sheet", "Light sheet", None, None), ("lens", "Lens", "detector-measurements", _none),
             ("lens", "Lens", "detector-measurements", _partly), ("lens", "Lens", "detector-measurements", list)):
         n = len(list(root.glob("w*")))
-        vb._live_run(channel, _project(root / f"w{n}" / "project.json", source, targets), root / f"run{n}",
-                     case=case, case_title=title)
+        path = root / f"w{n}" / "project.json"
+        project = _unknown_loss_sheet(path) if source is None else _project(path, source, targets)
+        vb._live_run(channel, project, root / f"run{n}", case=case, case_title=title)
     with vb._live_server(channel) as server, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
         try:
             page, errors = vb._live_page(browser, server.url + "?camera=wide")
-            vb._wait_atts(page, "['wide/1', 'asked/1', 'expander/1', 'lens/1', 'lens/2', 'lens/3']"
+            vb._wait_atts(page, "['wide/1', 'asked/1', 'sheet/1', 'lens/1', 'lens/2', 'lens/3']"
                                 ".every(k => L.isCurrent(A[k]) && A[k].landed)")
             yield page, channel, root
             assert not errors, errors
@@ -120,15 +134,28 @@ def test_the_model_scope_is_its_own_notice_and_the_light_stays(results):
     card = _pinned(page, "asked/1")
     assert (card["count"], card["none"], card["tone"], card["model"]) == ("6/9", None, unmet, OUTSIDE), card
     # met targets do not settle what the Engine left open, nor the reverse
-    card = _pinned(page, "expander/1")
+    card = _pinned(page, "sheet/1")
     assert (card["count"], card["tone"], card["model"]) == ("1/1", met, "Engine status: undetermined"), card
     page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
     try:
-        assert _pinned(page, "expander/1")["model"] == "引擎状态：待定"
+        assert _pinned(page, "sheet/1")["model"] == "引擎状态：待定"
         card = _pinned(page, "wide/1")
         assert (card["none"], card["model"]) == ("计算完成 · 未设验收目标", "超出模型适用范围"), card
     finally:
         page.evaluate("() => window.OSOPrefs.locale.set('en')")
+
+
+def test_result_total_relabels_its_qualification_with_the_rest_of_the_page(results):
+    page, _channel, _root = results
+    _pinned(page, "sheet/1")
+    # Read the summary in the same turn, before the next periodic statistics refresh.
+    for lang, status in (("zh-CN", "引擎状态：待定"), ("en", "Engine status: undetermined")):
+        title, spoken = page.evaluate("""lang => {
+          window.OSOPrefs.locale.set(lang);
+          const total = document.querySelector('.n-met b');
+          return [total.title, total.getAttribute('aria-label')];
+        }""", lang)
+        assert status in title and status in spoken
 
 
 def test_every_short_mark_without_targets_is_neutral(results):
@@ -182,7 +209,7 @@ def test_a_count_the_engine_qualifies_does_not_read_as_a_plain_pass(results):
         try:
             page.wait_for_function("t => Array.from(document.querySelectorAll('.recent .rrow')).some(r => r.title.includes(t))", arg=undetermined, timeout=5000)
             plain = page.evaluate(_NOTED_JS, "Lens")["marks"]
-            for name, count, words in (("Expander", "1/1", undetermined), ("Wide angle, asked", "6/9", outside)):
+            for name, count, words in (("Light sheet", "1/1", undetermined), ("Wide angle, asked", "6/9", outside)):
                 got = page.evaluate(_NOTED_JS, name)
                 assert got["widens"] == 0, (lang, got)
                 for place in ("tab", "row", "recent"):
@@ -197,7 +224,7 @@ def test_a_count_the_engine_qualifies_does_not_read_as_a_plain_pass(results):
         finally:
             page.evaluate("() => window.OSOPrefs.locale.set('en')")
     # the version tree of the case
-    page.evaluate("() => window.__live.hold('expander')")
+    page.evaluate("() => window.__live.hold('sheet')")
     page.evaluate("() => document.querySelector('.tab.on').closest('.tabw').querySelector('.vt-toggle').click()")
     page.wait_for_function("() => document.querySelectorAll('#vtree .vt-row').length === 1", timeout=5000)
     tree = page.evaluate("""() => ['.vt-score', '.vt-att'].map(s => { const e = document.querySelector('#vtree ' + s);
