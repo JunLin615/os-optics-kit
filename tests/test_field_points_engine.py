@@ -133,6 +133,51 @@ class ImageHeightsAndConjugates(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.__exit__(None, None, None)
 
+    def test_unbounded_plane_keeps_the_stop_and_replays_the_field_points(self):
+        project = stop_project((0.0, 0.0))
+        plane = project["observations"][0]
+        del plane["aperture"]
+        for name in ("omitted", "null"):
+            with self.subTest(name):
+                if name == "null":
+                    plane["aperture"] = None
+                path = self.base / f"{name}.json"
+                data = json.dumps(project).encode()
+                path.write_bytes(data)
+                out = self.base / name
+                code, summary, err = invoke(fp.main, [str(path), "--plane", "focus", "--angles-deg", "0,2",
+                                                      "--source", "AXIS", "--out", str(out)])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(summary["counts"]["evaluated"], 2)
+                self.assertFalse(summary["plane_widened"])
+                self.assertEqual(path.read_bytes(), data)
+                report = json.loads((out / "field-points.json").read_bytes())
+                evaluated = json.loads((out / "evaluated-project.json").read_bytes())
+                self.assertEqual(evaluated["observations"], project["observations"])
+                self.assertEqual(evaluated["optical_models"], project["optical_models"])
+                for record in (report["plane"], report["evaluated"]["derivation"]["plane"]):
+                    self.assertIsNone(record["aperture_declared"])
+                    self.assertIsNone(record["aperture_evaluated"])
+                    self.assertFalse(record["widened"])
+                replay = self.session.evaluate(evaluated, outputs=("readings",)).results().monitor("focus")
+                hits = {a["beam"]["path_id"]: list(a["uv_mm"]) for a in replay["arrivals"]}
+                for point in report["points"]:
+                    ray = point["chief_ray"]
+                    self.assertEqual((point["status"], ray["aim"]), ("EVALUATED", "AIMED"))
+                    self.assertTrue(ray["within_declared_aperture"])
+                    self.assertEqual(ray["image_point_uv_mm"], hits[ray["path_id"]])
+
+    def test_malformed_plane_apertures_are_refused_by_the_engine(self):
+        project = stop_project((0.0, 0.0))
+        path = self.base / "invalid.json"
+        for aperture in ({}, {"shape": "circle"}):
+            with self.subTest(aperture=aperture):
+                project["observations"][0]["aperture"] = aperture
+                path.write_text(json.dumps(project), encoding="utf-8")
+                with self.assertRaises(fp.FieldPointsError) as caught:
+                    fp.read_input(path)
+                self.assertEqual(caught.exception.code, "PROJECT_REFUSED")
+
     def test_an_image_height_is_solved_to_its_tolerance(self):
         report = fp.run(_request(kind="IMAGE_HEIGHT", values=[0.0, 8.0], mtf_frequencies=None, launch_grid=None,
                                  imaging_request=None), self.base / "h", session=self.session)

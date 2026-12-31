@@ -153,9 +153,11 @@ configurations: in a lens Project configurations are design states.
   lost (`NO_ARRIVAL`, `CHIEF_RAY_PATH_DIFFERS`) and `message` gives the largest
   height reached with its angle or object height. An on-axis point is always traced
   (a requested zero, or `FP_AXIS`).
-- **Plane aperture**: while aiming, the plane's active area is widened so every hit
-  point is read; the evaluated Project keeps the declared aperture unless a point
-  would fall outside it, and then widens it (pose unchanged, `plane.widened`).
+- **Plane aperture**. An omitted or null aperture leaves the plane unbounded during
+  aiming and evaluation. Both aperture fields in the report are then `null`, and
+  every hit is within the active area. For a bounded plane, aiming temporarily widens
+  the active area. The evaluated Project widens it only if needed to hold the field
+  points (`plane.widened`), keeping the pose unchanged.
   `within_declared_aperture` says, per point, whether the declared plane holds it.
 - **Trace budget**: the input's compute budget was set for its own sources. When the
   field points' chief-ray paths need more, the evaluated Project raises `max_paths`

@@ -408,7 +408,9 @@ def execution_of(evaluation: Any) -> dict:
     return dict(outcome.get("execution") or {})
 
 
-def _working_aperture(declared: dict) -> dict:
+def _working_aperture(declared: dict | None) -> dict | None:
+    if declared is None or declared == {}:
+        return None
     return {"shape": "circle", "radius_mm": WORKING_APERTURE_MM, "center_offset_mm": [0.0, 0.0],
             "obstruction_radius_mm": 0.0} if declared.get("shape") != "rectangle" else {
         "shape": "rectangle", "half_width_mm": WORKING_APERTURE_MM, "half_height_mm": WORKING_APERTURE_MM,
@@ -1134,15 +1136,16 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
     pattern_dir = Path(request.project).parent
     session = session or EvaluationSession(pattern_dir=pattern_dir)
     # the reference alone, on the working plane: the plane's frame, the scene's aperture stops, the reference chief ray
-    declared_aperture = copy.deepcopy(plane.get("aperture") or {})
+    declared_aperture = plane.get("aperture")
     working = _working_aperture(declared_aperture)
     reference_doc = copy.deepcopy(base)
     reference_doc["targets"] = []
     reference_doc["components"] = [c for c in base.get("components") or [] if c.get("optical_role") != "source"
                                    or c.get("instance_id") == reference["instance_id"]]
-    for observation in reference_doc.get("observations") or []:
-        if observation.get("observation_id") == request.plane:
-            observation["aperture"] = working
+    if working is not None:
+        for observation in reference_doc.get("observations") or []:
+            if observation.get("observation_id") == request.plane:
+                observation["aperture"] = working
     first = _evaluate(session, reference_doc, ("readings", "view"))
     limits = (execution_of(first).get("budgets") or {}).get("limits") or {}
     results = first.results()
@@ -1423,7 +1426,7 @@ def _spectrum(model: dict, lines: list[dict]) -> dict:
 
 
 def _derivation(base: dict, reference: dict, points: Sequence[Point], lines: list[dict], evaluated: dict,
-                request: Request, declared: dict, widened: dict | None, identity: dict) -> dict:
+                request: Request, declared: dict | None, widened: dict | None, identity: dict) -> dict:
     parts = {c.get("instance_id"): c.get("custom_part") for c in evaluated["components"]}
     return {"from": {"sha256": identity["sha256"], "configuration_id": request.configuration},
             "flattened_configuration": request.configuration,
