@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from os_optics_kit import cli
-from os_optics_kit.observation import ObservationCache, evaluate, from_evaluation, from_run, load_evidence, plan
+from os_optics_kit.observation import ObservationCache, evaluate, example, from_evaluation, from_run, load_evidence, plan
 from os_optics_kit.observation.arrays import build_array
 from os_optics_kit.observation.search import compare
 from tests.test_observation_workflow import _request, _supports_history
@@ -187,6 +187,46 @@ class NativeTests(unittest.TestCase):
 
 @unittest.skipUnless(_supports_history(), "requires Engine optional sample history")
 class HistoryTests(unittest.TestCase):
+    def test_prior_filter_weights_only_the_destination_and_does_not_require_other_checks(self):
+        request = _request("flux", _flux("prior", via={"plane": "before"}),
+                           _flux("small", via={"plane": "before", "select": {"region_mm": [-1, -1, 1, 1]}}),
+                           _flux("later", plane="before", via={"plane": "IMG"}),
+                           _flux("absent", via={"plane": "absent"}))
+        request["array"]["monitors"] = [{"id": "before", "center_mm": [0, 0, -2], "size_mm": [100, 100]}]
+        self.assertEqual(plan(request)["planes"], ["IMG", "before"])
+        self.assertEqual(plan(request)["record"]["detail"], "crossings")
+        with TempDir() as tmp:
+            path = tmp / "both.json"
+            r = evaluate(request, save=path)
+            self.assertEqual(r["cost"]["traces"], 1)
+            c = r["checks"]
+            self.assertEqual(c["absent"]["status"], "unavailable")
+            self.assertEqual(c["prior"]["status"], "ok", c["prior"])
+            self.assertEqual(c["prior"]["coverage"]["via"]["unresolved"], 0)
+            self.assertGreater(c["prior"]["result"]["power_W"], 0)
+            self.assertLessEqual(c["prior"]["result"]["power_W"], c["flux"]["result"]["power_W"])
+            self.assertLess(c["small"]["result"]["power_W"], c["prior"]["result"]["power_W"])
+            self.assertEqual(c["later"]["result"]["power_W"], 0)
+            rr = evaluate({"artifact": path, "plane": "IMG", "checks": request["checks"]})
+            self.assertEqual(rr["checks"], c)
+            self.assertEqual(rr["cost"]["traces"], 0)
+        partial = evaluate(dict(request, budget={"max_crossings": 1}))
+        self.assertEqual(partial["checks"]["prior"]["decision"]["state"], "undecided")
+        no_history = evaluate(dict(request, record="none"))
+        self.assertEqual(no_history["checks"]["prior"]["status"], "unavailable")
+        self.assertEqual(no_history["checks"]["flux"]["status"], "ok")
+
+    def test_photometry_example_normalizes_total_and_selected_powers(self):
+        import math
+
+        r = evaluate(example("photometry"))
+        v = r["checks"]["views"]["result"]["views"][0]
+        self.assertGreater(v["main_power_W"], 0)
+        extent = 4e-6 * math.pi * math.sin(math.radians(35)) ** 2
+        for prefix in ("", "main_"):
+            self.assertAlmostEqual(v[prefix + "power_W"] * 683 / extent,
+                                   v["photometry"][prefix + "luminance_cd_m2"])
+
     def test_uncounted_only_does_not_apply_default_first_and_invalid_ids_are_not_zero(self):
         r = evaluate(_request(
             _flux("outside", select={"counted": False}),

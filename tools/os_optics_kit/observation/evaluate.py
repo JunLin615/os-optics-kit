@@ -126,9 +126,12 @@ def _applicability(kind, result, coverage, evidence):
     """Distinguish completeness of a requested quantity from success of the numerical routine."""
     if kind == "placement":
         return "supported"
-    if coverage.get("power_out_of_scope") or result.get("quantity_state") == "OUT_OF_MODEL_SCOPE":
+    via = coverage.get("via", {})
+    upstream = via.get("upstream_coverage", {})
+    if (coverage.get("power_out_of_scope") or upstream.get("power_out_of_scope")
+            or result.get("quantity_state") == "OUT_OF_MODEL_SCOPE"):
         return "out_of_scope"
-    if coverage.get("unresolved_crossings"):
+    if coverage.get("unresolved_crossings") or via.get("unresolved") or upstream.get("unresolved_crossings"):
         return "partial"
     if kind == "power" and (result.get("bounds_issue") or result.get("quantity_state") not in ("KNOWN", "KNOWN_ZERO")):
         return "partial"

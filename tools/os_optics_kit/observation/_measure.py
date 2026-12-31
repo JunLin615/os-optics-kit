@@ -142,6 +142,47 @@ def _measure(rows, item, frame, frames, selection):
     return (spot_metrics if kind == "spot" else focus_scan)(rows, opts)
 
 
+def _population(item, evidence, frames, groups, by_plane):
+    pid = item["plane"]
+    plane = evidence["planes"][pid]
+    if not plane["lines"]:
+        raise Missing("this receiver has no sampled-source lines, consult beam readings or imaging when applicable")
+    if not evidence.get("crossing_columns", True):
+        raise Missing("this snapshot did not retain individual crossing columns")
+    selection = _common_selection(item, frames, groups)
+    _check_identifiers(item, selection, plane, evidence)
+    if pid not in by_plane:
+        by_plane[pid] = list(crossing_rows(evidence, pid))
+    coverage: dict = {}
+    rows = _restrict(by_plane[pid], item, selection, coverage)
+    if any(line.get("power_out_of_scope_at") for line in plane["lines"]):
+        coverage["power_out_of_scope"] = True
+    return rows, selection, coverage
+
+
+def _via(item, rows, coverage, evidence, frames, groups, by_plane):
+    """Constrain the destination by a proven earlier visit. Only destination weights contribute."""
+    from .paths import join_paths
+
+    prior = {"kind": "flux", **item["via"]}
+    history = evidence.get("history") or {}
+    if (not {item["plane"], prior["plane"]}.issubset(history.get("observation_ids", ()))
+            or (history.get("selection") or {}).get("detail") not in ("crossings", "events")):
+        raise Missing("via needs crossing history on both receiver planes from one trace")
+    if history.get("crossings") and "preceding_observation_id" not in history["crossings"][0]:
+        raise Missing("snapshot has no cross-plane predecessors")
+    earlier, _, gaps = _population(prior, evidence, frames, groups, by_plane)
+    pairs = join_paths(rows, earlier, history=history)
+    missing = [r["index"] for r in pairs["unmatched_left"] if r["status"] == "unresolved"]
+    coverage["via"] = {
+        "plane": prior["plane"], "selected_upstream": len(earlier), "upstream_coverage": gaps,
+        "matched": len(pairs["matches"]), "unmatched": len(pairs["unmatched_left"]) - len(missing),
+        "unresolved": len(missing), "unresolved_power_W": math.fsum(rows[i]["power_W"] for i in missing),
+        "basis": "nearest matching ancestor before each selected destination, destination power only",
+    }
+    return [rows[m["left"]] for m in pairs["matches"]]
+
+
 def measure(item, evidence, frames, groups, by_plane):
     """Return a result plus the observation population that actually supported it."""
     kind = item["kind"]
@@ -175,29 +216,19 @@ def measure(item, evidence, frames, groups, by_plane):
         if item.get("options", {}).get("bounds") and not info["bounds_computed"]:
             info["bounds_issue"] = "saved evidence did not compute plane_bounds"
         return info, {"plane": pid, "basis": "whole registered plane"}
-    if not plane["lines"]:
-        raise Missing("this receiver has no sampled-source lines, consult beam readings or imaging when applicable")
-    if not evidence.get("crossing_columns", True):
-        raise Missing("this snapshot did not retain individual crossing columns")
-    selection = _common_selection(item, frames, groups)
-    _check_identifiers(item, selection, plane, evidence)
-    if pid not in by_plane:
-        by_plane[pid] = list(crossing_rows(evidence, pid))
-    all_rows = by_plane[pid]
-    unresolved: dict = {}
-    rows = _restrict(all_rows, item, selection, unresolved)
+    rows, selection, unresolved = _population(item, evidence, frames, groups, by_plane)
+    if "via" in item:
+        rows = _via(item, rows, unresolved, evidence, frames, groups, by_plane)
     frame = plane["frame"]
     coverage = {
         **unresolved,
         "plane": pid, "basis": "sampled sources only", "crossing": item.get("crossing", "all"),
-        "counted_only": _counted_only(item), "raw_crossings": len(all_rows),
+        "counted_only": _counted_only(item), "raw_crossings": len(by_plane[pid]),
         "selected_crossings": len(rows), "with_history": sum(r.get("events") is not None for r in rows),
         "selected_power_W": math.fsum(r["power_W"] for r in rows),
         "excluded_beam_arrivals": plane["beam_arrivals"], "convergence": "unchecked",
-        "policy": {k: item[k] for k in ("select", "view", "options") if k in item},
+        "policy": {k: item[k] for k in ("select", "view", "via", "options") if k in item},
     }
-    if any(line.get("power_out_of_scope_at") for line in plane["lines"]):
-        coverage["power_out_of_scope"] = True
     return _measure(rows, item, frame, frames, selection), coverage
 
 

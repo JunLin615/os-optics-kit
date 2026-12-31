@@ -59,7 +59,7 @@ _OPERATIONS = {
 def catalog():
     return {"schema": "os-optics-kit.observations/1", "operations": deepcopy(_OPERATIONS),
             "modes": ["minimal", "read_only"], "record": ["auto", "none", "summary", "crossings", "events"],
-            "examples": ["placement", "layers", "channels", "views", "chart", "search"],
+            "examples": ["placement", "layers", "channels", "views", "photometry", "chart", "search"],
             "selection": "Choose checks independently. An empty list does no work. No implicit complete run."}
 
 
@@ -74,6 +74,18 @@ def example(name="layers"):
         return {"array": spec, "checks": ["placement"]}
     request = {"array": spec, "plane": "IMG"}
     one = {"classes": ["one_each"]}
+    if name == "photometry":
+        from .radiometry import lambertian_source
+
+        emitter = lambertian_source([2, 2], 1000, [{"wavelength_nm": 555, "relative_power": 1,
+                                                   "efficacy_lm_W": 683}], calibration="illustrative single line")
+        spec["source"].update(**emitter["source"], sample_count=4096)
+        options = {"region_mm": [-1, -1, 1, 1], "photometry": emitter["photometry"],
+                   "views": [{"kind": "cone", "coordinates": "local", "axis": [0, 0, 1], "half_angle_deg": 35}],
+                   "main_classes": ["one_each"], "half_sample": True}
+        return {**request, "checks": [{"kind": "views", "options": options}],
+                "assumptions": ["Uniform one-sided 1000 cd/m² at 555 nm with illustrative response 683 lm/W.",
+                                "Geometric class and a finite receiver cone. No convergence or calibration claim."]}
     if name == "views":
         return {**request, "checks": [{"kind": "views", "options": {
             "views": [{"id": "forward", "kind": "cone", "axis": [0, 0, 1], "half_angle_deg": 60}],

@@ -15,7 +15,7 @@ from .evidence import (
 
 _REQUEST = {"array", "project", "artifact", "run", "frames", "groups", "plane", "checks", "record",
             "mode", "budget", "reference_cost", "assumptions"}
-_CHECK = {"id", "kind", "plane", "crossing", "counted", "select", "view", "options", "test"}
+_CHECK = {"id", "kind", "plane", "crossing", "counted", "select", "view", "options", "test", "via"}
 _SAMPLED = {"flux", "paths", "spot", "focus", "views", "chart"}
 _DETAILS = ("none", "summary", "crossings", "events")
 
@@ -63,6 +63,14 @@ def normalize(request):
                     raise ValueError(f"{key} must be an object")
             if item.get("counted") is True and item.get("select", {}).get("counted") is False:
                 raise ValueError("counted=true conflicts with select.counted=false")
+            if "via" in item:
+                via = item["via"]
+                if (not isinstance(via, dict) or not isinstance(via.get("plane"), str)
+                        or set(via) - {"plane", "crossing", "counted", "select", "view"}):
+                    raise ValueError("via needs a preceding plane ID and optional crossing, counted, select or view")
+                _, errors = normalize({"checks": [{"kind": "flux", **via}]})
+                if errors:
+                    raise ValueError(f"via: {errors['flux']['reason']}")
             if kind == "power":
                 opt = item.get("options", {})
                 if set(opt) - {"bounds"} or not isinstance(opt.get("bounds", False), bool):
@@ -110,7 +118,7 @@ def launch_count(project):
 def requires_history(item, frames):
     kind = item["kind"]
     options, select = item.get("options", {}), item.get("select", {})
-    if item.get("crossing", "all") != "all":
+    if "via" in item or item.get("crossing", "all") != "all":
         return True
     if set(select) - {"source_ids", "wavelength_nm", "region_mm", "missing", "projected_region",
                       "observation_ids", "sample_indices", "spectral_indices", "counted"}:
@@ -164,7 +172,8 @@ def _valid_groups(groups):
 
 
 def _uses_groups(item):
-    return (item["kind"] in ("records", "paths") or bool(item.get("options", {}).get("main_classes"))
+    return (item["kind"] in ("records", "paths") or ("via" in item and _uses_groups(dict(item["via"], kind="flux")))
+            or bool(item.get("options", {}).get("main_classes"))
             or bool(item.get("options", {}).get("layers"))
             or bool(set(item.get("select", {})) & {"classes", "groups", "orders", "axes", "sequence"}))
 
@@ -333,13 +342,23 @@ class Input:
                 selected.update(planes)
                 continue
             plane = item.get("plane", default)
-            if not isinstance(plane, str) or plane not in planes:
+            prior = item.get("via", {}).get("plane")
+            if "via" in item and prior not in planes:
+                self.errors[key] = {"status": "unavailable", "reason": "preceding plane not available",
+                                    "requested_plane": prior, "available": planes}
+                del self.checks[key]
+            elif prior is not None and prior == plane:
+                self.errors[key] = {"status": "invalid", "reason": "via must refer to a different plane"}
+                del self.checks[key]
+            elif not isinstance(plane, str) or plane not in planes:
                 self.errors[key] = {"status": "unavailable", "reason": "select one existing plane by ID",
                                     "requested_plane": plane, "available": planes}
                 del self.checks[key]
             else:
                 item["plane"] = plane
                 selected.add(plane)
+                if prior is not None:
+                    selected.add(prior)
         self.planes = sorted(selected)
         try:
             self.recording = _record(req, self.checks, self.frames)
@@ -420,6 +439,8 @@ class Input:
                 elif requires_history(c, self.frames):
                     if pid not in selected or (history.get("selection") or {}).get("detail") == "summary":
                         gaps[name] = "no crossing histories on the selected plane"
+                    elif "via" in c and c["via"]["plane"] not in selected:
+                        gaps[name] = "no history on the preceding plane"
                     elif history.get("crossings_truncated"):
                         gaps[name] = "crossing histories capped, check per-plane coverage"
         return gaps
