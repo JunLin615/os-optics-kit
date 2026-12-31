@@ -21,6 +21,18 @@ os-optics-kit image simulate run chart.png --source SRC --monitor IMAGE \
 - The default PSF grid is 5 × 5 fields with 64 pupil samples per axis at each field and wavelength. Use `--field-grid-x`, `--field-grid-y` and `--launch-grid` to check convergence of both the image and its energy. The Engine derives the finite launch radius from the optical model where possible. Supply `--launch-radius-beam-radii` if the model requires an explicit radius.
 - The default `--weighting transmitted` uses optical throughput per accepted ray. `--weighting uniform` gives accepted rays equal weight per pupil sample for geometric comparisons. For runs with configurations, select one with `--configuration ID`.
 
+## Check scene sampling
+
+Each linear PNG value gives a relative weight density per square degree of angular coordinates. By default the renderer places each pixel's entire weight (density × angular area) at its center. Keep `--source-subdivisions 1` for intentional point samples. For an extended scene this midpoint approximation can produce dots or ripple even on a flat field with correct total energy. Increasing field or pupil sampling alone cannot resolve the source grid.
+
+Use `--source-subdivisions N` to treat each pixel as a patch of constant density. The renderer uses N × N subcell centers, each carrying 1/N² of the original weight. This preserves the angular extent and incident weight without adding scene detail. Work on the source grid grows as N². For N > 1 the limit is 8,388,608 refined samples across the image.
+
+1. Hold the PNG, field extent, optics, PSF sampling and detector fixed. Try N = 1, 2, 4, … in separate output directories.
+2. Compare `image-linear.npz` pixels per wavelength in the regions you measure, including edges and fine features. Check changes against your tolerance over successive refinements, along with the energy ledger. If the budget runs out first, leave convergence unverified.
+3. Check the field grid, pupil and detector sampling separately. Repeat the scene check if the image scale or blur changes.
+
+`COMPLETED` means the files were written. No convergence test runs automatically. The summary and manifest include `source_sampling` and a warning also printed on stderr. The estimated maximum step along each source axis uses adjacent chief-ray positions across the PSF grid and wavelengths, in detector pitches. A step above one pitch flags a coarse grid. Blur can suppress ripple, and smaller steps can still leave errors.
+
 ## Read the result
 
 | File | Contents |
@@ -29,6 +41,6 @@ os-optics-kit image simulate run chart.png --source SRC --monitor IMAGE \
 | `image-simulation.json` | Run identity, input hash, source and monitor IDs, ray sampling, detector geometry, the energy ledger and output hashes. |
 | `preview.png` | 8-bit sRGB visualization. Its fixed linear gain is `exposure × detector_pixel_count / scene_area_deg²`, followed by display clipping and encoding. Use identical settings for a visual comparison. |
 
-The source is a relative scene weight density per square degree of angular coordinates. The Engine integrates this density across input pixels. Per wavelength, `launched_weight` is the incident scene weight, `transmitted_weight` is the direct geometric weight delivered to the image plane, `inside_weight` landed on the detector and `outside_weight` landed beyond the detector window. `inside_weight + outside_weight` accounts for the transmission. The sum of `pixels` over both detector axes gives `inside_weight`. Preview exposure affects only `preview.png`; use the NPZ or JSON to measure dim tails.
+Per wavelength, `launched_weight` is the incident scene weight, `transmitted_weight` is the direct geometric weight delivered to the image plane, `inside_weight` landed on the detector and `outside_weight` landed beyond the detector window. `inside_weight + outside_weight` accounts for the transmission. The sum of `pixels` over both detector axes gives `inside_weight`. Preview exposure affects only `preview.png`. Use the NPZ or JSON to measure dim tails.
 
 The model covers direct geometric imaging from a far-field angular scene. Choose the detector coverage and sampling for the geometry of interest and check convergence before interpreting small differences.

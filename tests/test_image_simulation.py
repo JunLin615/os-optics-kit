@@ -28,6 +28,8 @@ def test_help_and_validation_work_without_engine(tmp_path, capsys):
     assert cli.main(["image", "simulate", "--help"]) == 0
     assert "--rgb-wavelengths-nm" in capsys.readouterr().out
     argv = arguments(tmp_path / "scene.png", tmp_path / "run", tmp_path / "out")
+    assert cli.main(argv + ["--source-subdivisions", "0"]) == 4
+    assert "positive integer" in json.loads(capsys.readouterr().err)["error"]["message"]
     argv[argv.index("450")] = "650"
     assert cli.main(argv) == 4
     response = capsys.readouterr()
@@ -87,6 +89,8 @@ def test_rgb_linear_weights_and_preview_exposure(tmp_path, capsys, monkeypatch):
         return SimpleNamespace(
             wavelengths_nm=(450.0, 550.0, 650.0), field_x_deg=options["field_x_deg"],
             field_y_deg=options["field_y_deg"], launch_radius_beam_radii=5.0, pupil_basis="optical_envelope",
+            cells=[SimpleNamespace(chief_uv_mm=(0.01 * y, -0.04 * x))
+                   for y in options["field_y_deg"] for x in options["field_x_deg"] for _ in range(3)],
         )
 
     def render(grid, scene, **options):
@@ -106,8 +110,15 @@ def test_rgb_linear_weights_and_preview_exposure(tmp_path, capsys, monkeypatch):
         argv = arguments(input_path, run_path, out) + ["--weighting", "uniform", "--exposure", str(exposure)]
         assert cli.main(argv) == 0
         response = capsys.readouterr()
-        assert response.err == ""
-        assert json.loads(response.out)["status"] == "COMPLETED"
+        summary = json.loads(response.out)
+        assert summary["status"] == "COMPLETED"
+        warning = json.loads(response.err)["warning"]
+        assert warning["code"] == "SOURCE_GRID_COARSE"
+        assert "center" in warning["message"] and "--source-subdivisions" in warning["message"]
+        sampling = summary["source_sampling"]
+        assert sampling["convergence_checked"] is False
+        assert sampling["model"] == "pixel_midpoint"
+        np.testing.assert_allclose(sampling["estimated_max_chief_step_xy_detector_pixels"], [2, 0.5])
         with np.load(out / image.LINEAR_FILE, allow_pickle=False) as arrays:
             np.testing.assert_array_equal(arrays["pixels"], pixels)
             np.testing.assert_array_equal(arrays["wavelengths_nm"], [450, 550, 650])
@@ -117,6 +128,8 @@ def test_rgb_linear_weights_and_preview_exposure(tmp_path, capsys, monkeypatch):
         with Image.open(out / image.PREVIEW_FILE) as preview:
             np.testing.assert_array_equal(np.asarray(preview)[0, 0], expected_rgb)
         manifest = json.loads((out / image.MANIFEST_FILE).read_text(encoding="utf-8"))
+        assert manifest["source_sampling"] == sampling
+        assert manifest["warnings"] == summary["warnings"] == [warning]
         assert manifest["input"]["rgb_wavelengths_nm"] == {"R": 650, "G": 550, "B": 450}
         assert manifest["input"]["sha256"] == image.wc.sha256_file(input_path)
         assert manifest["run"]["identity"]["run_result_hash"] == "example"
@@ -128,6 +141,66 @@ def test_rgb_linear_weights_and_preview_exposure(tmp_path, capsys, monkeypatch):
             assert math.isclose(channel["inside_weight"] + channel["outside_weight"], channel["transmitted_weight"])
         assert cli.main(argv) == 4
         assert json.loads(capsys.readouterr().err)["error"]["code"] == "OUTPUT_EXISTS"
+
+    # Reject an oversized expansion before tracing or allocating the refined raster.
+    assert cli.main(argv + ["--overwrite", "--source-subdivisions", "1000000"]) == 4
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "BUDGET_EXCEEDED"
+
+
+@requires_image
+def test_midpoint_refinement_preserves_flat_density_and_inverted_edge(tmp_path, monkeypatch, capsys):
+    """Exact point PSFs, four detector pitches per source pixel, no field or pupil error."""
+    import numpy as np
+    from PIL import Image
+
+    render = pytest.importorskip("os_optics.results.geometric_scene").render_geometric_image
+    run = SimpleNamespace(identity=lambda: {})
+
+    def trace(results, monitor, **options):
+        xs, ys = options["field_x_deg"], options["field_y_deg"]
+        cells = []
+        for y in ys:
+            for x in xs:
+                uv = (-8 * x, -8 * y)
+                cells.extend([SimpleNamespace(chief_uv_mm=uv, uv_mm=np.array([uv]), weights=np.ones(1),
+                                              launched_weight=1., untraced_weight=0.)] * 3)
+        return SimpleNamespace(field_x_deg=xs, field_y_deg=ys, wavelengths_nm=(450., 550., 650.),
+                               cells=cells, launch_radius_beam_radii=1., pupil_basis="optical_envelope")
+
+    monkeypatch.setattr(image, "resolve_run", lambda path, configuration: path)
+    monkeypatch.setattr(image, "_engine_api", lambda: (lambda path, *, verify: run, trace, render))
+    monkeypatch.setattr(image.wc, "engine_identity", lambda: {})
+    chart = tmp_path / "chart.png"
+    rgb = np.full((2, 4, 3), 255, dtype=np.uint8)
+    rgb[:, 2:, 0] = 0
+    rgb[1:, :, 2] = 0
+    Image.fromarray(rgb).save(chart)
+    frames = {}
+    for n in (1, 8, 16):
+        out = tmp_path / str(n)
+        argv = arguments(chart, tmp_path / "run", out)
+        argv += ["--width", "16", "--height", "8", "--pixel-pitch-mm", "1", "--source-subdivisions", str(n)]
+        assert cli.main(argv) == 0
+        response = capsys.readouterr()
+        summary = json.loads(response.out)
+        sampling = summary["source_sampling"]
+        assert sampling["shape_yx"] == [2 * n, 4 * n]
+        assert sampling["subdivisions_per_axis"] == n
+        assert sampling["convergence_checked"] is False
+        if n > 1:
+            assert summary["warnings"][0]["code"] == "SOURCE_GRID_UNVERIFIED"
+        with np.load(out / image.LINEAR_FILE) as data:
+            np.testing.assert_allclose(data["launched_weight"], [1, 2, 1])
+            np.testing.assert_allclose(data["inside_weight"] + data["outside_weight"], [1, 2, 1])
+            np.testing.assert_allclose(data["pixels"].sum(axis=(0, 1)), data["inside_weight"])
+            frames[n] = data["pixels"] * 64  # density per square degree
+
+    assert frames[1][..., 1].min() == 0
+    np.testing.assert_allclose(frames[8], frames[16], atol=1e-12)
+    np.testing.assert_allclose(frames[8][1:-1, 1:-1, 1], 1)
+    # Bilinear ray deposition integrates to 1/8 on the dark side adjacent to a step.
+    np.testing.assert_allclose(frames[8][3, 6:10, 2], [0, 0.125, 0.875, 1], atol=1e-12)
+    np.testing.assert_allclose(frames[8][2:6, 8, 0], [0, 0.125, 0.875, 1], atol=1e-12)
 
 
 @requires_image

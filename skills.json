@@ -291,13 +291,13 @@
       "name": "image",
       "kind": "tool",
       "description": "Render an angular PNG through field-dependent geometric PSFs with floating-point detector weights and per-wavelength energy accounting.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "command": "os-optics-kit image",
       "requires": "os-optics>=0.19,<0.20; os-optics-kit[image]",
       "path": "tools/image.md",
       "pages": [],
-      "tokens": 459,
-      "sha256": "b372fe30cf2fba60285c183b0332ccfd2d61cf96198504c5c2e10fa9c91e16ec"
+      "tokens": 609,
+      "sha256": "fd7442e93b8b3636e3ffe71976af7570fb32a1319e90ffa0c21f5c4c846f9f7c"
     },
     {
       "name": "import-prescription",
@@ -1014,8 +1014,8 @@
     },
     {
       "path": "tools/image.md",
-      "sha256": "b372fe30cf2fba60285c183b0332ccfd2d61cf96198504c5c2e10fa9c91e16ec",
-      "tokens": 459
+      "sha256": "fd7442e93b8b3636e3ffe71976af7570fb32a1319e90ffa0c21f5c4c846f9f7c",
+      "tokens": 609
     },
     {
       "path": "tools/import-prescription.md",

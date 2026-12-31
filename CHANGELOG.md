@@ -9,6 +9,8 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Added
 
+- `image simulate` warns about unchecked scene sampling and reports projected sample spacing.
+  Use `--source-subdivisions` to refine extended scenes at fixed angular extent and incident weight. (#429)
 - `os-optics-kit optical-paths` exports finite DESIGN-frame ray segments with the assembly transform,
   branch and pupil evidence, selected surface history and exclusions. It reads ray data, system pupil traces
   or sampled light crossings, and can trace direct launches through a Project.
