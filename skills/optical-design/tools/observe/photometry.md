@@ -42,3 +42,13 @@ declared `main_classes` subset. Both use lumens divided by ∫∫|n·d| dΩ dA. 
 radiometric power in W answer different questions. Counts, effective samples, sparse or unresolved paths
 and variation with seed affect interpretation. Reusing one launch across spectral lines gives one spatial
 sample. Keep roughness, spectral response and scatter assumptions explicit.
+
+## Optional sampling checks
+
+To assess a decision, choose any subset of `options.sampling_policy` on the views check. Example values
+`{"min_samples":30,"min_effective_samples":20,"max_half_relative_difference":0.15}` are illustrative.
+Inspect `quality.sampling_policy` on each view for total and main separately. The last test compares the
+absolute difference of the first-half estimate and the full estimate to full power. It can be undecided.
+This diagnostic is sensitive to sample order and cannot establish convergence. Reuse existing evidence.
+Changing a sampling threshold never adds rays. With very few pupil hits, state the count and treat
+brightness as uncertain. An empty window can reflect insufficient sampling.

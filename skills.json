@@ -500,8 +500,8 @@
         "tools/observe/photometry.md",
         "tools/observe/scope.md"
       ],
-      "tokens": 840,
-      "sha256": "de350512ad4a8c51de31272891286a5fd06e26a851530d2dc55b87b4808ec709"
+      "tokens": 883,
+      "sha256": "eb138fa3fbb9b0b309c1c8454302de76eade9c04c2ab754be02444e48c786064"
     },
     {
       "name": "optical-paths",
@@ -1116,8 +1116,8 @@
     },
     {
       "path": "tools/observe.md",
-      "sha256": "de350512ad4a8c51de31272891286a5fd06e26a851530d2dc55b87b4808ec709",
-      "tokens": 840
+      "sha256": "eb138fa3fbb9b0b309c1c8454302de76eade9c04c2ab754be02444e48c786064",
+      "tokens": 883
     },
     {
       "path": "tools/observe/layout.md",
@@ -1131,13 +1131,13 @@
     },
     {
       "path": "tools/observe/photometry.md",
-      "sha256": "e10dcb2bb5b227d53e23db277ee6b75ceb115d43bb75e98e84894648f36e2745",
-      "tokens": 650
+      "sha256": "1d940eaf22027bfc5fd0aa18ddf6ca3cf0a1ae9b406838f2378ad16a08846c34",
+      "tokens": 832
     },
     {
       "path": "tools/observe/scope.md",
-      "sha256": "59bfc0506522d67710760ae258a89129dfca8e5cd05dcca530d8d3cb232a0225",
-      "tokens": 841
+      "sha256": "9b0af42653648ad4377f7a39f33e589fa01eeb456484e5e823d31153b07f3ef5",
+      "tokens": 885
     },
     {
       "path": "tools/optical-paths.md",

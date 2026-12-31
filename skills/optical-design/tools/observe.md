@@ -42,6 +42,8 @@ Use fresh destinations or `--overwrite` for an earlier output. Read each check's
 coverage, result and optional decision. A registered target verdict
 can concern power alone. Inspect missing terms and independent sample counts. A saved evidence file is partial.
 A native full run for the viewer remains available through `os-optics project run P.json --out-dir RUN`.
+Keep E.json alongside it for optional event replay. In Live, inspect the selected plane from either side
+and check actual coating values separately from rendered colors.
 Exit 0 for a completed command, 2 for incomplete check requests, 4 for usage or input errors.
 
 ## Minimal example

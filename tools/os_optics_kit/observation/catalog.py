@@ -48,7 +48,9 @@ _OPERATIONS = {
         "sampled", "directions, optional pupils, apertures and calibrated spectral weights",
         "per-view W, coverage, leakage, optional radiometric or photometric quantities",
         "crossings times discrete views, optional quadrature",
-        "Discrete views do not certify a continuum. A plane power is not luminance."),
+        "Discrete views do not certify a continuum. A plane power is not luminance.",
+        accuracy="Optional sampling_policy checks min_samples, min_effective_samples or "
+                 "max_half_relative_difference on each view and signal without new rays."),
     "chart": _operation(
         "sampled", "finite receiver, optional pattern and launch coordinates",
         "W per pixel, optional layer maps and contrast", "crossings plus selected pixels",

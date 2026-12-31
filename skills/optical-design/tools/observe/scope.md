@@ -37,6 +37,9 @@ A check's `view` restricts the rays before measurement. Optional `test` compares
 ancestor can serve several branches. Each contributes destination power only. Both planes need history.
 Unresolved ancestry cannot prove a bypass. Read `plan`'s `evidence_gaps` for known limitations of a saved file.
 
+Inspect `evidence.recorded_limits` for available plane bounds and global power stopped outside the model.
+Keep global loss separate from the power admitted by a specific view.
+
 ## Live requests
 
 - Minimal mode expands only shared dependencies. `checks: []` requests nothing. `placement` needs no trace.
