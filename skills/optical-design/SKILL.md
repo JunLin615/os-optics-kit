@@ -8,13 +8,15 @@ compatibility: Python 3.11+, os-optics>=0.19,<0.20, os-optics-kit. Optional os-o
 # optical-design
 
 Optics only. Physics via `os-optics`. Never write a tracer.
+Find missing inputs only in the workspace or user-specified paths. Never dump the environment.
+If unavailable, state the gap and continue where possible.
 
 1. `os-optics doctor`, `os-optics capabilities`, `os-optics-kit --help`, `os-optics-kit mode` (`tools/mode.md`).
-   Follow and relay `farema.effective` and `lens_guidance`. Lens off forbids suggesting, searching or using Lens
+   Relay and follow `farema.effective`, `lens_guidance`. Lens off forbids suggestions, search and use
    unless requested. Use supplied designs. Don't save one-offs.
 2. `workflows/delivery-depth.md` and `guides/context-budget.md`. State assumptions, IDs and units.
-3. For materials use `os-optics-kit materials` even offline (`tools/materials.md` `guides/project-schema.md`).
-4. Pick checks as needed. Full runs use `os-optics project check P.json`, `project run P.json --out-dir RUN`,
+3. Even offline use `os-optics-kit materials` (`tools/materials.md` `guides/project-schema.md`).
+4. Pick checks. Full runs use `os-optics project check P.json`, `project run P.json --out-dir RUN`,
    `os-optics-kit summary RUN`. Edit by ID.
 
 ## Route by task
@@ -22,11 +24,11 @@ Optics only. Physics via `os-optics`. Never write a tracer.
 | Task | Read |
 | --- | --- |
 | Finite emitters, mirror arrays, off-axis images (镜阵列、负折射、空中成像、残像、杂散光) | `tools/observe.md` |
-| Worked case, beam expander (案例、光学设计、光路设计、扩束) | `workflows/run-case.md` |
-| Lens design from scratch, imaging brief or no match (镜头设计、从零设计) | `workflows/design-from-scratch.md` |
-| Optional Lens (on or requested), prescription starting point (初始结构) | `workflows/lens-starting-point.md` |
+| Case, expander (案例、光学设计、光路设计、扩束) | `workflows/run-case.md` |
+| New lens or no match (镜头设计、从零设计) | `workflows/design-from-scratch.md` |
+| Lens on or requested (初始结构) | `workflows/lens-starting-point.md` |
 | Import .zmx, .seq, .len, camera JSON (导入) | `tools/import-prescription.md` |
-| Optomechanical assembly, receivers, breadboards (光机装配、面包板、观察屏) | `guides/optomechanical-assembly.md` |
+| Mechanics, receivers (光机装配、面包板、观察屏) | `guides/optomechanical-assembly.md` |
 | OS Mech, clips, fit (挡光、装配干涉) | `tools/mechanical.md` |
 | CAD, STEP, STL, mounts (镜架) | `tools/cad.md` |
 | Barrel (镜筒) | `tools/barrel.md` |
@@ -34,8 +36,8 @@ Optics only. Physics via `os-optics`. Never write a tracer.
 | Ray tracing, spot, 3D view (光路仿真、光线追迹、光斑) | `tools/summary.md` `tools/compare.md` `tools/view.md` |
 | Sweep, sensitivity, tolerance (扫描、灵敏度、公差) | `tools/sweep.md` `tools/sensitivity.md` `tools/tolerance.md` |
 | Optimize, zoom, studies (优化、变焦) | `tools/optimize.md` `tools/zoom.md` `tools/study.md` |
-| History, branches, roll back (设计树、分支) | `workflows/design-tree.md` |
-| Long tasks, team, review, learn (长任务、团队) | `workflows/design-team.md` |
+| History, branches (设计树、分支) | `workflows/design-tree.md` |
+| Teams, review (长任务、团队) | `workflows/design-team.md` |
 | MTF, field, distortion, fans, image, SFR (像质、畸变) | `tools/mtf.md` `tools/field.md` `tools/field-points.md` `tools/fans.md` `tools/image.md` `tools/sfr.md` |
 | Catalog parts (选型、目录) | `tools/candidates.md` |
 | Plots, report, slides, 3D (作图、报告、演示、渲染) | `tools/figure.md` `tools/plot.md` `tools/report.md` `tools/render.md` `tools/render3d.md` `tools/present.md` |
