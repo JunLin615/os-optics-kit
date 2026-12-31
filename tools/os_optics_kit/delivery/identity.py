@@ -7,7 +7,7 @@ from .. import workflow_common as wc
 
 # Text, provenance, computation controls and requirements. Patterns are addressed by content, not file name.
 NOT_PHYSICAL = ("display_name", "description", "label", "custom_part_key", "file_name", "targets", "compute_budget",
-                "numerical_settings", "retained_dofs", "copied_from")
+                "numerical_settings", "retained_dofs", "copied_from", "prescription_import_losses")
 # Fields that name another object of the same Project. Reserved media such as AIR keep their own names.
 MEDIA = ("material_id", "cement_material_id", "media", "medium", "medium_front", "medium_back",
          "medium_positive_z", "medium_negative_z")

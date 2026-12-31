@@ -119,6 +119,41 @@ def test_two_importers_and_native_agree_on_all_supported_gates():
 
 
 @engine
+def test_import_losses_do_not_fill_a_second_delivery_slot(tmp_path, monkeypatch):
+    from os_optics_kit import tree
+    from os_optics_kit.delivery import Portfolio
+    from scripts.common_plane_fixture import FIXTURE
+
+    monkeypatch.delenv("DSH_SESSION_ID", raising=False)
+    need_snapshot(VERSION)
+    profile = {**fixture()["profile"], **FIXTURE["profile_overrides"]}
+    imported = import_prescription(PROBE.with_suffix(".seq"), profile, VERSION)
+    native = import_prescription(PROBE, profile, VERSION)
+
+    def commit(name, project):
+        path = wc.write_json(tmp_path / name, project)
+        return tree.commit(path, workspace=tmp_path)["node_id"]
+
+    seed = commit("imported.json", imported["project"])
+    portfolio = Portfolio(workspace=tmp_path)
+    portfolio.init(seed, capacity=2)
+    with pytest.raises(wc.WorkflowError) as error:
+        portfolio.add(commit("native.json", native["project"]), expect=0)
+    assert error.value.code == "DUPLICATE_PRESCRIPTION"
+    assert portfolio.list()["members"][0]["project_hash"] == imported["project_hash"]
+    assert imported["project_hash"] != native["project_hash"]
+    out = tmp_path / "queue"
+    assert portfolio.export(out, projects=True)["projects"] == 1
+    exported = wc.read_json(out / "prescriptions" / native["key"] / "project.json")
+    assert exported.get("prescription_import_losses") == imported["project"].get("prescription_import_losses")
+
+    moved = deepcopy(imported["project"])
+    moved["observations"][0]["pose"]["position_mm"][2] += 0.01
+    portfolio.add(commit("moved.json", moved), expect=0)
+    assert portfolio.export(tmp_path / "pair", projects=True)["projects"] == 2
+
+
+@engine
 @pytest.mark.parametrize("alias,material", [("PMMA", "PMMA_SULTANOVA2009"), ("E48R", "ZEONEX-E48R_SULTANOVA2009")])
 def test_permitted_polymer_from_extended_snapshot(tmp_path, alias, material):
     version = "2026-12-03.1"
