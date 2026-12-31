@@ -82,6 +82,12 @@ samples represent the desired image. `power` includes beams and sampled sources.
 selected sampled rows. A transparent monitor can see repeat visits. Never add readings across monitors to
 obtain a system balance.
 
+For a lower bound, `power` keeps the field's `value_basis` and its omissions. A threshold decision can
+remain undecided. `evidence.recorded_limits` summarizes recorded plane limits. Where available,
+`global_terminated_out_of_model_W` is power stopped outside the model across the system. Do not assign
+it to a particular window. Missing terms remain unknown. Reading a saved run still yields available
+crossings and power when optional event history is absent.
+
 ## From luminance to a viewing window
 
 `observe source lamp.json` accepts the following input. The two spectral lines illustrate the units. Use measured

@@ -56,6 +56,18 @@ class OutputTests(unittest.TestCase):
             self.assertEqual(invoke(cli.main, cmd)[0], 4)
             self.assertEqual(original, path.read_bytes())
 
+    def test_scope_only_reports_recorded_losses_once(self):
+        from os_optics_kit.observation.evidence import report_scope
+
+        evidence = dict(scope={}, planes={}, issues=[], model_issues=[])
+        self.assertEqual(report_scope(evidence)["recorded_limits"], {})
+        loss = {"kind": "TERMINATED_OUT_OF_MODEL", "power_W": .125}
+        evidence["history"] = {"sinks": [loss, loss, {"kind": "ESCAPED", "power_W": .5}]}
+        limits = {"global_terminated_out_of_model_W": .25}
+        self.assertEqual(report_scope(evidence)["recorded_limits"], limits)
+        evidence["ledger"] = {"total_sinks": {"TERMINATED_OUT_OF_MODEL": .25}}
+        self.assertEqual(report_scope(evidence)["recorded_limits"], limits)
+
     def test_run_directory_is_read_only_even_when_overwrite_requested(self):
         with TempDir() as tmp:
             for flag in ("--out", "--save", "--cache-dir"):
@@ -96,6 +108,46 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(report["cost"]["traces"], 0)
                 conditions.append(report["conditions"])
             self.assertEqual(*conditions)
+
+    def test_partial_power_keeps_its_field_basis_in_memory_and_on_disk(self):
+        from os_optics.local import EvaluationSession
+
+        spec = example("channels")["array"]
+        spec.update(counts=[1, 1], opening_mm=.5)
+        # Part of the collimated footprint reaches the wall above the incidence limit.
+        spec["source"].update(angular_law="COLLIMATED", sample_count=16, center_mm=[.245, 0, -5],
+                              normal=[.001, 0, 1], size_mm=[.002, .01])
+        doc = build_array(spec)["project"]
+        test = dict(kind="power", options={"bounds": True}, test={"path": "power_W", "min": .0001})
+        ev = EvaluationSession().evaluate(doc, outputs=("complete",))
+        native = ev.result.observations[0].model_dump(mode="json", exclude_none=True)
+        basis = native["value_basis"]
+        self.assertEqual(basis["total_power_W"]["kind"], "LOWER_BOUND")
+        self.assertEqual(basis["total_power_W"]["omitted"][0]["code"], "OUT_OF_MODEL_SCOPE")
+        with TempDir() as tmp:
+            run = tmp / "run"
+            ev.write_run(run)
+            for snap in (from_evaluation(ev), from_run(run)):
+                self.assertEqual(snap["planes"]["IMG"]["value_basis"], basis)
+                self.assertEqual(load_evidence(json.loads(json.dumps(snap))), snap)
+            checks = [test, "flux", "ledger"]
+            path = tmp / "bounded.json"
+            fresh = evaluate({"project": doc, "checks": checks}, save=path)
+            saved = evaluate({"mode": "read_only", "artifact": path, "checks": checks})
+            replay = evaluate({"mode": "read_only", "run": run, "checks": checks + ["records"]})
+            self.assertEqual([r["cost"]["traces"] for r in (fresh, saved, replay)], [1, 0, 0])
+            self.assertEqual(replay["execution"], "partial")
+            self.assertEqual(replay["checks"]["records"]["status"], "unavailable")
+            for r in (fresh, saved, replay):
+                power = r["checks"]["power"]
+                self.assertEqual(power["result"]["value_basis"], basis)
+                self.assertFalse(power["result"]["power_complete"])
+                self.assertEqual(power["applicability"], "partial")
+                self.assertEqual(power["decision"]["state"], "undecided")
+                self.assertEqual(r["checks"]["flux"]["result"]["power_W"], native["total_power_W"])
+                limits = r["evidence"]["recorded_limits"]
+                self.assertEqual(limits["planes"]["IMG"]["value_basis"], basis)
+                self.assertGreater(limits["global_terminated_out_of_model_W"], 0)
 
     def test_change_target_on_saved_data_and_cache_replays_current_target(self):
         project = _two_planes()

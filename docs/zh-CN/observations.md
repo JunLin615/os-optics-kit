@@ -72,6 +72,11 @@ print(evaluate(q, cache_dir=cache)["cost"]["traces"])
 `power` 包括光束和采样源。需要核查未追光线可能达到的功率时，给它加 `"options":{"bounds":true}`。
 `flux` 只对选中采样源交点求和。透明面可以重复穿越，多个透明面的读数不能相加作为系统输入或输出。
 
+在功率只有下界时，`power` 保留 `value_basis` 内的依据和遗漏项，达标判断可返回未定。
+`evidence.recorded_limits` 汇总已有的面功率限制。若能读到因超出模型范围而终止的功率，
+`global_terminated_out_of_model_W` 给出全系统该项，不能直接加到某个观察窗。
+未记录的量仍未知。只读旧运行时缺少事件历史，也能独立读取已有交点和功率。
+
 ## 从亮度到观察窗口
 
 `observe source lamp.json` 接受下面的输入。两行光谱只演示单位换算。各项权重是波段积分后的相对辐射功率，

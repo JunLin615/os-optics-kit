@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Iterable
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -156,6 +157,9 @@ class ObservationCache:
 
 
 def _dump(value):
+    # The Engine qualifies individual fields with a mapping of typed ValueBasis records.
+    if isinstance(value, dict):
+        return {key: _dump(item) for key, item in value.items()}
     if hasattr(value, "as_dict"):
         return value.as_dict()
     return value.model_dump(mode="json", exclude_none=True) if hasattr(value, "model_dump") else value
@@ -336,6 +340,26 @@ def crossing_rows(evidence, plane_id) -> Iterable[dict[str, Any]]:
         raise ValueError("sample history has no matching native crossing")
 
 
+def _observed_limits(evidence):
+    """Report only limits already recorded. A system-wide loss has no implied destination."""
+    limits: dict[str, Any] = {}
+    planes = {
+        pid: {k: plane.get(k) for k in ("quantity_state", "power_complete", "value_basis", "power_upper_bound_W")}
+        for pid, plane in evidence["planes"].items()
+        if plane.get("power_complete") is False or plane.get("value_basis")
+    }
+    if planes:
+        limits["planes"] = planes
+    totals = (evidence.get("ledger") or {}).get("total_sinks") or {}
+    loss = totals.get("TERMINATED_OUT_OF_MODEL")
+    if loss is None:
+        loss = math.fsum(s["power_W"] for s in (evidence.get("history") or {}).get("sinks", ())
+                         if s.get("kind") == "TERMINATED_OUT_OF_MODEL" and s.get("power_W") is not None)
+    if loss:
+        limits["global_terminated_out_of_model_W"] = loss
+    return limits
+
+
 def report_scope(evidence):
     history = evidence.get("history")
     issue_counts = Counter(i.get("code", "unspecified") for i in evidence["issues"])
@@ -343,6 +367,7 @@ def report_scope(evidence):
     return {
         "scope": {k: evidence["scope"][k] for k in visible if k in evidence["scope"]},
         "plane_ids": list(evidence["planes"]), "issue_counts": dict(issue_counts),
+        "recorded_limits": _observed_limits(evidence),
         "crossing_columns": evidence.get("crossing_columns", True),
         "model_issues": evidence["model_issues"], "recording": evidence.get("recording"),
         "history_available": history is not None, "truncated": (history or {}).get("truncated", False),
