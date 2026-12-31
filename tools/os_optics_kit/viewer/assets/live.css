@@ -700,6 +700,13 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-scope, .receivers { font: 500 12px/1.45 var(--sans); color: var(--ink-2); overflow-wrap: anywhere; }
 .f-scope { margin-top: 8px; grid-column: 1 / -1; }
 .receivers { padding: 0 0 0 14px; flex: 0 0 auto; pointer-events: auto; }
+/* The presentation draws the observation and coating controls over the optics. Keep their
+   text legible there without changing the column's measurements or scroll range. */
+:root:not([data-os-optics-layout="workspace"]) .results > .receivers {
+  background: var(--gl-bg);
+  border-radius: 4px;
+  box-shadow: 0 0 0 5px var(--gl-bg);
+}
 .receiver-head, .receiver-views { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .receiver-head button, .receivers select { color: var(--ink-2); background: transparent;
   border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; cursor: pointer; font: inherit; }

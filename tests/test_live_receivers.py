@@ -92,6 +92,35 @@ def _test_project() -> dict:
     }
 
 
+def test_live_receiver_panels_are_readable_over_patterned_optics():
+    executable = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        with playwright.chromium.launch(executable_path=executable, headless=True) as browser:
+            page = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
+            # A repeatable stand-in for the metal and gaps of an array behind the results column.
+            page.set_content("""<!doctype html><html data-os-optics-layout="presentation"><body>
+              <div id="live-app" style="background:repeating-linear-gradient(45deg,#63788d 0 4px,#a3b7cb 4px 8px)">
+                <aside id="results" class="results">
+                  <section class="receivers"><div class="receiver-kind">Non-absorbing</div></section>
+                  <section class="receivers sides"><div class="receiver-note">R=0.95 · T=0</div></section>
+                </aside>
+              </div></body></html>""")
+            page.add_style_tag(path=vb.ROOT / "tools/os_optics_kit/viewer/assets/live.css")
+            pixels = vb._StagePixels(page.context)
+            try:
+                for theme in ("light", "dark"):
+                    page.evaluate("t => document.documentElement.dataset.osOpticsTheme = t", theme)
+                    texts = pixels.texts(page, ".receiver-kind, .receiver-note")
+                    vb._assert_texts_read(texts, theme, min_count=2)
+            finally:
+                pixels.close()
+            page.evaluate("() => document.documentElement.dataset.osOpticsLayout = 'workspace'")
+            for section in page.locator(".results > .receivers").all():
+                assert vb._rgba(section.evaluate("e => getComputedStyle(e).backgroundColor"))[3] == 0
+
+
 def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_path: Path):
     executable = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
