@@ -86,7 +86,10 @@ def _job(job):
 
 
 def _completed(report):
-    return report.get("execution") == "completed" and (report.get("identity") or {}).get("currentness") != "historical"
+    currentness = (report.get("identity") or {}).get("currentness")
+    if currentness == "unverified" and report.get("evidence") is not None:
+        return False
+    return report.get("execution") == "completed" and currentness != "historical"
 
 
 def _external(request):

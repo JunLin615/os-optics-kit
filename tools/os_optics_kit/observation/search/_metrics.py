@@ -97,11 +97,14 @@ def score(value, goal):
 
 def _numbers(node, path, unit, limitations, prefix=()):
     if len(prefix) == 2 and prefix[0] == "checks":
+        from .._support import measurement_support
+
         if not isinstance(node, dict) or node.get("status") != "ok":
             status = node.get("status") if isinstance(node, dict) else None
             raise ValueError(f"check {prefix[1]} status is {status!r}")
-        if node.get("applicability", "supported") != "supported":
-            limitations.add(str(node["applicability"]))
+        support = measurement_support(node, path)
+        if support != "supported":
+            limitations.add(support)
     if isinstance(node, dict) and (not path or path == ("value",)) and "value" in node:
         if node.get("unit", unit) != unit:
             raise ValueError(f"reported unit {node['unit']!r} differs from declared unit {unit!r}")
@@ -122,12 +125,34 @@ def _numbers(node, path, unit, limitations, prefix=()):
         yield from _numbers(node[key(node, head)], tuple(tail), unit, limitations, (*prefix, head))
 
 
+def _uses_evidence(report, path):
+    """A placement uses geometry even when another check needs an unverified saved observation."""
+    if len(path) < 2 or path[0] != "checks":
+        return path[0] in {"checks", "evidence"}
+    checks = report["checks"]
+    chosen = checks.values() if path[1] == "*" else [checks[path[1]]]
+    return any(not isinstance(item, dict) or (item.get("coverage") or {}).get("basis") != "geometry" for item in chosen)
+
+
 def _value(report, spec, limitations):
+    unverified = (report.get("identity") or {}).get("currentness") == "unverified"
     for path, expected in spec.get("when", {}).items():
         actual = read(report, path_parts(path))
         if wc.canonical_json(actual) != wc.canonical_json(expected):
             raise ValueError(f"condition {path} does not match {expected!r}")
-    numbers = list(_numbers(report, path_parts(spec["path"]), spec["unit"], limitations))
+        if unverified and _uses_evidence(report, path_parts(path)):
+            limitations.add("unverified")
+    parts = path_parts(spec["path"])
+    numbers = list(_numbers(report, parts, spec["unit"], limitations))
+    if unverified and _uses_evidence(report, parts):
+        limitations.add("unverified")
+    if (len(parts) == 4 and parts[0] == "checks" and len(numbers) == 1 and parts[2:] == ("result", "power_W")
+            and {"min", "max"} & spec.keys()):
+        receiver = next(iter(report["checks"])) if parts[1] == "*" else parts[1]
+        resolution = report["checks"][receiver]["result"].get("power_sampling_resolution_W")
+        if finite(resolution) and resolution > 0 and any(
+                abs(numbers[0] - spec[k]) <= resolution for k in ("min", "max") if k in spec):
+            limitations.add("sampling_resolution")
     if "count" in spec and len(numbers) != spec["count"]:
         raise ValueError(f"expected {spec['count']} values, found {len(numbers)}")
     operation = spec.get("reduce")

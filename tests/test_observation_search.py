@@ -72,6 +72,51 @@ def test_conditions_are_selectable_and_integer_seed_identity_is_exact():
     assert compare(rows, {"m": weakest()}, conditions=["unknown"])["best"] is None
 
 
+@pytest.mark.parametrize("conditions", [None, False, ["plane"]])
+def test_uncertain_snapshot_identity_is_not_an_accepted_measurement(conditions):
+    photo = {"status": "ok", "result": {"power_W": 0.2}, "decision": {"state": "undecided"}}
+    geometry = {"status": "ok", "result": {"center_mm": [1.0, 2.0, 3.0]}, "coverage": {"basis": "geometry"}}
+    report = {"schema": "os-optics-kit.observation-report/1", "identity": {"currentness": "unverified"},
+              "conditions": {"plane": "A"}, "checks": {"signal": photo, "pose": geometry}}
+    rows = [{"id": "draft", "report": report}]
+    light = {"path": "checks.signal.result.power_W", "unit": "W", "goal": "max", "min": 0, "allow_partial": True}
+    result = compare(rows, {"light": light}, conditions=conditions)
+    assert result["best"] is None and result["rows"][0]["within_limits"] is None
+    assert result["rows"][0]["values"]["light"] == 0.2
+    assert result["rows"][0]["limited"] == {"light": ["unverified"]}
+    pose = {"path": "checks.pose.result.center_mm.0", "unit": "mm", "goal": "min"}
+    assert compare(rows, {"pose": pose}, conditions=conditions)["best"] == "draft"
+    gated = {**pose, "when": {"checks.signal.result.power_W": 0.2}}
+    assert compare(rows, {"pose": gated}, conditions=conditions)["best"] is None
+
+
+def test_plane_threshold_inside_sample_resolution_is_not_a_pass_or_fail():
+    node = {"status": "ok", "result": {"power_W": 0.125, "power_sampling_resolution_W": 0.03125}}
+    rows = [{"id": "spot", "report": {"checks": {"receiver": node}}}]
+    metric = {"path": "checks.receiver.result.power_W", "unit": "W", "goal": "max"}
+    assert compare(rows, {"light": metric})["best"] == "spot"
+    for threshold in ({"min": 0.125}, {"max": 0.09375}, {"min": 0.1, "max": 1.0}):
+        result = compare(rows, {"light": {**metric, **threshold}})
+        assert result["best"] is None and result["rows"][0]["within_limits"] is None
+        assert result["rows"][0]["limited"] == {"light": ["sampling_resolution"]}
+    assert compare(rows, {"light": {**metric, "min": 0.05}})["rows"][0]["within_limits"] is True
+    assert compare(rows, {"light": {**metric, "max": 0.05}})["rows"][0]["within_limits"] is False
+    single = {**metric, "path": "checks.*.result.power_W", "reduce": "max", "max": 0.125}
+    assert compare(rows, {"light": single})["rows"][0]["within_limits"] is None
+
+
+def test_view_support_is_scoped_to_selected_positions_and_quantity():
+    positions = [{"power_W": 0.4, "main_power_W": 0.2, "quality": {"main_decision_supported": True}},
+                 {"power_W": 0.5, "main_power_W": 0.3, "quality": {"main_decision_supported": False}}]
+    rows = [{"id": "example", "report": {"checks": {"eye": {"status": "ok", "result": {"views": positions}}}}}]
+    metric = {"path": "checks.eye.result.views.*.main_power_W", "unit": "W", "reduce": "min", "goal": "max"}
+    outcome = compare(rows, {"worst": metric})
+    assert outcome["best"] is None and outcome["rows"][0]["limited"] == {"worst": ["partial"]}
+    for key in ("0.main_power_W", "*.power_W"):
+        supported = {**metric, "path": "checks.eye.result.views." + key}
+        assert compare(rows, {"light": supported})["best"] == "example"
+
+
 def test_unit_checks_goals_thresholds_priority_and_applicability_are_independent():
     def sample(name, quantity, n, enabled=True, unit="mm"):
         return {"id": name, "report": {"a.b": {"value": quantity, "unit": unit}, "n": n, "enabled": enabled}}
@@ -246,6 +291,18 @@ def test_resume_rerank_and_tampered_receipt(calls, tmp_path):
     assert search(changed, directory=tmp_path, resume=True)["cost"]["evaluations"] == 3
     with pytest.raises(ValueError, match="directory"):
         search(plan(), directory=tmp_path)
+
+
+def test_resume_does_not_reuse_unverified_measurements(monkeypatch, tmp_path):
+    def unverified(request, **kwargs):
+        return {**measured(request), "identity": {"currentness": "unverified"}, "evidence": {"samples": 8}}
+
+    monkeypatch.setattr(observation, "evaluate", unverified)
+    first = search(plan(), directory=tmp_path)
+    assert first["best"] is None and all(r["within_limits"] is None for r in first["rows"])
+    monkeypatch.setattr(observation, "evaluate", measured)
+    restored = search(plan(), directory=tmp_path, resume=True)
+    assert restored["cost"]["reused"] == 0 and restored["best"] == "s0001"
 
 
 def test_no_storage_does_not_block_inline_results(calls, tmp_path):
