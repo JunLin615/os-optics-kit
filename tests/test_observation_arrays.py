@@ -129,6 +129,14 @@ class ArrayGeometry(unittest.TestCase):
         self.assertEqual(estimate["tiles_at_full_utilization"], 3907)
         self.assertEqual(estimate["spectral_rays"], 0)
 
+    def test_placement_alone_reports_nominal_sides_without_requiring_counts_or_a_coating(self):
+        spec = {"kind": "channels", "azimuth_deg": 90., "board": {"normal": [0, 0, 1]}}
+        x = array_frames(spec)["board"]["lattice"]["nominal_groups"]["X"]
+        self.assertVec(x["front_normal"], [0., -1., 0.])
+        self.assertEqual((x["front_action"], x["back_action"]), ("reflect", "absorb"))
+        frames = array_frames({**spec, "reflectance": 1.1})
+        self.assertIn("response_unavailable", frames["board"]["lattice"]["nominal_groups"]["X"])
+
     def test_large_array_preserves_cell_and_surface_identity_at_seams(self):
         spec = {"kind": "channels", "counts": [39, 44], "pitch_mm": 1.55, "opening_mm": 1.24, "depth_mm": 2.}
         built = build_array(spec)
@@ -303,6 +311,34 @@ class NativeArrayTests(unittest.TestCase):
         self.assertTrue(any("clear_shape" in face for model in built["project"]["optical_models"]
                             for face in model["model"].get("surfaces", [])))
         self.evaluate(built)
+
+    def test_finite_slats_swap_the_two_best_axial_sections_when_reordered(self):
+        # Aim independent directions at the middle (in depth) of the two front faces. Unfolding
+        # each plane gives exact reference sections 2*z_layer - z_object for these center probes.
+        # No claim about a Lambertian image or its throughput follows from this selected fan.
+        obj = [-8., -9., -20.]
+        pitch, width = .25, .001
+        for spacing in (.64, -.64):
+            zx, zy = -spacing/2, spacing/2
+            emitters = []
+            for i in (-3, 0, 3):
+                for j in (-3, 0, 3):
+                    sx = (i*pitch-width/2-obj[0])/(zx-obj[2])
+                    sy = (j*pitch-width/2-obj[1])/(zy-obj[2])
+                    emitters.append({"id": f"P{len(emitters)}", "center_mm": obj, "normal": [sx, sy, 1.],
+                                     "angular_law": "COLLIMATED", "sample_count": 16})
+            spec = {"kind": "layers", "counts": [13, 13], "pitch_mm": pitch, "width_mm": width, "depth_mm": .3,
+                    "separation_mm": spacing, "source": emitters[0], "additional_sources": emitters[1:],
+                    "image": {"center_mm": [0., 0., 4.], "normal": [0, 0, 1], "up": [0, 1, 0], "size_mm": [10, 10]}}
+            lines = self.evaluate(build_array(spec))
+            rays = [line.crossings for line in lines.values()]
+            self.assertEqual(sum(sum(c.counted) for c in rays), 9*16)
+            for axis, (coord, direction, z) in enumerate((("u_mm", "direction_u", zx), ("v_mm", "direction_v", zy))):
+                samples = [(x-obj[axis], u/n) for c in rays
+                           for x, u, n in zip(getattr(c, coord), getattr(c, direction), c.direction_n)]
+                self.assertTrue(all(slope < 0. for _, slope in samples))
+                best = 4.-sum(x*s for x, s in samples) / sum(s*s for _, s in samples)
+                self.assertAlmostEqual(best, 2*z-obj[2], delta=2e-4)
 
     def test_nine_orders_retain_direction_power_and_logical_path_across_tiles(self):
         from os_optics import local

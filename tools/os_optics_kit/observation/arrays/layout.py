@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 
-from ...geometry3d import add, axis_angle, cross, qmul, rotate, scale
+from ...geometry3d import add, axis_angle, cross, frame, qmul, rotate, scale
 from .frames import Record, Z, check_keys, integer, number, pair, vector
 from .native import Response
 from .packing import Assembly, Cell, Index
@@ -38,6 +38,40 @@ def _coefficients(spec: Record, axis: int) -> Record:
     return {key: pair(spec[key], key, positive=False)[axis] for key in COEFFICIENTS if key in spec}
 
 
+def _side_info(direction: list[float], front: Response, back: Response) -> Record:
+    return {"front_action": front.describe()["action"], "back_action": back.describe()["action"],
+            "front_normal": scale(direction, -1.), "back_normal": direction,
+            "reflectance": front.r, "transmittance": front.t,
+            "back_reflectance": back.r, "back_transmittance": back.t}
+
+
+def lattice(spec: Record, board: Record) -> Record:
+    """Design directions and nominal face responses without requiring a pitch, count or depth."""
+    angle = number(spec.get("azimuth_deg", 0.), "azimuth_deg")
+    q = qmul(board["quaternion_wxyz"], axis_angle(Z, math.radians(angle)))
+    u, v, n = map(list, frame(q))
+    groups: dict[str, Record] = {}
+    custom = spec.get("layers") if spec.get("kind") == "layers" else None
+    entries = custom if custom is not None else [{"id": "X"}, {"id": "Y", "azimuth_deg": 90.}]
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError("layers needs one or more strip groups")
+    for i, group in enumerate(entries):
+        name = group.get("id", f"L{i}")
+        if not isinstance(name, str) or name in groups:
+            raise ValueError("each layer needs a distinct string id")
+        turn = number(group.get("azimuth_deg", 0.), "azimuth_deg")
+        direction = list(rotate(q, [math.cos(math.radians(turn)), math.sin(math.radians(turn)), 0.]))
+        info: Record = {"azimuth_deg": angle+turn, "front_normal": scale(direction, -1.), "back_normal": direction}
+        try:
+            values = group if custom is not None else _coefficients(spec, i)
+            info.update(_side_info(direction, *_responses(values, channels=spec.get("kind") == "channels")))
+        except ValueError as exc:
+            # A bad coating specification cannot invalidate an otherwise defined screen pose.
+            info["response_unavailable"] = str(exc)
+        groups[name] = info
+    return {"azimuth_deg": angle, "u": u, "v": v, "normal": n, "nominal_groups": groups}
+
+
 def _axis(assembly: Assembly, name: str, direction: list[float], front: Response, back: Response, **info) -> None:
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
         raise ValueError("a group id starts with a letter and may contain letters, digits, '-' and '_'")
@@ -48,10 +82,7 @@ def _axis(assembly: Assembly, name: str, direction: list[float], front: Response
     center = add(add(assembly.board["center_mm"], scale(normal, info["z_mm"])), scale(direction, info["offset_mm"]))
     assembly.group_planes[name] = {
         "u": direction, "v": cross(normal, direction), "normal": normal, "center_mm": center,
-        "front_action": front.describe()["action"], "back_action": back.describe()["action"],
-        "front_normal": scale(direction, -1.), "back_normal": direction,
-        "reflectance": front.r, "transmittance": front.t,
-        "back_reflectance": back.r, "back_transmittance": back.t, **info,
+        **_side_info(direction, front, back), **info,
     }
 
 

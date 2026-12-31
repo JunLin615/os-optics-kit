@@ -10,7 +10,7 @@ from copy import deepcopy
 import math
 
 from . import layout, native
-from .frames import Record, array_frames, check_keys, extra_frame, integer, mirror_point, number
+from .frames import Record, array_frames as _placement_frames, check_keys, extra_frame, integer, mirror_point, number
 from .packing import MAX_ARRAY_CELLS, Assembly
 
 __all__ = ["array_estimate", "array_example", "array_frames", "build_array", "mirror_point"]
@@ -41,6 +41,14 @@ def _tile_limit(spec: Record) -> int:
     if limit > MAX_ARRAY_CELLS:
         raise ValueError(f"native member arrays support up to {MAX_ARRAY_CELLS} cells per tile")
     return limit
+
+
+def array_frames(spec: Record) -> dict[str, Record]:
+    """Place frames and describe nominal group normals without building the optical model."""
+    frames = _placement_frames(spec)
+    if spec.get("kind") in ("layers", "channels"):
+        frames["board"]["lattice"] = layout.lattice(spec, frames["board"])
+    return frames
 
 
 def array_estimate(spec: Record) -> Record:
@@ -89,7 +97,7 @@ def _sources(spec: Record, frames: dict[str, Record]) -> tuple[list[Record], dic
     for item in items:
         if not isinstance(item, dict) or not item.get("id") or item["id"] in records:
             raise ValueError("every additional source needs its own unique id")
-        plane = array_frames({**spec, "source": item, "image": None})["source"]
+        plane = _placement_frames({**spec, "source": item, "image": None})["source"]
         sources.append(native.source(item, plane))
         records[plane["id"]] = plane
     return sources, records
