@@ -115,6 +115,10 @@ Independent filters combine by intersection. Lists of alternatives within one fi
 Missing evidence that could change a selection raises `MissingEvidence` (a `ValueError`) for that call. Include `unknown` in
 `classes` to retain unclassified rows, or choose `missing="exclude"` to keep only proven matches. Inspect
 `coverage.unknown_power_W` and `coverage.unchecked_bypass_crossings` before filtering.
+To distinguish unresolved exclusions from a measured zero, pass an empty dictionary as the keyword
+`coverage` to `select` for one receiver. It receives `unresolved_crossings` and `unresolved_power_W`
+in the same pass. The power is `null` if any excluded unresolved row lacks a measured weight. Rows
+definitively outside another filter do not count as unresolved.
 
 `path_metrics` accepts a list of `group_by` dimensions. Choose `class`, `orders`, `sequence` (ordered
 surface ID and interaction kind pairs), `groups`, `entry_surface_id`, `kinds`, `surface_ids`, `owner_ids`,

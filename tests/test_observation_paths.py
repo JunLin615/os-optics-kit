@@ -180,6 +180,34 @@ def test_empty_and_dark_slices_do_not_make_defined_ratios():
     assert result["total"]["effective_samples"] is None
 
 
+def test_optional_selection_coverage_tracks_only_unresolved_rows_in_one_pass():
+    rows = [crossing(0, X, Y), crossing(1, X, X), crossing(2, events=None, power_W=1),
+            crossing(3, events=None, power_W=1e-16), crossing(4, history_complete=False, power_W=1e-16),
+            crossing(5, events=None, source_id="other")]
+    options = {"classes": ["one_each"], "source_ids": ["S"], "missing": "exclude"}
+    coverage = {"tag": "caller"}
+    kept = select(iter(rows), options, coverage=coverage)
+    assert kept == select(rows, options) and len(kept) == 1
+    assert coverage == dict(tag="caller", unresolved_crossings=3, unresolved_power_W=math.fsum([1, 1e-16, 1e-16]))
+    # An explicit unknown class retains the unknown rows rather than recording an exclusion.
+    assert len(select(rows, {"classes": ["unknown"]}, coverage=coverage)) == 4
+    assert coverage == dict(tag="caller", unresolved_crossings=0, unresolved_power_W=0)
+    assert not select([{}], options, coverage=coverage)
+    assert coverage == dict(tag="caller", unresolved_crossings=1, unresolved_power_W=None)
+
+
+def test_unresolved_projected_selection_cannot_look_like_measured_zero():
+    coverage = {}
+    rows = [crossing(0, direction_n=0, direction_u=1, direction_v=0, power_W=0.12),
+            crossing(1, direction_n=1, direction_u=0, direction_v=0, power_W=0.11, absorbing=True),
+            crossing(2, direction_n=1, direction_u=0, direction_v=0, power_W=0.3, absorbing=False)]
+    mask = {"offset_mm": 0.05, "region_mm": [-1, -1, 1, 1]}
+    assert not select(rows, {"missing": "exclude", "projected_region": mask}, coverage=coverage)
+    assert coverage == dict(unresolved_crossings=2, unresolved_power_W=pytest.approx(0.23))
+    with pytest.raises(ValueError, match="coverage"):
+        select([], coverage=[])
+
+
 @pytest.mark.parametrize("options", [
     {"bogus": 1}, {"axes": ["X", "X"]}, {"axes": "X"}, {"region_mm": [1, 2, 0, 4]}, {"orders": [1, -1]},
     {"classes": ["double"]}, {"missing": "guess"}, {"sequence": [{}]}, {"sequence": [2]}, {"sequence": "A"},

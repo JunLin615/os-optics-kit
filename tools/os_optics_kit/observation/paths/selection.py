@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import math
 
 from ..._path_records import index, number, text, vector
 from .history import CLASSES, MissingEvidence, Path, Resolver, names, options_for
-from .projection import ProjectedRegion, UnavailableProjection
+from .projection import ProjectedRegion
 
 _ROW_FIELDS = {"observation_ids": "observation_id", "source_ids": "source_id", "path_ids": "path_id",
                "terminations": "termination", "sample_indices": "sample_index", "spectral_indices": "spectral_index",
@@ -122,38 +123,60 @@ class _Filters:
                     yield _field(event, key, choices)
 
 
-def select(rows: Iterable[dict], options: dict | None = None) -> list[dict]:
+def select(rows: Iterable[dict], options: dict | None = None, *, coverage: dict | None = None) -> list[dict]:
     """Return matching copies annotated with class and orders, in supplied order.
 
     Filters are conjunctive. Lists of names select any of the named alternatives. The complete sequence filter is
     ordered and exact, including transmissions. Spatial and spectral bounds are inclusive. With missing evidence
-    choose the unknown class explicitly or set missing='exclude' to keep only proven matches.
+    choose the unknown class explicitly or set missing='exclude' to keep only proven matches. Pass a dict
+    as coverage to receive the count and crossing power omitted for lack of evidence on this plane.
     """
     opts = options_for(options, _KEYS | {"projected_region"})
     missing = opts.get("missing", "error")
     if missing not in ("error", "exclude"):
         raise ValueError("missing must be 'error' or 'exclude'")
+    if coverage is not None and not isinstance(coverage, dict):
+        raise ValueError("coverage must be a dictionary")
     resolver, filters = Resolver(opts), _Filters(opts)
     projection = ProjectedRegion(opts["projected_region"]) if "projected_region" in opts else None
     planes = set()
     selected = []
+    unresolved = 0
+    watts: float | None = 0.0
+    correction = 0.0
     for i, row in enumerate(rows):
-        path = resolver.resolve(row)
-        keep = _all(filters.checks(row, path))
-        if projection and keep is not False:
-            planes.add(row.get("observation_id"))
-            if len(planes) > 1:
-                raise ValueError("projected_region requires a single observation_id")
-            try:
+        try:
+            path = resolver.resolve(row)
+            keep = _all(filters.checks(row, path))
+            if projection and keep is not False:
+                planes.add(row.get("observation_id"))
+                if len(planes) > 1:
+                    raise ValueError("projected_region requires a single observation_id")
                 if not projection.contains(row):
                     continue
-            except UnavailableProjection as exc:
-                if missing == "exclude":
-                    continue
-                raise MissingEvidence(f"crossing {i} lacks evidence for projection: {exc}") from exc
-        if keep is None and missing == "error":
-            raise MissingEvidence(f"crossing {i} lacks evidence for the requested selection. "
-                                  "Choose missing='exclude' to keep only proven matches")
-        if keep:
+        except MissingEvidence as exc:
+            if missing == "error":
+                raise MissingEvidence(f"crossing {i} lacks evidence for the requested selection: {exc}") from exc
+            keep = None
+        if keep is True:
             selected.append(path.annotate(row))
+        elif keep is None:
+            if missing == "error":
+                raise MissingEvidence(f"crossing {i} lacks evidence for the requested selection. "
+                                      "Choose missing='exclude' to keep only proven matches")
+            if coverage is None:
+                continue
+            unresolved += 1
+            if row.get("power_W") is None:
+                watts = None
+            if watts is not None:
+                # Neumaier sum over the skipped rows only. No second pass or per-row storage.
+                power = number(row["power_W"])
+                total = watts + power
+                if power < 0 or not math.isfinite(total):
+                    raise ValueError("coverage requires nonnegative finite crossing powers and sum")
+                correction += (watts - total) + power if watts >= power else (power - total) + watts
+                watts = total
+    if coverage is not None:
+        coverage.update(unresolved_crossings=unresolved, unresolved_power_W=None if watts is None else watts + correction)
     return selected

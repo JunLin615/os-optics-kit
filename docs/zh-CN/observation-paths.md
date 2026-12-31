@@ -108,6 +108,9 @@ assert classify(ray, {"board": dict(board, z_range_mm=[0, 0])}) == "bypass"
 如果缺失的证据可能改变筛选结果，该次调用抛出 `MissingEvidence`（属于 `ValueError`）。在 `classes` 中加入 `unknown` 可保留
 未分类记录，也可指定 `missing="exclude"` 只留下证据明确的匹配记录。筛选前应查看
 `coverage.unknown_power_W` 和 `coverage.unchecked_bypass_crossings`。
+要区分证据不足时排除的交点与测得的零，针对单个接收面用关键字参数 `coverage` 给 `select` 传入空字典。
+同一次筛选会写入未决交点数 `unresolved_crossings` 和对应功率 `unresolved_power_W`。若这些交点中
+有任何一条缺失功率，该总量为 `null`。已被其他条件明确排除的交点不计入未决项。
 
 `path_metrics` 允许用 `group_by` 指定分组维度列表。可选项包括 `class`、`orders`、`sequence`
 （面 ID 与交互种类的有序对）、`groups`、`entry_surface_id`、`kinds`、`surface_ids`、`owner_ids`、
