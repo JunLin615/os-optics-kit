@@ -68,7 +68,8 @@ Each view can have a unique `id` and a `region` of `inside` (default) or `outsid
 `frame` or `region_mm` replaces that default for its view. Select `{"views": [], "direction_bins": [12, 24]}`
 for a local histogram alone. It uses the common spatial window. `directions.occupied` gives zero-based
 indices and weighted statistics for nonempty cells. Polar angle from the normal spans 0° to 180°.
-Azimuth from u towards v spans 0° to 360°, with zero at either pole. Cell widths are given in degrees.
+Azimuth from u towards v spans 0° to 360°, with zero at either pole. The pole convention uses the same
+roundoff tolerance as an axial cone of zero half-angle. Cell widths are given in degrees.
 
 ## Read the result
 
@@ -90,6 +91,28 @@ Azimuth from u towards v spans 0° to 360°, with zero at either pole. Cell widt
   the weakest inside view, min/max uniformity and, only with `min_power_W`, the fraction meeting that
   inclusive threshold. An unresolved inside view leaves those aggregates unknown. `outside_max_power_W`
   reports the largest **total** leakage in any outside view. All statements concern discrete test points.
+
+## Check support by window
+
+Each view has a `quality` record. `decision_supported` concerns all accepted power and
+`main_decision_supported` concerns the selected signal. `issues` and `main_issues` explain limitations.
+For example, a dozen wavelengths from a single launch cannot measure variation between launches.
+No observed power, absent launch identities, one contributing launch, incomplete sampling or a missing
+part of the window can leave a threshold undecided. More launches alone cannot establish convergence.
+Recorded power and counts remain available even when an area or angular average lacks support.
+Empty windows and windows extending beyond known coverage have no photometric estimate.
+
+The observation runner supplies its selection context. For direct Python calls, describe any upstream
+cuts in `options` after applying them to the rows. These flags describe the evidence and do not filter it.
+Use `counted_only: true` for rows restricted to the active receiver and its acceptance angle,
+`selection_region_mm` or `selection_view` for a prior crop, and `selection_unaccepted: true` for rejected
+crossings alone. The receiver `frame` can include its `aperture` and `acceptance_half_angle_deg`.
+Without information about earlier cuts the tool cannot infer missing coverage from the surviving points.
+
+`summary.quality.inside_decision_supported` follows the inside summary's power basis.
+`outside_decision_supported` and `outside_main_decision_supported` apply separately to the two outside maxima.
+Each flag requires support from every view in its own group. A poorly sampled side view leaves an
+independently measured central view intact.
 
 ## Optional area and angular normalization
 

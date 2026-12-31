@@ -63,7 +63,8 @@ assert result["summary"]["outside_max_power_W"] == 1e-6
 单个视点中的 `frame` 或 `region_mm` 会替换相应的公共默认值。
 若只需方向分布，传入 `{"views": [], "direction_bins": [12, 24]}`。该分布使用公共空间窗口。
 `directions.occupied` 仅列非空格的零基索引和带权统计。极角从法向起算，范围 0° 至 180°。
-方位角由 u 向 v 增加，范围 0° 至 360°。两极的方位角约定为零。输出中的格宽单位为度。
+方位角由 u 向 v 增加，范围 0° 至 360°。两极的方位角约定为零，极点判断与零半角轴向圆锥采用相同的舍入容差。
+输出中的格宽单位为度。
 
 ## 解读结果
 
@@ -81,6 +82,24 @@ assert result["summary"]["outside_max_power_W"] == 1e-6
 - 指定主类时，摘要按主像功率比较，否则按总功率比较。摘要给出区内最弱视点和最小值与最大值之比。
   只有指定了 `min_power_W`，才计算达到或超过阈值的覆盖比例。有未决视点时，这些区内统计保留为空。
   `outside_max_power_W` 取区外各点的最大**总**泄漏功率。结论只适用于所列的离散视点。
+
+## 逐窗判断证据是否充分
+
+每个窗口都返回 `quality`。`decision_supported` 对应窗口总功率，`main_decision_supported` 对应已选主类。
+`issues` 与 `main_issues` 分别说明限制。例如，同一次发射即使有十多条谱线，也无法反映发射样本间的波动。
+未观察到功率、缺发射身份、只有一个发射样本贡献功率、采样中断或观测覆盖不完整，都可能让阈值判断保持未决。
+样本数量较多也不能单独证明收敛。即使面积平均或角度平均缺少依据，仍可读取已记录的功率和计数。
+空窗和超出已知覆盖范围的窗口不提供光度估计。
+
+观察工具会传入上游选择条件。直接调用 Python 时，请先完成筛选，再在 `options` 中说明已应用的限制。
+这些字段只描述证据范围，不执行筛选。仅保留接收面有效区和接纳角内的记录时设 `counted_only: true`。
+若已裁切空间或方向范围，可用 `selection_region_mm` 或 `selection_view` 说明。
+只取未接纳交点时设 `selection_unaccepted: true`。接收面 `frame` 可包含 `aperture` 与 `acceptance_half_angle_deg`。
+未提供上游限制时，无法从剩余交点反推出缺失范围。
+
+`summary.quality.inside_decision_supported` 与区内摘要采用相同的功率口径。
+`outside_decision_supported` 和 `outside_main_decision_supported` 分别对应区外总功率与主类功率的最大值。
+每个标记只检查本组所有视点。侧向视点采样不足时，仍可单独使用有充分依据的中心视点结果。
 
 ## 按需计算辐射量和光度量
 
