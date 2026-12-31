@@ -35,6 +35,13 @@ Choose any subset and repeat a kind with a different id. The following is a chec
   `os-optics-kit observe png R.json --layer composite --out chart.png`. Report empty pixels, black limits,
   pixel pitch and sampling. Geometric modulation and encircled-energy radius are distinct from measured MTF.
 
+## Repeats
+
+`os-optics-kit observe repeats file.json` takes `repeats` rows with the same `condition_id`, per-source `seeds` and
+`sample_counts`, and the views check's `result`. Set `options.metrics` to e.g.
+`["main_luminous_flux_lm","main_luminance_cd_m2"]`. Average repeat estimates of the same light.
+For whole-image uncertainty, integrate each run first. Only declare `independent` for independent runs.
+
 ## Candidate comparison
 
 `os-optics-kit observe example search --out S.json` creates a modifiable scan with a baseline, selected power

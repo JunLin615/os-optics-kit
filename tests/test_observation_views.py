@@ -357,6 +357,25 @@ def repeat(seed, watts, label="signal"):
     return dict(condition_id="same-setup", seeds={"s": seed}, sample_counts={"s": 32}, result=result)
 
 
+def test_repeat_rate_and_flux_are_means_per_run_with_separate_uncertainties():
+    runs = [repeat(seed, watts) for seed, watts in enumerate([1, 2, 3])]
+    options = {"metrics": ["main_luminous_flux_lm", "main_luminance_cd_m2", "power_W"]}
+    result = compare_repeats(runs, options)
+    flux = result["metrics"]["main_luminous_flux_lm"][0]
+    assert flux["values"] == [20, 40, 60] and flux["mean"] == 40
+    assert "standard_error" not in flux
+    values = compare_repeats(runs, dict(options, independent=True))["metrics"]
+    assert values["main_luminous_flux_lm"][0]["standard_error"] == pytest.approx(20 / math.sqrt(3))
+    assert values["main_luminance_cd_m2"][1]["standard_error"] is None
+    assert values["power_W"][1]["standard_error"] == pytest.approx(1 / math.sqrt(3))
+    for key, rows in values.items():
+        assert rows == compare_repeats(runs, dict(metric=key, independent=True))["views"]
+    for bad in ({"metrics": []}, {"metrics": "power_W"}, {"metrics": ["power_W", "power_W"]},
+                {"metrics": ["power_W"], "metric": "main_power_W"}, {"metrics": ["unknown"]}):
+        with pytest.raises(ValueError):
+            compare_repeats(runs, bad)
+
+
 def test_repeat_comparison_preserves_raw_values_and_never_pools_spectral_rows():
     records = [repeat(1, 1), repeat(2, 2), repeat(3, 3)]
     records[1]["result"]["views"].reverse()

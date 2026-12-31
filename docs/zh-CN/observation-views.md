@@ -190,3 +190,10 @@ assert abs(comparison["views"][0]["relative_sd"] - 0.5) < 1e-12
 相对标准差以均值绝对值为分母。某个视点的数据有缺失时，该视点的汇总保留为空。
 只有确认各次独立随机化时才设 `independent: true`。输出的离散度描述不同运行间的波动，
 不假定各谱线独立，也不能据此推断样机公差。
+
+同时核对多种量时，将 `options.metric` 换成 `options.metrics` 数组，如
+`["luminous_flux_lm","main_luminous_flux_lm","main_luminance_cd_m2"]`。
+每种量的逐视点结果见 `metrics[量名]`。同一光源重复仿真多次，光通量和亮度都取各次结果的平均值。
+明确声明独立随机化后，均值的标准误 `standard_error` 为样本标准差除以 √n。
+要估算整幅画面的标准误，先在每次仿真中分别对整幅画面求值。网格之间可能相关，
+只调整分格时，同一画面总量及其跨次波动应保持一致。

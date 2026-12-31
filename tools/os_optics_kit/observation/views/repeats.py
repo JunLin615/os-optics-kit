@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import statistics
 
 from ..._path_records import index, number, text
@@ -50,10 +51,18 @@ def compare_repeats(repeats: list[dict], options: dict | None = None) -> dict:
     not establish independent randomization. Dispersion is descriptive unless declared independent.
     """
     options = {} if options is None else options
-    checked_keys(options, {"metric", "independent"}, "repeat options")
-    metric = text(options.get("metric", "power_W"), "metric")
-    if metric not in _METRICS:
-        raise ValueError(f"metric must be one of {sorted(_METRICS)}")
+    checked_keys(options, {"metric", "metrics", "independent"}, "repeat options")
+    many = "metrics" in options
+    if many and "metric" in options:
+        raise ValueError("give metric or metrics once")
+    metrics = options["metrics"] if many else [options.get("metric", "power_W")]
+    if not isinstance(metrics, (list, tuple)) or not metrics:
+        raise ValueError("metrics requires one or more metric names")
+    for metric in metrics:
+        if text(metric, "metric") not in _METRICS:
+            raise ValueError(f"metric must be one of {sorted(_METRICS)}")
+    if len(set(metrics)) != len(metrics):
+        raise ValueError("duplicate repeat metric")
     independent = options.get("independent", False)
     if not isinstance(independent, bool):
         raise ValueError("independent must be a boolean")
@@ -63,7 +72,7 @@ def compare_repeats(repeats: list[dict], options: dict | None = None) -> dict:
     seeds = []
     settings: dict = {}
     photometry: dict = {}
-    columns: dict[str, list] = {}
+    series: dict[str, dict[str, list]] = {metric: {} for metric in metrics}
     baseline = None
     for i, repeat in enumerate(repeats):
         checked_keys(repeat, {"condition_id", "seeds", "sample_counts", "result"}, "repeat")
@@ -93,22 +102,33 @@ def compare_repeats(repeats: list[dict], options: dict | None = None) -> dict:
         if i and identity != baseline:
             raise ValueError("conditions, counts, receiver or class selection differ across repeats")
         baseline = identity
-        values = _values(result, metric, settings, photometry)
-        if i and values.keys() != columns.keys():
-            raise ValueError("view ids differ across repeats")
-        for name, value in values.items():
-            columns.setdefault(name, []).append(value)
-    views = []
-    for name, samples in columns.items():
-        item: dict = dict(id=name, values=samples, mean=None, sd=None, relative_sd=None)
-        if None in samples:
-            item["reason"] = "metric unavailable in one or more repeats"
-        else:
-            mean, sd = statistics.mean(samples), statistics.stdev(samples)
-            item.update(mean=mean, sd=sd, relative_sd=sd / abs(mean) if mean else None)
-        views.append(item)
-    output = dict(condition_id=condition, observation_id=plane, metric=metric, repeat_count=len(repeats), seeds=seeds,
-                  sample_counts=counts, independent_declared=independent, views=views,
-                  basis="sample standard deviation across repeats (n-1), no confidence interval")
+        for metric, columns in series.items():
+            values = _values(result, metric, settings, photometry)
+            if i and values.keys() != columns.keys():
+                raise ValueError("view ids differ across repeats")
+            for name, value in values.items():
+                columns.setdefault(name, []).append(value)
+
+    def summarize(columns: dict[str, list]) -> list[dict]:
+        views = []
+        for name, samples in columns.items():
+            item: dict = dict(id=name, values=samples, mean=None, sd=None, relative_sd=None)
+            if None in samples:
+                item["reason"] = "metric unavailable in one or more repeats"
+            else:
+                mean, sd = statistics.mean(samples), statistics.stdev(samples)
+                item.update(mean=mean, sd=sd, relative_sd=sd / abs(mean) if mean else None)
+            if independent:
+                item["standard_error"] = item["sd"] / math.sqrt(len(samples)) if item["sd"] is not None else None
+            views.append(item)
+        return views
+
+    output: dict = dict(condition_id=condition, observation_id=plane, repeat_count=len(repeats), seeds=seeds,
+                        sample_counts=counts, independent_declared=independent,
+                        basis="sample standard deviation across repeats (n-1), no confidence interval")
+    if many:
+        output["metrics"] = {name: summarize(columns) for name, columns in series.items()}
+    else:
+        output.update(metric=metrics[0], views=summarize(series[metrics[0]]))
     _finite(output)
     return output

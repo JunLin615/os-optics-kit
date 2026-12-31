@@ -213,3 +213,11 @@ field such as `main_luminance_cd_m2`. The output retains all values and uses sam
 with divisor n − 1. Relative deviation divides by the absolute mean. Missing values leave that view's
 summary unknown. Set `independent: true` only if independent randomization was established. The reported
 spread describes variation between runs, without assuming independent spectral lines or a hardware tolerance.
+
+For several quantities use `options.metrics` in place of `options.metric`, e.g.
+`["luminous_flux_lm","main_luminous_flux_lm","main_luminance_cd_m2"]`. Each list under
+`metrics[quantity]` has the same per-view summaries as the single-metric result. Flux and brightness
+are means of complete estimates for one source, even when the same source was traced with many seeds.
+With independent repeats, `standard_error` is the sample standard deviation divided by √n.
+To estimate uncertainty in a whole image, first integrate each run over that image. Tile errors
+can be correlated. Changing only the grid must leave the full-image estimate unchanged.
