@@ -6,7 +6,7 @@ import math
 
 from ..._path_records import index, number, vector
 from ...geometry3d import angle_deg, norm, scale, sub, unit
-from .geometry import MissingGeometry, Window, checked_keys, rectangle, require_frame, window
+from .geometry import ANGLE_EPS_RAD, MissingGeometry, Window, checked_keys, rectangle, require_frame, window
 
 
 def _rect_coverage(region, box):
@@ -80,10 +80,38 @@ def _caps(view: Window):
     return []
 
 
+def _band_coverage(view: Window, direction, axis, limit, inner=0.0, *, two_sided=False):
+    """Bound all angles to the earlier axis, including directions absent from the surviving rows."""
+    lo, hi = view.inner_half_angle_deg, view.half_angle_deg
+    assert hi is not None
+    offset = angle_deg(direction, axis)
+    if offset == 0 or (two_sided and offset == 180):
+        if (inner and hi <= inner) or (lo and lo >= limit and not two_sided):
+            return "outside"
+        if lo >= inner and (hi <= limit or (two_sided and lo >= 180 - limit)):
+            return "inside"
+        if two_sided and lo >= limit and hi < 180 - limit:
+            return "outside"
+        return "partial"
+    # Extreme separations occur on the great circle of the two axes, or at the axis or its antipode.
+    near = max(0., offset - hi, lo - offset)
+    far = min(180., offset + hi, (180 - offset) + (180 - lo))
+    margin = 2 * math.degrees(ANGLE_EPS_RAD)
+    if two_sided and near > 180 - limit + margin:
+        return "inside"
+    if (limit == 180 or far < limit - margin) and (not inner or near > inner + margin):
+        return "inside"
+    if far < inner - margin or (near > limit + margin and (not two_sided or far < 180 - limit - margin)):
+        return "outside"
+    return "partial"
+
+
 def _angular_coverage(view: Window, axis, limit, *, two_sided=False):
     if limit >= (90 if two_sided else 180):
         return "inside"
     caps = _caps(view)
+    if view.inner_half_angle_deg:
+        return _band_coverage(view, caps[0][0], axis, limit, two_sided=two_sided)
     if not caps:
         return "unknown"
     directions = [axis, scale(axis, -1)] if two_sided else [axis]
@@ -101,6 +129,13 @@ def _angular_coverage(view: Window, axis, limit, *, two_sided=False):
 def _prior_coverage(view: Window, prior: Window):
     """A prior gate can remove directions even if all surviving rows pass the requested view."""
     if prior.kind == "cone":
+        if view.inner_half_angle_deg or prior.inner_half_angle_deg:
+            if view.kind != "cone":
+                return "unknown"
+            direction, axis = view.axis, prior.axis
+            if view.local != prior.local:
+                direction, axis = _caps(view)[0][0], _caps(prior)[0][0]
+            return _band_coverage(view, direction, axis, prior.half_angle_deg, prior.inner_half_angle_deg)
         axis = prior.axis if prior.local else require_frame(prior.frame).local(prior.axis)
         return _angular_coverage(view, axis, prior.half_angle_deg)
     if prior.bounds is not None:
@@ -147,7 +182,7 @@ def coverage_limits(view: Window, options: dict, config: dict) -> tuple[str, lis
         prior = window({"frame": frame or None, **options["selection_view"]})
         if region is not None and prior.region_mm is not None:
             tests["selected_view_region"] = _rect_coverage(region, prior.region_mm)
-        if prior.kind != "all" and view.kind != "all":
+        if prior.kind != "all" and (view.kind != "all" or prior.inner_half_angle_deg):
             try:
                 tests["selected_view_direction"] = _prior_coverage(view, prior)
             except MissingGeometry:

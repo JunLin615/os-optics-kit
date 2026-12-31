@@ -36,6 +36,69 @@ def _cone_angles(angle_deg: float, axial_cosine: float) -> tuple[float, float]:
     return omega, projected if angle_deg <= 90 else 2 * math.pi - projected
 
 
+def _band_part(low: float, high: float, t: float, h: float) -> tuple[float, float]:
+    """Difference of two coaxial cap integrals in one hemisphere, with |n·d| projection.
+
+    Use the input width directly, even for two almost equal caps. The cosines are evaluated
+    at the complementary angles so that a rim on the receiver horizon has exactly zero cosine.
+    """
+    sa, sb = math.sin(math.radians(low)), math.sin(math.radians(high))
+    ca, cb = math.sin(math.radians(90 - low)), math.sin(math.radians(90 - high))
+    dc = 2 * math.sin(math.radians((low + high) / 2)) * math.sin(math.radians(high - low) / 2)
+    omega = math.tau * dc
+    ds2 = (ca + cb) * dc  # sin²(high) - sin²(low)
+    one_minus_t = h * h / (1 + t)
+
+    def span_squared(s, c):
+        return (s - t) * (s + t) if s <= c else (h - c) * (h + c)
+
+    upper = span_squared(sb, cb)
+    if upper <= 0:
+        return omega, math.pi * t * ds2
+
+    # Separate any one-sided part at sin(theta) = t. The remaining rims straddle the horizon.
+    lower = span_squared(sa, ca)
+    one_side = 0.
+    if lower <= 0:
+        one_side = math.pi * t * max(0., ds2 - upper)
+        sa, ca, lower = t, h, 0.
+        ds2 = min(ds2, upper)
+        dc = ds2 / (ca + cb)
+    ra, rb = math.sqrt(lower), math.sqrt(lower + ds2)
+
+    # The two-sided cap projection is 2 [x - r c + t s² (pi/2 - y)] for r² = s² - t²,
+    # x = atan2(r, c), y = atan2(r, t c). Form the increments by determinants, using
+    # rb - ra = ds2 / (rb + ra), including for a narrow band tangent to the horizon.
+    det = ca * ds2 / (ra + rb) + ra * dc
+    xdot, ydot = ra * rb + ca * cb, ra * rb + t * t * ca * cb
+    dx, dy = math.atan2(det, xdot), math.atan2(t * det, ydot)
+    delta = math.atan2(one_minus_t * (ra * rb - t * ca * cb) * det, xdot * ydot + t * det * det)
+
+    # Retain the small residual D(dx) - t sa² D(dy), D(z) = z - sin(z), when t is near 1.
+    # delta is dx - dy. The segment identity gives D without subtracting two nearly equal numbers.
+    difference = 4 * (math.copysign(_segment(abs(delta) / 4), delta)
+                      + math.sin(delta / 2) * math.sin((dx + dy) / 4) ** 2)
+    residual = (one_minus_t + t * ca * ca) * 2 * _segment(dx / 2) + t * sa * sa * difference
+    weight = ((ra + rb) ** 2 + dc * dc) / 2 + t * t * ds2 / ((sa + sb) * sb)
+    projected = one_side + 2 * (residual + weight * math.sin(dx) + t * ds2 * math.atan2(t * cb, rb))
+    return omega, projected
+
+
+def _band_angles(inner: float, outer: float, axis: list[float], normal: list[float]) -> tuple[float, float]:
+    """Antipodal directions have the same absolute projection. Fold the far side before differencing."""
+    # A small tilt still matters near the horizon, even if its cosine rounds to one.
+    t, h = abs(dot(axis, normal)), math.hypot(*cross(axis, normal))
+    length = math.hypot(t, h)
+    t, h = t / length, h / length
+    if outer <= 90:
+        return _band_part(inner, outer, t, h)
+    if inner >= 90:
+        return _band_part(180 - outer, 180 - inner, t, h)
+    front, front_projected = _band_part(inner, 90., t, h)
+    back, back_projected = _band_part(180 - outer, 90., t, h)
+    return front + back, front_projected + back_projected
+
+
 def _segment_projection(corners: list[list[float]], normal: list[float]) -> float:
     """Projection on one side of a plane, by the boundary integral 1/2 ∮ d × dd on the unit sphere."""
     polygon = []
@@ -166,9 +229,14 @@ def _extent(w: Window, settings: Photometry) -> dict:
     try:
         if w.kind == "cone":
             assert w.half_angle_deg is not None
-            cosine = w.axis[2] if w.local else dot(w.axis, require_frame(w.frame).normal)
-            omega, projected = _cone_angles(w.half_angle_deg, cosine)
-            result["method"] = "analytic_cone"
+            if w.inner_half_angle_deg:
+                normal = [0.0, 0.0, 1.0] if w.local else require_frame(w.frame).normal
+                omega, projected = _band_angles(w.inner_half_angle_deg, w.half_angle_deg, w.axis, normal)
+                result["method"] = "analytic_cone_band"
+            else:
+                cosine = w.axis[2] if w.local else dot(w.axis, require_frame(w.frame).normal)
+                omega, projected = _cone_angles(w.half_angle_deg, cosine)
+                result["method"] = "analytic_cone"
         elif w.bounds is not None:
             normal = [0.0, 0.0, 1.0] if w.local else require_frame(w.frame).normal
             omega, projected = _slope_angles(w.bounds, normal)

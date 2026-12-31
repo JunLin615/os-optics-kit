@@ -58,6 +58,19 @@ leaves the other results available. The standalone predicate raises an error if 
 | `pupil` | A circular entrance pupil with `center_mm`, positive `diameter_mm`, and `normal` pointing back towards the subject. A ray must intersect its front face at a positive distance. |
 | `camera` | A pupil plus an ideal circular field stop. `half_angle_deg` from 0° to 90° limits the angle between incident light and the **negative** pupil normal. |
 
+For an angular band, set `inner_half_angle_deg` on a `cone`. Omitting it or using zero keeps the full
+cone. A positive inner angle must be strictly below the outer angle. For instance, add
+`"inner_half_angle_deg": 10` to a 30° cone to select (10°, 30°] directly. Pair it with a closed 10°
+cone on the same directed axis to count each crossing once. Both edges use the same angular tolerance
+of 8 × ulp(1) radians (about 1.8 × 10⁻¹⁵ rad). A crossing within that tolerance of a shared edge belongs
+to the smaller cone. A band too narrow to resolve at this precision raises an error.
+
+Band photometry uses the difference of the coaxial solid angles and of their absolute projections,
+evaluated analytically with the band width to avoid cancellation. Each band's luminance uses its own
+accepted power and extent. To combine disjoint bands over the same area, weight luminance by extent.
+For repeated measurements at the same settings, average the separate estimates. An earlier angular
+cut that removed part of a requested band limits its coverage, even when every surviving ray fits.
+
 A pupil or camera projects the crossing along a straight, unobstructed continuation. This is a virtual
 free-space comparison. Establish that the path is clear before interpreting it as a physical observation.
 A recorded absorber blocks further projection on that ray. This approximation omits lens aberrations,

@@ -103,6 +103,7 @@ class Window:
     center: list[float] | None
     radius: float
     bounds: list[float] | None
+    inner_half_angle_deg: float = 0.0
 
     def accepts(self, row: dict) -> bool:
         if self.frame is not None:
@@ -124,6 +125,9 @@ class Window:
             # atan2 of the chord and its complement also resolves very small angular windows.
             angle = 2 * math.atan2(norm(sub(d, self.axis)), norm(add(d, self.axis)))
             if angle > math.radians(self.half_angle_deg) + ANGLE_EPS_RAD:
+                return False
+            # Complement exactly the closed cone at the shared edge, including its roundoff tolerance.
+            if self.inner_half_angle_deg and angle <= math.radians(self.inner_half_angle_deg) + ANGLE_EPS_RAD:
                 return False
         if self.center is None:
             return True
@@ -162,7 +166,7 @@ def window(view: dict) -> Window:
         raise ValueError("view.kind must be all, cone, slopes, pupil or camera")
     allowed = {"id", "kind", "region", "coordinates", "frame", "region_mm"}
     if kind == "cone":
-        allowed.add("axis")
+        allowed.update({"axis", "inner_half_angle_deg"})
     if kind == "slopes":
         allowed.update({"bounds", "side"})
     if kind in ("cone", "camera"):
@@ -181,7 +185,7 @@ def window(view: dict) -> Window:
     local = view.get("coordinates") == "local"
     axis = unit(vector(view.get("axis"))) if kind == "cone" else [0.0, 0.0, 1.0]
     angle = center = bounds = None
-    radius = 0.0
+    inner = radius = 0.0
     if kind == "slopes":
         if view.get("side", "positive") not in ("positive", "negative"):
             raise ValueError("slopes.side must be positive or negative")
@@ -193,13 +197,19 @@ def window(view: dict) -> Window:
         limit = 90 if kind == "camera" else 180
         if not 0 <= angle <= limit:
             raise ValueError(f"{kind} half_angle_deg must be in [0, {limit}]")
+        if "inner_half_angle_deg" in view:
+            inner = number(view["inner_half_angle_deg"])
+            if inner < 0 or (inner and inner >= angle):
+                raise ValueError("inner_half_angle_deg must be zero or strictly between zero and half_angle_deg")
+            if inner and math.radians(inner) + ANGLE_EPS_RAD >= math.radians(angle):
+                raise ValueError("cone band width is below angular resolution (8 ulps of 1 radian)")
     if kind in ("pupil", "camera"):
         center = vector(view.get("center_mm"))
         axis = scale(unit(vector(view.get("normal"))), -1)
         radius = number(view.get("diameter_mm")) / 2
         if radius <= 0:
             raise ValueError("pupil diameter_mm must be positive")
-    return Window(kind, local, frame, region, axis, angle, center, radius, bounds)
+    return Window(kind, local, frame, region, axis, angle, center, radius, bounds, inner)
 
 
 def in_view(row: dict, view: dict) -> bool:
