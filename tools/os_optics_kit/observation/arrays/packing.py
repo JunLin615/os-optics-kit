@@ -48,10 +48,11 @@ def _rectangles(cells: dict[Index, Cell], limit: int) -> Iterator[tuple[Index, I
 
 
 class Assembly:
-    def __init__(self, board: Record, coatings: Coatings, limit: int, overrides: Record):
+    def __init__(self, board: Record, coatings: Coatings, limit: int, overrides: Record, reserved: set[str]):
         self.board, self.coatings = board, coatings
         self.limit = limit
         self.overrides = overrides
+        self._reserved = reserved
         self.components: list[Record] = []
         self.models: list[Record] = []
         self._models: dict[str, str] = {}
@@ -65,6 +66,15 @@ class Assembly:
         self.dropped: list[str] = []
         self.clipped: list[str] = []
         self.bounds: list[float] = []
+
+    def _name(self, base: str) -> str:
+        """Keep supplied emitter and monitor ids even when one happens to equal a generated id."""
+        name, index = base, 0
+        while name in self._reserved:
+            index += 1
+            name = f"{base}.{index}"
+        self._reserved.add(name)
+        return name
 
     def place(self, cells: dict[Index, Cell], index: Index, name: str, center: Vec, faces: Faces | None,
               offset: float = 0.) -> None:
@@ -108,7 +118,7 @@ class Assembly:
             return add(self.board["center_mm"], rotate(rotation, p))
 
         for (i, j), (nx, ny) in _rectangles(cells, self.limit):
-            instance = f"T{len(self.tiles)}"
+            instance = self._name(f"T{len(self.tiles)}")
             ref = cells[i, j]
             faces = ref.faces
             extent = [(nx-1)*pitch[0]/2, (ny-1)*pitch[1]/2, 0.]
@@ -144,7 +154,7 @@ class Assembly:
                     if current.faces.opening_area is not None:
                         self.members[current.name]["opening_area_mm2"] = current.faces.opening_area
                     for (x, y), (a, b) in current.faces.extra_edges:
-                        name = f"EDGE{len(self.edge_planes)}"
+                        name = self._name(f"EDGE{len(self.edge_planes)}")
                         spec = {"id": name, "center_mm": world(add(current.center, [(x+a)/2, (y+b)/2, 0.])),
                                 "up": n, "normal": rotate(rotation, [b-y, x-a, 0.]),
                                 "size_mm": [math.hypot(a-x, b-y), current.faces.depth]}

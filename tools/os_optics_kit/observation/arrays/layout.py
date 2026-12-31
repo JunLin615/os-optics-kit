@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 
 from ...geometry3d import add, axis_angle, cross, frame, qmul, rotate, scale
 from .frames import Record, Z, check_keys, integer, number, pair, vector
@@ -57,7 +56,7 @@ def lattice(spec: Record, board: Record) -> Record:
         raise ValueError("layers needs one or more strip groups")
     for i, group in enumerate(entries):
         name = group.get("id", f"L{i}")
-        if not isinstance(name, str) or name in groups:
+        if not isinstance(name, str) or not name.strip() or name in groups:
             raise ValueError("each layer needs a distinct string id")
         turn = number(group.get("azimuth_deg", 0.), "azimuth_deg")
         direction = list(rotate(q, [math.cos(math.radians(turn)), math.sin(math.radians(turn)), 0.]))
@@ -73,8 +72,8 @@ def lattice(spec: Record, board: Record) -> Record:
 
 
 def _axis(assembly: Assembly, name: str, direction: list[float], front: Response, back: Response, **info) -> None:
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
-        raise ValueError("a group id starts with a letter and may contain letters, digits, '-' and '_'")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("a group id must be a nonempty string")
     if name in assembly.groups:
         raise ValueError(f"duplicate group id {name}")
     assembly.groups[name] = []

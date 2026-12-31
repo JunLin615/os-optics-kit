@@ -207,6 +207,20 @@ class ArrayGeometry(unittest.TestCase):
         self.assertEqual(bare["project"]["observations"], [])
         self.assertEqual(bare["estimate"]["opening_area_mm2"], built["estimate"]["opening_area_mm2"])
 
+    def test_layer_labels_and_supplied_native_ids_survive_packing(self):
+        spec = {"kind": "layers", "board": {"size_mm": [3, 3]},
+                "layers": [{"id": "前镜组", "count": 3, "pitch_mm": 1, "depth_mm": .2, "width_mm": .02}],
+                "source": {"id": "T0", "center_mm": [-1, -1, -3]},
+                "image": {"id": "接收" * 64}, "overrides": {"前镜组[1]": {"reflectance": .1}}}
+        built = build_array(spec)
+        self.assertIn("前镜组", built["groups"])
+        self.assertIn("前镜组[1]", built["members"])
+        self.assertEqual(built["frames"]["source"]["id"], "T0")
+        self.assertNotIn("T0", {t["instance_id"] for t in built["tiles"]})
+        self.assertEqual(built["project"]["observations"][0]["observation_id"], "接收" * 64)
+        with self.assertRaisesRegex(ValueError, "native id"):
+            build_array({**spec, "image": {"id": "a/b"}})
+
     def test_user_layer_order_separate_from_in_plane_azimuth(self):
         s = array_example()
         s.update(order="YX", azimuth_deg=33, depth_mm=[.4, .8], separation_mm=1., offset_mm=[.05, -.1],

@@ -95,7 +95,7 @@ def _sources(spec: Record, frames: dict[str, Record]) -> tuple[list[Record], dic
         sources.append(native.source(spec["source"], frames["source"]))
         records[frames["source"]["id"]] = frames["source"]
     for item in items:
-        if not isinstance(item, dict) or not item.get("id") or item["id"] in records:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] in records:
             raise ValueError("every additional source needs its own unique id")
         plane = _placement_frames({**spec, "source": item, "image": None})["source"]
         sources.append(native.source(item, plane))
@@ -177,20 +177,15 @@ def build_array(spec: Record) -> Record:
     if not isinstance(overrides, dict):
         raise ValueError("overrides maps stable member names to local parameter changes")
     coatings = native.Coatings(wavelengths, spec.get("valid_band_nm"))
-    assembly = Assembly(board, coatings, limit, dict(overrides))
+    reserved = set(source_frames) | {obs["observation_id"] for obs in observations}
+    assembly = Assembly(board, coatings, limit, dict(overrides), reserved)
     place = layout.channels if channels else layout.layers
     place(spec, assembly, number(spec.get("azimuth_deg", 0.), "azimuth_deg"))
     if assembly.overrides:
         raise ValueError(f"unknown members in overrides: {', '.join(sorted(assembly.overrides))}")
     if assembly.bounds:
         board["z_range_mm"] = [min(assembly.bounds), max(assembly.bounds)]
-    if assembly.edge_planes:
-        names = {o["observation_id"] for o in observations}
-        if names & {o["observation_id"] for o in assembly.edge_planes}:
-            raise ValueError("observation id conflicts with a generated EDGE baffle")
-        observations.extend(assembly.edge_planes)
-    if set(source_frames) & {part["instance_id"] for part in assembly.components}:
-        raise ValueError("source id conflicts with a generated array tile id")
+    observations.extend(assembly.edge_planes)
     project: Record = {"schema": "opensci.project", "project_schema_version": "2.0",
                        "design_intent": "OPTICAL_SYSTEM", "components": [*sources, *assembly.components],
                        "observations": observations, "targets": spec.get("targets", [])}

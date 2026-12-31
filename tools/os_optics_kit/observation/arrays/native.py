@@ -28,10 +28,19 @@ def pose(center: Vec, q: Vec = IDENTITY) -> Record:
     return {"position_mm": list(center), "quaternion_wxyz": list(q)}
 
 
+def _identifier(value: Any) -> str:
+    """OpenSciId bounds on native component and observation ids."""
+    if (not isinstance(value, str) or not 1 <= len(value) <= 128 or value[0].isspace() or "/" in value
+            or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)):
+        raise ValueError("a native id needs 1..128 characters with no initial whitespace, slash or control")
+    return value
+
+
 def component(name: str, center: Vec, rotation: Vec, model_id: str | None) -> Record:
     kind = "source" if model_id is None else "other_optical"
+    key = _identifier(name)
     return {"instance_id": name, "optical_role": kind, "nominal_pose": pose(center, rotation),
-            "custom_part": {"custom_part_key": f"array-{name}", "description": "Finite planar " + (
+            "custom_part": {"custom_part_key": f"array-{key}" if len(key) <= 122 else key, "description": "Finite planar " + (
                 "emitter" if model_id is None else "array")},
             **({"optical_model_id": model_id} if model_id else {})}
 
@@ -51,8 +60,10 @@ def source(spec: Record, plane: Record) -> Record:
     law = spec.get("angular_law", "LAMBERTIAN")
     if law not in ("LAMBERTIAN", "ISOTROPIC", "COLLIMATED", "UNIFORM_CONE", "COSINE_POWER"):
         raise ValueError(f"unsupported angular_law {law!r}")
-    model: Record = {"angular_law": law, "sampling": {"sample_count": count, "seed": integer(
-        spec.get("seed", 0), "seed", 0)}}
+    seed = integer(spec.get("seed", 0), "seed", 0)
+    if seed > 2**53-1:
+        raise ValueError("native seed must fit an exact JSON integer up to 2**53-1")
+    model: Record = {"angular_law": law, "sampling": {"sample_count": count, "seed": seed}}
     if "spectral_lines" in spec:
         lines = spec["spectral_lines"]
         if "wavelength_nm" in spec or "power_w" in spec or not isinstance(lines, list) or len(lines) < 2:
@@ -99,7 +110,7 @@ def observation(spec: Record, plane: Record, *, baffle: bool = False) -> Record:
         raise ValueError("absorbing must be a boolean and true on a baffle")
     if baffle and "size_mm" not in plane:
         raise ValueError("a finite baffle needs size_mm")
-    rec: Record = {"observation_id": name, "pose": pose(plane["center_mm"], plane["quaternion_wxyz"]),
+    rec: Record = {"observation_id": _identifier(name), "pose": pose(plane["center_mm"], plane["quaternion_wxyz"]),
                    "absorbing": absorbing}
     if "size_mm" in plane:
         width, height = plane["size_mm"]
