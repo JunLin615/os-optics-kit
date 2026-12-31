@@ -5,9 +5,10 @@ from __future__ import annotations
 import io
 import math
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING, Any
 
-from . import _tempdir
+from . import _output, _tempdir
 from . import workflow_common as wc
 from ._engine import require_engine
 from ._version import __version__
@@ -23,6 +24,8 @@ MANIFEST_FILE = "image-simulation.json"
 OUTPUT_FILES = (LINEAR_FILE, PREVIEW_FILE, MANIFEST_FILE)
 WEIGHT_KEYS = ("launched_weight", "transmitted_weight", "inside_weight", "outside_weight")
 CHANNELS = ("R", "G", "B")
+# Bound opt-in expansion (192 MiB of float64 RGB before Engine work arrays).
+MAX_REFINED_SAMPLES = 8_388_608
 
 
 def _engine_api():
@@ -86,6 +89,55 @@ def _write_preview(image_module: Any, path: Path, linear_rgb: np.ndarray, gain: 
     image_module.fromarray(np.rint(srgb * 255).astype(np.uint8)).save(path, format="PNG")
 
 
+def _sample_density(rgb: np.ndarray, order: list[int], n: int) -> np.ndarray:
+    """Repeat linear densities. The Engine applies the smaller angular area at each new midpoint."""
+    import numpy as np
+
+    if n == 1:
+        return rgb[..., order]
+    h, w, bands = rgb.shape
+    # Broadcast straight into one allocation, without a partially expanded raster.
+    samples = np.empty((h, n, w, n, bands), dtype=rgb.dtype)
+    samples[...] = rgb[..., order][:, None, :, None, :]
+    return samples.reshape(h * n, w * n, bands)
+
+
+def _source_sampling(grid: Any, shape: tuple[int, int], n: int, pitch: float) -> tuple[dict, dict]:
+    """Estimate step lengths in the Engine's bilinear chief map, independent of detector cropping."""
+    import numpy as np
+
+    rows, cols = shape
+    ny, nx = len(grid.field_y_deg), len(grid.field_x_deg)
+    chiefs = np.asarray([cell.chief_uv_mm for cell in grid.cells]).reshape(ny, nx, -1, 2)
+
+    # The uniform field grid spans the PNG. Use both detector coordinates even for rotated images.
+    def step(axis: int, intervals: int, count: int) -> float | None:
+        with np.errstate(over="ignore"):
+            delta = np.diff(chiefs, axis=axis)
+            value = float(np.hypot(delta[..., 0], delta[..., 1]).max()) * (intervals / count) / pitch
+        return value if math.isfinite(value) else None
+
+    steps = [step(1, nx - 1, cols), step(0, ny - 1, rows)]
+    coarse = any(value is not None and value > 1 for value in steps)
+    sampling = {
+        "model": "pixel_midpoint" if n == 1 else "constant_density_subcell_midpoints",
+        "subdivisions_per_axis": n,
+        "shape_yx": [rows, cols],
+        "estimated_max_chief_step_xy_detector_pixels": steps,
+        "convergence_checked": False,
+    }
+    placement = ("Each PNG pixel's weight is concentrated at its center." if n == 1 else
+                 f"Each PNG pixel's weight is split among {n} x {n} subcell centers.")
+    scale = " Estimated projected spacing exceeds one detector pitch." if coarse else ""
+    warning = {
+        "code": "SOURCE_GRID_COARSE" if coarse else "SOURCE_GRID_UNVERIFIED",
+        "message": f"{placement}{scale} Source convergence is unchecked. Extended scenes can show false "
+                   "ripple even with correct energy. Double --source-subdivisions at fixed field extent "
+                   "and compare linear pixels and energy against your tolerance. Keep 1 for point samples.",
+    }
+    return sampling, warning
+
+
 def simulate(
     run: str | Path,
     image: str | Path,
@@ -99,6 +151,7 @@ def simulate(
     pixel_pitch_mm: float,
     center_uv_mm: tuple[float, float] = (0.0, 0.0),
     field_grid_shape: tuple[int, int] = (5, 5),
+    source_subdivisions: int = 1,
     launch_grid: int = 64,
     launch_radius_beam_radii: float | None = None,
     weighting: str = "transmitted",
@@ -106,10 +159,15 @@ def simulate(
     configuration: str | None = None,
     overwrite: bool = False,
 ) -> dict:
-    """Render the input through a saved run. Shapes are (rows, columns). Exposure affects the PNG only."""
+    """Render an angular density with source_subdivisions midpoint samples per pixel axis.
+
+    Shapes are (rows, columns). Exposure affects the PNG only. A single sample retains point inputs.
+    """
     width_deg, height_deg = field_extent_deg
     ny, nx = field_grid_shape
     height, width = detector_shape
+    if isinstance(source_subdivisions, bool) or not isinstance(source_subdivisions, int) or source_subdivisions < 1:
+        raise wc.WorkflowError("BAD_ARGUMENT", "source subdivisions must be a positive integer")
     if not all(math.isfinite(value) and 0 < value < 180 for value in field_extent_deg):
         raise wc.WorkflowError("BAD_ARGUMENT", "field width and height must be in (0, 180) degrees")
     if min(height, width) < 1 or min(ny, nx) < 2:
@@ -147,6 +205,12 @@ def simulate(
     except OSError as exc:
         raise wc.WorkflowError("IMAGE_UNREADABLE", f"cannot read {image_path}: {exc}") from None
     linear_rgb, color_metadata = _read_png(data, image_module)
+    sample_count = math.prod(linear_rgb.shape[:2]) * source_subdivisions**2
+    if source_subdivisions > 1 and sample_count > MAX_REFINED_SAMPLES:
+        raise wc.WorkflowError(
+            "BUDGET_EXCEEDED", f"refined source grid exceeds {MAX_REFINED_SAMPLES} samples. "
+            "Reduce --source-subdivisions or use 1 for the original grid. Convergence remains unchecked.",
+        )
     results = load_run(run_dir, verify=True)
     identity = results.identity()
     grid = trace(
@@ -159,10 +223,13 @@ def simulate(
     wavelengths = [float(value) for value in grid.wavelengths_nm]
     source_order = [rgb_wavelengths_nm.index(wavelength) for wavelength in wavelengths]
     preview_order = [wavelengths.index(wavelength) for wavelength in rgb_wavelengths_nm]
+    scene = _sample_density(linear_rgb, source_order, source_subdivisions)
+    sampling, warning = _source_sampling(grid, scene.shape[:2], source_subdivisions, pixel_pitch_mm)
     rendered = render(
-        grid, linear_rgb[..., source_order], field_extent_deg=field_extent_deg, detector_shape=detector_shape,
+        grid, scene, field_extent_deg=field_extent_deg, detector_shape=detector_shape,
         pixel_pitch_mm=pixel_pitch_mm, center_uv_mm=center_uv_mm,
     )
+    del scene
     ledger = {key: getattr(rendered, key) for key in WEIGHT_KEYS}
     energy = [
         {"wavelength_nm": wavelength, **{key: float(value[index]) for key, value in ledger.items()}}
@@ -175,6 +242,8 @@ def simulate(
         "engine": wc.engine_identity(),
         "status": "COMPLETED",
         "model": "direct_geometric",
+        "source_sampling": sampling,
+        "warnings": [warning],
         "run": {"directory": run_dir.as_posix(), "configuration_id": configuration, "identity": identity},
         "input": {
             "path": image_path.as_posix(), "sha256": wc.sha256_bytes(data),
@@ -223,6 +292,8 @@ def simulate(
             (temporary / filename).replace(out_dir / filename)
     return {
         "status": "COMPLETED",
+        "source_sampling": sampling,
+        "warnings": [warning],
         "out": out_dir.as_posix(),
         "manifest": (out_dir / MANIFEST_FILE).as_posix(),
         "linear_image": (out_dir / LINEAR_FILE).as_posix(),
@@ -243,6 +314,10 @@ def main(argv: list[str] | None = None) -> int:
                          help="three configured spectral lines, specified in PNG's R, G, B order")
     command.add_argument("--field-width-deg", type=float, required=True, help="scene width centered at 0 degrees")
     command.add_argument("--field-height-deg", type=float, required=True, help="scene height centered at 0 degrees")
+    command.add_argument("--source-subdivisions", type=int, default=1, metavar="N",
+                         help="N x N midpoint samples per PNG pixel at fixed density (default 1, pixel center). "
+                              "Double N to check extended scenes for false ripple. "
+                              f"For N > 1 the refined grid is limited to {MAX_REFINED_SAMPLES} samples.")
     command.add_argument("--field-grid-x", type=int, default=5, help="PSF grid size along x (default: 5)")
     command.add_argument("--field-grid-y", type=int, default=5, help="PSF grid size along y (default: 5)")
     command.add_argument("--launch-grid", type=int, default=64, help="pupil samples per axis (4 through 512, default: 64)")
@@ -264,14 +339,18 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             raise wc.WorkflowError("BAD_ARGUMENT", str(exc)) from None
         red, green, blue = args.rgb_wavelengths_nm
-        return simulate(
+        summary = simulate(
             args.run, args.input, args.out, monitor=args.monitor, source=args.source,
             rgb_wavelengths_nm=(red, green, blue),
             field_extent_deg=(args.field_width_deg, args.field_height_deg), detector_shape=(args.height, args.width),
             pixel_pitch_mm=args.pixel_pitch_mm, center_uv_mm=(args.center_u_mm, args.center_v_mm),
             field_grid_shape=(args.field_grid_y, args.field_grid_x), launch_grid=args.launch_grid,
+            source_subdivisions=args.source_subdivisions,
             launch_radius_beam_radii=args.launch_radius_beam_radii, weighting=args.weighting, exposure=args.exposure,
             configuration=args.configuration, overwrite=args.overwrite,
         )
+        for warning in summary["warnings"]:
+            _output.print_json({"warning": warning}, sys.stderr)
+        return summary
 
     return wc.emit(lambda: wc.refuse_denied_output(workflow), {"COMPLETED": 0})
