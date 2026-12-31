@@ -1,0 +1,120 @@
+# 哪些光路到达了接收面？
+
+[os-optics-kit](../../README.zh-CN.md) · [English](../en/observation-paths.md) · 简体中文
+
+先按问题选一个接收面，明确采用哪次穿越。以下 Python 工具只读取内存中传入的记录，不会重新追迹。
+要确认物理事件顺序，需要引擎记录采样历史。只保存了交点的旧结果仍可提供功率、发射身份和位置。
+显示用的少量射线无法补全缺失的交互。
+
+## 只计算需要的量
+
+下面的合成例子中，两条不同光路均反射两次。理想正交镜每反射一次会翻转对应的局部方向分量。
+在同一组镜面上反射两次，该分量保持原方向。
+
+```python
+from os_optics_kit.observation.paths import crossing_stats, path_metrics, select
+
+x = {"surface_id": "strip/1", "kind": "reflection", "groups": ["X"]}
+y = {"surface_id": "strip/2", "kind": "reflection", "groups": ["Y"]}
+rows = [
+    dict(observation_id="screen", source_id="lamp", spectral_index=0, sample_index=i,
+         path_id=f"lamp#0.{i}", counted=True, power_W=p, events=hits)
+    for i, (p, hits) in enumerate([(0.5, [x, y]), (0.25, [x, x]), (0.125, [])])
+]
+summary = path_metrics(rows, {"group_by": ["orders"], "representatives": 1})
+assert summary["total"]["samples"] == 3
+assert summary["classes"]["one_each"]["power_W"] == 0.5
+assert summary["classes"]["even"]["power_W"] == 0.25
+assert summary["coverage"]["partition_residual_W"] == 0
+
+picked = select(rows, {"sequence": [{"group": "X"}, {"group": "Y"}]})
+assert crossing_stats(picked)["power_W"] == 0.5
+assert picked[0]["class"] == "one_each"
+```
+
+使用引擎的 `SampleHistory` 并选择 `crossings` 或 `events` 时，从
+`evaluation.sample_history["crossings"]` 取交点。查看顶层的 `truncated`、`trace_budget_reached`、
+`coverage` 和 `sinks`，了解未保留的射线、功率未知的交点和未继续追踪的贡献。
+对同一个监视面，`crossing_index == 0` 表示首次，`is_last` 表示分支树中的末次。按此约定选取后，
+再应用接纳窗口。分岔前的共有交点仅出现一次，两个子支可以各有一个末次交点。计算接收面读数时还要选中
+`counted` 为真的记录。累加光线多次穿越透射监视面的功率会重复计算通过的光。各监视面应分别统计。
+
+## 四种可单独使用的操作
+
+- `crossing_stats(rows)` 汇总已有的 `power_W`，其中已含光谱及分支权重。`crossings` 是传入的交点数，
+  `samples` 按光源和发射样本编号去重，`branches` 另计谱线索引与路径 ID。缺少身份时相应计数为
+  `null`。把多个接收面放在一起相加或重复传入同一原生交点会报错。
+- `classify(row, options)` 根据穿越前的物理事件给一条记录分类。诊断面穿越不增加反射计数。
+  `axes` 按顺序声明两个互斥的镜组，默认为 `["X","Y"]`。`surface_groups` 将组名映射到精确的面 ID
+  列表，替换指定组的归属，同时保留其他标签。可将某个单元拥有的面 ID 单独设为一组。
+- `select(rows, options)` 返回匹配记录的副本，附上 `class` 和两组反射次数 `orders`。仅应用指定的条件。
+  返回的交点还可以用于视点统计、图卡渲染或继续筛选。
+- `path_metrics(rows, options)` 将传入的全部交点计入 `total`，并在 `classes` 中各归入一类。
+  每个观测到的类别分别给出计数、功率（W）和相对于传入总功率的 `share`。分母为零时占比无定义。
+  未观测到的类别省略。可选的 `group_by` 会对同一批交点再次分组，两套结果不能相加。
+  同一分支或样本可能出现在多个组里。
+
+所有选项字典均可省略。`classify`、`select`、`path_metrics` 共用 `axes`、`surface_groups` 和可选的
+`board`。在原始记录上复算时，请传入相同设置。
+
+## 反射阶次的含义
+
+| 类别 | 穿越时已知的证据 |
+| --- | --- |
+| `one_each` | 两个指定镜组各反射一次 |
+| `other_odd` | 两组次数均为奇数，至少一组超过一次 |
+| `x_only`、`y_only` | 仅第一组或第二组的次数为奇数 |
+| `even` | 两组均为偶数，至少一组非零 |
+| `zero` | 已知没有反射，尚无证据判定为绕行。可能有透射事件 |
+| `bypass` | 无中间交互的线段跨过板厚，且与板的闭合包围盒不相交 |
+| `other` | 至少一次反射只带有指定两组以外的标签 |
+| `unknown` | 历史缺失或不全、反射归属不明或冲突，或存在无法判定的交互 |
+
+明确的空事件列表表示此前没有物理交互。缺失列表时无法得出这一结论。理想平面镜两组法向正交时，
+反射次数 `Nx`、`Ny` 分别让对应的局部方向分量乘以 `(-1)^Nx`、`(-1)^Ny`。
+判定主像还要结合位置与观察条件。对于折返、折射或曲面系统，应检查真实面序列、方向和位置。
+若光路还在第三组镜面反射过，归入 `other` 后仍可用 `orders` 查询前两组各自的反射次数。
+
+板的坐标以设计空间毫米为单位，需给出相互垂直的单位轴、全宽高和沿法向的厚度范围。只有无交互且两端
+已知并位于板两侧的线段才可证明绕行。例中斜线段会碰到有限厚度包围盒的前端，但与中间的薄片不相交。
+
+```python
+from os_optics_kit.observation.paths import classify
+
+board = dict(center_mm=[0, 0, 0], u=[1, 0, 0], v=[0, 1, 0], normal=[0, 0, 1],
+             size_mm=[2, 2], z_range_mm=[-1, 1])
+ray = dict(origin_mm=[0, 0, -2], point_mm=[3, 0, 2], events=[])
+assert classify(ray, {"board": board}) == "zero"
+assert classify(ray, {"board": dict(board, z_range_mm=[0, 0])}) == "bypass"
+```
+
+## 筛选、分组和查看样例
+
+各条件取交集，同一条件列出的多个备选值满足任一即可。
+
+| `select` 选项 | 选择条件 |
+| --- | --- |
+| `observation_ids`、`source_ids`、`path_ids`、`terminations` | 名称精确匹配列表 |
+| `sample_indices`、`spectral_indices`、`crossing_indices` | 非负索引列表 |
+| `counted`、`on_area`、`accepted` | 布尔标志 |
+| `wavelength_nm`、`region_mm` | 闭区间 `[min,max]` 及接收面局部坐标 `[umin,vmin,umax,vmax]` |
+| `classes`、`orders` | 类别列表或两组精确的反射次数 |
+| `entry_surface_ids` | 首次物理交互的面在列表中 |
+| `surface_ids`、`owner_ids`、`groups` | 任意一次交互匹配。各条件允许匹配不同次交互 |
+| `sequence` | 物理交互顺序及数量精确匹配。每步可以是面 ID 或包含 `surface_id`、`owner_id`、`group`、`kind`、`event` 任意组合的对象。空列表要求没有交互 |
+
+如果缺失的证据可能改变筛选结果，该次调用抛出 `ValueError`。在 `classes` 中加入 `unknown` 可保留
+未分类记录，也可指定 `missing="exclude"` 只留下证据明确的匹配记录。筛选前应查看
+`coverage.unknown_power_W` 和 `coverage.unchecked_bypass_crossings`。
+
+`path_metrics` 允许用 `group_by` 指定分组维度列表。可选项包括 `class`、`orders`、`sequence`
+（面 ID 与交互种类的有序对）、`groups`、`entry_surface_id`、`kinds`、`surface_ids`、`owner_ids`、
+`events`（事件名称）、`source_id`、`sample_index`、`spectral_index`、`wavelength_nm`、`path_id`、
+`crossing_index`、`termination`、`termination_surface_id`、`counted`、`on_area`、`accepted`。
+结果中的 `groups` 列出各组及其键值。`representatives` 限制每类保留的样例数，先选功率较高的记录，
+功率相同时按发射和交点身份确定顺序。样例选择不影响统计。
+
+运行量随交点及所记录的物理事件数增加。身份去重和序列分组需要额外内存。不关心反射次序时可单独使用
+`crossing_stats`。十条谱线共享 32 个发射位置时，320 条记录仍只有 32 个不同的发射样本。
+`effective_samples` 为按发射身份合并后各功率占比的平方和的倒数，衡量权重集中程度。
+总功率为零时该量无定义。收敛性需另作采样研究，特别是罕见路径。
