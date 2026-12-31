@@ -9,6 +9,24 @@ import math
 from ..._path_records import index, number, text
 
 
+def source_key(row: dict) -> str | tuple | None:
+    """Identify one sampled emission process, independent of downstream branches.
+
+    Ordinary emitter lines share the launch sequence. Beam scatter starts a new one per origin, possibly
+    more than once on the same physical face. Keep the native line ordinal when supplied.
+    """
+    if row.get("source_id") is None:
+        return None
+    source = text(row["source_id"], "source_id")
+    if row.get("scatter_surface_id") is None:
+        return source
+    if row.get("parent_path_id") is None or row.get("spectral_index") is None:
+        return None
+    ordinal = index(row["line_index"]) if row.get("line_index") is not None else None
+    return (source, text(row["scatter_surface_id"], "scatter_surface_id"), text(row["parent_path_id"], "parent_path_id"),
+            index(row["spectral_index"]), ordinal)
+
+
 def crossing_stats(rows: Sequence[dict]) -> dict:
     """Power and distinct identities within one selected set of crossings.
 
@@ -17,9 +35,9 @@ def crossing_stats(rows: Sequence[dict]) -> dict:
     count unknown. The Kish effective sample count measures power concentration across launch identities.
     It is neither a convergence test nor evidence of independent random draws.
     """
-    sample_watts: dict[tuple[str, int], float] = defaultdict(float)
-    branches: set[tuple[str, int, int, str]] = set()
-    seen: set[tuple[str, int, int]] = set()
+    sample_watts: dict[tuple[str | tuple, int], float] = defaultdict(float)
+    branches: set[tuple[str | tuple, int, int, str]] = set()
+    seen: set[tuple[str | tuple, int, int]] = set()
     samples_known = branches_known = True
     watts = []
     plane = None
@@ -37,15 +55,15 @@ def crossing_stats(rows: Sequence[dict]) -> dict:
         if power < 0:
             raise ValueError("power_W must be nonnegative")
         watts.append(power)
-        if row.get("source_id") is None:
+        source = source_key(row)
+        if source is None:
             samples_known = branches_known = False
             continue
-        source = text(row["source_id"], "source_id")
         line = None if row.get("spectral_index") is None else index(row["spectral_index"])
         if line is not None and row.get("row_index") is not None:
             identity = source, line, index(row["row_index"])
             if identity in seen:
-                raise ValueError("duplicate native crossing (source_id, spectral_index, row_index) on this plane")
+                raise ValueError("duplicate native crossing (source, spectral_index, row_index) on this plane")
             seen.add(identity)
         if row.get("sample_index") is None:
             samples_known = branches_known = False

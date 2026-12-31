@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ..._path_records import index, number, text, vector
-from .history import CLASSES, Path, Resolver, names, options_for
+from .history import CLASSES, MissingEvidence, Path, Resolver, names, options_for
 from .projection import ProjectedRegion, UnavailableProjection
 
 _ROW_FIELDS = {"observation_ids": "observation_id", "source_ids": "source_id", "path_ids": "path_id",
@@ -150,10 +150,10 @@ def select(rows: Iterable[dict], options: dict | None = None) -> list[dict]:
             except UnavailableProjection as exc:
                 if missing == "exclude":
                     continue
-                raise ValueError(f"crossing {i}: {exc}") from exc
+                raise MissingEvidence(f"crossing {i} lacks evidence for projection: {exc}") from exc
         if keep is None and missing == "error":
-            raise ValueError(f"crossing {i} lacks evidence for the requested selection. "
-                             "Choose missing='exclude' to keep only proven matches")
+            raise MissingEvidence(f"crossing {i} lacks evidence for the requested selection. "
+                                  "Choose missing='exclude' to keep only proven matches")
         if keep:
             selected.append(path.annotate(row))
     return selected

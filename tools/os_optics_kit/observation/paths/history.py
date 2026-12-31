@@ -13,6 +13,10 @@ CLASSES = ("one_each", "other_odd", "x_only", "y_only", "even", "zero", "bypass"
 HISTORY_OPTIONS = {"axes", "surface_groups", "board"}
 
 
+class MissingEvidence(ValueError):
+    """The chosen operation cannot be established from the recorded crossing fields."""
+
+
 def options_for(options: dict | None, keys: set[str]) -> dict:
     if options is None:
         return {}
@@ -132,7 +136,7 @@ class Resolver:
             if self.replaced:
                 sid = event.get("surface_id")
                 if sid is None:
-                    raise ValueError("surface_groups requires recorded surface_id values")
+                    raise MissingEvidence("surface_groups requires recorded surface_id values")
                 groups = [g for g in names(event.get("groups") or [], "event groups") if g not in self.replaced]
                 event = dict(event, groups=groups + self.by_surface.get(sid, []))
             events.append(event)

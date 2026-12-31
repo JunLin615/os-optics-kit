@@ -43,7 +43,8 @@ assert picked[0]["class"] == "one_each"
 
 - `crossing_stats(rows)` 汇总已有的 `power_W`，其中已含光谱及分支权重。`crossings` 是传入的交点数，
   `samples` 按光源和发射样本编号去重，`branches` 另计谱线索引与路径 ID。缺少身份时相应计数为
-  `null`。把多个接收面放在一起相加或重复传入同一原生交点会报错。
+  `null`。把多个接收面放在一起相加或重复传入同一原生交点会报错。每个光束散射源拥有各自的发射序列。
+  应保留散射面、父光束、谱线索引和原生行组序号。
 - `classify(row, options)` 根据穿越前的物理事件给一条记录分类。诊断面穿越不增加反射计数。
   `axes` 按顺序声明两个互斥的镜组，默认为 `["X","Y"]`。`surface_groups` 将组名映射到精确的面 ID
   列表，替换指定组的归属，同时保留其他标签。可将某个单元拥有的面 ID 单独设为一组。
@@ -104,14 +105,15 @@ assert classify(ray, {"board": dict(board, z_range_mm=[0, 0])}) == "bypass"
 | `surface_ids`、`owner_ids`、`groups` | 任意一次交互匹配。各条件允许匹配不同次交互 |
 | `sequence` | 物理交互顺序及数量精确匹配。每步可以是面 ID 或包含 `surface_id`、`owner_id`、`group`、`kind`、`event` 任意组合的对象。空列表要求没有交互 |
 
-如果缺失的证据可能改变筛选结果，该次调用抛出 `ValueError`。在 `classes` 中加入 `unknown` 可保留
+如果缺失的证据可能改变筛选结果，该次调用抛出 `MissingEvidence`（属于 `ValueError`）。在 `classes` 中加入 `unknown` 可保留
 未分类记录，也可指定 `missing="exclude"` 只留下证据明确的匹配记录。筛选前应查看
 `coverage.unknown_power_W` 和 `coverage.unchecked_bypass_crossings`。
 
 `path_metrics` 允许用 `group_by` 指定分组维度列表。可选项包括 `class`、`orders`、`sequence`
 （面 ID 与交互种类的有序对）、`groups`、`entry_surface_id`、`kinds`、`surface_ids`、`owner_ids`、
 `events`（事件名称）、`source_id`、`sample_index`、`spectral_index`、`wavelength_nm`、`path_id`、
-`crossing_index`、`termination`、`termination_surface_id`、`counted`、`on_area`、`accepted`。
+`crossing_index`、`line_index`、`scatter_surface_id`、`parent_path_id`、`termination`、`termination_surface_id`、
+`counted`、`on_area`、`accepted`。
 结果中的 `groups` 列出各组及其键值。`representatives` 限制每类保留的样例数，先选功率较高的记录，
 功率相同时按发射和交点身份确定顺序。样例选择不影响统计。
 

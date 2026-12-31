@@ -45,6 +45,17 @@ def test_partial_data_only_proves_partial_counts():
     assert crossing_stats([]) == dict(power_W=0, crossings=0, samples=0, branches=0, effective_samples=None)
 
 
+def test_each_scatter_origin_has_its_own_sample_and_native_crossing_indices():
+    sample = dict(source_id="beam", sample_index=0, spectral_index=1, row_index=0, power_W=0.1,
+                  scatter_surface_id="plate", parent_path_id="beam#1", line_index=0)
+    other = [dict(sample, scatter_surface_id="glass"), dict(sample, parent_path_id="beam#1.2"),
+             dict(sample, spectral_index=2), dict(sample, line_index=1)]
+    stats = crossing_stats([sample, *other])
+    assert stats["samples"] == 5 and stats["branches"] is None
+    assert stats["power_W"] == pytest.approx(0.5)
+    assert crossing_stats([dict(sample, parent_path_id=None)])["samples"] is None
+
+
 @pytest.mark.parametrize("power", [None, True, math.inf, -math.inf, math.nan, -1e-6, "1"])
 def test_refuse_invalid_power(power):
     with pytest.raises(ValueError):

@@ -47,7 +47,8 @@ monitor measures repeated crossing power. Keep the monitor totals separate.
 - `crossing_stats(rows)` sums recorded `power_W`, already weighted by spectrum and branch. `crossings`
   counts supplied visits, `samples` counts distinct (source, launch sample) pairs, and `branches` also uses
   the spectral index and path ID. Missing identities give `null` for the corresponding count. Multiple
-  monitors or duplicate native row identities in one sum raise an error.
+  monitors or duplicate native row identities in one sum raise an error. Each beam scatter origin has its
+  own launch sequence. Preserve the scatter surface, parent beam, spectral index and native line ordinal.
 - `classify(row, options)` labels one crossing from its physical interactions. Diagnostic crossings do not
   increment reflection counts. `axes` names the two disjoint groups in order, by default `["X","Y"]`.
   `surface_groups` maps group names to lists of exact surface IDs. It replaces memberships for the specified
@@ -111,14 +112,15 @@ Independent filters combine by intersection. Lists of alternatives within one fi
 | `surface_ids`, `owner_ids`, `groups` | Any interaction matches, possibly different hits for different filters |
 | `sequence` | Exact ordered physical sequence. Each step is a surface ID or an object matching any supplied combination of `surface_id`, `owner_id`, `group`, `kind` and `event`. An empty list requires no hits |
 
-Missing evidence that could change a selection raises `ValueError` for that call. Include `unknown` in
+Missing evidence that could change a selection raises `MissingEvidence` (a `ValueError`) for that call. Include `unknown` in
 `classes` to retain unclassified rows, or choose `missing="exclude"` to keep only proven matches. Inspect
 `coverage.unknown_power_W` and `coverage.unchecked_bypass_crossings` before filtering.
 
 `path_metrics` accepts a list of `group_by` dimensions. Choose `class`, `orders`, `sequence` (ordered
 surface ID and interaction kind pairs), `groups`, `entry_surface_id`, `kinds`, `surface_ids`, `owner_ids`,
 `events` (event names), `source_id`, `sample_index`, `spectral_index`, `wavelength_nm`, `path_id`,
-`crossing_index`, `termination`, `termination_surface_id`, `counted`, `on_area` or `accepted`.
+`crossing_index`, `line_index`, `scatter_surface_id`, `parent_path_id`, `termination`, `termination_surface_id`,
+`counted`, `on_area` or `accepted`.
 `groups` in the result lists the buckets and their keys. `representatives` keeps up to that many highest
 power records per class, resolving ties by launch and crossing identity. It does not affect statistics.
 

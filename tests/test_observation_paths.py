@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from os_optics_kit.observation.paths import classify, path_metrics, select
+from os_optics_kit.observation.paths import MissingEvidence, classify, path_metrics, select
 
 
 def hit(name, *groups, kind="reflection"):
@@ -106,7 +106,7 @@ def test_unclassified_history_stays_in_partition_and_empty_history_is_distinct()
     assert result["groups"][2]["key"] == {"sequence": None}
     assert result["coverage"]["partition_residual_W"] == 0
     assert len(select(rows, {"classes": ["unknown"]})) == 4
-    with pytest.raises(ValueError, match="lacks evidence"):
+    with pytest.raises(MissingEvidence, match="lacks evidence"):
         select(rows, {"classes": ["one_each"]})
     assert len(select(rows, {"classes": ["one_each"], "missing": "exclude"})) == 1
     with pytest.raises(ValueError, match="lacks evidence"):

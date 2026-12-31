@@ -13,6 +13,7 @@ from .history import CLASSES, Path, Resolver, names, options_for
 from .statistics import crossing_stats
 
 _ROW_KEYS = {"source_id", "sample_index", "spectral_index", "wavelength_nm", "path_id", "crossing_index",
+             "line_index", "scatter_surface_id", "parent_path_id",
              "termination", "termination_surface_id", "accepted", "on_area", "counted"}
 _EVENT_KEYS = {"kinds": "kind", "surface_ids": "surface_id", "owner_ids": "owner_id", "events": "event"}
 _GROUP_KEYS = _ROW_KEYS | set(_EVENT_KEYS) | {"class", "orders", "sequence", "groups", "entry_surface_id"}

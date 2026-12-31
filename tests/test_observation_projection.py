@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from os_optics_kit.observation.paths import projected_uv, select
+from os_optics_kit.observation.paths import MissingEvidence, projected_uv, select
 
 
 def row(**values):
@@ -36,7 +36,7 @@ def test_offset_checks_section_while_preserving_position_on_original_receiver():
 def test_driven_by_ray_direction_and_known_absorbing_extent(sign):
     ray = row(u_mm=0, direction_n=sign * 0.8, absorbing=True)
     # A fallback provided in the filter cannot override the actual receiver.
-    with pytest.raises(ValueError, match="absorbing"):
+    with pytest.raises(MissingEvidence, match="absorbing"):
         select([ray], window(sign * 0.1, absorbing=False))
     assert not select([ray], {**window(sign * 0.1), "missing": "exclude"})
     assert len(select([ray], window(-sign * 0.1))) == 1

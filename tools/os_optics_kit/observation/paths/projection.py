@@ -5,9 +5,10 @@ from __future__ import annotations
 import math
 
 from ..._path_records import index, number, vector
+from .history import MissingEvidence
 
 
-class UnavailableProjection(ValueError):
+class UnavailableProjection(MissingEvidence):
     """No physically supported segment to the requested parallel section."""
 
 
