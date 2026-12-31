@@ -127,6 +127,10 @@ class Response:
         if r < 0 or t < 0 or Decimal(str(r)) + Decimal(str(t)) > 1:
             raise ValueError("a passive face needs R >= 0, T >= 0 and R + T <= 1")
 
+    def describe(self) -> Record:
+        action = "split" if self.r and self.t else "reflect" if self.r else "transmit" if self.t else "absorb"
+        return {"action": action, "reflectance": self.r, "transmittance": self.t}
+
 
 BLACK = Response(0.)
 

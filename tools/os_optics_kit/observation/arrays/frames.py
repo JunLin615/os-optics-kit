@@ -120,6 +120,11 @@ def array_frames(spec: Record) -> dict[str, Record]:
     the negative of the reflected source normal. Corners start at (-u,-v) and run counterclockwise
     viewed from +normal with +v up. A transform moves the whole assembly after these choices.
     """
+    if not isinstance(spec, dict):
+        raise ValueError("array frames need a specification object")
+    for key in ("board", "source", "image"):
+        if key in spec and not isinstance(spec[key], dict) and (key == "board" or spec[key] is not None):
+            raise ValueError(f"{key} must be an object")
     transform = spec.get("transform", {})
     check_keys(transform, {"position_mm", "quaternion_wxyz"}, "transform")
     board = _placement(spec.get("board", {}), ZERO, Z, Y, _board_size(spec))
@@ -131,6 +136,8 @@ def array_frames(spec: Record) -> dict[str, Record]:
         if not norm(toward) and "normal" not in source_spec and "quaternion_wxyz" not in source_spec:
             raise ValueError("a source at the board center needs its emission normal")
         src = _placement(source_spec, center, toward, board["v"], [POINT_SIZE_MM] * 2)
+        if "size_mm" not in src:
+            raise ValueError("a finite source needs size_mm, omit it for a point approximation")
         planes["source"] = src
         n = board["normal"]
         ref = _placement({}, mirror_point(center, board), scale(_reflect(src["normal"], n), -1),
@@ -149,6 +156,11 @@ def array_frames(spec: Record) -> dict[str, Record]:
         planes["source"]["point_approximation"] = "size_mm" not in spec["source"]
     if "image" in planes:
         planes["image"]["id"] = spec.get("image", {}).get("id", "IMG")
+    for plane in planes.values():
+        b = planes["board"]
+        if "corners_mm" in plane and plane is not b:
+            depths = [dot(sub(corner, b["center_mm"]), b["normal"]) for corner in plane["corners_mm"]]
+            plane["board_z_range_mm"] = [min(depths), max(depths)]
     return planes
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 
-from ...geometry3d import axis_angle, qmul, rotate, scale
+from ...geometry3d import add, axis_angle, cross, qmul, rotate, scale
 from .frames import Record, Z, check_keys, integer, number, pair, vector
 from .native import Response
 from .packing import Assembly, Cell, Index
@@ -19,7 +19,7 @@ STRIP_OVERRIDE = COEFFICIENTS | {"width_mm", "length_mm", "depth_mm", "offset_mm
 LAYER_KEYS = STRIP_OVERRIDE | {"id", "count", "pitch_mm", "azimuth_deg"}
 
 
-def _counts(spec: Record) -> tuple[int, int]:
+def counts(spec: Record) -> tuple[int, int]:
     counts = spec.get("counts")
     if not isinstance(counts, (tuple, list)) or len(counts) != 2:
         raise ValueError("counts needs two positive integers, along lattice X and Y")
@@ -44,7 +44,11 @@ def _axis(assembly: Assembly, name: str, direction: list[float], front: Response
     if name in assembly.groups:
         raise ValueError(f"duplicate group id {name}")
     assembly.groups[name] = []
+    normal = assembly.board["normal"]
+    center = add(add(assembly.board["center_mm"], scale(normal, info["z_mm"])), scale(direction, info["offset_mm"]))
     assembly.group_planes[name] = {
+        "u": direction, "v": cross(normal, direction), "normal": normal, "center_mm": center,
+        "front_action": front.describe()["action"], "back_action": back.describe()["action"],
         "front_normal": scale(direction, -1.), "back_normal": direction,
         "reflectance": front.r, "transmittance": front.t,
         "back_reflectance": back.r, "back_transmittance": back.t, **info,
@@ -52,11 +56,11 @@ def _axis(assembly: Assembly, name: str, direction: list[float], front: Response
 
 
 def _pair_layers(spec: Record) -> list[Record]:
-    counts = _counts(spec)
+    numbers = counts(spec)
     pitch = pair(spec.get("pitch_mm"), "pitch_mm")
     depth = pair(spec.get("depth_mm"), "depth_mm")
     length = (pair(spec["length_mm"], "length_mm") if "length_mm" in spec
-              else [pitch[1]*counts[1], pitch[0]*counts[0]])
+              else [pitch[1]*numbers[1], pitch[0]*numbers[0]])
     width = pair(spec.get("width_mm", 0), "width_mm", positive=False)
     offset = vector(spec.get("offset_mm", [0., 0.]), "offset_mm", 2)
     if "separation_mm" in spec:
@@ -72,9 +76,9 @@ def _pair_layers(spec: Record) -> list[Record]:
         if spec["order"] not in ("XY", "YX") or separation < 0:
             raise ValueError("order is XY or YX and applies to an unsigned separation")
         separation *= 1 if spec["order"] == "XY" else -1
-    if abs(separation) < sum(depth) / 2:
+    if abs(separation) < sum(depth) / 2 and not math.isclose(abs(separation), sum(depth) / 2, rel_tol=1e-14):
         raise ValueError("the crossed layers overlap in depth; use channels for walls in a common aperture")
-    return [{"id": name, "count": counts[i], "pitch_mm": pitch[i], "depth_mm": depth[i],
+    return [{"id": name, "count": numbers[i], "pitch_mm": pitch[i], "depth_mm": depth[i],
              "length_mm": length[i], "width_mm": width[i], "offset_mm": offset[i],
              "azimuth_deg": 90.*i, "z_mm": (i-.5)*separation, **_coefficients(spec, i)}
             for i, name in enumerate(("X", "Y"))]
@@ -117,7 +121,7 @@ def layers(spec: Record, assembly: Assembly, azimuth: float) -> None:
 
 
 def channels(spec: Record, assembly: Assembly, azimuth: float) -> None:
-    nx, ny = _counts(spec)
+    nx, ny = counts(spec)
     pitch = pair(spec.get("pitch_mm"), "pitch_mm")
     depth = number(spec.get("depth_mm"), "depth_mm", positive=True)
     shift = vector(spec.get("offset_mm", [0., 0.]), "offset_mm", 2)
@@ -133,6 +137,7 @@ def channels(spec: Record, assembly: Assembly, azimuth: float) -> None:
         _axis(assembly, name, direction, *_responses(_coefficients(spec, k), channels=True),
               count=(nx, ny)[k], pitch_mm=pitch[k], opening_mm=opening[k], depth_mm=depth,
               azimuth_deg=azimuth + 90*k, z_mm=0., offset_mm=shift[k])
+        assembly.group_planes[name]["center_mm"] = add(assembly.board["center_mm"], rotate(q, [*shift, 0.]))
     cells: dict[Index, Cell] = {}
     for j in range(ny):
         for i in range(nx):

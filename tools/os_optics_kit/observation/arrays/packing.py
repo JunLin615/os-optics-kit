@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 from typing import Iterator
 
-from ...geometry3d import add, rotate
-from .frames import Record, Vec
-from .native import Coatings, box, component, decimals, member_model, pose
+from ...geometry3d import add, cross, frame, rotate
+from .frames import Record, Vec, extra_frame
+from .native import Coatings, box, component, decimals, member_model, observation, pose
 from .surfaces import Faces
 
 MAX_ARRAY_CELLS = 256  # Native MemberArrayV1 limit. Single copies are plain compound members.
@@ -57,7 +58,10 @@ class Assembly:
         self.members: dict[str, Record] = {}
         self.groups: dict[str, list[str]] = {}
         self.group_planes: dict[str, Record] = {}
+        self.face_sets: dict[str, list[Record]] = {}
+        self._face_ids: dict[tuple, str] = {}
         self.tiles: list[Record] = []
+        self.edge_planes: list[Record] = []
         self.dropped: list[str] = []
         self.clipped: list[str] = []
         self.bounds: list[float] = []
@@ -77,8 +81,29 @@ class Assembly:
         cells[index] = Cell(name, center, faces, self._models[key], offset)
         self.bounds.extend((center[2] - faces.depth/2, center[2] + faces.depth/2))
 
+    def _face_set(self, cell: Cell, rotation: Vec) -> str:
+        """One set of world directions and side responses per distinct member model and orientation."""
+        faces = cell.faces
+        key = (cell.model_id, tuple(rotation), tuple(faces.labels))
+        if key not in self._face_ids:
+            name = f"F{len(self.face_sets)}"
+            self._face_ids[key] = name
+            entries: list[Record] = []
+            for role, surface, (front, back) in zip(faces.labels, faces.surfaces, faces.responses):
+                n = list(rotate(rotation, list(map(float, surface["normal"]))))
+                u = list(rotate(rotation, list(map(float, surface["u_axis"]))))
+                local = add(faces.vertex, list(map(float, surface["origin_mm"])))
+                entries.append({"role": role, "normal": n, "u": u, "v": cross(n, u),
+                                "center_offset_mm": list(rotate(rotation, local)),
+                                "positive": front.describe(),
+                                "negative": back.describe() if back else {"action": "blocked"}})
+            self.face_sets[name] = entries
+        return self._face_ids[key]
+
     def pack(self, cells: dict[Index, Cell], pitch: Vec, rotation: Vec, *, channels: bool) -> None:
         """A rectangular tile owns one COMPOUND. Only its instance id depends on packing."""
+        u, v, n = map(list, frame(rotation))
+
         def world(p: Vec) -> list[float]:
             return add(self.board["center_mm"], rotate(rotation, p))
 
@@ -113,5 +138,15 @@ class Assembly:
                             self.groups[label.rsplit(".", 1)[0]].append(sid)
                     self.members[current.name] = {
                         "instance_id": instance, "member_id": mid, "center_mm": world(current.center),
+                        "u": u, "v": v, "normal": n, "face_set_id": self._face_set(current, rotation),
                         "surface_ids": ids, "surface_labels": current.faces.labels,
                     }
+                    if current.faces.opening_area is not None:
+                        self.members[current.name]["opening_area_mm2"] = current.faces.opening_area
+                    for (x, y), (a, b) in current.faces.extra_edges:
+                        name = f"EDGE{len(self.edge_planes)}"
+                        spec = {"id": name, "center_mm": world(add(current.center, [(x+a)/2, (y+b)/2, 0.])),
+                                "up": n, "normal": rotate(rotation, [b-y, x-a, 0.]),
+                                "size_mm": [math.hypot(a-x, b-y), current.faces.depth]}
+                        self.edge_planes.append(observation(spec, extra_frame(spec, {}, self.board), baffle=True))
+                        self.members[current.name].setdefault("edge_baffle_ids", []).append(name)

@@ -63,6 +63,26 @@ def _edges(poly: Polygon):
     return zip(poly, poly[1:] + poly[:1])
 
 
+def _area(poly: Polygon) -> float:
+    return abs(math.fsum(a[0]*b[1] - a[1]*b[0] for a, b in _edges(poly))) / 2
+
+
+def _uncovered(a: Point, b: Point, walls: list[tuple[Point, Point]]):
+    """Leave an existing mirror at a flush board cut. A second coincident stop would hide it."""
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    length = math.hypot(dx, dy)
+    if length <= EPS:
+        return
+    spans = [(0., 1.)]
+    for wall in walls:
+        if any(abs(dx*(y-a[1]) - dy*(x-a[0])) > EPS*length for x, y in wall):
+            continue
+        lo, hi = sorted(((x-a[0])*dx + (y-a[1])*dy) / length**2 for x, y in wall)
+        spans = [(s, t) for p, q in spans for s, t in ((p, min(q, lo)), (max(p, hi), q)) if (t-s)*length > EPS]
+    for start, end in spans:
+        yield (a[0]+start*dx, a[1]+start*dy), (a[0]+end*dx, a[1]+end*dy)
+
+
 def _cut_segment(p: Point, q: Point, window: Window) -> tuple[Point, Point] | None:
     x, y = p
     dx, dy = q[0] - x, q[1] - y
@@ -88,9 +108,12 @@ class Faces:
     depth: float
     surfaces: list[Record] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)
+    responses: list[tuple[Response, Response | None]] = field(default_factory=list)
     vertex: list[float] = field(default_factory=list)
     body: Record = field(default_factory=dict)
     clipped: bool = False
+    extra_edges: list[tuple[Point, Point]] = field(default_factory=list)
+    opening_area: float | None = None
 
     def add(self, label: str, origin: list[float], normal: Vec, u: Vec, half: Vec, front: Response,
             back: Response | None = None, **aperture) -> None:
@@ -103,6 +126,8 @@ class Faces:
             **aperture, "medium_front": "AIR", "medium_back": "AIR", "status": BASIS,
             **self.coatings.interaction(front, back)})
         self.labels.append(label)
+        # A same-medium transmitting face is reciprocal. A one-sided mirror blocks a reverse hit.
+        self.responses.append((front, back if back is not None or not front.t else front))
 
     def wall(self, label: str, start: Point, end: Point, response: Response = BLACK,
              reverse: bool = False, back: Response | None = None) -> None:
@@ -193,13 +218,16 @@ def channel(coatings: Coatings, window: Window, pitch: Vec, opening: Vec, offset
     if not footprint:
         return None
     hole = _rectangle((x-u, y-v), (x+u, y+v))
-    faces = Faces(coatings, depth, clipped=footprint != rect)
+    clear = _clip(hole, window)
+    faces = Faces(coatings, depth, clipped=footprint != rect, opening_area=_area(clear))
+    walls = []
     for (start, end), (label, response) in zip(_edges(hole), (
             ("Y.back", back[1]), ("X.front", front[0]), ("Y.front", front[1]), ("X.back", back[0]))):
         cut = _cut_segment(start, end, window)
-        if cut:
+        if clear and cut:
             faces.wall(label, *cut, response, reverse=True)
-    if not faces.clipped:
+            walls.append(cut)
+    if not faces.clipped or all(a*px+b*py < c-EPS for px, py in hole for a, b, c in window):
         faces.skins(footprint, ((x, y), (u, v)))
     else:
         # A crop can cut an opening in two. Clip the four non-overlapping parts of the surrounding
@@ -212,13 +240,19 @@ def channel(coatings: Coatings, window: Window, pitch: Vec, opening: Vec, offset
             sides = (-h, w, h, -w)
             interior = any(not perimeter[i] and abs(a[k]-side) <= EPS and abs(b[k]-side) <= EPS
                            for i, (k, side) in enumerate(zip((1, 0, 1, 0), sides)))
-            if not interior:
-                faces.wall("edge", a, b)
+            at_cut = any(abs(rx*a[0]+ry*a[1]-c) <= EPS and abs(rx*b[0]+ry*b[1]-c) <= EPS for rx, ry, c in window)
+            if not interior or at_cut:
+                for start, end in _uncovered(a, b, walls):
+                    if len(faces.surfaces) < 16:
+                        faces.wall("edge", start, end)
+                    else:
+                        # A cut through all four corners can exhaust the native SURFACE_SET limit.
+                        # Retain the exact remaining black edges as finite absorbing planes.
+                        faces.extra_edges.append((start, end))
     if not faces.surfaces:
         return None
     # Design boxes locate the channel walls. The zero-thickness films extend to the true cell
     # boundaries, covered by the compound envelope. No artificial slit is left at a tile seam.
-    clear = _clip(hole, window)
     if clear:
         faces.outline(*_bounds(clear))
     else:
