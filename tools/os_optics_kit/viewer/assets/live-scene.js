@@ -1399,27 +1399,43 @@
     return r.points && r.points.length >= 2 && (role === 'PRIMARY' || role === 'PUPIL' || role === 'DESIGN_AXIS');
   }
 
-  function planeData(p) {
+  function planeData(p, reading) {
     var facts = p.facts || {}, lo = v3(p.bounds.min_mm), hi = v3(p.bounds.max_mm);
     var face = p.meshes.find(function (m) { return /^plane_/.test(m.material) && m.normals; });
-    return { part: p, min: lo, max: hi,
-      center: facts.position_mm ? v3(facts.position_mm) : lo.clone().add(hi).multiplyScalar(0.5),
-      normal: face ? v3(b64(face.normals, Float32Array)).normalize() : null,
+    return { part: p, min: lo, max: hi, size: hi.clone().sub(lo),
+      target: p.class === 'TARGET_PLANE' || facts.plane_kind === 'TARGET' || !!(facts.target_ids && facts.target_ids.length) ||
+        !!(reading && reading.target_ids && reading.target_ids.length),
+      face: face, reading: reading || {}, drawables: [],
+      center: reading && reading.origin_mm ? v3(reading.origin_mm) :
+        facts.position_mm ? v3(facts.position_mm) : lo.clone().add(hi).multiplyScalar(0.5),
+      normal: reading && reading.normal ? v3(reading.normal).normalize() :
+        face ? v3(b64(face.normals, Float32Array)).normalize() : null,
       footprints: new Set((facts.footprints || []).map(function (fp) { return fp.path_id; })) };
+  }
+
+  // A finite detector can have a tilted or offset aperture. The world box alone would also admit a
+  // vertex on a separate, coplanar mask. These are display vertices (rounded), never measurement data.
+  function insideFace(u, point) {
+    var d = point.clone().sub(u.uC.value), tol = 0.001; // mm, accommodates rounded trace vertices
+    if (Math.abs(d.dot(u.uPlaneN.value)) > tol) return false;
+    var x = d.dot(u.uU.value), y = d.dot(u.uV.value);
+    return u.uDisc.value ? Math.hypot(x, y) <= u.uHalfU.value + tol :
+      Math.abs(x) <= u.uHalfU.value + tol && Math.abs(y) <= u.uHalfV.value + tol;
   }
 
   function onPlane(sensor, p) {
     var lo = sensor.min, hi = sensor.max, tol = 0.001; // mm, covers scene rounding
     return p.x >= lo.x - tol && p.x <= hi.x + tol && p.y >= lo.y - tol && p.y <= hi.y + tol &&
       p.z >= lo.z - tol && p.z <= hi.z + tol &&
-      (!sensor.normal || Math.abs(p.dot(sensor.normal) - sensor.center.dot(sensor.normal)) <= tol);
+      (sensor.uniforms ? insideFace(sensor.uniforms, p) :
+        !sensor.normal || Math.abs(p.dot(sensor.normal) - sensor.center.dot(sensor.normal)) <= tol);
   }
 
   // Keep targets and unconfirmed planes. Only drop an observation whose recorded footprint belongs solely to
   // hidden secondary runs. One beam can contain both a primary incident leg and a secondary transmitted leg.
   function secondaryOnly(sensor, byId) {
-    var p = sensor.part, ids = p.facts && p.facts.target_ids;
-    if (p.class !== 'OBSERVATION_PLANE' || p.sku || (ids && ids.length) || !sensor.footprints.size) return false;
+    var p = sensor.part;
+    if (p.class !== 'OBSERVATION_PLANE' || p.sku || sensor.target || !sensor.footprints.size) return false;
     var hit = false, visible = false, point = new T.Vector3();
     sensor.footprints.forEach(function (id) {
       var b = byId.get(id);
@@ -1441,11 +1457,18 @@
     // plane gives us the actual bench axis even when every field in the result is on the same side of it.
     var folded = false, detector = null, objective = null;
     var byId = new Map(), planes = this.planeData = new Map(), active = this.activePlanes = new Set();
+    var sided = this.sidedParts = [];
+    var readings = new Map();
+    (doc.receivers || []).forEach(function (r) { readings.set(r.id, r); });
     (doc.beams || []).forEach(function (b) { byId.set(b.id, b); });
     doc.parts.forEach(function (p) {
+      if ((p.facts && p.facts.mirror_facets && p.facts.mirror_facets.length) ||
+          (p.surfaces || []).some(function (s) { return s.reflective_side; })) sided.push(p);
       if (p.class === 'MIRROR' || p.meshes.some(function (m) { return /^(mirror|splitter)_/.test(m.material); })) folded = true;
-      if (/PLANE|DETECTOR|SCREEN|CAMERA/.test(p.class) || p.meshes.some(function (m) { return /^plane_/.test(m.material); })) {
-        var sensor = planeData(p);
+      // A camera housing, stop or screen body can coexist with its own observation.
+      // Only the actual plane is a receiver; hardware never competes for its ID.
+      if (/^(OBSERVATION|TARGET)_PLANE$/.test(p.class) || p.meshes.some(function (m) { return /^plane_/.test(m.material); })) {
+        var sensor = planeData(p, readings.get(p.id));
         planes.set(p.id, sensor);
         if (!secondaryOnly(sensor, byId)) { active.add(p.id); detector = sensor; }
       }
@@ -1457,8 +1480,8 @@
     // targets, catalogued devices and a sole observation remain visible.
     var candidates = this.ambiguousScreens = new Set();
     if (folded) planes.forEach(function (plane, id) {
-      var p = plane.part, ids = p.facts && p.facts.target_ids;
-      if (p.class === 'OBSERVATION_PLANE' && !p.sku && !(ids && ids.length)) candidates.add(id);
+      var p = plane.part;
+      if (p.class === 'OBSERVATION_PLANE' && !p.sku && !plane.target) candidates.add(id);
     });
     if (candidates.size < 2) candidates.clear();
     this.deferredScreens = !!(candidates.size && doc.identity && doc.identity.geometry_preview_only && !byId.size);
@@ -1549,7 +1572,19 @@
     var axStart = minAx, axEnd = maxAx;
     if (this.sources.length) axStart = Math.min.apply(null, this.sources.map(function (s) { return s.pos.dot(axis); }));
     this.planes.sort(function (a, b) { return a.center.dot(axis) - b.center.dot(axis); });
-    this.image = this.planes.length ? this.planes[this.planes.length - 1] : null;
+    // The camera's axis, part names, drawing order and which masks are visible have no bearing on
+    // the receiver's identity. Multiple targets stay peers until the viewer chooses one by ID.
+    this.receivers = Array.from(planes.values()).sort(function (a, b) {
+      if (a.target !== b.target) return a.target ? -1 : 1;
+      return a.part.id < b.part.id ? -1 : a.part.id > b.part.id ? 1 : 0;
+    });
+    var targets = this.receivers.filter(function (r) { return r.target; });
+    this.autoPlane = targets.length === 1 ? targets[0] : planes.size === 1 ? this.receivers[0] : null;
+    this.image = this.autoPlane;
+    this.planeId = null;   // explicit choice; null follows the design
+    this.onlyPlane = false;
+    this.previewMode = 'all';
+    this.previewPath = null;
     if (this.image) axEnd = this.image.center.dot(axis);
     var length = Math.max(folded ? low.distanceTo(high) : axEnd - axStart, maxLat * 2, 1);
     // the bench centre: on the optical axis line through the focus centre, midway from the sources to the image
@@ -2017,6 +2052,7 @@
 
     this.doc.parts.forEach(function (p) {
       if (!showPart(self, p)) return;
+      var receiver = self.planeData.get(p.id);
       var surfaces = {}, prism = p.class === 'PRISM' || (p.facts && p.facts.optical_role === 'prism');
       (p.surfaces || []).forEach(function (s) { surfaces[s.surface_id] = s; });
       p.meshes.forEach(function (m) {
@@ -2069,6 +2105,7 @@
         mesh.renderOrder = order;
         self.disposables.push(geo);
         self.group.add(mesh);
+        if (receiver) receiver.drawables.push(mesh);
         if (m.material === 'source_emitter') self.benchOnly.push(mesh);
       });
       var marker = markerOnly(p);
@@ -2081,6 +2118,7 @@
         line.renderOrder = 11;
         self.disposables.push(geo);
         self.group.add(line);
+        if (receiver) receiver.drawables.push(line);
         if (marker) self.benchOnly.push(line);
         self.outlines.push({ line: line, points: pts, normals: sides, feature: feat });
       });
@@ -2098,14 +2136,7 @@
   // also be the final screen of a folded path, or one of several outputs.
   function markThroughPlanes(doc, screens) {
     if (screens.length < 2 || !screens.some(function (face) { return face.facts.absorbing_extent === 'NONE'; })) return;
-    var d = new T.Vector3(), tol = 0.001; // mm, accommodates rounded trace vertices
-    function contains(u, point) {
-      d.fromArray(point).sub(u.uC.value);
-      if (Math.abs(d.dot(u.uPlaneN.value)) > tol) return false;
-      var x = d.dot(u.uU.value), y = d.dot(u.uV.value);
-      return u.uDisc.value ? Math.hypot(x, y) <= u.uHalfU.value + tol :
-        Math.abs(x) <= u.uHalfU.value + tol && Math.abs(y) <= u.uHalfV.value + tol;
-    }
+    var point = new T.Vector3();
     (doc.beams || []).forEach(function (beam) {
       if (!beam.id) return;
       var faces = screens.filter(function (face) {
@@ -2118,7 +2149,7 @@
         run.points.forEach(function (p, i) {
           if (!i) return;
           faces.forEach(function (face) {
-            if (contains(face.mat.uniforms, p)) { hits.set(face, i); last = i; }
+            if (insideFace(face.mat.uniforms, point.fromArray(p))) { hits.set(face, i); last = i; }
           });
         });
         hits.forEach(function (i, face) {
@@ -2328,7 +2359,7 @@
         var s = [split ? split.offset : 0];
         for (var i = 1; i < pts.length; i++) s.push(s[i - 1] + pts[i].distanceTo(pts[i - 1]));
         longest = Math.max(longest, s[s.length - 1]);
-        var line = { points: pts, s: s, pupil: pupil, parent: split && split.parent };
+        var line = { points: pts, s: s, pupil: pupil, beam: b.id, parent: split && split.parent };
         // One visible continuation at a declared terminal split is a single stroke.
         // A through ray, unrelated crossing or multiple outputs retain separate joins.
         var par = line.parent;
@@ -2364,9 +2395,15 @@
       for (var i = 1; i < line.points.length; i++) {
         var p = line.points[i];
         if (!onPlane(sensor, p)) continue;
+        // Several coplanar monitors can give the polyline a zero-length segment at
+        // exactly the same displayed point. A later return through space remains a
+        // separate visit. Never deduplicate different paths or spectral lines.
+        if (i > 1 && p.equals(line.points[i - 1])) continue;
         if (!crossings[crossing]) crossings[crossing] = [];
         crossings[crossing++].push({ point: p, s: line.s[i], chief: !line.pupil });
         line.lastHit = Math.max(line.lastHit || 0, line.s[i]);
+        if (!line.received) line.received = new Map();
+        line.received.set(sensor.part.id, line.s[i]);
         if (beam.facts && beam.facts.termination === 'ESCAPED' && sensor.part.facts &&
             sensor.part.facts.absorbing_extent === 'NONE' && i === line.points.length - 2) line.freeEnd = true;
       }
@@ -2602,7 +2639,7 @@
     this.tracedPaths = [];
     this.spots = [];
     var beams = this.doc.beams || [];
-    if (!beams.length) return;
+    if (!beams.length) { this.updateReceiver(); return; }
     var paper = this.stage.paper();
     var paths = tracePaths(beams);
     var styles = traceStyles(beams, paths);
@@ -2651,11 +2688,11 @@
         // The packed attributes now own this data. Keep only path geometry for camera motion.
         line.stack = line.contacts = line.moments = null;
       });
-      self.tracedGroups.push({ beam: b, uP: uP, uQ: uQ, color: col, rgb: rgb, nest: nest, meshes: meshes });
+      self.tracedGroups.push({ beam: b, displayPath: (style.copy || b).id, uP: uP, uQ: uQ,
+        color: col, rgb: rgb, nest: nest, meshes: meshes });
     });
     this.sensors.forEach(prepareMarks);
-    this.followPaths = this.tracedPaths.filter(function (p) { return p.lastHit !== undefined; });
-    if (!this.followPaths.length) this.followPaths = this.tracedPaths;
+    this.updateReceiver();
     // reticles and star glows at the spots
     if (this.spots.length) {
       var n = this.spots.length;
@@ -2682,6 +2719,115 @@
     }
   };
   Model.prototype.hasTraced = function () { return this.tracedGroups.length > 0; };
+
+  // Receiver selection affects drawing only. A preview may hide a secondary or defer a virtual
+  // observation; even then an explicit choice can show its finite reference outline without a trace.
+  Model.prototype.selectPlane = function (id) {
+    if (id != null && !this.planeData.has(id)) return false;
+    this.planeId = id == null ? null : id;
+    this.image = id == null ? this.autoPlane : this.planeData.get(id);
+    if (!this.image) this.onlyPlane = false;
+    this.previewMode = 'all';
+    this.previewPath = null;
+    this.updateReceiver();
+    this.markReceiver();
+    return true;
+  };
+
+  Model.prototype.isolatePlane = function (on) {
+    if (on && !this.image) return false;
+    this.onlyPlane = !!on;
+    this.updateReceiver();
+    return true;
+  };
+
+  Model.prototype.markReceiver = function () {
+    var receiver = this.planeId != null && this.image;
+    var face = receiver && receiver.face;
+    if (this.planeOutline) this.planeOutline.visible = false;
+    if (!face) return;
+    // The Engine emits rectangles as four corners and discs as a centre followed by the rim.
+    var points = b64(face.positions, Float32Array);
+    if (!this.planeOutline) {
+      this.planeOutline = this.add(new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({
+        color: 0x14afb8, depthTest: false, depthWrite: false, transparent: true, opacity: 0.92
+      })), 32);
+      this.planeOutline.frustumCulled = false;
+    }
+    var outline = this.planeOutline, g = outline.geometry, start = points.length > 12 ? 3 : 0;
+    var count = (points.length - start) / 3 + 1;
+    var a = g.attributes.position;
+    if (!a || a.count < count) {
+      if (a) g.dispose();
+      a = new T.BufferAttribute(new Float32Array(3 * count), 3);
+      g.setAttribute('position', a);
+    }
+    a.array.set(points.subarray(start));
+    a.array.set(points.subarray(start, start + 3), (count - 1) * 3);
+    a.needsUpdate = true;
+    g.setDrawRange(0, count);
+    outline.visible = true;
+  };
+
+  // Isolate the displayed paths that reach this receiver, or one chosen path plus its ancestors.
+  // No intersections are reconstructed from line extensions. Duplicated display geometry is shared.
+  Model.prototype.selectPreview = function (mode, id) {
+    if (mode !== 'all' && mode !== 'plane' && mode !== 'path') return false;
+    if (mode !== 'all' && (!this.image || !this.previewBeams.size)) return false;
+    if (mode === 'path' && !this.previewBeams.has(id)) return false;
+    this.previewMode = mode;
+    this.previewPath = mode === 'path' ? id : null;
+    this.updateReceiver();
+    return true;
+  };
+
+  Model.prototype.updateReceiver = function () {
+    var receiver = this.image, id = receiver && receiver.part.id, path = this.previewPath;
+    var filtered = this.previewMode !== 'all', selected = this.previewBeams = new Set();
+    var isolated = this.onlyPlane;
+    this.receivers.forEach(function (r) {
+      r.drawables.forEach(function (o) { o.visible = !isolated || r === receiver; });
+    });
+    var center = new T.Vector3(), n = 0;
+    (this.spots || []).forEach(function (sp) {
+      var here = sp.sensor === id;
+      if (here) selected.add(sp.beam);
+      var keep = here && (path == null || sp.beam === path);
+      sp.muted = (isolated && !here) || (filtered && !keep);
+      if (keep) { center.add(sp.center); n++; }
+    });
+    // This arithmetic mean locates a display cue only. Orthogonally remove scene-coordinate
+    // rounding in the normal direction without replacing the transverse offset by the design centre.
+    if (n) {
+      center.multiplyScalar(1 / n);
+      var normal = receiver.normal;
+      if (normal) center.addScaledVector(normal, receiver.center.dot(normal) - center.dot(normal));
+    }
+    this.previewCenter = n ? center : null;
+    this.previewCount = n;
+    var groups = this.tracedGroups || [], keep = new Set(), visible = new Set();
+    if (filtered) {
+      var byId = new Map();
+      groups.forEach(function (g) { byId.set(g.beam.id, g); });
+      (path == null ? selected : [path]).forEach(function (key) {
+        var g = byId.get(key);
+        while (g && !keep.has(g.beam.id)) {
+          keep.add(g.beam.id);
+          visible.add(g.displayPath);
+          g = g.beam.facts && byId.get(g.beam.facts.parent_path_id);
+        }
+      });
+    }
+    groups.forEach(function (g) { g.muted = filtered && !visible.has(g.beam.id); });
+    this.previewPaths = filtered ? this.tracedPaths.filter(function (p) { return keep.has(p.beam); }) : this.tracedPaths;
+    this.followPaths = (this.previewPaths || []).filter(function (p) {
+      return receiver ? p.received && p.received.has(id) : p.lastHit !== undefined;
+    });
+    // The overview camera may still follow the entire bench. An unhit receiver gets its own
+    // geometric reference and never borrows a different screen's terminal point.
+    if (!receiver && !this.followPaths.length) this.followPaths = this.previewPaths || [];
+    if (this.comets) this.comets.length = 0;
+  };
   // the spots' colours on the image plane and in their glow: their beam's colour as the theme draws it
   Model.prototype.spotColors = function () {
     var signal = this.spotSignal;
@@ -2762,7 +2908,7 @@
   // spawn sparks along the current light paths (count: how many)
   Model.prototype.spawnComets = function (count) {
     var traced = this.state.traced > 0;
-    var paths = traced ? this.tracedPaths : this.schematicLines;
+    var paths = traced ? this.previewPaths : this.schematicLines;
     if (!paths || !paths.length) return;
     for (var i = 0; i < count; i++) {
       if (this.comets.length >= this.cometN) this.comets.shift();
@@ -2784,10 +2930,12 @@
   // corners. The actual light and sparks always follow the exact polyline, including the incident leg.
   Model.prototype.revealTarget = function (s) {
     var paths = this.followPaths, center = new T.Vector3(), p = new T.Vector3();
-    if (!paths || !paths.length) return this.frame.center.clone();
+    if (!paths || !paths.length) return this.image ? this.image.center.clone() : this.frame.center.clone();
+    var receiver = this.image;
     paths.forEach(function (path) {
+      var end = receiver ? path.received.get(receiver.part.id) : path.lastHit;
       for (var i = -3; i <= 3; i++) {
-        pathPoint(path, Math.min(path.lastHit || 1, s + i * 0.025), p);
+        pathPoint(path, Math.min(end == null ? 1 : end, s + i * 0.025), p);
         center.addScaledVector(p, 4 - Math.abs(i));
       }
     });
@@ -2808,7 +2956,7 @@
       this.schemU.uLevel.value = preview * (0.45 + 0.18 * (1 - this.schemNorm));
     }
     this.tracedGroups.forEach(function (g) {
-      var visible = st.traced > 0.001;
+      var visible = st.traced > 0.001 && !g.muted;
       if (visible !== g.on) {
         g.on = visible;
         g.meshes.forEach(function (mesh) { mesh.visible = visible; });
@@ -2821,7 +2969,7 @@
       this.spots.forEach(function (sp) {
         // Only the final arrival gets the page's burst. Earlier sensors brighten once at their own arrival.
         var early = smooth((Math.min(st.head, 1) - sp.arrival) / 0.035);
-        var level = st.head < sp.arrival ? 0 : Math.max(st.spot, st.traced * early);
+        var level = sp.muted || st.head < sp.arrival ? 0 : Math.max(st.spot, st.traced * early);
         var glow = level * (1 + (sp.arrival > 0.965 ? st.burst : 3 * early * (1 - early)));
         if (glow === sp.glow && sp.level === level) return;
         sp.glow = glow; sp.level = level;
@@ -2832,9 +2980,10 @@
       this.spotU.uSize.value = this.frame.radius * 0.11;
       this.retU.uLevel.value = 0.32;
     }
+    var receiver = this.image;
     this.sensors.forEach(function (sensor) {
       var su = sensor.uniforms;
-      su.uHint.value = sensor.spots.length || !sensor.footprints.size ? st.hint : 0;
+      su.uHint.value = receiver && receiver.part.id === sensor.part.id && sensor.spots.length ? st.hint : 0;
     });
     if (this.srcU) this.srcU.uLevel.value = st.srcLevel;
     if (this.srcGlowU) this.srcGlowU.uLevel.value = 0.25 + 0.6 * st.srcLevel;
@@ -2939,17 +3088,12 @@
     });
     return out;
   };
-  // screen anchors for the page's flows: lens centre, image-plane centre (the spot centroid once traced), first source,
+  // Screen anchors for the page's flows: lens centre, selected receiver (null for an overview), first source,
   // the edited element of the attempt on air (set by the director's onAttempt) or null. World-space Vector3s (copies).
   Model.prototype.anchors = function () {
     var f = this.frame, ms = this.members;
     var lens = ms.length ? this.onAxis((ms[0].axial + ms[ms.length - 1].axial) / 2) : f.center.clone();
-    var image;
-    if (this.spots && this.spots.length && this.hasTraced()) {
-      image = new T.Vector3();
-      this.spots.forEach(function (s) { image.add(s.center); });
-      image.multiplyScalar(1 / this.spots.length);
-    } else image = this.image ? this.image.center.clone() : this.onAxis(f.axEnd);
+    var image = this.image ? (this.previewCenter || this.image.center).clone() : null;
     var source = this.sources.length ? this.sources[0].pos.clone() : this.onAxis(f.axStart);
     return { lens: lens, image: image, source: source, focus: this.focus ? this.focus.point.clone() : null };
   };

@@ -434,6 +434,27 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   before placing them. Named measurement targets and catalogued devices remain visible. A non-absorbing
   measurement followed by another screen on the same path appears as a transparent grid. In the bench style, mounts
   and holders provide visual context. The project, analysis and ray records are unchanged.
+- **Choosing a receiver.** In **Results → Observation plane**, choose an observation ID. The page follows a
+  unique target plane or a sole observation automatically. Multiple targets or multiple observations without
+  a target open in **Overview**. There is no implied image plane in that view. A Live link can request an
+  initial ID with `?observation_id=out` or `&observation_id=out` after other query parameters. A single
+  observation without sampled-light data shows these controls only when requested by ID. Manual choices
+  stay with that case in the page while the ID exists. **Hide other planes** changes the drawing alone.
+  **Face plane** holds a normal view at the plane's design origin. Release **Hold view** to resume.
+  Select a deferred plane to see its reference outline even without a result.
+- **Reading a receiver.** The score covers the run's declared targets. When every target is power, the
+  neutral count says how many power targets were met. Image quality and stray light need separate evidence.
+  The selected receiver shows its power when known. For sampled light, the counts refer to crossings on
+  that plane across the recorded spectrum. Several wavelengths, branches or passes can share one emission
+  sample. Never add through-plane readings to infer total energy.
+  Expand the preview count for the plane origin, axes and any preview centre. The latter is the arithmetic
+  mean of the selected display markers projected onto that plane, a camera cue only. With no markers the cue
+  returns to the design origin. A preview can miss light recorded by the monitor. **Preview paths** can
+  isolate the displayed paths reaching that plane or one such path and its incident branches. These controls
+  read the existing scene without tracing or changing reported measurements.
+- **Declared mirror sides.** For explicit side assignments, choose a component and a surface or facet group.
+  Front and back refer to the positive and negative normal sides. A closed body identifies inside and outside.
+  A side declaration alone says nothing about how much light the coating reflects.
 - **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
   two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
   the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results

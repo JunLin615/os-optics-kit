@@ -140,7 +140,7 @@
   // Keep the same side of those planes, turning the horizontal view toward a three-quarter angle.
   // Mixed orientations have no single preferred side. Choose once so a moving front cannot flip it.
   function receiverTurn(model) {
-    var f = model.frame, sensors = model.sensors, n = null;
+    var f = model.frame, sensors = model.image ? [model.image] : model.sensors, n = null;
     if (!f || !f.folded || !sensors) return 0;
     for (var i = 0; i < sensors.length; i++) {
       var normal = sensors[i].normal;
@@ -315,13 +315,17 @@
   };
   Camera.prototype.imagePoint = function () {
     var m = this.model;
-    if (m.spots && m.spots.length && this.revealHead !== null) {
-      var c = new T.Vector3();
-      m.spots.forEach(function (s) { c.add(s.center); });
-      return c.multiplyScalar(1 / m.spots.length);
-    }
-    if (m.frame.folded && m.followPaths && m.followPaths.length) return m.revealTarget(1.1);
-    return m.image ? m.image.center.clone() : m.onAxis(m.frame.axEnd);
+    return m.image ? (this.revealHead !== null && m.previewCenter || m.image.center).clone() : null;
+  };
+  Camera.prototype.framingPoint = function () {
+    // In a folded overview, frame the end of the reveal to keep split outputs in sight.
+    // This camera aim is not a receiver and never anchors an image label or a reading.
+    var m = this.model;
+    return this.imagePoint() || (m.frame.folded && m.followPaths && m.followPaths.length
+      ? m.revealTarget(1.1) : m.frame.center.clone());
+  };
+  Camera.prototype.receiverChanged = function () {
+    if (this.model) this.receiverTurn = receiverTurn(this.model);
   };
 
   // shot library -------------------------------------------------------------------------------
@@ -379,7 +383,7 @@
       };
     } else if (kind === 'rear') {
       shot.pose = function (tau) {
-        var img = self.imagePoint();
+        var img = self.framingPoint();
         var tgt = self.lensCenter();
         var eye = self.at(img, 0.10, -0.75, 0.26);   // beside the image plane: its housing stays at the frame edge
         return { eye: self.orbit(eye, img, -0.08 + tau * 0.008), target: tgt, fov: 30 };
@@ -401,7 +405,7 @@
       };
     } else if (kind === 'image') {
       shot.pose = function (tau) {
-        var img = self.imagePoint();
+        var img = self.framingPoint();
         var tgt = img.clone().lerp(self.lensCenter(), 0.18);
         var eye = f.folded ? self.at(img, -0.36, -0.72, 0.52) : self.at(img, -0.30 - 0.06 * dir, -0.62, 0.20 + 0.07 * dir);
         return { eye: self.orbit(eye, img, self.receiverTurn - 0.05 + tau * 0.010), target: tgt, fov: 28 - Math.min(tau, 10) * 0.2 };
@@ -427,7 +431,7 @@
           if (self.receiverTurn) eye = self.orbit(eye, focus, self.receiverTurn);
           return { eye: eye, target: focus, fov: 30 - 2 * u };
         }
-        var img = self.imagePoint();
+        var img = self.framingPoint();
         var tgt = m.onAxis(f.axStart + (img.dot(f.axis) - f.axStart) * (0.15 + 0.85 * u)).lerp(img, u * u);
         var eye = self.at(tgt, -0.30 - 0.12 * u, -0.66 + 0.12 * u, 0.20 - 0.04 * u);
         return { eye: eye, target: tgt, fov: 30 - 3 * u };

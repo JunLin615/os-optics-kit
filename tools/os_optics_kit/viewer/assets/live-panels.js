@@ -82,6 +82,19 @@
     });
     return { met: met, total: targets.length, judged: judged, all: targets.length > 0 && met === targets.length };
   }
+  function powerOnly(targets) {
+    return !!(targets && targets.length && targets.every(function (x) { return x.metric === 'power_W'; }));
+  }
+  function scopeOf(targets) {
+    var sc = score(targets), notes = [];
+    if (powerOnly(targets)) notes.push(LT('The targets cover power only. Image quality and stray light are separate checks.'));
+    if (sc.total > sc.judged) notes.push(LT('{n} targets undecided', { n: sc.total - sc.judged }));
+    return notes.join(' · ');
+  }
+  function scoreTone(sc, targets) {
+    if (sc.judged > sc.met) return 'unmet';
+    return sc.all && !powerOnly(targets) ? 'met' : 'neutral';
+  }
   // a current result in one mark, for the rows, chips and tabs: its targets met ("3/4", toned met or unmet). Without
   // declared targets there is nothing to meet or miss: the mark only says it was computed, in a tone of its own.
   // Where the Engine qualifies the result (modelNote) the mark is `noted`: a dotted line under it, never in the colour
@@ -89,8 +102,9 @@
   function resultMark(snapshot) {
     var sc = score(snapshot.targets), note = modelNote(snapshot);
     var text = sc.total ? sc.met + '/' + sc.total : LT.word(snapshot.execution_outcome === 'PARTIAL' ? 'partial' : 'done');
-    return { text: text, tone: (sc.total ? sc.all ? 'met' : 'unmet' : 'neutral') + (note ? ' noted' : ''),
-      said: note ? text + ', ' + note.text : '' };
+    var scope = scopeOf(snapshot.targets);
+    return { text: text, tone: scoreTone(sc, snapshot.targets) + (note ? ' noted' : ''),
+      said: scope || note ? [text, scope, note && note.text].filter(Boolean).join(', ') : '' };
   }
   // the words a screen reader says for a mark drawn as `node`, where they are more than its text
   function sayMark(node, said) {
@@ -120,6 +134,8 @@
   // what a mark leaves out, for its title: that no target is set, and what the Engine says of the model
   function resultAbout(snapshot) {
     var said = snapshot.targets && snapshot.targets.length ? [] : [untargeted(snapshot)], note = modelNote(snapshot);
+    var scope = scopeOf(snapshot.targets);
+    if (scope) said.push(scope);
     if (note) said.push(note.text);
     return said.join(' · ');
   }
@@ -429,15 +445,21 @@
     var r = this.resultsEl;
     r.innerHTML = '';
     this.featEl = el('section', 'feat');
+    this.receiverEl = el('section', 'receivers');
+    this.receiverEl.hidden = true;
+    this.sidesEl = el('section', 'receivers sides');
+    this.sidesEl.hidden = true;
     this.recentEl = el('section', 'recent');
     r.appendChild(el('i', 'edge'));
     r.appendChild(this.featEl);
+    r.appendChild(this.receiverEl);
+    r.appendChild(this.sidesEl);
     r.appendChild(this.recentEl);
     var self = this, more = function () { self.markMore(); };
     r.addEventListener('scroll', more, { passive: true });
     if (window.ResizeObserver) {
       var seen = new ResizeObserver(more);
-      [r, this.featEl, this.recentEl].forEach(function (e) { seen.observe(e); });
+      [r, this.featEl, this.receiverEl, this.sidesEl, this.recentEl].forEach(function (e) { seen.observe(e); });
     }
   };
   // the result in a frame too short for it: the keyboard reaches it to scroll, and the workspace's header says which
@@ -839,9 +861,208 @@
     return box;
   };
 
+  // The selector belongs to the visible scene. The target count above it always covers the
+  // whole attempt. Crossing counts below it only ever come from the bound receiver reading.
+  function receiverKind(r) {
+    var p = r.part, extent = r.reading.absorbing_extent || (p.facts || {}).absorbing_extent;
+    if (extent === 'NONE') return LT('Non-absorbing');
+    if (extent === 'ACTIVE_AREA' || extent === 'UNBOUNDED_PLANE') return LT('Absorbing');
+    return LT('Observation');
+  }
+  function receiverCoords(p) {
+    return p.map(function (x) { return Math.abs(x) < 1e-12 ? 0 : Number(x.toPrecision(6)); }).join(', ');
+  }
+  // One component at a time, only on request. Many array members share a material mesh.
+  // Keep the Engine's face/group identity and declared side, even for a zero-reflectance coating.
+  Panels.prototype.renderSides = function (m) {
+    var root = this.sidesEl;
+    var key = m && JSON.stringify([m.key, LT.lang()]);
+    if (key === this.sidesKey) return;
+    this.sidesKey = key;
+    var old = root.querySelector('details');
+    var open = old && old.open && m && m.key === this.sidesScene;
+    var partId = open && old.querySelector('select') ? old.querySelector('select').value : null;
+    this.sidesScene = m && m.key;
+    root.replaceChildren();
+    root.hidden = !m || !m.sidedParts.length;
+    if (root.hidden) return;
+    var detail = el('details');
+    detail.appendChild(el('summary', null, LT('Declared mirror sides')));
+    function build() {
+      if (!detail.open || detail.querySelector('select')) return;
+      var parts = el('select'), faces = el('select'), description = el('div', 'receiver-note');
+      parts.setAttribute('aria-label', LT('Component'));
+      faces.setAttribute('aria-label', LT('Surface or facet group'));
+      m.sidedParts.forEach(function (p) { parts.appendChild(el('option', null, p.id)); });
+      if (partId) parts.value = partId;
+      var entries, sides = { FRONT: LT('Front (+normal)'), BACK: LT('Back (−normal)'),
+        INSIDE: LT('Inside'), OUTSIDE: LT('Outside'), BOTH: LT('Both sides') };
+      function showSide() {
+        var face = entries[faces.selectedIndex];
+        description.textContent = [sides[face.reflective_side] || face.reflective_side,
+          face.coating_kind, face.back_coating_kind && LT('Back coating') + ' · ' + face.back_coating_kind]
+          .filter(Boolean).join(' · ');
+      }
+      function showFaces() {
+        var p = m.sidedParts[parts.selectedIndex];
+        entries = (p.surfaces || []).filter(function (s) { return s.reflective_side; })
+          .concat((p.facts || {}).mirror_facets || []);
+        faces.replaceChildren();
+        entries.forEach(function (s) {
+          var id = s.surface_id || LT('Facet group {n}', { n: s.group_index });
+          faces.appendChild(el('option', null, s.member_id ? s.member_id + ' / ' + id : id));
+        });
+        showSide();
+      }
+      parts.addEventListener('change', showFaces);
+      faces.addEventListener('change', showSide);
+      detail.appendChild(parts);
+      detail.appendChild(faces);
+      detail.appendChild(description);
+      detail.appendChild(el('div', 'receiver-note', LT('Coatings determine the reflected power.')));
+      showFaces();
+    }
+    detail.addEventListener('toggle', build);
+    root.appendChild(detail);
+    detail.open = !!open;
+    build();
+  };
+
+  Panels.prototype.renderReceivers = function (m, result) {
+    var root = this.receiverEl, ctx = this.ctx, self = this;
+    var key = m && JSON.stringify([m.key, result, m.planeId, m.unavailablePlane, m.onlyPlane, m.previewMode, m.previewPath, LT.lang()]);
+    if (this.receiverKey === key) return;
+    this.receiverKey = key;
+    var old = root.querySelector('details'), opened = m && old && old.open && this.receiverScene === m.key;
+    var focus = root.contains(document.activeElement) ? document.activeElement.id : '';
+    root.replaceChildren();
+    var r = m && m.image;
+    // Keep the ordinary single-plane lens card compact. A link can still ask for its
+    // controls explicitly, and sampled results always identify the source of their counts.
+    root.hidden = !m || !m.receivers.length ||
+      (m.receivers.length === 1 && !r.reading.sampled && !m.planeId && !m.unavailablePlane);
+    this.receiverScene = m && m.key;
+    if (root.hidden) return;
+    function refresh() {
+      self.feat.key = '';
+      self.refresh(ctx.now());
+    }
+    function option(select, value, label) {
+      var o = el('option', null, label);
+      o.value = value;
+      select.appendChild(o);
+    }
+    var head = el('div', 'receiver-head');
+    var name = el('label', null, LT('Observation plane'));
+    name.htmlFor = 'receiver-id';
+    head.appendChild(name);
+    if (r && r.normal && ctx.facePlane) {
+      var face = el('button', null, LT('Face plane'));
+      face.type = 'button';
+      face.title = LT('Hold a normal view centred on the plane origin');
+      face.id = 'receiver-face';
+      face.addEventListener('click', function () { ctx.facePlane(m); });
+      head.appendChild(face);
+    }
+    root.appendChild(head);
+    var select = el('select');
+    select.id = 'receiver-id';
+    if (m.receivers.length > 1) {
+      option(select, '', m.autoPlane ? LT('Auto · {id}', { id: m.autoPlane.part.id }) :
+        LT('Overview · {n} planes', { n: m.receivers.length }));
+    }
+    m.receivers.forEach(function (p) {
+      option(select, p.part.id, p.part.id + ' · ' + (p.target ? LT('Declared target') : receiverKind(p)));
+    });
+    select.value = m.planeId || (m.receivers.length > 1 ? '' : r.part.id);
+    select.title = select.selectedOptions[0].textContent;
+    select.addEventListener('change', function () {
+      if (ctx.choosePlane(m, select.value || null)) refresh();
+    });
+    root.appendChild(select);
+    function line(text, cls) { root.appendChild(el('div', cls || 'receiver-note', text)); }
+    if (m.unavailablePlane) line(LT('Plane {id} unavailable in this scene', { id: m.unavailablePlane }));
+    if (!r) {
+      var targets = m.receivers.filter(function (p) { return p.target; });
+      if (targets.length) line(LT('{n} target planes', { n: targets.length }) + ' · ' +
+        targets.map(function (p) { return p.part.id; }).join(', '));
+      line(LT('Choose a plane to locate its preview markers.'));
+      if (focus === select.id) select.focus({ preventScroll: true });
+      return;
+    }
+    var q = r.reading;
+    line((r.target ? LT('Declared target') + ' · ' : '') + receiverKind(r), 'receiver-kind');
+    if (m.receivers.length > 1) {
+      var isolate = el('label', 'receiver-isolate');
+      var box = el('input');
+      box.type = 'checkbox';
+      box.id = 'receiver-only';
+      box.checked = m.onlyPlane;
+      box.addEventListener('change', function () {
+        if (ctx.receiverModel(ctx.live.atts[ctx.featuredId()]) === m && m.isolatePlane(box.checked)) refresh();
+      });
+      isolate.appendChild(box);
+      isolate.appendChild(el('span', null, LT('Hide other planes')));
+      root.appendChild(isolate);
+    }
+    if (result) {
+      var known = q.power_complete && q.quantity_state === 'KNOWN' && typeof q.total_power_W === 'number';
+      var power = this.U.fmtValue(q.total_power_W, 'W');
+      if (known) line(LT('Received power') + ' · ' + power.v + ' W', 'receiver-power');
+      else if (q.quantity_state) line(LT('Received power incomplete or unknown'));
+      if (q.sampled && q.counted_crossing_count != null && q.crossing_count != null) {
+        line(LT('{counted} of {all} sampled crossings counted', {
+          counted: q.counted_crossing_count.toLocaleString(), all: q.crossing_count.toLocaleString()
+        }), 'receiver-records');
+      } else if (q.sampled) line(LT('Sampled crossing counts unavailable'));
+    }
+    var detail = el('details');
+    detail.open = !!opened;
+    detail.appendChild(el('summary', null, !result ? LT('Geometry preview') :
+      m.previewCount ? LT('{n} preview markers', { n: m.previewCount }) : LT('No preview markers')));
+    function detailLine(text) { detail.appendChild(el('div', 'receiver-note', text)); }
+    detailLine(LT('Plane origin') + ' · ' + receiverCoords(r.center.toArray()) + ' mm');
+    if (r.normal) detailLine(LT('Normal') + ' · ' + receiverCoords(r.normal.toArray()));
+    if (q.u_axis && q.v_axis) {
+      detailLine('U · ' + receiverCoords(q.u_axis));
+      detailLine('V · ' + receiverCoords(q.v_axis));
+    }
+    if (result && m.previewCenter) {
+      detailLine(LT('Preview centre') + ' · ' + receiverCoords(m.previewCenter.toArray()) + ' mm');
+    }
+    if (result) detailLine(LT('Markers only guide the view. A preview can omit arriving light.'));
+    if (result && q.sampled) detailLine(LT('Wavelengths, passes and branches can share a launch sample.'));
+    if (result && m.previewBeams.size) {
+      var label = el('label', null, LT('Preview paths'));
+      label.htmlFor = 'receiver-path';
+      var paths = el('select');
+      paths.id = 'receiver-path';
+      option(paths, 'all', LT('Entire scene'));
+      option(paths, 'plane', LT('Paths to this plane'));
+      Array.from(m.previewBeams).sort().forEach(function (id) { option(paths, 'path:' + id, id); });
+      paths.value = m.previewMode === 'path' ? 'path:' + m.previewPath : m.previewMode;
+      paths.title = paths.selectedOptions[0].textContent;
+      paths.addEventListener('change', function () {
+        if (ctx.receiverModel(ctx.live.atts[ctx.featuredId()]) !== m) return;
+        var value = paths.value;
+        if (value.indexOf('path:') === 0 ? m.selectPreview('path', value.slice(5)) : m.selectPreview(value)) refresh();
+      });
+      detail.appendChild(label);
+      detail.appendChild(paths);
+    }
+    root.appendChild(detail);
+    if (focus) {
+      var active = document.getElementById(focus);
+      if (active && root.contains(active)) active.focus({ preventScroll: true });
+    }
+  };
+
   Panels.prototype.renderFeat = function (s, t) {
     var U = this.U, self = this, ctx = this.ctx;
     var st = this.featState(s);
+    var scene = ctx.receiverModel && ctx.receiverModel(s);
+    this.renderSides(scene);
+    this.renderReceivers(scene, st.mode === 'result');
     // the trail: the parent chain's verified results (oldest first), except the one shown large
     var hist = s ? ctx.trail(s).filter(function (x) { return !(st.mode === 'prior' && x === st.att); }) : [];
     var w = Math.round(this.box(this.resultsEl).width);
@@ -881,6 +1102,7 @@
     var org = st.att ? this.origin(st.att) : s ? this.origin(s) : '';
     var key = (s ? s.id + '|' + s.status + '|' + word + '|' + (s.phase || '') + '|' + pinned + '|' + (s.seat ? s.seat.name : '') : '') + '|' + org + '|' +
       st.mode + '|' + (st.sid || '') + '|' + (st.spots ? st.spots.length : 0) + '|' +
+      (scene && scene.image ? scene.image.part.id : '') + '|' +
       hist.map(function (x) { return x.id; }).join(',') + '|' + w + '|' + help + '|' + action + '|' + (rerun ? rerun.command : '') +
       '|' + (host ? (host.ask ? host.ask.state + ':' + host.ask.reason + ':' + host.ask.message : 'on') : '') +
       '|' + (redo ? redo.att.id : '');
@@ -914,8 +1136,8 @@
     var row = el('div', 'f-score');
     if (st.mode === 'result' || st.mode === 'prior') {
       if (sc.total) {
-        row.appendChild(el('b', sc.all ? 'met' : 'unmet', sc.met + '/' + sc.total));
-        row.appendChild(el('span', 'f-unit', LT('met')));
+        row.appendChild(el('b', scoreTone(sc, st.targets), sc.met + '/' + sc.total));
+        row.appendChild(el('span', 'f-unit', powerOnly(st.targets) ? LT('power targets met') : LT('met')));
       } else row.appendChild(el('span', 'f-none', untargeted(st.att.snapshot, st.mode === 'prior')));
     }
     if (s.status === 'running' && st.mode === 'wait') {
@@ -953,9 +1175,14 @@
       mn.title = model.why;
       sum.appendChild(mn);
     }
+    var scope = scopeOf(st.targets);
+    if (scope) sum.appendChild(el('div', 'f-scope', scope));
     if (help) f.appendChild(this.helpBox(help, action, rerun, host, redo));
     // spot plots: fields side by side
-    var fields = (st.spots || []).slice(0, 4);
+    var fields = (st.spots || []).filter(function (field) {
+      return st.mode !== 'result' || !scene || !scene.image || scene.receivers.length < 2 ||
+        field.observation_id === scene.image.part.id;
+    }).slice(0, 4);
     this.feat.spots = [];
     this.feat.drawnU = null;   // new canvases: drawn below whatever the same key drew before (a language switch rebuilds)
     if (fields.length) {
@@ -975,6 +1202,12 @@
         cell.appendChild(cv);
         var half = scaleOf([fd]);
         var lab = el('div', 'lab');
+        if (scene && scene.receivers.length > 1 && !scene.image && fd.observation_id) {
+          var id = el('span', 'plane-label', fd.observation_id);
+          id.title = fd.observation_id;
+          id.style.maxWidth = size + 'px';
+          lab.appendChild(id);
+        }
         lab.appendChild(el('span', null, fieldLabel(fd.field_deg)));
         if (typeof fd.rms_mm === 'number' && !narrow) {
           // an ideal lens focuses to rounding noise: below 1 nm reads as such, not as a string of zeros
@@ -996,7 +1229,7 @@
       this.feat.animT0 = fresh ? t : -9;
       this.feat.dim = st.mode === 'prior';
       this.drawFeatSpots(t);
-    } else if (st.mode !== 'none') {
+    } else if (st.mode !== 'none' && !(scene && !this.receiverEl.hidden)) {
       var ph2 = el('div', 'f-spots ghost');
       for (var i = 0; i < 3; i++) ph2.appendChild(el('i', 'ring'));
       f.appendChild(ph2);
@@ -1053,7 +1286,8 @@
       if (best) items.push({ s: best, C: C, spots: best.snapshot.spots || [], at: best.landedAt || 0 });
     });
     items.sort(function (a, b) { return b.at - a.at; });
-    var hAvail = this.resultsEl.clientHeight - this.featEl.offsetHeight - 24;
+    var hAvail = this.resultsEl.clientHeight - this.featEl.offsetHeight -
+      this.receiverEl.offsetHeight - this.sidesEl.offsetHeight - 24;
     var max = Math.max(0, Math.floor(hAvail / 40));
     items = items.slice(0, max);
     var key = items.map(function (x) { return x.s.id + '|' + x.spots.length + x.C.color + x.C.title; }).join(',') + '|' + max;
@@ -1600,7 +1834,7 @@
   // this design's cases and attempts only, so a conversation with none reads —)
   Panels.prototype.renderNums = function () {
     var live = this.ctx.live, ctx = this.ctx, self = this;
-    var running = 0, done = 0, met = 0, total = 0, notes = [];
+    var running = 0, done = 0, met = 0, total = 0, undecided = 0, powerCases = 0, notes = [];
     live.caseOrder.forEach(function (ck) {
       var C = live.cases[ck];
       if (!self.mineCase(C)) return;
@@ -1614,7 +1848,11 @@
       var sc = score(r.snapshot.targets), note = modelNote(r.snapshot);
       met += sc.met; total += sc.total;
       if (sc.total && note && notes.indexOf(note.text) < 0) notes.push(note.text);
+      undecided += sc.total - sc.judged;
+      if (powerOnly(r.snapshot.targets)) powerCases++;
     });
+    if (undecided) notes.push(LT('{n} targets undecided', { n: undecided }));
+    if (powerCases) notes.push(LT('Cases with power targets only') + ' · ' + powerCases);
     var text = total ? met + '/' + total : '—', about = notes.join(' · ');
     var key = running + '|' + done + '|' + text + '|' + about;
     if (key === this.numsKey) return;
@@ -2455,6 +2693,7 @@
   // a language switch: the labels built once are relabelled, the cached renders are drawn again on the next frame
   Panels.prototype.relabel = function () {
     var self = this;
+    this.renderNums();   // translated status and scope in the title and accessible name
     Object.keys(this.numLabel || {}).forEach(function (k) {
       var lab = self.numLabel[k];
       lab.textContent = LT(lab.getAttribute('data-en'));

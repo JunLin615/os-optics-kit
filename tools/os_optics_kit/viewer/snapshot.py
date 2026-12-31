@@ -576,9 +576,22 @@ _SURFACE_FACT_KEYS = (
     "surface_id", "member_id", "role", "radius_mm", "conic", "aspheric_coefficients",
     "linear_sag_coefficient", "cylinder_axis", "vertex_z_mm", "origin_mm", "normal",
     "clear_radius_mm", "clear_half_widths_mm", "aperture_center_mm", "edge_radius_mm",
-    "edge_half_widths_mm", "coating_kind", "medium_before", "medium_after",
+    "edge_half_widths_mm", "coating_kind", "reflective_side", "back_coating_kind", "medium_before", "medium_after",
     "solid_medium", "placement", "obstruction_radius_mm", "focal_length_mm",
 )
+
+
+def _mirror_facets(geometry: dict[str, Any]) -> list[dict[str, Any]]:
+    """An explicitly specified incidence side belongs to the group, not to its shared material mesh."""
+    bodies = [(m.get("member_id"), m.get("body") or {}) for m in geometry.get("members") or []] or [(None, geometry)]
+    rows: list[dict[str, Any]] = []
+    for member_id, body in bodies:
+        for index, group in enumerate((body.get("facets") or {}).get("groups") or []):
+            if group.get("reflective_side") is not None:
+                rows.append({**({"member_id": member_id} if member_id is not None else {}),
+                             "group_index": index, "triangle_count": len(group.get("triangles") or []),
+                             "reflective_side": group["reflective_side"]})
+    return rows
 
 
 def _glb_surface_facts(gltf: dict[str, Any], node: dict[str, Any]) -> tuple[dict[str, Any], ...]:
@@ -908,6 +921,8 @@ def _build_layout_parts_from_engine(
             }
             if elem.get("optical_model_id") is not None:
                 facts["optical_model_id"] = elem["optical_model_id"]
+            if mirrors := _mirror_facets(geom):
+                facts["mirror_facets"] = mirrors
             if geom.get("category") is not None:
                 facts["category"] = geom["category"]
             if geom.get("form") is not None:
@@ -1370,6 +1385,40 @@ def _unavailable_power_ledger(reason: str) -> dict[str, Any]:
         "entries": [],
         "observed_planes": [],
     }
+
+
+def receiver_summary(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """Small, per-observation facts for a requested Live scene, from that exact snapshot.
+
+    Preserve the design frame even in a geometry preview. For a run, counts come from the
+    monitor's sampled-light rows, not from the display paths. A crossing is a *record*:
+    multiple spectral lines, repeated passes and branches can share one emission sample.
+    Absent counts stay unknown. No ray files, analyses or evaluations are requested here.
+    """
+    targets: dict[str, list[str]] = {}
+    for target in snapshot.get("targets") or []:
+        if isinstance(target, dict) and target.get("observation_id") and target.get("target_id"):
+            targets.setdefault(target["observation_id"], []).append(target["target_id"])
+    rows: list[dict[str, Any]] = []
+    for monitor in snapshot.get("quantities") or []:
+        if not isinstance(monitor, dict) or not monitor.get("observation_id"):
+            continue
+        obs_id = monitor["observation_id"]
+        plane = monitor.get("plane") or {}
+        row = {"id": obs_id, "target_ids": targets.get(obs_id, []),
+               **{key: plane[key] for key in ("origin_mm", "normal", "u_axis", "v_axis", "absorbing_extent")
+                  if plane.get(key) is not None}}
+        if snapshot.get("result_mode") == "computed_run":
+            row.update({key: monitor[key] for key in ("total_power_W", "quantity_state", "power_complete",
+                                                      "arrival_count") if key in monitor})
+            samples = monitor.get("sampled_light")
+            if isinstance(samples, list) and samples:
+                row["sampled"] = True
+                for key in ("crossing_count", "counted_crossing_count"):
+                    if all(isinstance(line, dict) and type(line.get(key)) is int and line[key] >= 0 for line in samples):
+                        row[key] = sum(line[key] for line in samples)
+        rows.append(row)
+    return rows
 
 
 def _compact_scene_payload(

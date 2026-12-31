@@ -818,6 +818,7 @@
   // everything the page showed for the previous scope key goes (the case strip itself stays: its tabs are relabelled)
   function resetScoped() {
     scopeGen++;
+    planeChoices.clear();
     show.pinned = null;
     show.wantAtt = Object.create(null);
     show.autoAtt = Object.create(null);
@@ -1260,6 +1261,8 @@
   controls.addEventListener('end', function () { camDir.userActive(false); });
 
   var models = Object.create(null);          // key -> {model, used}
+  var planeChoices = new Map();             // explicit observation IDs by case in this page's current scope
+  var initialPlane = new URLSearchParams(location.search).get('observation_id');
   var loading = Object.create(null);         // key -> true
   var failed = Object.create(null);          // key -> time of the last failure
   var show = {
@@ -1279,7 +1282,7 @@
   function modelKey(a, snap) { return (a ? a.id : HOME) + ':' + snap.snapshot_id; }
   function attemptPath(a) { return '/api/live/cases/' + encodeURIComponent(a.caseKey) + '/attempts/' + a.n; }
   function sceneUrl(a, snap) {
-    var q = '?snapshot_id=' + encodeURIComponent(snap.snapshot_id);
+    var q = '?snapshot_id=' + encodeURIComponent(snap.snapshot_id) + '&receivers=1';
     return a ? attemptPath(a) + '/scene' + q : '/api/live/home/scene' + q;
   }
   function ensureModel(a, snap) {
@@ -1687,6 +1690,16 @@
         m.owner !== EXAMPLE && show.model.owner !== EXAMPLE;
       show.modelCase = show.caseKey;
       show.model = m;
+      var receiver = planeChoices.has(m.owner) ? planeChoices.get(m.owner) : initialPlane;
+      // A later result can arrive in a different order. Reuse only a choice present in that
+      // scene. A ray selection belongs to one snapshot and never carries to another.
+      m.unavailablePlane = null;
+      if (m.planeId !== (receiver || null)) {
+        if (!m.selectPlane(receiver)) {
+          m.unavailablePlane = receiver;
+          m.selectPlane(null);
+        }
+      }
       stage.setModel(m);
       camDir.setModel(m, { keepShot: keep });
       rememberBench(m);
@@ -2468,7 +2481,35 @@
     Object.keys(first).forEach(function (k) { out.push(first[k]); });
     return out;
   }
+  function receiverModel(a) {
+    var m = show.model;
+    if (!m || !a || !a.snapshot || m.attemptKey !== a.id || m.snapshotId !== a.snapshot.snapshot_id) return null;
+    // Never borrow an old result's geometry or preview while this attempt is being loaded.
+    return isCurrent(a) || a.snapshot.result_mode === 'geometry_preview' || a.snapshot.result_mode === 'stale_run' ? m : null;
+  }
+  function choosePlane(m, id) {
+    if (m !== receiverModel(featured()) || !m.selectPlane(id)) return false;
+    m.unavailablePlane = null;
+    planeChoices.set(m.owner, id);
+    camDir.receiverChanged();
+    return true;
+  }
+  function facePlane(m) {
+    if (m !== receiverModel(featured()) || !m.image || !m.image.normal || stage.noGL) return;
+    // Explicit camera action only. Hold the same side of the plane, looking at the
+    // design origin even if the displayed spot cue is elsewhere.
+    var r = m.image, cam = stage.camera, n = r.normal.clone();
+    if (cam.position.clone().sub(r.center).dot(n) < 0) n.negate();
+    var span = Math.max(r.size.length(), 1e-3);
+    var distance = Math.max(2 * cam.near, 0.62 * span / (Math.tan(cam.fov * Math.PI / 360) * Math.min(1, cam.aspect)));
+    camDir.setHeld(true);
+    controls.target.copy(r.center);
+    cam.position.copy(r.center).addScaledVector(n, distance);
+    controls.update();
+    camDir.observe(cam.position, controls.target, cam.fov);
+  }
   var panels = new LP.Panels({
+    receiverModel: receiverModel, choosePlane: choosePlane, facePlane: stage.noGL ? null : facePlane, now: now,
     live: live, seats: function () { return visibleGroups().filter(groupListed).map(function (G) { return G.seat; }); },
     // a seat's cases (the files of its solution the page lists), and an attempt's name on it (with its file's, where
     // the seat holds several)
@@ -2557,12 +2598,7 @@
     if (typeof m.anchors === 'function') return m.anchors();
     var ms = m.members || [];
     var lens = ms.length ? m.onAxis((ms[0].axial + ms[ms.length - 1].axial) / 2) : m.frame.center.clone();
-    var image = m.image ? m.image.center.clone() : m.onAxis(m.frame.axEnd);
-    if (m.spots && m.spots.length) {
-      image = new T.Vector3();
-      m.spots.forEach(function (sp) { image.add(sp.center); });
-      image.multiplyScalar(1 / m.spots.length);
-    }
+    var image = m.image ? m.image.center.clone() : null;
     return { lens: lens, image: image, source: null, focus: show.focusPoint ? show.focusPoint.point : null };
   }
   // the featured attempt's work point on screen: the edited element while it computes, else the lens
@@ -2575,8 +2611,7 @@
     return p && p.visible !== false ? p : null;
   }
   function imagePoint(a) {
-    var m = show.model;
-    if (!m || m.owner !== a.caseKey) return null;
+    if (!receiverModel(a)) return null;
     var an = anchors();
     var p = an && toScreen(an.image);
     return p && p.visible !== false ? p : null;

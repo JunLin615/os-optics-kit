@@ -27,7 +27,7 @@ from .._version import __version__ as KIT_VERSION
 from ..workflow_common import WorkflowError
 from . import embed as embedding
 from . import examples as bundled_examples
-from .snapshot import SnapshotError
+from .snapshot import SnapshotError, receiver_summary
 from .watcher import ViewerSession
 
 if TYPE_CHECKING:
@@ -460,7 +460,12 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 self._send_superseded(requested_snapshot_id=req_snap_id, requested_revision=req_rev,
                                       current_snapshot_id=cur_id, current_revision=cur_rev, head=head)
             return
-        self._send_json(HTTPStatus.OK, built.scene_document, head=head, extra_headers=(
+        doc = built.scene_document
+        # Keep the Engine document and the channel's repeated status messages unchanged. Only
+        # the requesting page gets these facts, bound to the same cached snapshot as its meshes.
+        if parse_qs(query).get("receivers") == ["1"]:
+            doc = {**doc, "receivers": receiver_summary(built.snapshot)}
+        self._send_json(HTTPStatus.OK, doc, head=head, extra_headers=(
             ("X-Viewer-Revision", str(built.snapshot["revision"])),
             ("X-Viewer-Snapshot-Id", str(built.snapshot["snapshot_id"])),
         ))

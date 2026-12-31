@@ -696,6 +696,24 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-score b { font: 300 34px/1 var(--sans); letter-spacing: -0.01em; color: var(--met); text-shadow: 0 0 18px rgba(111, 227, 193, 0.35); }
 .f-score b.paths { color: var(--ink-hi2); font-weight: 200; text-shadow: 0 0 18px rgba(170, 210, 240, 0.25); font-variant-numeric: tabular-nums; }
 .f-score b.unmet { color: var(--unmet); text-shadow: 0 0 18px rgba(255, 173, 92, 0.3); }
+.f-score b.neutral { color: var(--ink-2); text-shadow: none; }
+.f-scope, .receivers { font: 500 12px/1.45 var(--sans); color: var(--ink-2); overflow-wrap: anywhere; }
+.f-scope { margin-top: 8px; grid-column: 1 / -1; }
+.receivers { padding: 0 0 0 14px; flex: 0 0 auto; pointer-events: auto; }
+.receiver-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.receiver-head button, .receivers select { color: var(--ink-2); background: transparent;
+  border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; cursor: pointer; font: inherit; }
+.receivers select { width: 100%; display: block; margin-top: 6px; text-overflow: ellipsis; }
+.receivers option { background-color: Canvas; color: CanvasText; }
+.receivers :is(button, select, summary):focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.receivers :is(button, select, summary):hover { color: var(--acc); border-color: currentColor; }
+.receivers summary { cursor: pointer; width: fit-content; max-width: 100%; }
+.receivers label, .receiver-power { font-weight: 600; }
+.receivers .receiver-isolate { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-weight: 500; cursor: pointer; }
+.receiver-isolate input { margin: 0; accent-color: var(--acc); }
+.receivers details, .receivers details label { margin-top: 8px; display: block; }
+.receiver-note, .receiver-kind, .receiver-records, .receiver-power { margin-top: 5px; }
+.receiver-kind, .receiver-note { color: var(--dim); }
 .prior .f-score b { opacity: 0.45; text-shadow: none; }
 /* a result without declared targets: that it was computed, in a tone neither met nor unmet */
 .f-none { flex: 1 1 0; min-width: 0; font: 500 13px/1.35 var(--sans); color: var(--ink-2); }
@@ -736,6 +754,7 @@ body { color: var(--ink); font: 13px/1.3 var(--sans); -webkit-font-smoothing: an
 .f-help .f-host-msg { font-family: var(--mono); font-size: 11px; color: var(--ink-2); overflow-wrap: anywhere; }
 .f-spots { display: flex; gap: 6px; margin-top: 14px; }
 .f-spots .cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.f-spots .plane-label { overflow: hidden; text-overflow: ellipsis; }
 .f-spots canvas { border-radius: 50%; background: var(--spot-bg); }
 .f-spots .lab { display: flex; flex-direction: column; align-items: center; gap: 3px; font: 500 10px/1 var(--mono); color: var(--dim); white-space: nowrap; }
 .f-spots.compact { gap: 3px; }
