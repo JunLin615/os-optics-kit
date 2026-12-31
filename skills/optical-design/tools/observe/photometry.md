@@ -31,7 +31,9 @@ spectral weights. Applying them twice would change the spectrum.
 ## Received brightness
 
 Choose a `region_mm` [u0,v0,u1,v1] on the receiver in mm. Use a cone about a unit propagation direction
-or a slope rectangle. A local slope example in `options.views` is
+or a slope rectangle. For an angular band use a `cone` with `inner_half_angle_deg` and `half_angle_deg`.
+A positive inner edge is excluded and the outer edge included. Read the band flux and luminance directly.
+A local slope example in `options.views` is
 `[{"id":"sample","kind":"slopes","coordinates":"local","side":"positive","bounds":[-0.1,-0.1,0.1,0.1]}]`.
 For a finite pupil or camera supply `photometry.quadrature`, e.g. [8,4,16] for receiver grid, radial
 and angular subdivisions. Refine separately if needed. Report the region, solid angle and projected

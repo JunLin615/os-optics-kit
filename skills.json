@@ -1131,8 +1131,8 @@
     },
     {
       "path": "tools/observe/photometry.md",
-      "sha256": "1d940eaf22027bfc5fd0aa18ddf6ca3cf0a1ae9b406838f2378ad16a08846c34",
-      "tokens": 832
+      "sha256": "4628352fbb0fa8c995a88a029eb0737eafc7b697d5b791c056e88454f2199c99",
+      "tokens": 879
     },
     {
       "path": "tools/observe/scope.md",
