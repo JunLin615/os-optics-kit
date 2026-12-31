@@ -422,10 +422,27 @@ def test_key_without_the_engine_and_every_reference_the_engine_declares():
     # A new Engine field that names a local object needs a decision here, or renaming would change the key.
     fields = {k for d in ProjectDocumentV2.model_json_schema()["$defs"].values() for k in d.get("properties", {})
               if k.endswith(("_id", "_ids")) or k in ("media", "medium") or k.startswith("medium_")}
-    known = {*identity.MEDIA, *identity.PARTS, "observation_id", "optical_model_id", "model_id", "coating_id",
+    known = {*identity.MEDIA, *identity.PARTS, *identity.COATINGS, "observation_id", "optical_model_id", "model_id",
              "member_id", "configuration_id", "stop_surface_id"}
     outside = {"surface_id", "port_id", "option_id", "target_id", "source_id", "source_id_b", "configuration_ids"}
     assert fields <= known | outside, fields - known - outside
+
+
+@pytest.mark.parametrize(("kind", "collection", "side"), [
+    ("SURFACE_SET", "surfaces", "back_coating_id"), ("FACET_SOLID", "facet_groups", "outside_coating_id"),
+])
+def test_opposite_mirror_coating_identity_follows_its_definition(kind, collection, side):
+    def key(name="BACK", r="0.3", swap=False):
+        front, back = (name, "FRONT") if swap else ("FRONT", name)
+        face = {"coating_id": front, side: back, "reflective_side": "BOTH"}
+        data = {"optical_models": [{"model_id": "mirror", "model": {"model_kind": kind, collection: [face]}}],
+                "model_coatings": [{"coating_id": "FRONT", "bands": [{"reflectance": "0.9"}]},
+                                   {"coating_id": name, "bands": [{"reflectance": r}]}]}
+        return identity._definitions(data, ordered=False)[1]["mirror"]
+
+    assert key() == key(name="RENAMED")
+    assert key() != key(r="0.4")
+    assert key() != key(swap=True)
 
 
 def test_manual_overrun_closes_with_the_true_reading_and_cuts_at_the_allowance(tmp_path):
