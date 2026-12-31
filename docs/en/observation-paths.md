@@ -161,3 +161,28 @@ the ray requires a transparent crossing. Use the recorded receiver's `absorbing`
 information. A recorded absorber on the ray cannot be overridden. A reverse projection cannot extend past
 a known previous physical event or launch. A missing or blocked segment raises an error for this selection,
 or the row is omitted with `missing="exclude"`.
+
+## Link a receiver selection to another monitor
+
+Use `join_paths` on two lists from the **same trace**, each confined to one plane. Select first or last
+visits explicitly if a branch can pass a monitor repeatedly. The return value identifies the input planes,
+the original row indices for each matching pair and the reason for each unmatched row. The join preserves
+input order on the left. Use either side for its own measurements.
+
+```python
+from os_optics_kit.observation.paths import join_paths
+
+launch = dict(source_id="lamp", spectral_index=0, sample_index=7, path_id="lamp#0.7")
+image = [dict(launch, observation_id="image")]
+gate = [dict(launch, observation_id="gate")]
+report = join_paths(image, gate)
+assert report["matches"] == [{"left": 0, "right": 0, "basis": "path_id"}]
+assert not report["unmatched_left"] and not report["unmatched_right"]
+```
+
+Each match requires the same launch source, sample index, spectral index and branch ID. Separate branches
+remain separate, including a parent and child. The operation leaves ambiguous visits unmatched. A legacy
+file lacking branch IDs needs independent evidence that a given launch and spectral line could have produced
+only one branch. In that case explicitly pass `assume_unbranched=True`. Such pairs still require one unique
+visit on each side and carry `basis="assumed_unbranched"`. A unique row alone cannot prove that assumption.
+The correspondence does not recover missing interactions, direction flips or order of arrival.

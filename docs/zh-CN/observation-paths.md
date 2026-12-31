@@ -151,3 +151,26 @@ assert select([row], {"projected_region": {"offset_mm": 0.05, "apertures": holes
 可选的 `absorbing` 参数仅在缺少接收面信息时使用，不能覆盖已知的吸收行为。反向外推不能越过
 位置已知的上一次物理交互或发射点。缺少必要信息或光路已被阻挡时，该项筛选报错，也可显式指定
 `missing="exclude"` 排除这些记录。
+
+## 连接两个面上的观测记录
+
+给 `join_paths` 传入来自**同一次追迹**的两个列表，每个列表只含一个面。如果同一分支能反复穿越
+某个监视面，请先明确选取首次或末次。返回值给出两面的 ID、配对记录在原列表中的索引及逐条未匹配原因。
+配对按左侧的输入顺序排列。可在任一侧单独进行测量。
+
+```python
+from os_optics_kit.observation.paths import join_paths
+
+launch = dict(source_id="lamp", spectral_index=0, sample_index=7, path_id="lamp#0.7")
+image = [dict(launch, observation_id="image")]
+gate = [dict(launch, observation_id="gate")]
+report = join_paths(image, gate)
+assert report["matches"] == [{"left": 0, "right": 0, "basis": "path_id"}]
+assert not report["unmatched_left"] and not report["unmatched_right"]
+```
+
+连接要求发射源、样本索引、谱线索引和分支 ID 相同。不同分支保持独立，包括父支和子支。
+没有唯一对应关系的穿越会保留为未匹配。旧记录若缺少分支 ID，需要其他证据证明该发射样本在该谱线上
+只可能有一个分支。此时可显式指定 `assume_unbranched=True`。这种连接仍要求两边的记录均唯一，
+并会标注 `basis="assumed_unbranched"`。仅看到一行记录不足以证实不分支假设。连接本身不能推断
+缺失的物理交互、方向翻转或到达顺序。
