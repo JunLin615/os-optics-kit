@@ -13,8 +13,8 @@
     "description": "Optical design, optical simulation, lens design from scratch, optical layout, optical path design, ray tracing, beam expander, Gaussian beam, mirror arrays, aerial imaging, MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, receivers, breadboards, OS Mech, OS Render, starting points, prescriptions, CAD, spatial light modulators (SLM, LCOS, DMD). 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、镜阵列、空中成像、负折射、杂散光、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、挡光、装配干涉、三维渲染、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 893,
-    "sha256": "16f4a43e43452947668989f4aca2d5b470543003ad1b416ba4147a37676a50c1"
+    "tokens": 897,
+    "sha256": "a0d37712fa435593492d536ab3caed8799b0dae3560d4168a884ba81bf8a294f"
   },
   "references": [
     {
@@ -801,8 +801,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "16f4a43e43452947668989f4aca2d5b470543003ad1b416ba4147a37676a50c1",
-      "tokens": 893
+      "sha256": "a0d37712fa435593492d536ab3caed8799b0dae3560d4168a884ba81bf8a294f",
+      "tokens": 897
     },
     {
       "path": "commands.md",
