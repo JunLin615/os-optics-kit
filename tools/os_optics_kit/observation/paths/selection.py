@@ -6,6 +6,7 @@ from collections.abc import Iterable
 
 from ..._path_records import index, number, text, vector
 from .history import CLASSES, Path, Resolver, names, options_for
+from .projection import ProjectedRegion, UnavailableProjection
 
 _ROW_FIELDS = {"observation_ids": "observation_id", "source_ids": "source_id", "path_ids": "path_id",
                "terminations": "termination", "sample_indices": "sample_index", "spectral_indices": "spectral_index",
@@ -128,15 +129,28 @@ def select(rows: Iterable[dict], options: dict | None = None) -> list[dict]:
     ordered and exact, including transmissions. Spatial and spectral bounds are inclusive. With missing evidence
     choose the unknown class explicitly or set missing='exclude' to keep only proven matches.
     """
-    opts = options_for(options, _KEYS)
+    opts = options_for(options, _KEYS | {"projected_region"})
     missing = opts.get("missing", "error")
     if missing not in ("error", "exclude"):
         raise ValueError("missing must be 'error' or 'exclude'")
     resolver, filters = Resolver(opts), _Filters(opts)
+    projection = ProjectedRegion(opts["projected_region"]) if "projected_region" in opts else None
+    planes = set()
     selected = []
     for i, row in enumerate(rows):
         path = resolver.resolve(row)
         keep = _all(filters.checks(row, path))
+        if projection and keep is not False:
+            planes.add(row.get("observation_id"))
+            if len(planes) > 1:
+                raise ValueError("projected_region requires a single observation_id")
+            try:
+                if not projection.contains(row):
+                    continue
+            except UnavailableProjection as exc:
+                if missing == "exclude":
+                    continue
+                raise ValueError(f"crossing {i}: {exc}") from exc
         if keep is None and missing == "error":
             raise ValueError(f"crossing {i} lacks evidence for the requested selection. "
                              "Choose missing='exclude' to keep only proven matches")

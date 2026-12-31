@@ -42,7 +42,7 @@ tree. Apply these flags before any acceptance window. The shared parent visit ap
 each have a last visit. For a detector reading also require `counted`. Adding every visit to a transmitting
 monitor measures repeated crossing power. Keep the monitor totals separate.
 
-## Four independent operations
+## Independent operations
 
 - `crossing_stats(rows)` sums recorded `power_W`, already weighted by spectrum and branch. `crossings`
   counts supplied visits, `samples` counts distinct (source, launch sample) pairs, and `branches` also uses
@@ -105,6 +105,7 @@ Independent filters combine by intersection. Lists of alternatives within one fi
 | `sample_indices`, `spectral_indices`, `crossing_indices` | Lists of nonnegative indices |
 | `counted`, `on_area`, `accepted` | Boolean flags |
 | `wavelength_nm`, `region_mm` | Closed ranges `[min,max]` and `[umin,vmin,umax,vmax]` in receiver coordinates |
+| `projected_region` | A parallel section with optional region and finite rectangular openings, as below |
 | `classes`, `orders` | List of class names or a pair of exact counts |
 | `entry_surface_ids` | First physical interaction matches a listed surface |
 | `surface_ids`, `owner_ids`, `groups` | Any interaction matches, possibly different hits for different filters |
@@ -126,3 +127,35 @@ Use `crossing_stats` alone when order does not matter. Ten spectral lines sharin
 give 320 records and still only 32 distinct samples. `effective_samples` is the reciprocal sum of squared
 power fractions after pooling by launch identity. It measures weight concentration and is undefined at zero
 power. Estimate convergence separately with a suitable sampling study, especially for rare paths.
+
+## Test a nearby mask without re-tracing
+
+Use this local approximation only over a known clear, homogeneous segment with no intervening interactions.
+The signed offset runs along the receiver normal. For local direction `(du,dv,dn)`, the projected point is
+`(u,v) + offset_mm * (du,dv) / dn`. Obtain its coordinates with `projected_uv`. A `projected_region`
+filter uses those coordinates to choose rows and retains their original receiver positions and powers.
+It does not simulate the light that a changed mask could admit, redirect or scatter.
+
+```python
+from os_optics_kit.observation.paths import projected_uv, select
+
+row = dict(observation_id="gate", u_mm=0.99, v_mm=0.25, direction_u=0.6,
+           direction_v=0, direction_n=0.8, absorbing=False)
+mask = dict(offset_mm=0.05, region_mm=[-1, -1, 1, 1])
+assert abs(projected_uv(row, mask["offset_mm"])[0] - 1.0275) < 1e-12
+assert not select([row], {"projected_region": mask})
+holes = dict(pitch_mm=[2, 3], opening_mm=[0.8, 1], counts=[4, 3], center_mm=[0, 0])
+assert select([row], {"projected_region": {"offset_mm": 0.05, "apertures": holes}})[0]["u_mm"] == 0.99
+```
+
+Use `region_mm`, `apertures`, or their intersection. The default offset is zero. The finite array has
+`counts` openings separated by `pitch_mm`, each with full `opening_mm` width and height. Supply a scalar
+or a pair for each. Optional `center_mm` locates the whole array, including even counts, and defaults to
+the origin. Optional `azimuth_deg` rotates the openings and lattice from +u toward +v about that centre.
+
+Use one receiver. A nonzero offset needs a known direction with `abs(dn) > 1e-12`. Extrapolation along
+the ray requires a transparent crossing. Use the recorded receiver's `absorbing`, `absorbing_extent` and
+`on_area` values when available. The optional `absorbing` setting is a fallback only for missing receiver
+information. A recorded absorber on the ray cannot be overridden. A reverse projection cannot extend past
+a known previous physical event or launch. A missing or blocked segment raises an error for this selection,
+or the row is omitted with `missing="exclude"`.

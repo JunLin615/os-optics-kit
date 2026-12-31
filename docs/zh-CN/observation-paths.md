@@ -39,7 +39,7 @@ assert picked[0]["class"] == "one_each"
 再应用接纳窗口。分岔前的共有交点仅出现一次，两个子支可以各有一个末次交点。计算接收面读数时还要选中
 `counted` 为真的记录。累加光线多次穿越透射监视面的功率会重复计算通过的光。各监视面应分别统计。
 
-## 四种可单独使用的操作
+## 可单独使用的操作
 
 - `crossing_stats(rows)` 汇总已有的 `power_W`，其中已含光谱及分支权重。`crossings` 是传入的交点数，
   `samples` 按光源和发射样本编号去重，`branches` 另计谱线索引与路径 ID。缺少身份时相应计数为
@@ -98,6 +98,7 @@ assert classify(ray, {"board": dict(board, z_range_mm=[0, 0])}) == "bypass"
 | `sample_indices`、`spectral_indices`、`crossing_indices` | 非负索引列表 |
 | `counted`、`on_area`、`accepted` | 布尔标志 |
 | `wavelength_nm`、`region_mm` | 闭区间 `[min,max]` 及接收面局部坐标 `[umin,vmin,umax,vmax]` |
+| `projected_region` | 平行截面上的矩形窗口或有限矩形孔阵列，见下例 |
 | `classes`、`orders` | 类别列表或两组精确的反射次数 |
 | `entry_surface_ids` | 首次物理交互的面在列表中 |
 | `surface_ids`、`owner_ids`、`groups` | 任意一次交互匹配。各条件允许匹配不同次交互 |
@@ -118,3 +119,33 @@ assert classify(ray, {"board": dict(board, z_range_mm=[0, 0])}) == "bypass"
 `crossing_stats`。十条谱线共享 32 个发射位置时，320 条记录仍只有 32 个不同的发射样本。
 `effective_samples` 为按发射身份合并后各功率占比的平方和的倒数，衡量权重集中程度。
 总功率为零时该量无定义。收敛性需另作采样研究，特别是罕见路径。
+
+## 不重新追迹，检查邻近孔口
+
+只有在确认区间内介质均匀、无遮挡、无中间交互时，才适合使用以下局部近似。位移沿接收面法向取正负号。
+对局部方向 `(du,dv,dn)`，投影坐标为 `(u,v) + offset_mm * (du,dv) / dn`。可用 `projected_uv` 直接取坐标。
+筛选条件 `projected_region` 仅使用投影坐标判断是否入选，仍保留接收面上的原始位置和功率。
+它无法仿真更换光阑后新放入、改变方向或散射的光。
+
+```python
+from os_optics_kit.observation.paths import projected_uv, select
+
+row = dict(observation_id="gate", u_mm=0.99, v_mm=0.25, direction_u=0.6,
+           direction_v=0, direction_n=0.8, absorbing=False)
+mask = dict(offset_mm=0.05, region_mm=[-1, -1, 1, 1])
+assert abs(projected_uv(row, mask["offset_mm"])[0] - 1.0275) < 1e-12
+assert not select([row], {"projected_region": mask})
+holes = dict(pitch_mm=[2, 3], opening_mm=[0.8, 1], counts=[4, 3], center_mm=[0, 0])
+assert select([row], {"projected_region": {"offset_mm": 0.05, "apertures": holes}})[0]["u_mm"] == 0.99
+```
+
+可选 `region_mm`、`apertures` 或两者的交集。默认位移为零。有限阵列的孔数为 `counts`，节距为
+`pitch_mm`，各孔的全宽高为 `opening_mm`。每项可用单个数或两个方向的数值对。
+可选的 `center_mm` 指整个阵列的中心，包括孔数为偶数时，默认为原点。`azimuth_deg` 可绕该中心
+把孔与点阵一起由 +u 向 +v 旋转指定角度。
+
+一次只选一个接收面。非零位移要求方向已知且 `abs(dn) > 1e-12`。沿光线方向外推时，需要有依据确认
+该交点允许光线穿过。优先采用记录对应的 `absorbing`、`absorbing_extent`、`on_area` 信息。
+可选的 `absorbing` 参数仅在缺少接收面信息时使用，不能覆盖已知的吸收行为。反向外推不能越过
+位置已知的上一次物理交互或发射点。缺少必要信息或光路已被阻挡时，该项筛选报错，也可显式指定
+`missing="exclude"` 排除这些记录。
