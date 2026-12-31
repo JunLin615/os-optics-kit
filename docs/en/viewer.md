@@ -453,9 +453,15 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   returns to the design origin. A preview can miss light recorded by the monitor. **Preview paths** can
   isolate the displayed paths reaching that plane or one such path and its incident branches. These controls
   read the existing scene without tracing or changing reported measurements.
-- **Declared mirror sides.** For explicit side assignments, choose a component and a surface or facet group.
-  Front and back refer to the positive and negative normal sides. A closed body identifies inside and outside.
-  A side declaration alone says nothing about how much light the coating reflects.
+- **Mirror sides and coatings.** In the layout or a verified run, choose a component, its member or array
+  cell if present, then a surface or facet group. Only entries with `traced: REFLECTED` are listed. On a
+  `SURFACE_SET`, front and back follow the positive and negative normal. A `FACET_SOLID` has inside and outside
+  faces. **Default** marks an omitted side, front for a surface and inside for a facet group. A double-sided
+  mirror uses the same coating on both sides unless the back or outside has its own coating.
+  The panel shows the coating’s incidence range and reference, wavelength bands and declared power fractions
+  R (reflectance) and T (transmittance), with separate s and p values when supplied. A mirror can have R = 0.
+  For a spectrum or angle table, the panel gives the range and dependence only. With no matching Project the
+  scene can show only its explicit side and coating facts. Inspection leaves the run and its readings unchanged.
 - **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
   two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
   the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results

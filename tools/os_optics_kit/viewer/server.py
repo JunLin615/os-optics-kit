@@ -465,6 +465,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         # the requesting page gets these facts, bound to the same cached snapshot as its meshes.
         if parse_qs(query).get("receivers") == ["1"]:
             doc = {**doc, "receivers": receiver_summary(built.snapshot)}
+            # Never take optical declarations from an arbitrary archived scene document.
+            doc.pop("mirror_sides", None)
+            if built.mirror_sides:
+                doc["mirror_sides"] = built.mirror_sides
         self._send_json(HTTPStatus.OK, doc, head=head, extra_headers=(
             ("X-Viewer-Revision", str(built.snapshot["revision"])),
             ("X-Viewer-Snapshot-Id", str(built.snapshot["snapshot_id"])),

@@ -872,8 +872,30 @@
   function receiverCoords(p) {
     return p.map(function (x) { return Math.abs(x) < 1e-12 ? 0 : Number(x.toPrecision(6)); }).join(', ');
   }
-  // One component at a time, only on request. Many array members share a material mesh.
-  // Keep the Engine's face/group identity and declared side, even for a zero-reflectance coating.
+  function describeCoating(root, coating, side) {
+    function line(text, cls) { root.appendChild(el('div', cls || 'receiver-note', text)); }
+    if (side) line(side, 'receiver-power');
+    if (!coating) { line(LT('No coating specified')); return; }
+    line(coating.kind);
+    var reference = coating.aoi_reference === 'INCIDENT_MEDIUM' ? LT('Incidence in medium') : LT('Air-equivalent incidence');
+    line(reference + ' · ' + coating.min_deg + '–' + coating.max_deg + '°');
+    if (!coating.bands) {
+      line(coating.min_nm + '–' + coating.max_nm + ' nm');
+      line(coating.response === 'spectrum' ? LT('Wavelength-dependent R/T') : LT('Wavelength- and angle-dependent R/T'));
+      return;
+    }
+    line(LT('Declared power fractions'));
+    coating.bands.forEach(function (b) {
+      var band = (b.min_nm === b.max_nm ? b.min_nm : b.min_nm + '–' + b.max_nm) + ' nm';
+      if (b.reflectance_s != null) {
+        line(band);
+        line('s · R=' + b.reflectance_s + ' · T=' + b.transmittance_s, 'receiver-power');
+        line('p · R=' + b.reflectance_p + ' · T=' + b.transmittance_p, 'receiver-power');
+      } else line(band + ' · R=' + b.reflectance + ' · T=' + b.transmittance, 'receiver-power');
+    });
+  }
+
+  // Only build the requested component's choices. All cells of an array share a face list.
   Panels.prototype.renderSides = function (m) {
     var root = this.sidesEl;
     var key = m && JSON.stringify([m.key, LT.lang()]);
@@ -881,46 +903,82 @@
     this.sidesKey = key;
     var old = root.querySelector('details');
     var open = old && old.open && m && m.key === this.sidesScene;
-    var partId = open && old.querySelector('select') ? old.querySelector('select').value : null;
+    var previous = open ? Array.from(old.querySelectorAll('select'), function (s) { return s.selectedIndex; }) : [];
     this.sidesScene = m && m.key;
     root.replaceChildren();
     root.hidden = !m || !m.sidedParts.length;
     if (root.hidden) return;
     var detail = el('details');
-    detail.appendChild(el('summary', null, LT('Declared mirror sides')));
+    detail.appendChild(el('summary', null, LT('Mirror sides and coatings')));
     function build() {
       if (!detail.open || detail.querySelector('select')) return;
-      var parts = el('select'), faces = el('select'), description = el('div', 'receiver-note');
+      var parts = el('select'), members = el('select'), faces = el('select'), description = el('div', 'receiver-note');
       parts.setAttribute('aria-label', LT('Component'));
+      members.setAttribute('aria-label', LT('Member or array cell'));
       faces.setAttribute('aria-label', LT('Surface or facet group'));
       m.sidedParts.forEach(function (p) { parts.appendChild(el('option', null, p.id)); });
-      if (partId) parts.value = partId;
-      var entries, sides = { FRONT: LT('Front (+normal)'), BACK: LT('Back (−normal)'),
+      if (previous.length) parts.selectedIndex = previous[0];
+      var entries, cells, groups, sides = { FRONT: LT('Front (+normal)'), BACK: LT('Back (−normal)'),
         INSIDE: LT('Inside'), OUTSIDE: LT('Outside'), BOTH: LT('Both sides') };
       function showSide() {
         var face = entries[faces.selectedIndex];
-        description.textContent = [sides[face.reflective_side] || face.reflective_side,
-          face.coating_kind, face.back_coating_kind && LT('Back coating') + ' · ' + face.back_coating_kind]
-          .filter(Boolean).join(' · ');
+        var side = sides[face.reflective_side] || face.reflective_side;
+        description.replaceChildren();
+        if (!groups) {
+          // Older snapshots carry explicit side facts only.
+          description.textContent = [side, face.coating_kind,
+            face.back_coating_kind && LT('Back coating') + ' · ' + face.back_coating_kind].filter(Boolean).join(' · ');
+          return;
+        }
+        var coatings = m.doc.mirror_sides.coatings, facet = face.group_index != null;
+        var reverse = face.reverse_coating !== undefined;
+        description.appendChild(el('div', 'receiver-power', side + (face.defaulted ? ' · ' + LT('Default') : '')));
+        describeCoating(description, coatings[face.coating], reverse && (facet ? sides.INSIDE : sides.FRONT));
+        if (reverse) describeCoating(description, coatings[face.reverse_coating], facet ? sides.OUTSIDE : sides.BACK);
       }
       function showFaces() {
-        var p = m.sidedParts[parts.selectedIndex];
-        entries = (p.surfaces || []).filter(function (s) { return s.reflective_side; })
-          .concat((p.facts || {}).mirror_facets || []);
+        if (cells.length) entries = cells[members.selectedIndex];
         faces.replaceChildren();
         entries.forEach(function (s) {
           var id = s.surface_id || LT('Facet group {n}', { n: s.group_index });
           faces.appendChild(el('option', null, s.member_id ? s.member_id + ' / ' + id : id));
         });
+        if (previous.length) faces.selectedIndex = previous[previous.length - 1];
+        previous = [];
         showSide();
       }
-      parts.addEventListener('change', showFaces);
+      function showMembers() {
+        var p = m.sidedParts[parts.selectedIndex];
+        groups = m.mirrorGroups.get(p.id);
+        cells = [];
+        members.remove();
+        members.replaceChildren();
+        if (groups) {
+          groups.forEach(function (group) {
+            group.members.forEach(function (id) {
+              if (id == null) { entries = group.faces; return; }
+              members.appendChild(el('option', null, id));
+              cells.push(group.faces);
+            });
+          });
+          if (cells.length) {
+            detail.insertBefore(members, faces);
+            if (previous.length === 3) members.selectedIndex = previous[1];
+          }
+        } else {
+          entries = (p.surfaces || []).filter(function (s) { return s.reflective_side; })
+            .concat((p.facts || {}).mirror_facets || []);
+        }
+        showFaces();
+      }
+      parts.addEventListener('change', showMembers);
+      members.addEventListener('change', showFaces);
       faces.addEventListener('change', showSide);
       detail.appendChild(parts);
       detail.appendChild(faces);
       detail.appendChild(description);
-      detail.appendChild(el('div', 'receiver-note', LT('Coatings determine the reflected power.')));
-      showFaces();
+      detail.appendChild(el('div', 'receiver-note', LT('Reflected power depends on the incident light and the coating.')));
+      showMembers();
     }
     detail.addEventListener('toggle', build);
     root.appendChild(detail);
@@ -1062,7 +1120,7 @@
     var U = this.U, self = this, ctx = this.ctx;
     var st = this.featState(s);
     var scene = ctx.receiverModel && ctx.receiverModel(s);
-    this.renderSides(scene);
+    this.renderSides(scene || (!s && ctx.homeSides && ctx.homeSides()));
     this.renderReceivers(scene, st.mode === 'result');
     // the trail: the parent chain's verified results (oldest first), except the one shown large
     var hist = s ? ctx.trail(s).filter(function (x) { return !(st.mode === 'prior' && x === st.att); }) : [];

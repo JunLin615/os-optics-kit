@@ -19,6 +19,7 @@ from .._engine import engine_version, require_engine
 from .._version import __version__ as KIT_VERSION
 from ..interop import json_safe
 from ..result_summary import summarize_results
+from .mirror_sides import mirror_sides
 
 SNAPSHOT_SCHEMA = "os-optics-kit.local_viewer.snapshot"
 SNAPSHOT_SCHEMA_VERSION = 1
@@ -96,6 +97,7 @@ class BuiltSnapshot:
     snapshot: dict[str, Any]
     scene_document: dict[str, Any] | None
     fingerprint: str
+    mirror_sides: dict[str, Any] | None = None
 
 
 def _utc_now() -> str:
@@ -1956,7 +1958,8 @@ def _build_computed_run_snapshot(
         "element_models": kit_summary["element_models"],
         "notices": notices,
     })
-    return BuiltSnapshot(snapshot=snapshot, scene_document=json_safe(scene_doc), fingerprint=fingerprint)
+    return BuiltSnapshot(snapshot=snapshot, scene_document=json_safe(scene_doc), fingerprint=fingerprint,
+                         mirror_sides=mirror_sides(getattr(results, "project", None), scene_doc))
 
 
 def _build_preview_or_stale_snapshot(
@@ -2124,7 +2127,8 @@ def _build_preview_or_stale_snapshot(
         "element_models": element_models,
         "notices": notices,
     })
-    return BuiltSnapshot(snapshot=snapshot, scene_document=json_safe(scene_doc), fingerprint=fingerprint)
+    return BuiltSnapshot(snapshot=snapshot, scene_document=json_safe(scene_doc), fingerprint=fingerprint,
+                         mirror_sides=mirror_sides(applied_document, scene_doc))
 
 
 def build_snapshot(spec: TargetSpec, *, revision: int = 1) -> BuiltSnapshot:

@@ -1458,11 +1458,12 @@
     var folded = false, detector = null, objective = null;
     var byId = new Map(), planes = this.planeData = new Map(), active = this.activePlanes = new Set();
     var sided = this.sidedParts = [];
+    var mirrors = this.mirrorGroups = new Map(Object.entries((doc.mirror_sides || {}).parts || {}));
     var readings = new Map();
     (doc.receivers || []).forEach(function (r) { readings.set(r.id, r); });
     (doc.beams || []).forEach(function (b) { byId.set(b.id, b); });
     doc.parts.forEach(function (p) {
-      if ((p.facts && p.facts.mirror_facets && p.facts.mirror_facets.length) ||
+      if (mirrors.has(p.id) || (p.facts && p.facts.mirror_facets && p.facts.mirror_facets.length) ||
           (p.surfaces || []).some(function (s) { return s.reflective_side; })) sided.push(p);
       if (p.class === 'MIRROR' || p.meshes.some(function (m) { return /^(mirror|splitter)_/.test(m.material); })) folded = true;
       // A camera housing, stop or screen body can coexist with its own observation.

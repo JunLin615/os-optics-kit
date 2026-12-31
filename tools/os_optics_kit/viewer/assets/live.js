@@ -2487,6 +2487,12 @@
     // Never borrow an old result's geometry or preview while this attempt is being loaded.
     return isCurrent(a) || a.snapshot.result_mode === 'geometry_preview' || a.snapshot.result_mode === 'stale_run' ? m : null;
   }
+  // Declarations also belong to a standalone home layout. Never show a borrowed bench's sides.
+  function homeSides() {
+    var m = show.model;
+    return !scoped() && !show.attemptKey && example.state === 'off' && m && m === stage.model &&
+      m.owner === HOME && live.home && m.snapshotId === live.home.snapshot_id ? m : null;
+  }
   function choosePlane(m, id) {
     if (m !== receiverModel(featured()) || !m.selectPlane(id)) return false;
     m.unavailablePlane = null;
@@ -2513,6 +2519,7 @@
     camDir.observe(cam.position, controls.target, cam.fov);
   }
   var panels = new LP.Panels({
+    homeSides: homeSides,
     receiverModel: receiverModel, choosePlane: choosePlane, facePlane: stage.noGL ? null : facePlane, now: now,
     live: live, seats: function () { return visibleGroups().filter(groupListed).map(function (G) { return G.seat; }); },
     // a seat's cases (the files of its solution the page lists), and an attempt's name on it (with its file's, where
