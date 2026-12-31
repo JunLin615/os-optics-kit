@@ -246,8 +246,11 @@ def summarize_results(results, *, artifacts=None, details=False, status=None):
         row["observation_power_state"] = quantity.get("quantity_state")
         row["quantity_state"] = quantity.get("quantity_state") if target.get("metric") == "power_W" else None
         row["power_complete"] = quantity.get("power_complete")
-        if "power_upper_bound_W" in quantity:
-            row["power_upper_bound_W"] = quantity["power_upper_bound_W"]
+        # Plane context only. The target can select a subset of the arriving beams.
+        for key in ("power_lower_bound_W", "power_upper_bound_W"):
+            if key in quantity:
+                row[key] = quantity[key]
+                row["power_bounds_scope"] = "observation"
         targets.append(row)
     from .workflow_common import requirement_outcome as settle
 

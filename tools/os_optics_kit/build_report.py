@@ -435,8 +435,10 @@ def _result_sections(report):
             for label, cell in t["runs"].items():
                 rows.append([t["id"], label, _fmt(cell.get("value")) if not cell.get("missing") else "missing",
                              t.get("unit") or "-", cell.get("assessment") or "-", cell.get("quantity_state") or "see metric",
-                             _fmt(cell.get("power_upper_bound_W")), cell.get("status") or "-", _fmt(cell.get("delta"))])
-        lines += _table(["target", "run", "value", "unit", "assessment", "quantity", "power upper bound (W)", "status", f"delta vs {section['reference']}"], rows)
+                             _fmt(cell.get("power_lower_bound_W")), _fmt(cell.get("power_upper_bound_W")),
+                             cell.get("status") or "-", _fmt(cell.get("delta"))])
+        lines += _table(["target", "run", "value", "unit", "assessment", "quantity", "plane power lower bound (W)",
+                         "plane power upper bound (W)", "status", f"delta vs {section['reference']}"], rows)
         lines += [""] + _table(["run", "outcome", "status", "model scope issues", "run directory"], [
             [r["label"], r.get("outcome_label", r["outcome"]), r["status"],
              ", ".join([*r["model_scope_issues"], *r.get("out_of_model_issues", [])]) or "-",

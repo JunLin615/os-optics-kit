@@ -5,6 +5,7 @@ Run from the repository root: python -m unittest discover -s tests -v
 """
 
 import copy
+import csv
 import json
 import os
 from pathlib import Path
@@ -73,6 +74,39 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(inputs["source:SRC.wavelength_nm"]["unit"], "nm")
         self.assertEqual(inputs["target:far_radius.metric"]["values"]["a"], "<missing>")
         self.assertNotIn("run.engine_build_id", inputs)
+
+    def test_power_comparison_preserves_plane_interval_and_target_value(self):
+        from unittest.mock import patch
+        from os_optics.results import RunResults
+
+        # A target selecting some beams can have a value below the whole plane's lower bound.
+        monitor = {"observation_id": "focus", "status": "PASS", "arrival_count": 2, "quantity_state": "BOUNDED",
+                   "power_complete": True, "total_power_W": 0.9184, "power_lower_bound_W": 0.24768,
+                   "power_upper_bound_W": 0.9184}
+        basis = {"value": {"kind": "UPPER_BOUND"}}
+        target = {"target_id": "part", "observation_id": "focus", "metric": "power_W", "unit": "W",
+                  "value": 0.12, "value_basis": basis, "status": "UNKNOWN", "assessment": "INDETERMINATE"}
+        original = RunResults.targets
+        with patch.object(RunResults, "monitors", return_value=[monitor]), \
+                patch.object(RunResults, "targets", lambda run: {**original(run), "targets": [target]}):
+            doc = cr.compare([self.dir / "a" / "run", self.dir / "b" / "run"], labels=["a", "b"])
+        plane = cr.compact(doc)["observations_W"][0]["runs"]["a"]
+        self.assertEqual(plane, {k: v for k, v in monitor.items() if k != "observation_id"})
+        cell = doc["targets"][0]["runs"]["b"]
+        self.assertEqual(cell["power_bounds_scope"], "observation")
+        self.assertEqual((cell["value"], cell["value_basis"], cell["exact"]), (0.12, basis, False))
+        self.assertNotIn("delta", cell)
+        paths = cr.write_outputs(doc, self.dir / "power_compare")
+        with open(paths["csv"], encoding="utf-8", newline="") as stream:
+            rows = [r for r in csv.DictReader(stream) if r["section"] in ("observation", "target")]
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            if row["section"] == "target":
+                self.assertEqual(row["power_bounds_scope"], "observation")
+            self.assertEqual((row["observation_id"], row["power_lower_bound_W"], row["power_upper_bound_W"]),
+                             ("focus", "0.24768", "0.9184"))
+            self.assertEqual(row["value"], "0.12" if row["section"] == "target" else "0.9184")
+            self.assertEqual(row["delta"], "")
 
     def test_freshness_labels_historical_pass(self):
         runs = {r["label"]: r for r in self.doc["runs"]}
@@ -238,7 +272,7 @@ class PlotAndReportTests(unittest.TestCase):
         monitors = [
             {"observation_id": "known", "total_power_W": 1.0, "quantity_state": "KNOWN", "power_complete": True},
             {"observation_id": "bounded", "total_power_W": 0.3, "quantity_state": "BOUNDED",
-             "power_complete": False, "power_upper_bound_W": 0.8},
+             "power_complete": False, "power_lower_bound_W": 0.1, "power_upper_bound_W": 0.8},
             {"observation_id": "unknown", "total_power_W": None, "quantity_state": "UNKNOWN",
              "power_complete": False},
         ]
@@ -250,11 +284,40 @@ class PlotAndReportTests(unittest.TestCase):
         with patch("os_optics.results.load_run", return_value=results):
             power = self.pr.plot_power(source, out_dir=self.dir / "mixed_power")
         self.assertIsNone(power["observations"]["unknown"]["total_power_W"])
+        self.assertEqual(power["observations"]["bounded"]["total_power_W"], 0.3)
+        self.assertEqual(power["observations"]["bounded"]["power_lower_bound_W"], 0.1)
         self.assertEqual(power["observations"]["bounded"]["power_upper_bound_W"], 0.8)
         svg = Path(power["out"]["svg"]).read_text(encoding="utf-8")
         self.assertIn("UNKNOWN", svg)
         self.assertIn("hatched: lower bound", svg)
         self.assertIn("bounded", svg)
+
+    def test_power_plot_hatches_only_the_lower_endpoint(self):
+        from matplotlib.figure import Figure
+
+        for language in (None, "en", "zh-CN"):
+            theme = self.pr.pres.resolve_theme({"language": language}) if language else None
+            style = self.pr.Style(theme)
+            for nominal, lower, upper, expected in (
+                    (0.9184, 0.24768, 0.9184, 0.24768), (0.6, 0.0, 0.8, 0.0),
+                    (0.6, 0.2, None, 0.2), (0.3, None, 0.8, 0.3), (0.3, None, None, 0.3),
+                    (None, None, 0.8, 0.0), (None, 0.2, 0.8, 0.2)):
+                with self.subTest(language=language, nominal=nominal, lower=lower, upper=upper):
+                    left, right = Figure().subplots(1, 2)
+                    monitor = {"observation_id": "D", "quantity_state": "BOUNDED",
+                               "total_power_W": nominal, "power_upper_bound_W": upper}
+                    if lower is not None:
+                        monitor["power_lower_bound_W"] = lower
+                    self.pr.draw_power(left, right, [monitor], {}, style)
+                    self.assertTrue(left.patches[0].get_hatch())
+                    self.assertEqual(left.patches[0].get_height(), expected)
+                    if upper is None:
+                        self.assertFalse(left.collections)
+                        self.assertEqual(left.texts[0].get_text(), style.t("legend.lower_bound"))
+                    else:
+                        start, end = left.collections[0].get_segments()[0]
+                        self.assertAlmostEqual(start[1], expected)
+                        self.assertAlmostEqual(end[1], upper)
 
     def test_power_plot_without_a_value_keeps_the_scale_of_the_source(self):
         """A plane behind an untraced diffraction order has an upper bound only and one behind a block receives nothing,
