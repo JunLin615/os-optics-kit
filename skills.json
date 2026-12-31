@@ -10,11 +10,11 @@
   },
   "skill": {
     "name": "optical-design",
-    "description": "Optical design, optical simulation, lens design from scratch, optical layout, optical path design, ray tracing, beam expander, Gaussian beam, imaging, MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, receivers, breadboards, OS Mech, OS Render, lens starting points, prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots, reports. 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、挡光、装配干涉、三维渲染、空间光调制器、数字微镜。",
+    "description": "Optical design, optical simulation, lens design from scratch, optical layout, optical path design, ray tracing, beam expander, Gaussian beam, mirror arrays, aerial imaging, MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, receivers, breadboards, OS Mech, OS Render, starting points, prescriptions, CAD, spatial light modulators (SLM, LCOS, DMD). 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、镜阵列、空中成像、负折射、杂散光、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、挡光、装配干涉、三维渲染、空间光调制器、数字微镜。",
     "dir": "skills/optical-design",
     "path": "SKILL.md",
-    "tokens": 900,
-    "sha256": "eededdd191a177c56107d92aec37fbeacb6a2b36f8bceafba18ec12cc16e43ba"
+    "tokens": 898,
+    "sha256": "100c1fedd57f8ad419a4df736fb92986fc00fc502c8dd956c2a6e3f32b7499bd"
   },
   "references": [
     {
@@ -487,6 +487,23 @@
       "sha256": "d05a7b3752291741d68dbfba4cb46f10b7f4e56afe165706fb51d7c368a8e346"
     },
     {
+      "name": "observe",
+      "kind": "tool",
+      "description": "Measure finite emitters, receiver planes, off-axis images, reflection groups, residual light and viewing windows. Build finite arrays or analyze existing evidence. 阵列镜、等效负折射、空中实像、图像清晰度、残像、杂散光、视点。",
+      "version": "0.1.0",
+      "command": "os-optics-kit observe",
+      "requires": "os-optics>=0.19,<0.20",
+      "path": "tools/observe.md",
+      "pages": [
+        "tools/observe/layout.md",
+        "tools/observe/measure.md",
+        "tools/observe/photometry.md",
+        "tools/observe/scope.md"
+      ],
+      "tokens": 840,
+      "sha256": "de350512ad4a8c51de31272891286a5fd06e26a851530d2dc55b87b4808ec709"
+    },
+    {
       "name": "optical-paths",
       "kind": "tool",
       "description": "Export finite optical segments with parent branches, pupil samples, ordered hits, exclusions and evidence for an assembly probe.",
@@ -784,13 +801,13 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "eededdd191a177c56107d92aec37fbeacb6a2b36f8bceafba18ec12cc16e43ba",
-      "tokens": 900
+      "sha256": "100c1fedd57f8ad419a4df736fb92986fc00fc502c8dd956c2a6e3f32b7499bd",
+      "tokens": 898
     },
     {
       "path": "commands.md",
-      "sha256": "94203bd76475792af98c2c1ab5f10ebc8407c9910dd66520a0c33a0a33ccb228",
-      "tokens": 899
+      "sha256": "3cf630694ee8f56065577f41ee709562f5060c7b226bbd234a876a165a53c364",
+      "tokens": 893
     },
     {
       "path": "contrib/contrib-case.md",
@@ -1098,6 +1115,31 @@
       "tokens": 900
     },
     {
+      "path": "tools/observe.md",
+      "sha256": "de350512ad4a8c51de31272891286a5fd06e26a851530d2dc55b87b4808ec709",
+      "tokens": 840
+    },
+    {
+      "path": "tools/observe/layout.md",
+      "sha256": "b48e206166b92292600d2cc84e0ec5f3b05a33368977401cd2daee8d6877eddc",
+      "tokens": 827
+    },
+    {
+      "path": "tools/observe/measure.md",
+      "sha256": "5e1a4b40e86cf82edf3fc7453dd0d7404faa302f8c2259493b3ae9407815c6d8",
+      "tokens": 775
+    },
+    {
+      "path": "tools/observe/photometry.md",
+      "sha256": "e10dcb2bb5b227d53e23db277ee6b75ceb115d43bb75e98e84894648f36e2745",
+      "tokens": 650
+    },
+    {
+      "path": "tools/observe/scope.md",
+      "sha256": "59bfc0506522d67710760ae258a89129dfca8e5cd05dcca530d8d3cb232a0225",
+      "tokens": 841
+    },
+    {
       "path": "tools/optical-paths.md",
       "sha256": "c3e3057cb797c3e3e8ea3bf3b3989903bb676d8fe891952a79a6ece5737df4b5",
       "tokens": 819
@@ -1204,8 +1246,8 @@
     },
     {
       "path": "tools/study/session.md",
-      "sha256": "753fd5c9bd0006b4742397dcf1a58ed69b4760a260a80877d35c1fb076e4c9f6",
-      "tokens": 611
+      "sha256": "768209c066f60a3ce7096dce6025b5926cca84960da38449b442f63056527547",
+      "tokens": 715
     },
     {
       "path": "tools/summary.md",

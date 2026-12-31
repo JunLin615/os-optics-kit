@@ -42,6 +42,7 @@ With Lens off, skip suggestions, search and use of Lens data unless requested.
 | Catalog parts | `candidates --category ... --wavelength-nm ...` |
 | Detector CSV data | `measurements DATA.csv --x ... --signal ... --out DIR` |
 | Slanted-edge SFR vs design MTF | `sfr IMG --roi X,Y,W,H --out DIR`; `--design imaging.json --pixel-pitch-um P` |
+| Finite emitters, arrays, viewing windows | `observe catalog`, `observe example channels --out Q.json`, `observe run Q.json`. [Choose checks](docs/en/observations.md) |
 | Image simulation | `image simulate --help` |
 | SLM: LCOS or DMD | `modulator place`/`analyze`; LCOS cell physics (os-optics-lc): `skills show modulator lcos-dmd.md` |
 | MTF; ray fans; distortion | `mtf RUN --monitor P --out DIR`; `fans`, `field` |
