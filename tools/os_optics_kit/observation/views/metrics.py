@@ -10,8 +10,9 @@ import math
 from ..._path_records import index, number, text
 from ..paths import crossing_stats
 from ..paths.statistics import source_key
-from .geometry import MissingGeometry, checked_frame, checked_keys, direction, window
+from .geometry import ANGLE_EPS_RAD, MissingGeometry, checked_frame, checked_keys, direction, window
 from .photometry import measure, photometry
+from .quality import coverage_limits, quality
 
 
 def _classify(rows: list[dict], classes: set[str], result: dict) -> list[dict] | None:
@@ -81,11 +82,24 @@ def _histogram(rows: list[dict], bins, frame, classes: set[str]) -> dict:
         raise ValueError("direction_bins requires [polar_count, azimuth_count] with positive counts")
     n, m = bins
     grouped: dict[tuple[int, int], list[dict]] = defaultdict(list)
+
+    def index_at(angle, period, count):
+        # A rigid transform may place an exact boundary on either adjacent float.
+        value = angle * count / period
+        nearest = round(value)
+        return nearest if abs(value - nearest) <= ANGLE_EPS_RAD * count / period else int(value)
+
     for row in rows:
         u, v, normal = direction(row, True, frame)
-        theta = math.atan2(math.hypot(u, v), normal)
-        phi = math.atan2(v, u) % math.tau if u or v else 0.0
-        grouped[min(n - 1, int(theta * n / math.pi)), min(m - 1, int(phi * m / math.tau))].append(row)
+        transverse = math.hypot(u, v)
+        if transverse <= ANGLE_EPS_RAD:
+            # A pole has no azimuth. Use the same zero-angle tolerance as an axial cone.
+            cell = (0 if normal > 0 else n - 1, 0)
+        else:
+            theta = math.atan2(transverse, normal)
+            phi = math.atan2(v, u) % math.tau
+            cell = (min(n - 1, index_at(theta, math.pi, n)), index_at(phi, math.tau, m) % m)
+        grouped[cell].append(row)
     occupied = []
     for (i, j), group in sorted(grouped.items()):
         stats = crossing_stats(group)
@@ -99,7 +113,15 @@ def _summary(views: list[dict], classes: set[str], threshold: float | None) -> d
     inside = [v for v in views if v["region"] == "inside"]
     outside = [v for v in views if v["region"] == "outside"]
     valid = [v for v in inside if v.get(key) is not None]
+
+    def supported(group, main):
+        field = "main_decision_supported" if main else "decision_supported"
+        return bool(group) and all(v["quality"][field] for v in group)
+
     out = dict(basis=key, scope="discrete_views", inside_count=len(inside), outside_count=len(outside),
+               quality={"inside_decision_supported": supported(inside, bool(classes)),
+                        "outside_decision_supported": supported(outside, False),
+                        "outside_main_decision_supported": supported(outside, True)},
                unresolved_ids=[v["id"] for v in inside if v.get(key) is None],
                sampled_zero_ids=[v["id"] for v in views if v.get("power_W") == 0],
                weakest_id=None, min_power_W=None, max_power_W=None, uniformity=None, coverage=None,
@@ -167,8 +189,14 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
     A view's region_mm replaces the common default. Overlapping views are never summed together.
     """
     options = {} if options is None else options
+    scope_keys = {"counted_only", "selection_region_mm", "selection_view", "selection_unaccepted"}
     checked_keys(options, {"views", "frame", "region_mm", "main_classes", "min_power_W", "direction_bins",
-                           "half_sample", "sample_counts", "photometry"}, "view options")
+                           "half_sample", "sample_counts", "photometry"} | scope_keys, "view options")
+    for flag in ("counted_only", "selection_unaccepted"):
+        if flag in options and not isinstance(options[flag], bool):
+            raise ValueError(f"{flag} must be boolean")
+    if "selection_view" in options and not isinstance(options["selection_view"], dict):
+        raise ValueError("selection_view must be a view object")
     records = crossing_stats(rows)
     classes = _main_classes(options)
     views = options.get("views", [{"id": "all", "kind": "all"}])
@@ -186,6 +214,8 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
     counts = {text(k, "source_id"): index(v) for k, v in counts.items()}
     settings = photometry(options["photometry"]) if "photometry" in options else None
     defaults = {k: options[k] for k in ("region_mm", "frame") if k in options}
+    sequences = _sample_counts(rows, counts)
+    incomplete = bool(sequences["incomplete_sources"])
     computed: list[dict] = []
     seen: set[str] = set()
     for i, item in enumerate(views):
@@ -204,22 +234,26 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
             selected = [r for r in rows if w.accepts(r)]
         except MissingGeometry as exc:
             stats.update(status="missing_geometry", reason=str(exc), power_W=None, main_power_W=None)
+            stats["quality"] = quality(stats, "unknown", [], classes, incomplete)
             computed.append(stats)
             continue
         stats.update(crossing_stats(selected))
         stats.update(status="sampled_zero" if stats["power_W"] == 0 else "sampled",
                      input_share=stats["power_W"] / records["power_W"] if records["power_W"] else None)
         main = _classify(selected, classes, stats)
+        state, limits = coverage_limits(w, options, config)
+        stats["quality"] = quality(stats, state, limits, classes, incomplete)
         if half:
             stats["half_sample"] = _half_sample(selected, counts, classes, stats)
         if settings is not None:
-            stats["photometry"] = measure(selected, main, w, settings)
+            stats["photometry"] = measure(selected, main, w, settings, limits=limits)
         computed.append(stats)
     output: dict = {
         "input": records,
         "observation_id": rows[0].get("observation_id") if rows else (options.get("frame") or {}).get("id"),
         "source_ids": sorted({r["source_id"] for r in rows if r.get("source_id") is not None}),
-        **_sample_counts(rows, counts),
+        **sequences,
+        "selection": {k: deepcopy(v) for k, v in options.items() if k in scope_keys},
         "main_classes": sorted(classes), "scope": "provided crossings only", "views": computed,
         "summary": _summary(computed, classes, threshold),
     }

@@ -9,6 +9,8 @@ from ..._path_records import number, text, vector
 from ...geometry3d import add, dot, norm, scale, sub, unit
 from ..paths.projection import UnavailableProjection, _can_continue
 
+ANGLE_EPS_RAD = 8 * math.ulp(1.0)
+
 
 class MissingGeometry(ValueError):
     """A valid window needs evidence that a saved row or plane lacks."""
@@ -121,7 +123,7 @@ class Window:
         if self.half_angle_deg is not None:
             # atan2 of the chord and its complement also resolves very small angular windows.
             angle = 2 * math.atan2(norm(sub(d, self.axis)), norm(add(d, self.axis)))
-            if angle > math.radians(self.half_angle_deg) + 8 * math.ulp(1.0):
+            if angle > math.radians(self.half_angle_deg) + ANGLE_EPS_RAD:
                 return False
         if self.center is None:
             return True

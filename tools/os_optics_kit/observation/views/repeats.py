@@ -88,7 +88,8 @@ def compare_repeats(repeats: list[dict], options: dict | None = None) -> dict:
             raise ValueError("sample_counts disagree with recorded counts")
         if result.get("incomplete_sources"):
             raise ValueError("incomplete launch sequence in a repeated result")
-        identity = (condition, counts, plane, result.get("scope"), result.get("main_classes"))
+        identity = (condition, counts, plane, result.get("scope"), result.get("main_classes"),
+                    result.get("selection", {}))
         if i and identity != baseline:
             raise ValueError("conditions, counts, receiver or class selection differ across repeats")
         baseline = identity

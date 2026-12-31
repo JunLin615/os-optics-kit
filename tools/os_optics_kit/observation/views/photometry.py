@@ -196,7 +196,8 @@ def _flux(rows: list[dict], table: dict[float, float]) -> float | None:
     return math.fsum(row["power_W"] * table[row["wavelength_nm"]] for row in rows if row["power_W"])
 
 
-def measure(rows: list[dict], main: list[dict] | None, w: Window, settings: Photometry) -> dict:
+def measure(rows: list[dict], main: list[dict] | None, w: Window, settings: Photometry,
+            *, limits: list[str] | None = None) -> dict:
     """Mean over the declared spatial and angular window. Powers already include spectral weights."""
     extent = _extent(w, settings)
     area = extent.get("area_mm2")
@@ -205,6 +206,11 @@ def measure(rows: list[dict], main: list[dict] | None, w: Window, settings: Phot
                     "efficacy_lm_W": {str(k): v for k, v in settings.efficacy.items()}}
     for prefix, sample in (("", rows), ("main_", main)):
         if sample is None:
+            continue
+        if limits or not sample:
+            result[prefix + "coverage_issue"] = ", ".join(limits) if limits else "no sampled crossings"
+            for key in ("irradiance_W_m2", "radiance_W_m2_sr", "luminous_flux_lm", "luminance_cd_m2"):
+                result[prefix + key] = None
             continue
         power = math.fsum(r["power_W"] for r in sample)
         flux = _flux(sample, settings.efficacy)
