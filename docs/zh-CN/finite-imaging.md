@@ -63,6 +63,10 @@ print(fit["best_target_plane_centers_mm"])
 | `target_normal_mean_mm`、`target_normal_rms_mm` | 世界目标点相对接收面沿法向的有符号均值和均方根。`target_3d_rms_mm` 同时计入法向分量和两个横向误差。 |
 | `distortion_fraction` | 目标投影唯一时，质心半径除以理想半径再减一。两者相对 `distortion_center_uv_mm` 计算，默认 [0, 0]。理想半径为零时无定义。 |
 
+半径按距离由小到大累计原始记录的正功率。累计量和总量使用相同的精确二进制单位，求出占比后才舍入到请求比例的浮点精度。
+达到阈值时取该条记录的半径，不插值。例如半径为 1、2、3 mm，功率为 1、7、2 mW，则 R80 为 2 mm。
+要求 100% 时纳入所有正功率光线，即使最远一条功率极小。
+
 仅需均值、展宽等统计量时，将 `fraction` 设为 `null`（Python 中为 `None`）可跳过半径排序，耗时随记录数线性增长。
 
 `kind` 描述记录中有正功率的发射点。若来自多个位置，则标为 `extended`。

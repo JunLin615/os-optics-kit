@@ -211,42 +211,48 @@ def _rms(values: list[Pair], weights: list[float]) -> list[float]:
     return [math.sqrt(math.fsum(w * p[k] ** 2 for p, w in zip(values, weights))) for k in (0, 1)]
 
 
-def _radius(values: list[Pair], weights: list[float], fraction: float) -> float:
+def _power_units(rays: list[_Ray]) -> list[int]:
+    """Express the original positive powers in a common exact binary unit for both radial sorts."""
+    # Every denominator is a power of two. Normalizing first can put an exact 8/10
+    # below 0.8, for example with three powers 1, 7, 2 in order of increasing radius.
+    ratios = [r.power.as_integer_ratio() for r in rays]
+    scale = max(d for _, d in ratios)
+    return [n * (scale // d) for n, d in ratios]
+
+
+def _radius(values: list[Pair], units: list[int], fraction: float) -> float:
     """Smallest radius enclosing at least the specified fraction of the selected power."""
-    # Scaling by the peak makes identical powers exact unit counts. For example, the
-    # represented sum of 56 copies of 1/70 can be just less than the requested 80%.
-    peak = max(weights)
-    ranked = sorted((math.hypot(*p), w / peak) for p, w in zip(values, weights))
     if fraction == 1:
-        return ranked[-1][0]
-    full = math.fsum(w for _, w in ranked)
-    total = correction = 0.0
+        return max(math.hypot(*p) for p in values)
+    ranked = sorted((math.hypot(*p), w) for p, w in zip(values, units, strict=True))
+    full = sum(units)
+    total = 0
     for radius, power in ranked:
-        y = power - correction
-        updated = total + y
-        correction = (updated - total) - y
-        total = updated
+        total += power
+        # Round the dimensionless share once, to the precision of the requested fraction.
         if total / full >= fraction:
             return radius
     return ranked[-1][0]
 
 
-def _spread(name: str, values: list[Pair], weights: list[float], fraction: float | None) -> dict:
+def _spread(name: str, values: list[Pair], weights: list[float], units: list[int], fraction: float | None) -> dict:
     rms = _rms(values, weights) if values else None
     result = {f"{name}_rms_uv_mm": rms, f"{name}_rms_mm": math.hypot(*rms) if rms else None}
     if fraction is None:
         return result
-    radius = _radius(values, weights, fraction) if values else None
+    radius = _radius(values, units, fraction) if values else None
     result[f"{name}_radius_mm"] = radius
     if fraction == 0.8:
         result[f"{name}_r80_mm"] = radius
     return result
 
 
-def _spot(centered: list[Pair], errors: list[Pair], weights: list[float], options: dict, out: dict) -> None:
+def _spot(rays: list[_Ray], centered: list[Pair], errors: list[Pair], weights: list[float],
+          options: dict, out: dict) -> None:
     fraction = options["fraction"]
-    out.update(_spread("centroid", centered, weights, fraction))
-    out.update(_spread("target", errors, weights, fraction))
+    units = _power_units(rays) if rays and fraction is not None and fraction < 1 else []
+    out.update(_spread("centroid", centered, weights, units, fraction))
+    out.update(_spread("target", errors, weights, units, fraction))
     out["sigma_uv_mm"] = out["centroid_rms_uv_mm"]
     out["bias_uv_mm"] = list(_mean(errors, weights)) if errors else None
     normal = out["target_normal_rms_mm"]
@@ -368,7 +374,7 @@ def _field(key: GroupKey, all_rays: list[_Ray], options: dict, frame: _Receiver 
     if focus:
         _focus(rays, centered, errors, weights, options, frame, out)
     else:
-        _spot(centered, errors, weights, options, out)
+        _spot(rays, centered, errors, weights, options, out)
     return out
 
 

@@ -71,8 +71,24 @@ class ReceiverGeometryTests(unittest.TestCase):
         fraction = math.nextafter(.8, 1.)
         self.assertEqual(spot(rows, target_uv_mm=[0, 0], fraction=fraction)["target_radius_mm"], 57.)
 
+    def test_radius_uses_recorded_powers_before_normalization(self):
+        for shift in (-700, 0, 700):
+            rows = [ray(sign * i, 0, math.ldexp(w, shift))
+                    for i, w in enumerate((1, 7, 2), 1) for sign in (-1, 1)]
+            for ordered in (rows, rows[::-1]):
+                actual = spot(ordered, target_uv_mm=[0, 0])
+                self.assertEqual(actual["target_r80_mm"], 2.)
+                self.assertEqual(actual["centroid_r80_mm"], 2.)
+                above = spot(ordered, target_uv_mm=[0, 0], fraction=math.nextafter(.8, 1))
+                self.assertEqual(above["target_radius_mm"], 3.)
+        # A blanket tolerance at the boundary would also accept a real shortfall.
+        outer = math.nextafter(.25, 1)
+        self.assertEqual(spot([ray(1, 0), ray(3, 0, outer)], target_uv_mm=[0, 0])["target_r80_mm"], 3.)
+        self.assertEqual(spot([ray(1, 0), ray(3, 0, 1e-300)], target_uv_mm=[0, 0], fraction=1)["target_radius_mm"], 3.)
+
     def test_moments_need_no_order_statistics_or_directions(self):
-        with patch("os_optics_kit.observation.imaging._radius", side_effect=AssertionError), \
+        with patch("os_optics_kit.observation.imaging._power_units", side_effect=AssertionError), \
+                patch("os_optics_kit.observation.imaging._radius", side_effect=AssertionError), \
                 patch("os_optics_kit.observation.imaging._slope", side_effect=AssertionError):
             result = spot([ray(-1, 0), ray(1, 0)], target_uv_mm=[0, 0], fraction=None)
         self.assertEqual(result["target_rms_mm"], 1.)

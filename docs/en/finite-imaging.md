@@ -66,6 +66,11 @@ an unknown count. Check the count before interpreting a narrow footprint.
 | `target_normal_mean_mm`, `target_normal_rms_mm` | Mean signed displacement and RMS of world targets along the receiver normal. `target_3d_rms_mm` includes this component and both transverse errors. |
 | `distortion_fraction` | For one projected point, centroid radius divided by ideal radius minus one. Both radii use `distortion_center_uv_mm` (default [0, 0]). Undefined at zero ideal radius. |
 
+Radii accumulate the original positive powers in order of distance. Both sums use a common exact binary unit.
+The enclosed share is rounded once to the precision of the requested fraction. Use the first enclosing radius
+without interpolation. For radii of 1, 2 and 3 mm with powers of 1, 7 and 2 mW, R80 is 2 mm.
+At 100%, every positive-power ray counts, however weak.
+
 For moments alone, set `fraction` to `null` (Python `None`). This skips radius sorting and takes linear time.
 
 `kind` describes positive-power origins in the records. Multiple origins give `extended`. Their spread
