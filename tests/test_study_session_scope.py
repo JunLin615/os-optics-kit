@@ -31,7 +31,7 @@ def test_scoped_request_never_silently_runs_project(tmp_path):
     with pytest.raises(wc.WorkflowError, match="session evaluator"):
         evaluators.run_project(_request({}, "minimal"), tmp_path)
     with pytest.raises(wc.WorkflowError, match="session"):
-        sweep_parameters.run_sweep(sweep_spec(), tmp_path, base=expander(), outputs={"session_scope": "minimal"},
+        sweep_parameters.run_sweep(sweep_spec(), tmp_path, base={}, outputs={"session_scope": "minimal"},
                                    evaluator="run_project")
     assert not list(tmp_path.iterdir())
 
