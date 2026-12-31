@@ -241,7 +241,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(r["cost"]["traces"], 1)
         self.assertEqual(checks["outside"]["result"], checks["outside2"]["result"])
         self.assertGreater(checks["outside"]["result"]["power_W"], 0)
-        self.assertEqual(checks["empty_window"]["decision"]["state"], "met")
+        self.assertEqual(checks["empty_window"]["result"]["power_W"], 0)
+        self.assertEqual(checks["empty_window"]["decision"]["state"], "undecided")
         for key in ("plane", "id", "line", "group", "axes", "conflict"):
             self.assertEqual(checks[key]["status"], "invalid", key)
 

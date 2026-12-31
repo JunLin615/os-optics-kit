@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from ._support import model_limits, selected_lines
 from .evidence import crossing_rows, plane_info
 
 
@@ -39,6 +40,8 @@ def _common_selection(item, frames, groups):
     if item["kind"] == "paths":
         for key in ("axes", "surface_groups", "board"):
             if key in item.get("options", {}):
+                if key in item.get("select", {}) and selection[key] != item["options"][key]:
+                    raise ValueError(f"select.{key} and options.{key} must use the same interpretation")
                 selection[key] = item["options"][key]
     return selection
 
@@ -132,6 +135,16 @@ def _measure(rows, item, frame, frames, selection):
     if kind == "views":
         from .views import view_metrics
 
+        # The recorded receiver and filters constrain which portion of a requested window is known.
+        if frame:
+            opts["frame"] = frame
+        opts["counted_only"] = _counted_only(item)
+        if "region_mm" in selection:
+            opts["selection_region_mm"] = selection["region_mm"]
+        if "view" in item:
+            opts["selection_view"] = item["view"]
+        if selection.get("counted") is False:
+            opts["selection_unaccepted"] = True
         return view_metrics(rows, opts)
     from .imaging import focus_scan, spot_metrics
 
@@ -155,8 +168,11 @@ def _population(item, evidence, frames, groups, by_plane):
         by_plane[pid] = list(crossing_rows(evidence, pid))
     coverage: dict = {}
     rows = _restrict(by_plane[pid], item, selection, coverage)
-    if any(line.get("power_out_of_scope_at") for line in plane["lines"]):
+    lines = list(selected_lines(plane, selection))
+    if any(line.get("power_out_of_scope_at") for line in lines):
         coverage["power_out_of_scope"] = True
+    if issues := model_limits(evidence, pid, lines):
+        coverage["model_limits"] = issues
     return rows, selection, coverage
 
 
@@ -193,7 +209,8 @@ def measure(item, evidence, frames, groups, by_plane):
     if kind == "ledger":
         if evidence.get("ledger") is None:
             raise Missing("this snapshot did not compute power_ledger")
-        return evidence["ledger"], {"basis": "Engine power balance, all sources"}
+        return evidence["ledger"], {"basis": "Engine power balance, all sources",
+                                    "model_limits": model_limits(evidence)}
     if kind == "records":
         history = evidence.get("history")
         if history is None:
@@ -215,7 +232,7 @@ def measure(item, evidence, frames, groups, by_plane):
         info = plane_info(plane)
         if item.get("options", {}).get("bounds") and not info["bounds_computed"]:
             info["bounds_issue"] = "saved evidence did not compute plane_bounds"
-        return info, {"plane": pid, "basis": "whole registered plane"}
+        return info, {"plane": pid, "basis": "whole registered plane", "model_limits": model_limits(evidence, pid)}
     rows, selection, unresolved = _population(item, evidence, frames, groups, by_plane)
     if "via" in item:
         rows = _via(item, rows, unresolved, evidence, frames, groups, by_plane)

@@ -201,6 +201,7 @@ class Input:
     project: dict | None = None
     frames: dict = field(default_factory=dict)
     groups: dict = field(default_factory=dict)
+    generated_groups: bool = False
     estimate: dict = field(default_factory=dict)
     planes: list = field(default_factory=list)
     outputs: list = field(default_factory=list)
@@ -228,7 +229,7 @@ class Input:
             return
         from os_optics.manifest import engine_build_id
 
-        fixed = {"schema": SCHEMA, "physics": self.input_key, "engine_build_id": engine_build_id(),
+        fixed = {"schema": SCHEMA, "projection": 2, "physics": self.input_key, "engine_build_id": engine_build_id(),
                  "surface_groups": self.groups}
         requested = self.recording["detail"]
         supersets = [self.outputs]
@@ -278,6 +279,7 @@ class Input:
 
                 model = build_array(req["array"])
                 self.project, self.frames, self.groups = model["project"], model["frames"], model["groups"]
+                self.generated_groups = True
                 self.estimate["geometry"] = model.get("estimate", {})
                 self.notes.extend(model.get("assumptions", ()))
             else:
@@ -309,6 +311,15 @@ class Input:
                 self.frames, self.groups = {}, {}
             elif match is True:
                 self.currentness = "current" if _cacheable(self.project) else "unverified"
+                try:
+                    from os_optics.manifest import engine_build_id
+
+                    same_build = evidence["identity"].get("engine_build_id") == engine_build_id()
+                except ImportError:
+                    same_build = False
+                if not same_build:
+                    self.currentness = "unverified"
+                    self.notes.append("project matches, but this Engine build could not be matched to the snapshot")
             elif self.input_key:
                 self.notes.append("could not verify a match to the supplied project, using the saved snapshot")
                 self.frames, self.groups = {}, {}
@@ -319,8 +330,12 @@ class Input:
                 all_planes = evidence.get("all_plane_ids", planes)
                 targets = evidence["target_planes"]
             self.frames = self.frames or evidence.get("frames", {})
+            if not self.groups:
+                self.generated_groups = evidence.get("generated_groups", False)
             self.groups = self.groups or evidence.get("groups", {})
         self.frames = {**self.frames, **req.get("frames", {})}
+        if "groups" in req and req["groups"] != self.groups:
+            self.generated_groups = False
         self.groups = req.get("groups", self.groups)
         if not _valid_groups(self.groups):
             reason = "groups must map role names to lists of physical surface IDs"
@@ -380,7 +395,8 @@ class Input:
             self.outputs.sort()
         self._cache(cache_dir, all_planes)
         if self.evidence is not None:
-            self.evidence = bind_reference(self.evidence, self.frames, self.groups, targets)
+            self.evidence = bind_reference(self.evidence, self.frames, self.groups, targets,
+                                           generated_groups=self.generated_groups)
         if self.source == "cache":
             self.currentness = "current"
         if self.live:

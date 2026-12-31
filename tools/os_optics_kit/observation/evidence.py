@@ -54,13 +54,13 @@ def matches_input(identity, project, input_key):
         return None
 
 
-def bind_reference(evidence, frames, groups, targets):
+def bind_reference(evidence, frames, groups, targets, *, generated_groups=False):
     """Bind current analysis inputs without changing the original trace, group tallies or their identities."""
     if (evidence.get("frames") == frames and evidence.get("groups") == groups
-            and evidence["target_planes"] == targets):
+            and evidence["target_planes"] == targets and evidence.get("generated_groups", False) == generated_groups):
         return evidence
     data = {k: v for k, v in evidence.items() if k != "digest"}
-    data.update(frames=frames, groups=groups, target_planes=targets)
+    data.update(frames=frames, groups=groups, target_planes=targets, generated_groups=generated_groups)
     return {**data, "digest": digest(data)}
 
 
@@ -156,6 +156,8 @@ class ObservationCache:
 
 
 def _dump(value):
+    if hasattr(value, "as_dict"):
+        return value.as_dict()
     return value.model_dump(mode="json", exclude_none=True) if hasattr(value, "model_dump") else value
 
 
@@ -171,6 +173,8 @@ def _frame(observation):
     }
     if aperture.get("shape") == "rectangle" and not any(aperture.get("center_offset_mm", ())):
         result["size_mm"] = [2 * aperture["half_width_mm"], 2 * aperture["half_height_mm"]]
+    if "acceptance_half_angle_deg" in frame:
+        result["acceptance_half_angle_deg"] = frame["acceptance_half_angle_deg"]
     return result
 
 
@@ -204,7 +208,7 @@ def _source_inputs(document):
 
 
 def _projected(result, *, document, identity, scope, planes, history=None, frames=None, groups=None,
-               model_issues=(), cache_key=None, recording=None, columns=True):
+               model_issues=(), cache_key=None, recording=None, columns=True, generated_groups=False):
     selected = set(planes) if planes is not None else None
     capabilities = set(scope.get("executed", []))
     complete = bool(scope.get("complete"))
@@ -219,6 +223,7 @@ def _projected(result, *, document, identity, scope, planes, history=None, frame
     all_issues = [_dump(i) for i in result.issues]
     evidence = {
         "schema": SCHEMA, "identity": identity, "scope": scope, "cache_key": cache_key,
+        "generated_groups": generated_groups,
         "planes": observations, "crossing_columns": columns, "frames": frames or {}, "groups": groups or {},
         "target_planes": target_planes(document), "all_plane_ids": [ob.observation_id for ob in result.observations],
         "source_inputs": _source_inputs(document), "history": history, "recording": recording,
@@ -235,7 +240,7 @@ def target_planes(document):
 
 
 def from_evaluation(evaluation, *, planes=None, frames=None, groups=None, cache_key=None, recording=None,
-                    input_key=None, columns=True):
+                    input_key=None, columns=True, generated_groups=False):
     """Extract only what was actually computed. Does not complete the evaluation."""
     document = _dump(evaluation.project)
     canonical = physics_key(document)
@@ -245,6 +250,7 @@ def from_evaluation(evaluation, *, planes=None, frames=None, groups=None, cache_
         scope=evaluation.describe_scope(), planes=planes, frames=frames, groups=groups,
         history=getattr(evaluation, "sample_history", None),
         model_issues=evaluation.model_scope_issues, cache_key=cache_key, recording=recording, columns=columns,
+        generated_groups=generated_groups,
     )
 
 
@@ -262,6 +268,7 @@ def from_run(directory, *, planes=None):
         loaded.result, document=normalized, identity={**loaded.identity(), "physics_key": physics_key(document),
                                                      "normalized_physics_key": physics_key(normalized)},
         scope={"complete": True, "source": "verified_run"}, planes=planes,
+        model_issues=((loaded.manifest or {}).get("status") or {}).get("model_scope_issues", ()),
     )
 
 
@@ -296,6 +303,8 @@ def crossing_rows(evidence, plane_id) -> Iterable[dict[str, Any]]:
         raise ValueError("snapshot did not retain individual crossing columns")
     plane = evidence["planes"][plane_id]
     frame = plane["frame"]
+    identity = evidence.get("identity") or {}
+    hashes = {k: identity[k] for k in ("engine_input_hash", "trace_hash") if identity.get(k) is not None}
     extra = {}
     for record in (evidence.get("history") or {}).get("crossings", ()):
         if record["observation_id"] == plane_id:
@@ -316,7 +325,7 @@ def crossing_rows(evidence, plane_id) -> Iterable[dict[str, Any]]:
                 detail = extra.pop((line["source_id"], line["spectral_index"], i), None)
             if detail is not None and any(detail[k] != native[k] for k in COLUMNS):
                 raise ValueError(f"history disagrees with native crossing {plane_id}, row {i}")
-            row = {**base, **(detail or {}), **native, "observation_id": plane_id, "row_index": i,
+            row = {**base, **(detail or {}), **native, **hashes, "observation_id": plane_id, "row_index": i,
                    "line_index": line_index}
             if frame:
                 row.update(absorbing=frame.get("absorbing"), absorbing_extent=frame.get("absorbing_extent"))

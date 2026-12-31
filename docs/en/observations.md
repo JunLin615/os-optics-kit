@@ -128,3 +128,16 @@ open. For a sparsely sampled window, choose independent repeats or report limite
   `"test":{"path":"power_W","min":0.00001}`. Measurements remain available without thresholds.
   Limited, stale or inapplicable evidence cannot certify a limit. Meeting a power target alone cannot
   establish image quality.
+
+## Interpreting stored measurements
+
+- A window with no samples still has a recorded sum of zero. Test `samples` to confirm the count.
+  A sampled flux or path-class power or share needs contributions from at least two distinct launches for
+  a threshold decision. This minimum does not establish convergence.
+- `coverage.model_limits` names Engine validity findings affecting the selected light. For example, an
+  out-of-range coating angle leaves the computed estimate available but prevents certification. Other
+  receivers and spectral lines can still be assessed separately.
+- When checking a saved measurement against a supplied Project, a different Engine build leaves its values
+  available with `unverified` currentness. Generated group roles allow resizing an array. Reassigning mirrors
+  explicitly changes the comparison conditions. Keep the axes, groups and board consistent between selection
+  and statistics within one operation. A known mismatch in input or trace identity prevents a cross-plane match.
