@@ -49,6 +49,9 @@ def _supports_view(view, field):
     if main and view.get("main_issue"):
         return False
     quality = view.get("quality") or {}
+    # A signal fraction also needs its total-power denominator to meet the requested limits.
+    if field == "main_share" and quality.get("sampling_policy") and not quality.get("decision_supported"):
+        return False
     flag = "main_decision_supported" if main else "decision_supported"
     return quality.get(flag, True)
 
@@ -100,7 +103,14 @@ def measurement_support(node, path):
             selected = views if parts[2] == "*" else [views[int(parts[2])]]
         except (ValueError, IndexError):
             return "partial"
-        field = parts[3] if parts[3].startswith("main_") else parts[-1]
-        if not selected or not all(_supports_view(view, field) for view in selected):
+        fields = [parts[3] if parts[3].startswith("main_") else parts[-1]]
+        if len(parts) >= 7 and parts[3:5] == ("quality", "sampling_policy"):
+            # Search accepts both a check object and its .value. Preserve the underlying population and counts.
+            population, criterion = parts[5:7]
+            field = criterion.removeprefix("min_")
+            fields = ["main_" + field] if population == "main" else [field]
+            if population == "*" and result.get("main_classes"):
+                fields.append("main_" + field)
+        if not selected or not all(_supports_view(view, field) for view in selected for field in fields):
             return "partial"
     return status

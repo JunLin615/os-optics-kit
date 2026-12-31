@@ -80,7 +80,7 @@ assert result["summary"]["outside_max_power_W"] == 1e-6
   路径历史不全时，`unknown_power_W` 和 `main_bounds_W` 分别给出未知分类功率和主像上下限。
   该区间只覆盖已有记录，未计入未追踪散射或被截断的分支。`sampled_zero` 表示本次取样的功率为零。
 - 指定主类时，摘要按主像功率比较，否则按总功率比较。摘要给出区内最弱视点和最小值与最大值之比。
-  只有指定了 `min_power_W`，才计算达到或超过阈值的覆盖比例。有未决视点时，这些区内统计保留为空。
+  只有指定了 `min_power_W`，才计算达到或超过阈值的覆盖比例。若某个区内视点缺少功率值，这些区内统计保留为空。
   `outside_max_power_W` 取区外各点的最大**总**泄漏功率。结论只适用于所列的离散视点。
 
 ## 逐窗判断证据是否充分
@@ -139,6 +139,32 @@ r 个等面积瞳环，每环分 a 个扇区，按中点积分，计算量正比
 
 `half_sample: true` 将全样本功率与每个源前半序列功率的两倍比较。需要从记录或按光源 ID 指定的
 `sample_counts` 取得预设的偶数发射量。两者偶然接近也可能产生很小的差值，不能据此给出置信区间或断言收敛。
+
+需要根据采样情况判断结果能否用于决策时，在单个 `views` 检查的 `options` 中设置 `sampling_policy`，
+或将它放在传给 `view_metrics` 的选项中。以下数值仅作示例，每项可单独使用、组合使用或省略。
+
+```json
+{
+  "sampling_policy": {
+    "min_samples": 10,
+    "min_effective_samples": 8,
+    "max_half_relative_difference": 0.1
+  }
+}
+```
+
+各项都允许恰好达到阈值。`min_samples` 是窗口内去重后的最少发射样本数，取非负整数。
+`min_effective_samples` 采用功率加权有效样本数，即各发射样本功率之和的平方除以各功率的平方和。
+`max_half_relative_difference` 将分半估计与全样本功率之差的绝对值除以同一窗口、同一组样本的全样本功率。
+后两项取非负有限数。设置相对差上限时默认启用 `half_sample`。若显式设为 `false`、缺少序列信息或
+全样本功率为零，该项保持未决。只设样本数下限无需计算分半结果。
+
+`quality.sampling_policy.total` 对应窗口总功率，指定 `main_classes` 时另有 `quality.sampling_policy.main`
+对应主像。每项报告阈值 `threshold`、实测值 `value` 和状态 `state`（`met`、`missed` 或 `undecided`），
+缺少实测值时用 `reason` 说明原因。例如，主像样本数为 3、分半相对差为 1 时，样本数和相对差均未达到示例要求。
+未达到要求或无法判断时，保留估计值和计数，相关量的阈值判断保持未决，搜索默认不使用该量排名。
+使用主像占比 `main_share` 判定时，主像功率和总功率都需有充分依据。计数和其他有充分依据的视点仍可使用。
+即使满足这些采样要求，判定仍需符合原有的覆盖范围和证据条件。
 
 若已分别执行多次随机化采样，可将保存的结果传入 `compare_repeats`。下例用合成值说明接口。
 

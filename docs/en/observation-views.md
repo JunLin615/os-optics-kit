@@ -89,7 +89,7 @@ roundoff tolerance as an axial cone of zero half-angle. Cell widths are given in
   untraced scatter and clipped branches. `sampled_zero` means zero power in this sample.
 - The summary uses signal power if classes were selected and total power otherwise. It reports
   the weakest inside view, min/max uniformity and, only with `min_power_W`, the fraction meeting that
-  inclusive threshold. An unresolved inside view leaves those aggregates unknown. `outside_max_power_W`
+  inclusive threshold. Missing inside power leaves those aggregates unknown. `outside_max_power_W`
   reports the largest **total** leakage in any outside view. All statements concern discrete test points.
 
 ## Check support by window
@@ -155,6 +155,37 @@ path model, detector coverage and sampling. The calculations do not establish a 
 `half_sample: true` compares full power with twice the power from the first half of each source sequence.
 It requires the declared even launch count, from the rows or `sample_counts` keyed by source ID.
 A small difference can occur by chance. It gives no confidence interval or convergence guarantee.
+
+To require sampling evidence for a decision, put `sampling_policy` in the `options` of one `views`
+check or in the options passed to `view_metrics`. The example limits below are illustrative. Omit
+any or all of them to skip the corresponding checks.
+
+```json
+{
+  "sampling_policy": {
+    "min_samples": 10,
+    "min_effective_samples": 8,
+    "max_half_relative_difference": 0.1
+  }
+}
+```
+
+Each limit is inclusive. `min_samples` is a nonnegative integer counting distinct launches in the
+window. `min_effective_samples` uses the power-weighted count (Σw)² / Σw², where w is
+the total power of each distinct launch. `max_half_relative_difference` divides the absolute
+half-sample difference by the full power for that same window and population. Both of these limits
+accept finite nonnegative numbers. The last setting enables `half_sample` by default.
+Explicit `half_sample: false`, missing sequence information or zero full power leaves that comparison
+undecided. A count limit alone needs no half-sample calculation.
+
+Read `quality.sampling_policy.total` for all accepted power and, with `main_classes`,
+`quality.sampling_policy.main` for the signal. Each requested check reports its `threshold`, `value`,
+and `state` (`met`, `missed` or `undecided`), with a `reason` when the value is unavailable. For example,
+three signal launches with a relative difference of 1 miss both the launch and relative limits above.
+The estimates and counts stay visible. A missed or undecided limit prevents a threshold decision and
+by default excludes that quantity from search ranking. The signal fraction `main_share` needs support
+for both signal and total power. Counts and other supported windows remain usable. The usual coverage
+and evidence requirements still apply.
 
 For repeated, separately randomized runs, pass the saved results to `compare_repeats`. The following
 example uses synthetic values to show the interface.

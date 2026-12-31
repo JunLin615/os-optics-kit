@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 
-from ..._path_records import number, vector
+from ..._path_records import index, number, vector
 from ...geometry3d import angle_deg, norm, scale, sub, unit
-from .geometry import MissingGeometry, Window, rectangle, require_frame, window
+from .geometry import MissingGeometry, Window, checked_keys, rectangle, require_frame, window
 
 
 def _rect_coverage(region, box):
@@ -167,15 +167,78 @@ def _sampling(stats: dict, prefix: str) -> list[str]:
     return []
 
 
-def quality(stats: dict, state: str, limits: list[str], classes: set[str], incomplete: bool) -> dict:
+def sampling_policy(spec: dict) -> dict:
+    """Validate only the requested, inclusive per-window limits."""
+    checked_keys(spec, {"min_samples", "min_effective_samples", "max_half_relative_difference"}, "sampling_policy")
+    for name, value in spec.items():
+        try:
+            if name == "min_samples":
+                index(value)
+            elif number(value) < 0:
+                raise ValueError
+        except (ValueError, OverflowError) as exc:
+            kind = "integer" if name == "min_samples" else "finite number"
+            raise ValueError(f"sampling_policy.{name} must be a nonnegative {kind}") from exc
+    return spec
+
+
+def _policy_value(stats: dict, prefix: str, name: str) -> tuple[float | None, str | None]:
+    """Use only the counts and half-sample estimate already measured for this population."""
+    if stats["status"] == "missing_geometry":
+        return None, stats["reason"]
+    if prefix and stats.get("main_issue"):
+        return None, stats["main_issue"]
+    power = stats[prefix + "power_W"]
+    if name == "max_half_relative_difference":
+        half = stats.get("half_sample")
+        if half is None:
+            return None, "half_sample disabled"
+        if "reason" in half:
+            return None, half["reason"]
+        if not power:
+            return None, "zero full-sample power"
+        return half[prefix + "difference_W"] / power, None
+    value = stats[prefix + name.removeprefix("min_")]
+    if value is None:
+        missing_identity = stats[prefix + "samples"] is None
+        return None, "missing launch identity" if missing_identity else "zero full-sample power"
+    return value, None
+
+
+def _policy_checks(stats: dict, prefix: str, policy: dict, issues: list[str]) -> dict:
+    checks = {}
+    for name, threshold in policy.items():
+        value, reason = _policy_value(stats, prefix, name)
+        item = {"threshold": threshold, "value": value}
+        if value is None:
+            item.update(state="undecided", reason=reason)
+            issues.append(name + "_unavailable")
+        elif (value > threshold if name == "max_half_relative_difference" else value < threshold):
+            item.update(state="missed")
+            issues.append(name + "_missed")
+        else:
+            item.update(state="met")
+        checks[name] = item
+    return checks
+
+
+def quality(stats: dict, state: str, limits: list[str], classes: set[str], incomplete: bool,
+            policy: dict | None = None) -> dict:
     """One launch cannot provide a between-launch comparison. More launches do not prove convergence."""
     shared = [*limits, *(["incomplete_sequence"] if incomplete else [])]
     if stats["status"] == "missing_geometry":
-        issues = main_issues = ["missing_geometry"]
+        issues = ["missing_geometry"]
+        main_issues = ["missing_geometry"]
     else:
         issues = shared + _sampling(stats, "")
         main_issues = shared + (["unresolved_main"] if stats.get("main_issue") else _sampling(stats, "main_"))
+    checks = {}
+    if policy:
+        checks["total"] = _policy_checks(stats, "", policy, issues)
+        if classes:
+            checks["main"] = _policy_checks(stats, "main_", policy, main_issues)
     return {
+        **({"sampling_policy": checks} if checks else {}),
         "state": "limited" if issues or (classes and main_issues) else "supported",
         "coverage": state, "issues": issues, "main_issues": main_issues if classes else [],
         "decision_supported": not issues, "main_decision_supported": bool(classes) and not main_issues,

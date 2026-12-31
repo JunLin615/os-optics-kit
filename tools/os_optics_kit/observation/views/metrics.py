@@ -12,7 +12,7 @@ from ..paths import crossing_stats
 from ..paths.statistics import source_key
 from .geometry import ANGLE_EPS_RAD, MissingGeometry, checked_frame, checked_keys, direction, window
 from .photometry import measure, photometry
-from .quality import coverage_limits, quality
+from .quality import coverage_limits, quality, sampling_policy
 
 
 def _classify(rows: list[dict], classes: set[str], result: dict) -> list[dict] | None:
@@ -185,13 +185,13 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
     """Summarize one receiver. Input selection and physical path classification are the caller's choice.
 
     Options: views (defaults to the whole receiver), frame, region_mm, main_classes, min_power_W,
-    direction_bins, half_sample, sample_counts and photometry. Set views=[] for a histogram alone.
+    direction_bins, half_sample, sample_counts, sampling_policy and photometry. Set views=[] for a histogram alone.
     A view's region_mm replaces the common default. Overlapping views are never summed together.
     """
     options = {} if options is None else options
     scope_keys = {"counted_only", "selection_region_mm", "selection_view", "selection_unaccepted"}
     checked_keys(options, {"views", "frame", "region_mm", "main_classes", "min_power_W", "direction_bins",
-                           "half_sample", "sample_counts", "photometry"} | scope_keys, "view options")
+                           "half_sample", "sample_counts", "sampling_policy", "photometry"} | scope_keys, "view options")
     for flag in ("counted_only", "selection_unaccepted"):
         if flag in options and not isinstance(options[flag], bool):
             raise ValueError(f"{flag} must be boolean")
@@ -205,7 +205,8 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
     threshold = number(options["min_power_W"]) if "min_power_W" in options else None
     if threshold is not None and threshold < 0:
         raise ValueError("min_power_W must be nonnegative")
-    half = options.get("half_sample", False)
+    policy = sampling_policy(options.get("sampling_policy", {}))
+    half = options.get("half_sample", "max_half_relative_difference" in policy)
     if not isinstance(half, bool):
         raise ValueError("half_sample must be a boolean")
     counts = options.get("sample_counts", {})
@@ -234,7 +235,7 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
             selected = [r for r in rows if w.accepts(r)]
         except MissingGeometry as exc:
             stats.update(status="missing_geometry", reason=str(exc), power_W=None, main_power_W=None)
-            stats["quality"] = quality(stats, "unknown", [], classes, incomplete)
+            stats["quality"] = quality(stats, "unknown", [], classes, incomplete, policy)
             computed.append(stats)
             continue
         stats.update(crossing_stats(selected))
@@ -242,9 +243,9 @@ def view_metrics(rows: list[dict], options: dict | None = None) -> dict:
                      input_share=stats["power_W"] / records["power_W"] if records["power_W"] else None)
         main = _classify(selected, classes, stats)
         state, limits = coverage_limits(w, options, config)
-        stats["quality"] = quality(stats, state, limits, classes, incomplete)
         if half:
             stats["half_sample"] = _half_sample(selected, counts, classes, stats)
+        stats["quality"] = quality(stats, state, limits, classes, incomplete, policy)
         if settings is not None:
             stats["photometry"] = measure(selected, main, w, settings, limits=limits)
         computed.append(stats)
