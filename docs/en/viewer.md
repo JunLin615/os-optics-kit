@@ -440,8 +440,8 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   initial ID with `?observation_id=out` or `&observation_id=out` after other query parameters. A single
   observation without sampled-light data shows these controls only when requested by ID. Manual choices
   stay with that case in the page while the ID exists. **Hide other planes** changes the drawing alone.
-  **Face plane** holds a normal view at the plane's design origin, with local +V up when the axis
-  is available. Release **Hold view** to resume.
+  **Face plane** looks from +N toward the plane's design origin. **View back** looks from −N.
+  Both views keep local +V up when available. Release **Hold view** to resume.
   Select a deferred plane to see its reference outline even without a result.
 - **Reading a receiver.** The score covers the run's declared targets. When every target is power, the
   neutral count says how many power targets were met. Image quality and stray light need separate evidence.
@@ -519,6 +519,9 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
   choice is kept for the browser tab, including a trip to the audit page.
+  On a folded path, an escaping sample can cross an observation plane far outside its finite aperture.
+  Automatic framing keeps the optical system in view even if that crossing falls off screen. Choose fixed
+  wide explicitly to include the distant endpoint. The path and the recorded crossing counts stay intact.
 - **Hold this view:** turn, pan or zoom to the framing you want, then press `H` or **HOLD VIEW** (a pin in a narrow
   window). The camera stays there, still open to your own orbit, pan and zoom, until you press it again. Light,
   results and panels go on, and newer versions of the same design appear under the same view. AUTO stays on that

@@ -1401,6 +1401,15 @@ def receiver_summary(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     for target in snapshot.get("targets") or []:
         if isinstance(target, dict) and target.get("observation_id") and target.get("target_id"):
             targets.setdefault(target["observation_id"], []).append(target["target_id"])
+    # An escaped sample's last event can be an observation far outside the finite aperture.
+    # Join the Engine's path IDs to the sampled source line and plane, never to sample order.
+    exits: dict[tuple[str, str, int], list[str]] = {}
+    for path in snapshot.get("branches") or []:
+        events = path.get("lineage") or []
+        if (path.get("termination") == "ESCAPED" and events and path.get("path_id")
+                and path.get("source_id") and type(path.get("spectral_index")) is int):
+            event_key = events[-1], path["source_id"], path["spectral_index"]
+            exits.setdefault(event_key, []).append(path["path_id"])
     rows: list[dict[str, Any]] = []
     for monitor in snapshot.get("quantities") or []:
         if not isinstance(monitor, dict) or not monitor.get("observation_id"):
@@ -1419,6 +1428,17 @@ def receiver_summary(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 for key in ("crossing_count", "counted_crossing_count"):
                     if all(isinstance(line, dict) and type(line.get(key)) is int and line[key] >= 0 for line in samples):
                         row[key] = sum(line[key] for line in samples)
+                if (exits and plane.get("aperture") and plane.get("absorbing_extent") in ("NONE", "ACTIVE_AREA")
+                        and "crossing_count" in row and "counted_crossing_count" in row):
+                    # These are candidates only. Live must still check the displayed endpoint
+                    # against the plane, its finite bounds and the rest of the scene.
+                    candidates = []
+                    event = f"observation/{obs_id}:observe"
+                    for line in samples:
+                        if line["counted_crossing_count"] < line["crossing_count"]:
+                            candidates.extend(exits.get((event, line.get("source_id"), line.get("spectral_index")), []))
+                    if candidates:
+                        row["sampled_exits"] = candidates
         rows.append(row)
     return rows
 

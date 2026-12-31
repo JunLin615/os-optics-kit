@@ -124,6 +124,7 @@
     this.fitSnap = true;
     this.onCut = null;
     this.directed = true;       // false: fixed wide (no automatic motion)
+    this.explicitWide = false;  // a requested wide view fits even remote sampled misses
     this.held = false;          // true: the viewer's own framing stays, whatever the direction
     this.onHold = null;         // fn(held): the hold began or ended
     REG.camera = this;
@@ -235,7 +236,7 @@
   // HOME fit for the current model, viewport and safe rect: the distance that keeps the whole bench (through the
   // drift) inside the rect, and an aim that centres it there
   Camera.prototype.computeFit = function () {
-    var m = this.model, f = m.frame, pts = m.extentPoints();
+    var m = this.model, f = m.frame, pts = m.extentPoints(this.explicitWide);
     var vp = this.viewport(), r = vp.r, s = this.safe;
     var X0 = (s.x0 * vp.W - r.left) / r.width * 2 - 1, X1 = (s.x1 * vp.W - r.left) / r.width * 2 - 1;
     var Y0 = 1 - (s.y1 * vp.H - r.top) / r.height * 2, Y1 = 1 - (s.y0 * vp.H - r.top) / r.height * 2;
@@ -245,6 +246,7 @@
     var c = lo.clone().add(hi).multiplyScalar(0.5);
     var spanX = (X1 - X0) * HOME_MARGIN, spanY = (Y1 - Y0) * HOME_MARGIN;
     var dir0 = this.homeDir(), L = Math.max(f.length, f.radius * 2), self = this;
+    if (this.explicitWide && f.fullLength) L = Math.max(L, f.fullLength);
     var D = 0;
     [-TIMING.driftAmp, 0, TIMING.driftAmp].forEach(function (a) {
       var dir = self.orbit(c.clone().add(dir0), c, a).sub(c);
@@ -272,7 +274,8 @@
     if (!this.model) return;
     var vp = this.viewport(), s = this.safe, m = this.model;
     if (!m._fitId) m._fitId = ++Camera.fitIds;
-    var key = m._fitId + '|' + Math.round(vp.r.width) + 'x' + Math.round(vp.r.height) + '|' + vp.W + 'x' + vp.H + '|' +
+    var key = m._fitId + '|' + this.explicitWide + '|' + Math.round(vp.r.width) + 'x' + Math.round(vp.r.height) +
+      '|' + vp.W + 'x' + vp.H + '|' +
       [s.x0, s.x1, s.y0, s.y1].map(function (v) { return v.toFixed(3); }).join(',');
     if (key !== this.fitKey) { this.fitKey = key; this.fitGoal = this.computeFit(); }
     var g = this.fitGoal;
@@ -596,8 +599,9 @@
   // a result in flight to the image plane (or still queued) finishes in place and is handed over when its light is done;
   // one already held at the image plane is handed over on the way back; an edit keeps its glow (fixed) or gets its
   // ease (directed); a computing stream resumes close-ups after a short HOME.
-  Camera.prototype.setDirected = function (on) {
+  Camera.prototype.setDirected = function (on, opts) {
     on = !!on;
+    this.explicitWide = !on && !(opts && opts.automatic);
     if (on === this.directed) return;
     this.sync();
     this.directed = on;

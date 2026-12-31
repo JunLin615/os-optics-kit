@@ -1229,7 +1229,7 @@
     this.U.uSideV.value.copy(f.side);
     this.bgU.uSide.value.copy(f.side);
     this.camera.near = f.length * 0.004;
-    this.camera.far = f.length * 60;
+    this.camera.far = Math.max(f.length, f.fullLength || 0) * 60;
     this.camera.updateProjectionMatrix();
   };
 
@@ -1514,7 +1514,16 @@
     // A turn can be present without a mirror mesh (e.g. an assembly design axis). The spatial envelope, not
     // the source-to-sensor projection or the total travel distance, sets the fog, clipping and table scale.
     var point = new T.Vector3(), delta = new T.Vector3(), minLift = Infinity;
+    var exits = new Map(), misses = [], remote = this.remoteEnds = new Map();
+    planes.forEach(function (sensor) {
+      (sensor.reading.sampled_exits || []).forEach(function (id) { exits.set(id, sensor); });
+    });
+    function include(p) {
+      minLift = Math.min(minLift, p.dot(lift));
+      low.min(p); high.max(p);
+    }
     (doc.beams || []).forEach(function (beam) {
+      var exit = exits.get(beam.id);
       (beam.runs || []).forEach(function (r) {
         if (!visibleRun(r)) return;
         // The camera axis can bisect a right-angle prism: both legs then project forward. Compare
@@ -1532,8 +1541,13 @@
             }
           }
           point.fromArray(p);
-          minLift = Math.min(minLift, point.dot(lift));
-          low.min(point); high.max(point);
+          // An escaped sample can end at a recorded crossing of the infinite plane. Only
+          // defer an unambiguous final vertex outside its finite box, never a bend or a pupil.
+          if (exit && exit.normal && exit.face && beam.runs.length === 1 && r.role === 'PRIMARY' &&
+              i === r.points.length - 1 && Math.abs(point.dot(exit.normal) - exit.center.dot(exit.normal)) <= 0.001 &&
+              !onPlane(exit, point)) {
+            misses.push({ id: beam.id, point: point.clone() });
+          } else include(point);
         });
       });
     });
@@ -1569,7 +1583,6 @@
         maxLat = Math.max(maxLat, lat);
       }
     });
-    if (!maxLat) maxLat = Math.max(v3(fb.size_mm).length() * 0.1, 1);
     var axStart = minAx, axEnd = maxAx;
     if (this.sources.length) axStart = Math.min.apply(null, this.sources.map(function (s) { return s.pos.dot(axis); }));
     this.planes.sort(function (a, b) { return a.center.dot(axis) - b.center.dot(axis); });
@@ -1587,6 +1600,24 @@
     this.previewMode = 'all';
     this.previewPath = null;
     if (this.image) axEnd = this.image.center.dot(axis);
+    // Use the same reference for every miss, independent of beam order. Keep ordinary
+    // spill in frame. A remote miss still belongs to the drawn path and the explicit wide fit.
+    var fullLength;
+    if (misses.length) {
+      var mid = low.clone().lerp(high, 0.5), limit = 2 * Math.max(low.distanceTo(high), 1);
+      var allLow = low.clone(), allHigh = high.clone();
+      misses.forEach(function (end) {
+        allLow.min(end.point); allHigh.max(end.point);
+        if (folded && end.point.distanceTo(mid) > limit) remote.set(end.id, end.point);
+        else include(end.point);
+      });
+      if (remote.size) fullLength = allLow.distanceTo(allHigh);
+    }
+    if (!maxLat) {
+      var span = v3(fb.size_mm).length();
+      if (remote.size) span = Math.min(span, low.distanceTo(high));
+      maxLat = Math.max(span * 0.1, 1);
+    }
     var length = Math.max(folded ? low.distanceTo(high) : axEnd - axStart, maxLat * 2, 1);
     // the bench centre: on the optical axis line through the focus centre, midway from the sources to the image
     var center = origin || v3(fb.min_mm).add(v3(fb.max_mm)).multiplyScalar(0.5);
@@ -1594,7 +1625,7 @@
       center.clone().addScaledVector(axis, (axStart + axEnd) / 2 - center.dot(axis));
     this.frame = {
       axis: axis, side: side, lift: lift, center: axisPoint, length: length, radius: maxLat, folded: folded,
-      axStart: axStart, axEnd: axEnd, floor: minLift - maxLat * 1.15,
+      axStart: axStart, axEnd: axEnd, floor: minLift - maxLat * 1.15, fullLength: fullLength,
       fov: doc.camera_fov_deg || 30
     };
   };
@@ -3098,9 +3129,11 @@
     var source = this.sources.length ? this.sources[0].pos.clone() : this.onAxis(f.axStart);
     return { lens: lens, image: image, source: source, focus: this.focus ? this.focus.point.clone() : null };
   };
-  // points that bound the whole view as drawn: every part's box, the light's path, and on a bench its rail ends at table
-  // height: the HOME fit
-  Model.prototype.extentPoints = function () {
+  // The HOME fit includes every part's box, light paths and any rails. A requested
+  // wide shot also fits the remote crossings left out of the automatic view.
+  Model.prototype.extentPoints = function (wide) {
+    var remote = this.remoteEnds;
+    if (wide && remote.size) return this.extentPoints().concat(Array.from(remote.values()));
     if (this._extent) return this._extent;
     var f = this.frame, out = [], active = this.activePlanes, bench = this.style === 'bench';
     this.doc.parts.forEach(function (p) {
@@ -3110,7 +3143,10 @@
     });
     if (bench) out = out.concat(this.benchBounds);
     else this.sources.forEach(function (src) { out.push(src.pos); });   // where the drawn light starts
-    if (f.folded) (this.tracedPaths || []).forEach(function (path) { path.points.forEach(function (p) { out.push(p); }); });
+    if (f.folded) (this.tracedPaths || []).forEach(function (path) {
+      var count = path.points.length - (remote.has(path.beam) ? 1 : 0);
+      for (var i = 0; i < count; i++) out.push(path.points[i]);
+    });
     this._extent = out;
     return out;
   };

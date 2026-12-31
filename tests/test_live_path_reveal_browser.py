@@ -112,6 +112,51 @@ def test_secondary_only_planes_leave_the_fit_but_targets_and_unconfirmed_planes_
     assert state["far"] > 10 * state["length"]
 
 
+def test_only_a_distant_sampled_miss_leaves_automatic_framing(scene):
+    result = scene.evaluate("""() => {
+      const {beam,plane,run,bounds}=sample;
+      const view=(variant)=>{
+        const parts=[plane('probe',20,0,false,[]),
+          {id:'mirror',class:'MIRROR',meshes:[],bounds:bounds([-2,-2,-2],[2,2,2])}];
+        if (variant==='detector') parts.push(plane('distant',20,500,false,[]));
+        if (variant==='hardware') parts.push({id:'glass',class:'LENS',meshes:[],
+          bounds:bounds([5,490,0],[15,510,10])});
+        const path=(id,...points)=>{
+          const b=beam(id,null,run([[0,0,0],...points]));
+          b.facts.termination='ESCAPED'; return b;
+        };
+        const remote=path('remote',[10,8,0],[variant==='off-plane'?21:20,500,0]);
+        if (variant==='turn') remote.runs[0].points.splice(1,0,[5,480,0]);
+        if (variant==='pupil') remote.runs.push(run([[0,1,0],[20,2,0]],'PUPIL'));
+        const beams=[path('near',[20,17,0]),path('hit',[20,1,0]),remote];
+        const receivers=[{id:'probe',normal:[1,0,0],origin_mm:[20,0,0],
+          sampled_exits:variant==='unknown'?[]:['near','hit','remote']}];
+        const m=new LiveScene.Model(stage,{parts,beams,receivers,bounds:bounds([-2,-4,-4],[21,510,4])});
+        m.setStyle('optical');
+        const d=new LiveDirector.Camera(); d.setModel(m); d.updateFit(0);
+        const home=d.fitGoal;
+        d.setDirected(false,{automatic:true}); d.updateFit(0);
+        const automatic=d.fitGoal;
+        d.setDirected(false); d.updateFit(0);
+        const wide=d.fitGoal;
+        d.setDirected(true); d.updateFit(0);
+        const out={home:home.center.y,wide:wide.center.y,again:d.fitGoal.center.y,still:automatic.center.y,
+          length:m.frame.length,
+          distance:home.D,wideDistance:wide.D,marks:m.previewCount,paths:m.tracedPaths.length,
+          end:m.tracedPaths.find(p=>p.beam==='remote').points.at(-1).y};
+        m.dispose(); return out;
+      };
+      return ['miss','unknown','off-plane','hardware','detector','turn','pupil'].map(view);
+    }""")
+    miss, *preserved = result
+    assert miss["home"] == miss["again"] == miss["still"] == (17 - 4) / 2
+    assert miss["length"] < 40 and miss["wide"] == (500 - 4) / 2
+    assert miss["distance"] < miss["wideDistance"] / 5
+    assert miss["marks"] == 1 and miss["paths"] == 3 and miss["end"] == 500
+    for case in preserved:
+        assert case["home"] == case["wide"] and case["length"] >= 500
+
+
 def test_receiver_follows_a_declared_or_explicit_id_even_without_a_preview_hit(scene):
     selected = scene.evaluate("""() => {
       const {beam,plane,run,bounds} = sample;

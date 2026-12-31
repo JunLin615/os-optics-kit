@@ -2363,7 +2363,8 @@
   if (camChoice) camExplicit = true;
   // the workspace layout (prefs.js) keeps the camera where the engineer puts it unless the directed camera is chosen;
   // the presentation is directed
-  if (camChoice === 'wide' || (!camChoice && (reducedMotion || isWorkspace()))) camDir.setDirected(false);
+  if (camChoice === 'wide') camDir.setDirected(false);
+  else if (!camChoice && (reducedMotion || isWorkspace())) camDir.setDirected(false, { automatic: true });
   renderCamdir();
   // hold this view (the button or `H`): the camera stays as the viewer has it, still open to orbit, pan and zoom,
   // until the viewer releases it or goes to another design. Not stored: a framing belongs to the bench on screen.
@@ -2500,12 +2501,11 @@
     camDir.receiverChanged();
     return true;
   }
-  function facePlane(m) {
+  function facePlane(m, back) {
     if (m !== receiverModel(featured()) || !m.image || !m.image.normal || stage.noGL) return;
-    // Explicit camera action only. Hold the same side of the plane, looking at the
-    // design origin even if the displayed spot cue is elsewhere.
+    // Use the design normal regardless of the previous shot or the position of a spot cue.
     var r = m.image, cam = stage.camera, n = r.normal.clone();
-    if (cam.position.clone().sub(r.center).dot(n) < 0) n.negate();
+    if (back) n.negate();
     // Keep +V at the top even when the normal is parallel to the bench's lifting
     // direction. An offset aperture can extend farther from the origin than its span.
     if (r.reading.v_axis) cam.up.fromArray(r.reading.v_axis).normalize();
@@ -3214,7 +3214,7 @@
     flows.quiet = on && !ws.diag;
     if (on !== was) {
       // the camera follows the layout unless the viewer chose: fixed in the workspace, directed in the presentation
-      if (!camExplicit) { camDir.setDirected(!on && !reducedMotion); renderCamdir(); }
+      if (!camExplicit) { camDir.setDirected(!on && !reducedMotion, { automatic: true }); renderCamdir(); }
       if (on) { show.k = 0; appEl.style.setProperty('--k', '0'); brandSlim(false); }
       show.feat = null;
     }

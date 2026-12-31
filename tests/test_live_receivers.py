@@ -34,6 +34,26 @@ def test_receiver_summary_counts_spectral_records_only_when_the_evidence_is_pres
     assert doc == original
 
 
+def test_only_sampled_paths_escaping_after_the_named_finite_plane_are_framing_candidates():
+    monitor = {"observation_id": "probe", "plane": {"absorbing_extent": "NONE", "aperture": {
+        "shape": "circle", "radius_mm": 2}}, "sampled_light": [
+            {"source_id": "led", "spectral_index": 7, "crossing_count": 5, "counted_crossing_count": 3},
+            {"source_id": "led", "spectral_index": 8, "crossing_count": 3, "counted_crossing_count": 3}]}
+    path = {"source_id": "led", "spectral_index": 7, "path_id": "representative", "termination": "ESCAPED",
+            "lineage": ["observation/probe:observe"]}
+    doc = {"result_mode": "computed_run", "quantities": [monitor], "branches": [
+        {**path, "path_id": "elsewhere", "lineage": [*path["lineage"], "mirror:reflect"]},
+        {**path, "path_id": "absorbed", "termination": "ZERO_POWER"},
+        {**path, "path_id": "other source", "source_id": "beam"},
+        {**path, "path_id": "other line", "spectral_index": 8}, path]}
+    assert receiver_summary(doc)[0]["sampled_exits"] == ["representative"]
+    assert "sampled_exits" not in receiver_summary({**doc, "result_mode": "stale_run"})[0]
+    monitor["plane"]["absorbing_extent"] = "ACTIVE_AREA"
+    assert receiver_summary(doc)[0]["sampled_exits"] == ["representative"]
+    monitor["plane"]["aperture"] = None
+    assert "sampled_exits" not in receiver_summary(doc)[0]
+
+
 def test_explicit_incidence_sides_follow_their_surface_or_member_group():
     body = {"facets": {"groups": [
         {"triangles": [0]}, {"triangles": [1, 2], "reflective_side": "OUTSIDE"}
@@ -96,9 +116,14 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
               const L = window.__live, m = L.stage.model, p = m.image, q = p.reading;
               return {id:p.part.id, origin:p.center.toArray(), anchor:m.anchors().image.toArray(),
                 residual:m.anchors().image.sub(p.center).dot(p.normal), markers:m.previewCount,
-                accepted:q.counted_crossing_count, total:q.crossing_count, recorded:m.spots.length};
+                accepted:q.counted_crossing_count, total:q.crossing_count, recorded:m.spots.length,
+                exits:q.sampled_exits};
             }""")
             assert observed["id"] == "pick"
+            paths = json.loads((run / "simulation_result.json").read_text(encoding="utf-8"))["paths"]
+            exits = {p["path_id"] for p in paths if p["termination"] == "ESCAPED"
+                     and p["lineage"][-1:] == ["observation/pick:observe"]}
+            assert exits and set(observed["exits"]) == exits
             assert observed["origin"] != observed["anchor"]
             assert observed["residual"] == pytest.approx(0, abs=1e-10)
             assert 0 < observed["markers"] < observed["accepted"] < observed["total"]
@@ -110,19 +135,24 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
             page.wait_for_function("() => window.__live.stage.model.tracedGroups.filter(g => g.on).length === 1")
             assert page.inner_text(".receiver-records") == readings
             assert page.evaluate("() => window.__live.stage.model.spots.length") == observed["recorded"]
-            page.click("#receiver-face")
-            assert page.evaluate("() => window.__live.director.held")
-            assert page.evaluate("() => window.__live.orbit.target.toArray()") == observed["origin"]
-            facing, up = page.evaluate("""() => {
-              const {camera,model} = window.__live.stage, r = model.image;
-              const eye = camera.position.clone().sub(r.center).normalize();
-              return [Math.abs(eye.dot(r.normal)), camera.up.dot(r.center.clone().fromArray(r.reading.v_axis))];
-            }""")
-            assert facing == pytest.approx(1, abs=1e-9) and up == pytest.approx(1, abs=1e-9)
+            for button, sign in (("face", 1), ("back", -1), ("face", 1)):
+                page.click("#receiver-" + button)
+                assert page.evaluate("() => window.__live.director.held")
+                assert page.evaluate("() => window.__live.orbit.target.toArray()") == observed["origin"]
+                facing, up = page.evaluate("""() => {
+                  const {camera,model} = window.__live.stage, r = model.image;
+                  const eye = camera.position.clone().sub(r.center).normalize();
+                  const top = r.center.clone().set(0,1,0).applyQuaternion(camera.quaternion);
+                  return [eye.dot(r.normal), top.dot(r.center.clone().fromArray(r.reading.v_axis))];
+                }""")
+                assert facing == pytest.approx(sign, abs=1e-9) and up == pytest.approx(1, abs=1e-9)
+                assert page.inner_text(".receiver-records") == readings
+            assert page.inner_text("#receiver-back") == "View back"
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_function("() => document.documentElement.lang === 'zh-CN'")
             assert "功率目标" in page.inner_text(".f-unit")
             assert "采样交点" in page.inner_text(".receiver-records")
+            assert page.inner_text("#receiver-back") == "看背面"
             page.select_option("#receiver-id", "last")
             assert "吸收面" == page.inner_text(".receiver-kind")
             assert page.evaluate("() => window.__live.stage.model.previewMode") == "all"

@@ -1015,12 +1015,16 @@
     name.htmlFor = 'receiver-id';
     head.appendChild(name);
     if (r && r.normal && ctx.facePlane) {
-      var face = el('button', null, LT('Face plane'));
-      face.type = 'button';
-      face.title = LT('Hold a normal view centred on the plane origin');
-      face.id = 'receiver-face';
-      face.addEventListener('click', function () { ctx.facePlane(m); });
-      head.appendChild(face);
+      var views = el('div', 'receiver-views');
+      [false, true].forEach(function (back) {
+        var face = el('button', null, back ? LT('View back') : LT('Face plane'));
+        face.type = 'button';
+        face.title = back ? LT('Look at the plane origin from −N') : LT('Look at the plane origin from +N');
+        face.id = back ? 'receiver-back' : 'receiver-face';
+        face.addEventListener('click', function () { ctx.facePlane(m, back); });
+        views.appendChild(face);
+      });
+      head.appendChild(views);
     }
     if (r) root.appendChild(head);
     var select = el('select');
