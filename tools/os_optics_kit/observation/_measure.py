@@ -32,7 +32,7 @@ def placement(frames, options):
 def _common_selection(item, frames, groups):
     selection = dict(item.get("select", {}))
     board = frames.get("board")
-    if board and "z_range_mm" in board and "size_mm" in board:
+    if isinstance(board, dict) and "z_range_mm" in board and "size_mm" in board:
         selection.setdefault("board", board)
     if groups:
         selection.setdefault("surface_groups", groups)
@@ -43,8 +43,35 @@ def _common_selection(item, frames, groups):
     return selection
 
 
-def _restrict(rows, item, selection):
+def _counted_only(item):
+    return item.get("counted", item.get("select", {}).get("counted", True))
+
+
+def _check_identifiers(item, selection, plane, evidence):
+    """Reject unknown *declared* IDs. A valid spatial or angular window can still have zero crossings."""
+    lines = plane["lines"]
+    available = {
+        "observation_ids": {item["plane"]},
+        "source_ids": {line["source_id"] for line in lines},
+        "spectral_indices": {line["spectral_index"] for line in lines},
+    }
+    history = evidence.get("history") or {}
+    groups = set((history.get("selection") or {}).get("surface_groups", {}))
+    groups.update(selection.get("surface_groups", {}))
+    if groups:
+        available.update(groups=groups, axes=groups)
+    for key, known in available.items():
+        if key in selection and (not selection[key] or set(selection[key]).difference(known)):
+            raise ValueError(f"{key} must select from {sorted(known)} on {item['plane']}")
+    if "source_ids" in selection and "spectral_indices" in selection:
+        if not any(line["source_id"] in selection["source_ids"] and
+                   line["spectral_index"] in selection["spectral_indices"] for line in lines):
+            raise ValueError("selected sources have no such spectral lines")
+
+
+def _restrict(rows, item, selection, coverage):
     from .paths import MissingEvidence, select
+    from .paths.history import CLASSES
 
     rule = item.get("crossing", "all")
     if rule != "all":
@@ -52,18 +79,25 @@ def _restrict(rows, item, selection):
         if any(row.get(key) is None for row in rows):
             raise Missing(f"{rule} crossing needs complete same-plane history before filtering")
         rows = [row for row in rows if row[key] == (0 if rule == "first" else True)]
-    if item.get("counted", True):
+    if _counted_only(item):
         rows = [row for row in rows if row["counted"]]
     if "view" in item:
         from .views import window
 
         view = window(item["view"])
         rows = [row for row in rows if view.accepts(row)]
-    labels = item["kind"] in ("chart", "views") and (
-        item.get("options", {}).get("layers") or item.get("options", {}).get("main_classes"))
+    opts = item.get("options", {})
+    labels = []
+    if item["kind"] == "views":
+        labels.extend(opts.get("main_classes", []))
+    if item["kind"] == "chart":
+        for names in opts.get("layers", {}).values():
+            labels.extend(names)
+    if set(labels) - set(CLASSES):
+        raise ValueError(f"unknown path classes, select from {list(CLASSES)}")
     if item.get("select") or labels:
         try:
-            rows = select(rows, selection)
+            rows = select(rows, selection, coverage=coverage)
         except MissingEvidence as exc:
             raise Missing(str(exc)) from exc
     return rows
@@ -124,24 +158,39 @@ def measure(item, evidence, frames, groups, by_plane):
         if history is None:
             raise Missing("no sampled history in this snapshot")
         summary = {k: v for k, v in history.items() if k not in {"crossings", "paths", "surface_groups"}}
-        return summary, {"basis": "recorded samples", "truncated": history.get("truncated", False)}
+        if "plane" in item:
+            if item["plane"] not in summary["observation_ids"]:
+                raise Missing(f"no recorded history on {item['plane']!r}")
+            summary["observation_ids"] = [item["plane"]]
+            for name in ("coverage", "summaries", "representatives"):
+                summary[name] = [r for r in summary.get(name, ()) if r["observation_id"] == item["plane"]]
+        return summary, {"basis": "selected planes, launch and termination counts are global",
+                         "truncated": history.get("truncated", False)}
     pid = item["plane"]
     plane = evidence["planes"].get(pid)
     if plane is None:
         raise Missing(f"receiver {pid!r} was not recorded")
     if kind == "power":
-        return plane_info(plane), {"plane": pid, "basis": "whole registered plane"}
+        info = plane_info(plane)
+        if item.get("options", {}).get("bounds") and not info["bounds_computed"]:
+            info["bounds_issue"] = "saved evidence did not compute plane_bounds"
+        return info, {"plane": pid, "basis": "whole registered plane"}
     if not plane["lines"]:
         raise Missing("this receiver has no sampled-source lines, consult beam readings or imaging when applicable")
+    if not evidence.get("crossing_columns", True):
+        raise Missing("this snapshot did not retain individual crossing columns")
+    selection = _common_selection(item, frames, groups)
+    _check_identifiers(item, selection, plane, evidence)
     if pid not in by_plane:
         by_plane[pid] = list(crossing_rows(evidence, pid))
     all_rows = by_plane[pid]
-    selection = _common_selection(item, frames, groups)
-    rows = _restrict(all_rows, item, selection)
+    unresolved: dict = {}
+    rows = _restrict(all_rows, item, selection, unresolved)
     frame = plane["frame"]
     coverage = {
+        **unresolved,
         "plane": pid, "basis": "sampled sources only", "crossing": item.get("crossing", "all"),
-        "counted_only": item.get("counted", True), "raw_crossings": len(all_rows),
+        "counted_only": _counted_only(item), "raw_crossings": len(all_rows),
         "selected_crossings": len(rows), "with_history": sum(r.get("events") is not None for r in rows),
         "selected_power_W": math.fsum(r["power_W"] for r in rows),
         "excluded_beam_arrivals": plane["beam_arrivals"], "convergence": "unchecked",

@@ -266,7 +266,12 @@ class Runner:
                 budget = request.setdefault("budget", {})
                 upper = budget.get(name, left)
                 if name == "max_traces":
-                    upper = min(1, upper)  # one observation evaluation issues at most one fresh trace
+                    from .._plan import trace_passes
+
+                    # Excitation models use an additional shared pass. Mutable inputs remain external.
+                    p = request.get("project", {})
+                    if isinstance(p, dict):
+                        upper = min(trace_passes(p), upper)
                 reserved[name] = budget[name] = min(upper, left)
                 self.remaining[name] -= reserved[name]
             self._pending[key] = [row]

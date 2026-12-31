@@ -60,10 +60,10 @@ class Limits:
             if size >= self.budget["max_memory_mib"] * 2**20:
                 raise Stopped("budget", "max_memory_mib reached")
 
-    def before_trace(self, count, *, exact=True):
+    def before_trace(self, count, *, exact=True, passes=1):
         self.check()
-        if self.cost["traces"] >= self.budget.get("max_traces", math.inf):
-            raise Stopped("budget", "max_traces reached")
+        if self.cost["traces"] + passes > self.budget.get("max_traces", math.inf):
+            raise Stopped("budget", f"max_traces reached, request needs {passes} Engine trace pass(es)")
         if "max_samples" in self.budget:
             if not exact:
                 raise Stopped("budget", "emission sample count unavailable for max_samples")
@@ -90,8 +90,8 @@ class Limits:
 
         def changed(snapshot):
             nonlocal stop
-            if snapshot.get("phase") in ("trace", "emitters"):
-                self.cost["traces"] = 1
+            if snapshot.get("phase") == "trace" and snapshot.get("event") == "phase_started":
+                self.cost["traces"] += 1
             if progress is not None:
                 progress(snapshot)
             try:

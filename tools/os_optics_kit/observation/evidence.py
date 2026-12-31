@@ -10,11 +10,12 @@ from collections import Counter
 from collections.abc import Iterable
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from .. import geometry3d as geo
-from ..workflow_common import read_json, write_text_atomic
+from ..workflow_common import WorkflowError, atomic_output, read_json, temporary_beside
 
 SCHEMA = "os-optics-kit.observation-evidence/1"
 COLUMNS = ("sample_index", "u_mm", "v_mm", "direction_u", "direction_v", "direction_n", "power_W", "counted")
@@ -34,6 +35,35 @@ def physics_key(project):
     return digest({key: value for key, value in project.items() if key != "targets"})
 
 
+def _normalized(document):
+    from os_optics.project_document import parse_project_document
+
+    return _dump(parse_project_document(document))
+
+
+def matches_input(identity, project, input_key):
+    """Compare raw inputs first. Stored runs and direct evaluations have already applied Project defaults."""
+    if input_key == identity.get("physics_key"):
+        return True
+    canonical = identity.get("normalized_physics_key")
+    if canonical is None:
+        return None
+    try:
+        return physics_key(_normalized(project)) == canonical
+    except (ImportError, ValueError, TypeError):
+        return None
+
+
+def bind_reference(evidence, frames, groups, targets):
+    """Bind current analysis inputs without changing the original trace, group tallies or their identities."""
+    if (evidence.get("frames") == frames and evidence.get("groups") == groups
+            and evidence["target_planes"] == targets):
+        return evidence
+    data = {k: v for k, v in evidence.items() if k != "digest"}
+    data.update(frames=frames, groups=groups, target_planes=targets)
+    return {**data, "digest": digest(data)}
+
+
 def _read(value):
     return value if isinstance(value, dict) else read_json(value)
 
@@ -47,16 +77,48 @@ def load_evidence(value):
     return data
 
 
-def save_evidence(path, evidence, *, limits=None):
-    """Atomic partial save. Never calls Engine.run, write_run or extend."""
-    content = compact(load_evidence(evidence)) + "\n"
-    size = len(content.encode())
+def ensure_new(path):
+    path = Path(path)
+    if path.exists() or path.is_symlink():
+        raise WorkflowError("OUTPUT_EXISTS", f"{path} exists. Choose another path or use --overwrite.")
+
+
+def write_output(path, content, *, overwrite=False):
+    """Publish a complete file. Concurrent writers cannot clobber a new user output by default."""
+    path = Path(path)
+    if overwrite:
+        with atomic_output(path) as tmp:
+            tmp.write_bytes(content)
+        return
+    ensure_new(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = temporary_beside(path)
+    try:
+        tmp.write_bytes(content)
+        if os.name == "nt":
+            os.rename(tmp, path)  # Windows rejects an existing destination.
+        else:
+            os.link(tmp, path)
+    except FileExistsError as exc:
+        raise WorkflowError("OUTPUT_EXISTS", f"{path} was created concurrently.") from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_evidence(path, content, *, limits=None, overwrite=False):
+    size = len(content)
     if limits is not None:
         limits.before_save(size)
-    write_text_atomic(path, content)
+    write_output(path, content, overwrite=overwrite)
     if limits is not None:
         limits.cost["storage_bytes"] += size
     return size
+
+
+def save_evidence(path, evidence, *, limits=None, overwrite=False):
+    """Atomic partial save. Never calls Engine.run, write_run or extend."""
+    content = (compact(load_evidence(evidence)) + "\n").encode()
+    return write_evidence(path, content, limits=limits, overwrite=overwrite)
 
 
 class ObservationCache:
@@ -75,17 +137,21 @@ class ObservationCache:
     def clear(self):
         self._entry = None
 
+    @property
+    def planes(self):
+        return sorted(self._entry[2]) if self._entry else []
+
     def get(self, key):
         entry = self._entry
         return json.loads(entry[1]) if entry and entry[0] == key else None
 
-    def store(self, key, evidence):
+    def store(self, key, evidence, *, content=None):
         if self.max_bytes == 0:
             return 0
-        data = compact(evidence).encode()
+        data = content if content is not None else compact(evidence).encode()
         if self.max_bytes is not None and len(data) > self.max_bytes:
             return 0
-        self._entry = key, data
+        self._entry = key, data, tuple(evidence["planes"])
         return len(data)
 
 
@@ -108,17 +174,20 @@ def _frame(observation):
     return result
 
 
-def _plane(observation, bounds):
+def _plane(observation, bounds, columns):
     # Avoid dumping arrivals or paths. Each spectral line retains every crossing, including uncounted ones.
     data = {
         "frame": _frame(observation),
         "power_W": observation.total_power_W,
         "beam_arrivals": len(observation.arrivals),
-        "lines": [_dump(item) for item in observation.sampled_light],
+        "lines": [(_dump(item) if columns else item.model_dump(mode="json", exclude_none=True, exclude={"crossings"}))
+                  for item in observation.sampled_light],
         "diagnostic_status": str(observation.status),
         "value_basis": _dump(observation.value_basis) if observation.value_basis is not None else None,
         "bounds_computed": bounds,
         "quantity_state": _dump(observation.quantity_state),
+        "power_sampling_resolution_W": observation.power_sampling_resolution_W,
+        "power_lower_bound_W": observation.power_lower_bound_W,
     }
     if bounds:
         for key in ("power_complete", "power_upper_bound_W", "untraced_power_W"):
@@ -126,14 +195,22 @@ def _plane(observation, bounds):
     return data
 
 
-def _projected(result, *, identity, scope, planes, history=None, frames=None, targets=(), groups=None,
-               model_issues=(), cache_key=None, recording=None):
+def _source_inputs(document):
+    """Include unsampled sources, their poses and emission settings without copying large pattern payloads."""
+    return sorted(({
+        "id": c["instance_id"], "pose": c.get("nominal_pose"), "model": c["source_model"].get("model_kind"),
+        "digest": digest(c),
+    } for c in document.get("components", ()) if c.get("source_model")), key=lambda row: row["id"])
+
+
+def _projected(result, *, document, identity, scope, planes, history=None, frames=None, groups=None,
+               model_issues=(), cache_key=None, recording=None, columns=True):
     selected = set(planes) if planes is not None else None
     capabilities = set(scope.get("executed", []))
     complete = bool(scope.get("complete"))
     bounds = complete or "plane_bounds" in capabilities
     observations = {
-        ob.observation_id: _plane(ob, bounds) for ob in result.observations
+        ob.observation_id: _plane(ob, bounds, columns) for ob in result.observations
         if selected is None or ob.observation_id in selected
     }
     ledger = None
@@ -142,8 +219,9 @@ def _projected(result, *, identity, scope, planes, history=None, frames=None, ta
     all_issues = [_dump(i) for i in result.issues]
     evidence = {
         "schema": SCHEMA, "identity": identity, "scope": scope, "cache_key": cache_key,
-        "planes": observations, "frames": frames or {}, "groups": groups or {},
-        "target_planes": sorted(set(targets)), "history": history, "recording": recording,
+        "planes": observations, "crossing_columns": columns, "frames": frames or {}, "groups": groups or {},
+        "target_planes": target_planes(document), "all_plane_ids": [ob.observation_id for ob in result.observations],
+        "source_inputs": _source_inputs(document), "history": history, "recording": recording,
         "ledger": ledger, "sources": [_dump(s) for s in result.sampled_sources],
         "issues": all_issues, "model_issues": [_dump(s) for s in model_issues or ()],
         "outcome": _dump(result.outcome),
@@ -157,14 +235,16 @@ def target_planes(document):
 
 
 def from_evaluation(evaluation, *, planes=None, frames=None, groups=None, cache_key=None, recording=None,
-                    input_key=None):
+                    input_key=None, columns=True):
     """Extract only what was actually computed. Does not complete the evaluation."""
+    document = _dump(evaluation.project)
+    canonical = physics_key(document)
     return _projected(
-        evaluation.result, identity={**evaluation.identity, "physics_key": input_key},
+        evaluation.result, document=document, identity={**evaluation.identity, "physics_key": input_key or canonical,
+                                                        "normalized_physics_key": canonical},
         scope=evaluation.describe_scope(), planes=planes, frames=frames, groups=groups,
         history=getattr(evaluation, "sample_history", None),
-        targets=[t.observation_id for t in evaluation.project.targets if getattr(t, "observation_id", None)],
-        model_issues=evaluation.model_scope_issues, cache_key=cache_key, recording=recording,
+        model_issues=evaluation.model_scope_issues, cache_key=cache_key, recording=recording, columns=columns,
     )
 
 
@@ -174,9 +254,14 @@ def from_run(directory, *, planes=None):
 
     loaded = load_run(directory, verify=True)
     document = _read(Path(directory) / "project.json")
+    try:
+        normalized = _normalized(document)
+    except (ImportError, ValueError, TypeError):
+        normalized = document
     return _projected(
-        loaded.result, identity={**loaded.identity(), "physics_key": physics_key(document)},
-        scope={"complete": True, "source": "verified_run"}, planes=planes, targets=target_planes(document),
+        loaded.result, document=normalized, identity={**loaded.identity(), "physics_key": physics_key(document),
+                                                     "normalized_physics_key": physics_key(normalized)},
+        scope={"complete": True, "source": "verified_run"}, planes=planes,
     )
 
 
@@ -207,6 +292,8 @@ def crossing_rows(evidence, plane_id) -> Iterable[dict[str, Any]]:
 
     A missing history is never an empty event list. Keep every native row if a recorder hit its cap.
     """
+    if not evidence.get("crossing_columns", True):
+        raise ValueError("snapshot did not retain individual crossing columns")
     plane = evidence["planes"][plane_id]
     frame = plane["frame"]
     extra = {}
@@ -247,6 +334,7 @@ def report_scope(evidence):
     return {
         "scope": {k: evidence["scope"][k] for k in visible if k in evidence["scope"]},
         "plane_ids": list(evidence["planes"]), "issue_counts": dict(issue_counts),
+        "crossing_columns": evidence.get("crossing_columns", True),
         "model_issues": evidence["model_issues"], "recording": evidence.get("recording"),
         "history_available": history is not None, "truncated": (history or {}).get("truncated", False),
         "engine_execution": (evidence.get("outcome") or {}).get("execution"),

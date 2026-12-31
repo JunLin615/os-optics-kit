@@ -159,6 +159,9 @@ def _condition(row, conditions):
     fields = row["report"].get("conditions", row.get("conditions"))
     if conditions is False or fields is None or fields == {}:
         return None
+    if conditions is None and row["report"].get("schema") == "os-optics-kit.observation-report/1" and (
+            fields.get("source_inputs") is None or (row["report"].get("identity") or {}).get("currentness") == "unverified"):
+        return None
     if conditions is not None:
         try:
             fields = [read(fields, path_parts(p)) for p in conditions]

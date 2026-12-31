@@ -8,7 +8,7 @@ from pathlib import Path
 from .. import _output, workflow_common as wc
 from .catalog import catalog, example
 from .evaluate import evaluate, plan
-from .evidence import SCHEMA
+from .evidence import SCHEMA, ensure_new, write_output
 
 
 def _parser():
@@ -20,9 +20,11 @@ def _parser():
         if file:
             p.add_argument("input", type=Path, help="input JSON document")
         p.add_argument("--out", type=Path, required=output, help="output file (otherwise stdout)")
+        p.add_argument("--overwrite", action="store_true", help="allow replacing an existing output file")
         return p
 
     add("catalog", "list the independent operations, evidence, cost and limits", file=False)
+    add("estimate", "estimate array size without allocating members or tracing light")
     add("source", "convert a uniform Lambertian surface and declared spectral response to emitted W")
     ex = add("example", "write an editable example request, without running it", file=False)
     ex.add_argument("name", choices=catalog()["examples"], nargs="?", default="layers")
@@ -82,12 +84,14 @@ def _guard_paths(args, document):
             for key in ("project", "artifact", "run"):
                 if isinstance(source.get(key), str):
                     protected.add(Path(source[key]).resolve())
-    for name in ("save", "map", "out"):
+    for name in ("cache_dir", "directory", "save", "map", "out"):
         target = getattr(args, name, None)
         if target is not None:
             target = target.resolve()
             if any(p == target or (p.is_dir() and p in target.parents) for p in protected):
-                raise ValueError(f"--{name} conflicts with an input or another output")
+                raise ValueError(f"--{name.replace('_', '-')} conflicts with an input or another output")
+            if name not in ("cache_dir", "directory") and not args.overwrite:
+                ensure_new(target)
             protected.add(target)
 
 
@@ -103,12 +107,17 @@ def _run(args):
         from .radiometry import lambertian_source
 
         return lambertian_source(**obj)
+    if action == "estimate":
+        from .arrays import array_estimate
+
+        return array_estimate(obj["array"])
     if action == "build":
         from .arrays import build_array
 
         model = build_array(obj["array"])
         if args.map:
-            wc.write_json_atomic(args.map, {k: v for k, v in model.items() if k != "project"})
+            content = wc.json_text({k: v for k, v in model.items() if k != "project"})
+            write_output(args.map, content.encode(), overwrite=args.overwrite)
         return model["project"]
     if action == "search":
         from .search import search
@@ -123,8 +132,7 @@ def _run(args):
 
         result = obj["checks"][args.check]["result"] if "checks" in obj else obj
         content = chart_png(result, args.layer, peak_W=args.peak)
-        with wc.atomic_output(args.out) as tmp:
-            Path(tmp).write_bytes(content)
+        write_output(args.out, content, overwrite=args.overwrite)
         return {"layer": args.layer, "bytes": len(content), "path": str(args.out)}
     if args.checks:
         obj["checks"] = args.checks
@@ -134,7 +142,7 @@ def _run(args):
         obj["mode"] = "read_only"
     if action == "plan":
         return plan(obj, cache_dir=args.cache_dir)
-    return evaluate(obj, cache_dir=args.cache_dir, save=args.save)
+    return evaluate(obj, cache_dir=args.cache_dir, save=args.save, overwrite=args.overwrite)
 
 
 def main(argv=None):
@@ -144,7 +152,7 @@ def main(argv=None):
             data = _run(args)
             code = 2 if args.action == "run" and data["execution"] in ("partial", "incomplete") else 0
             if args.out is not None and args.action != "png":
-                wc.write_json_atomic(args.out, data)
+                write_output(args.out, wc.json_text(data).encode(), overwrite=args.overwrite)
                 brief = {key: data[key] for key in ("execution", "source", "cost", "best", "would_trace") if key in data}
                 if args.action == "run":
                     brief["checks"] = {k: v.get("reason", v["status"]) for k, v in data["checks"].items()}

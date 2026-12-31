@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ._limits import Limits, Stopped
 from ._measure import Missing, decision, measure
-from ._plan import Input, normalize
-from .evidence import from_evaluation, report_scope, save_evidence
+from ._plan import _SAMPLED, Input, normalize
+from .evidence import compact, from_evaluation, report_scope, write_evidence
 
 
 def _failure(exc):
@@ -40,7 +41,7 @@ def _prepare(request, limits, cache_dir):
 
 
 def _allowed(data, limits):
-    limits.before_trace(data.estimate["samples"], exact=data.estimate["count_known"])
+    limits.before_trace(data.estimate["samples"], exact=data.estimate["count_known"], passes=data.estimate["trace_passes"])
 
 
 def plan(request: dict, *, cache_dir=None) -> dict:
@@ -58,12 +59,12 @@ def plan(request: dict, *, cache_dir=None) -> dict:
     return summary
 
 
-def _capture(data, limits, monitor):
+def _capture(data, limits, monitor, save):
+    _allowed(data, limits)
     from os_optics.local import EvaluationSession
 
-    _allowed(data, limits)
     policy = data.recording
-    args = {}
+    args: dict[str, Any] = {}
     if policy["detail"] != "none":
         try:
             from os_optics.local import SampleHistory
@@ -83,11 +84,15 @@ def _capture(data, limits, monitor):
     finally:
         if limits.cost["traces"]:
             # A cancelled trace still consumed the candidate's allowance. Never re-spend it on a later candidate.
-            limits.cost.update(samples=data.estimate["samples"], spectral_launches=data.estimate["spectral_launches"])
+            prefix = "excitation_" if limits.cost["traces"] < data.estimate["trace_passes"] else ""
+            limits.cost.update(samples=data.estimate[prefix + "samples"],
+                               spectral_launches=data.estimate[prefix + "spectral_launches"])
     stats = session.statistics()
-    limits.cost.update(executions=stats["executions"], traces=stats["executions"].get("beam_trace", 0),
+    limits.cost.update(executions=stats["executions"], traces=data.estimate["trace_passes"],
                        samples=data.estimate["samples"], spectral_launches=data.estimate["spectral_launches"])
-    data.evidence = from_evaluation(ev, planes=data.planes, frames=data.frames, groups=data.groups,
+    persist = (save is not None or data.cache_file) and limits.budget.get("max_storage_bytes", 1)
+    columns = bool(persist or data.memory_cache or any(c["kind"] in _SAMPLED for c in data.checks.values()))
+    data.evidence = from_evaluation(ev, planes=data.planes, frames=data.frames, groups=data.groups, columns=columns,
                                     cache_key=data.cache_key, recording=policy, input_key=data.input_key)
     data.currentness = "current"
     if data.evidence["identity"].get("catalog_version") is not None:
@@ -108,60 +113,97 @@ def _conditions(data):
     sampling = [{k: line[k] for k in ("source_id", "spectral_index", "seed", "sequence", "sample_count")
                  if k in line} for line in evidence["sources"]]
     choices = {name: {k: v for k, v in item.items() if k != "test"} for name, item in data.checks.items()}
+    board = data.frames.get("board")
+    board = board if isinstance(board, dict) else {}
+    mapping = {k: board[k] for k in ("center_mm", "normal", "u", "v") if k in board}
     return {"plane": ids[0] if len(ids) == 1 else ids, "frame": planes, "sources": sources,
-            "source_frame": data.frames.get("source"), "sampling": sampling, "measurements": choices}
+            "source_inputs": evidence.get("source_inputs"),
+            "source_frame": data.frames.get("source"), "reference_plane": mapping,
+            "sampling": sampling, "measurements": choices}
+
+
+def _applicability(kind, result, coverage, evidence):
+    """Distinguish completeness of a requested quantity from success of the numerical routine."""
+    if kind == "placement":
+        return "supported"
+    if coverage.get("power_out_of_scope") or result.get("quantity_state") == "OUT_OF_MODEL_SCOPE":
+        return "out_of_scope"
+    if coverage.get("unresolved_crossings"):
+        return "partial"
+    if kind == "power" and (result.get("bounds_issue") or result.get("quantity_state") not in ("KNOWN", "KNOWN_ZERO")):
+        return "partial"
+    if kind == "paths" and result["coverage"]["unknown_crossings"]:
+        return "partial"
+    if kind == "views" and any(v.get("main_issue") or v["status"] == "missing_geometry" for v in result["views"]):
+        return "partial"
+    if kind == "chart" and result["layer_scope"]["status"] in ("partial", "no_class_evidence"):
+        return "partial"
+    if kind in ("focus", "spot") and any(
+            field["target_status"] == "incomplete_mapping" or field["status"] != "ok" for field in result["fields"]):
+        return "partial"
+    execution = ((evidence or {}).get("outcome") or {}).get("execution", {})
+    if not execution.get("complete", True):
+        return "partial"
+    return "supported"
 
 
 def _answer(item, data, by_plane, limits):
     limits.check()
     limits.cost["operations"] += 1
     result, coverage = measure(item, data.evidence, data.frames, data.groups, by_plane)
-    applicability = "supported"
-    if coverage.get("power_out_of_scope"):
-        applicability = "out_of_scope"
-    elif item["kind"] == "paths" and result["coverage"]["unknown_crossings"]:
-        applicability = "partial"
-    elif item["kind"] != "placement" and data.evidence:
-        execution = (data.evidence.get("outcome") or {}).get("execution", {})
-        if not execution.get("complete", True):
-            applicability = "partial"
+    applicability = _applicability(item["kind"], result, coverage, data.evidence)
     verdict = decision(result, item.get("test"))
+    if item["kind"] == "power" and verdict["state"] in ("met", "missed"):
+        resolution = result.get("power_sampling_resolution_W")
+        test = item["test"]
+        if (resolution and test["path"] == "power_W"
+                and any(abs(verdict["value"] - test[k]) <= resolution for k in ("min", "max") if k in test)):
+            verdict = {"state": "undecided", "reason": "threshold within sampling resolution", "test": test}
     if verdict["state"] in ("met", "missed") and (
-            applicability != "supported" or data.currentness == "historical"):
+            applicability != "supported" or (item["kind"] != "placement" and
+                                               data.currentness in ("historical", "unverified"))):
         verdict = {"state": "undecided", "reason": "limited or historical evidence", "test": item["test"]}
     return {"status": "ok", "applicability": applicability, "result": result, "coverage": coverage,
             "decision": verdict}
 
 
-def _persist(data, limits, save):
+def _persist(data, limits, save, overwrite):
     destinations = []
     if save is not None:
         destinations.append(("artifact", Path(save)))
     if data.source == "evaluation" and data.cache_file is not None:
         destinations.append(("cache", data.cache_file))
     output = {}
+    content = None
     if data.source == "evaluation" and data.memory_cache and data.evidence:
         try:
             limits.check()
-            limits.cost["cache_bytes"] = data.memory_cache.store(data.cache_key, data.evidence)
+            if data.memory_cache.max_bytes != 0:
+                content = (compact(data.evidence) + "\n").encode()
+                limits.cost["cache_bytes"] = data.memory_cache.store(data.cache_key, data.evidence, content=content)
+            else:
+                limits.cost["cache_bytes"] = 0
         except (Stopped, MemoryError) as exc:
             data.notes.append(f"memory cache skipped: {exc}")
     for name, path in destinations:
         try:
             if data.evidence is None:
                 raise Missing("no trace evidence to store")
-            size = save_evidence(path, data.evidence, limits=limits)
+            if content is None:
+                limits.before_save(1)
+                content = (compact(data.evidence) + "\n").encode()
+            size = write_evidence(path, content, limits=limits, overwrite=overwrite or name == "cache")
             output[name] = {"status": "ok", "path": str(path), "bytes": size}
         except Exception as exc:
             output[name] = _failure(exc)
     return output
 
 
-def evaluate(request: dict, *, cache_dir=None, save=None, monitor=None, cancel=None) -> dict:
+def evaluate(request: dict, *, cache_dir=None, save=None, overwrite=False, monitor=None, cancel=None) -> dict:
     """Run only selected checks. Use mode=read_only to forbid tracing even on a cache miss.
 
     Geometry does not need an Engine. Supplying an artifact or run always measures the saved snapshot.
-    A live input is evaluated at most once for the union of the chosen scientific dependencies.
+    Live measurements share an evaluation. Derived emission can require a preceding excitation trace.
     """
     limits = Limits(request.get("budget", {}) if isinstance(request, dict) else {}, cancel)
     data = _prepare(request, limits, cache_dir)
@@ -176,7 +218,7 @@ def evaluate(request: dict, *, cache_dir=None, save=None, monitor=None, cancel=N
     failure = None
     if data.live:
         try:
-            _capture(data, limits, monitor)
+            _capture(data, limits, monitor, save)
         except Exception as exc:
             failure = _failure(exc)
     for name, item in data.checks.items():
@@ -185,7 +227,7 @@ def evaluate(request: dict, *, cache_dir=None, save=None, monitor=None, cancel=N
                 answers[name] = failure or _answer(item, data, by_plane, limits)
             except Exception as exc:
                 answers[name] = _failure(exc)
-    storage = _persist(data, limits, save)
+    storage = _persist(data, limits, save, overwrite)
     identity = dict((data.evidence or {}).get("identity", {}), currentness=data.currentness)
     if data.evidence:
         identity["evidence_digest"] = data.evidence["digest"]

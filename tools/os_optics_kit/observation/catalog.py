@@ -7,7 +7,7 @@ from copy import deepcopy
 
 def _operation(source, inputs, quantities, cost, limit, *, data="columns", accuracy=None):
     return dict(source=source, inputs=inputs, quantities=quantities, cost=cost, limits=limit, data=data,
-                new_trace="never" if data == "geometry" else "at most one shared evaluation with live inputs",
+                new_trace="never" if data == "geometry" else "shared evaluation, plus excitation for derived emitters",
                 accuracy=accuracy or "Check the admitted independent launches and the spatial or angular window.")
 
 
@@ -18,7 +18,8 @@ _OPERATIONS = {
         data="geometry", accuracy="Check signed normal, front, local axes and frame origin."),
     "power": _operation(
         "beam or sampled", "one registered plane", "native plane W, arrival and sample counts",
-        "read one Engine plane", "No path filter, image-quality decision or sum across planes.",
+        "read one Engine plane, optional bounds can add probe work",
+        "No path filter, image-quality decision or sum across planes. Uncomputed bounds leave total power open.",
         data="reading", accuracy="Use the reported value basis. Power bounds are optional."),
     "ledger": _operation(
         "beam or sampled", "power_ledger", "input, sinks and residual in W",
