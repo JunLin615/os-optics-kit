@@ -164,6 +164,15 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
             page.wait_for_function("() => window.__live.stage.model.tracedGroups.filter(g => g.on).length === 1")
             assert page.inner_text(".receiver-records") == readings
             assert page.evaluate("() => window.__live.stage.model.spots.length") == observed["recorded"]
+
+            # The tilted monitor extends 14 mm from its origin in the negative V direction.
+            def clearance():
+                return page.evaluate("""() => {
+                  const st = window.__live.stage, r = st.model.image;
+                  const bottom = r.center.clone().addScaledVector(r.center.clone().fromArray(r.reading.v_axis), -14);
+                  return document.getElementById('hist').getBoundingClientRect().top - st.toScreen(bottom).y;
+                }""")
+
             for button, sign in (("face", 1), ("back", -1), ("face", 1)):
                 page.click("#receiver-" + button)
                 assert page.evaluate("() => window.__live.director.held")
@@ -176,6 +185,19 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
                 }""")
                 assert facing == pytest.approx(sign, abs=1e-9) and up == pytest.approx(1, abs=1e-9)
                 assert page.inner_text(".receiver-records") == readings
+                assert clearance() == pytest.approx(8, abs=0.05)
+            # A hidden history strip or one already clear of the plane leaves its original scale alone.
+            history = page.locator("#hist")
+            history.evaluate("e => e.style.visibility = 'hidden'")
+            page.click("#receiver-face")
+            clipped = clearance()
+            assert clipped < 0
+            history.evaluate("""(e, dy) => {
+              e.style.visibility = ''; e.style.transform = 'translateY(' + dy + 'px)';
+            }""", 4 - clipped)
+            page.click("#receiver-back")
+            assert clearance() == pytest.approx(4, abs=0.05)
+            history.evaluate("e => e.style.transform = ''")
             assert page.inner_text("#receiver-back") == "View back"
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_function("() => document.documentElement.lang === 'zh-CN'")

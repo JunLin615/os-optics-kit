@@ -2511,7 +2511,19 @@
     if (r.reading.v_axis) cam.up.fromArray(r.reading.v_axis).normalize();
     var offset = r.min.clone().lerp(r.max, 0.5).distanceTo(r.center);
     var span = Math.max(r.size.length() + 2 * offset, 1e-3);
-    var distance = Math.max(2 * cam.near, 0.62 * span / (Math.tan(cam.fov * Math.PI / 360) * Math.min(1, cam.aspect)));
+    var tan = Math.tan(cam.fov * Math.PI / 360);
+    var distance = Math.max(2 * cam.near, 0.62 * span / (tan * Math.min(1, cam.aspect)));
+    // Only these two commands fit the lower edge above the presentation's history
+    // strip. Leave an unobstructed view and subsequent manual zoom alone.
+    var hist = $('hist');
+    if (!workspaceOn && r.reading.v_axis && hist && !hist.hidden) {
+      var bar = hist.getBoundingClientRect(), style = getComputedStyle(hist);
+      if (bar.height && bar.width && style.visibility === 'visible' && +style.opacity > 0) {
+        var view = stage.measure(), room = bar.top - view.top - view.height / 2;
+        var down = m.planeExtent(cam.up.clone().negate()) * view.height / (2 * distance * tan);
+        if (room > 8 && down > room) distance *= down / (room - 8);
+      }
+    }
     camDir.setHeld(true);
     controls.target.copy(r.center);
     cam.position.copy(r.center).addScaledVector(n, distance);

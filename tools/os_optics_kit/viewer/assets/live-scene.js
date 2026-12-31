@@ -2773,6 +2773,18 @@
     return true;
   };
 
+  // The actual aperture can be tilted or offset. Measure its reach from the
+  // observation origin along a unit vector in the plane, including virtual outlines.
+  Model.prototype.planeExtent = function (direction) {
+    var r = this.image;
+    if (!r || !r.face) return 0;
+    var points = b64(r.face.positions, Float32Array), q = new T.Vector3(), extent = 0;
+    for (var i = 0; i < points.length; i += 3) {
+      extent = Math.max(extent, q.fromArray(points, i).sub(r.center).dot(direction));
+    }
+    return extent;
+  };
+
   Model.prototype.markReceiver = function () {
     var receiver = this.planeId != null && this.image;
     var face = receiver && receiver.face;
