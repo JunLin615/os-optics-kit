@@ -2500,7 +2500,11 @@
     // design origin even if the displayed spot cue is elsewhere.
     var r = m.image, cam = stage.camera, n = r.normal.clone();
     if (cam.position.clone().sub(r.center).dot(n) < 0) n.negate();
-    var span = Math.max(r.size.length(), 1e-3);
+    // Keep +V at the top even when the normal is parallel to the bench's lifting
+    // direction. An offset aperture can extend farther from the origin than its span.
+    if (r.reading.v_axis) cam.up.fromArray(r.reading.v_axis).normalize();
+    var offset = r.min.clone().lerp(r.max, 0.5).distanceTo(r.center);
+    var span = Math.max(r.size.length() + 2 * offset, 1e-3);
     var distance = Math.max(2 * cam.near, 0.62 * span / (Math.tan(cam.fov * Math.PI / 360) * Math.min(1, cam.aspect)));
     camDir.setHeld(true);
     controls.target.copy(r.center);

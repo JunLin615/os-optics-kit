@@ -113,6 +113,12 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
             page.click("#receiver-face")
             assert page.evaluate("() => window.__live.director.held")
             assert page.evaluate("() => window.__live.orbit.target.toArray()") == observed["origin"]
+            facing, up = page.evaluate("""() => {
+              const {camera,model} = window.__live.stage, r = model.image;
+              const eye = camera.position.clone().sub(r.center).normalize();
+              return [Math.abs(eye.dot(r.normal)), camera.up.dot(r.center.clone().fromArray(r.reading.v_axis))];
+            }""")
+            assert facing == pytest.approx(1, abs=1e-9) and up == pytest.approx(1, abs=1e-9)
             page.evaluate("() => window.OSOPrefs.locale.set('zh-CN')")
             page.wait_for_function("() => document.documentElement.lang === 'zh-CN'")
             assert "功率目标" in page.inner_text(".f-unit")

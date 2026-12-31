@@ -964,12 +964,16 @@
       face.addEventListener('click', function () { ctx.facePlane(m); });
       head.appendChild(face);
     }
-    root.appendChild(head);
+    if (r) root.appendChild(head);
     var select = el('select');
     select.id = 'receiver-id';
+    if (!r) select.setAttribute('aria-label', LT('Observation plane'));
     if (m.receivers.length > 1) {
-      option(select, '', m.autoPlane ? LT('Auto · {id}', { id: m.autoPlane.part.id }) :
-        LT('Overview · {n} planes', { n: m.receivers.length }));
+      var targets = m.receivers.filter(function (p) { return p.target; });
+      var overview = LT('Overview · {n} planes', { n: m.receivers.length });
+      if (!m.autoPlane && targets.length) overview += ' · ' + LT('{n} target planes', { n: targets.length }) +
+        ' · ' + targets.map(function (p) { return p.part.id; }).join(', ');
+      option(select, '', m.autoPlane ? LT('Auto · {id}', { id: m.autoPlane.part.id }) : overview);
     }
     m.receivers.forEach(function (p) {
       option(select, p.part.id, p.part.id + ' · ' + (p.target ? LT('Declared target') : receiverKind(p)));
@@ -983,10 +987,7 @@
     function line(text, cls) { root.appendChild(el('div', cls || 'receiver-note', text)); }
     if (m.unavailablePlane) line(LT('Plane {id} unavailable in this scene', { id: m.unavailablePlane }));
     if (!r) {
-      var targets = m.receivers.filter(function (p) { return p.target; });
-      if (targets.length) line(LT('{n} target planes', { n: targets.length }) + ' · ' +
-        targets.map(function (p) { return p.part.id; }).join(', '));
-      line(LT('Choose a plane to locate its preview markers.'));
+      select.title += ' · ' + LT('Choose a plane to locate its preview markers.');
       if (focus === select.id) select.focus({ preventScroll: true });
       return;
     }
@@ -2692,7 +2693,7 @@
 
   // a language switch: the labels built once are relabelled, the cached renders are drawn again on the next frame
   Panels.prototype.relabel = function () {
-    var self = this;
+    var self = this, t = this.ctx.now(), fid = this.ctx.featuredId();
     this.renderNums();   // translated status and scope in the title and accessible name
     Object.keys(this.numLabel || {}).forEach(function (k) {
       var lab = self.numLabel[k];
@@ -2704,6 +2705,7 @@
     Object.keys(this.seatEls).forEach(function (k) {
       var S = self.seatEls[k], rows = S && S.rows ? S.rows : {};
       Object.keys(rows).forEach(function (r) { rows[r].key = ''; });
+      if (S && !S.hidden) self.renderSeat(S, t, fid);
     });
     this.feat.key = '';
     this.recentKey = '';

@@ -440,7 +440,8 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   initial ID with `?observation_id=out` or `&observation_id=out` after other query parameters. A single
   observation without sampled-light data shows these controls only when requested by ID. Manual choices
   stay with that case in the page while the ID exists. **Hide other planes** changes the drawing alone.
-  **Face plane** holds a normal view at the plane's design origin. Release **Hold view** to resume.
+  **Face plane** holds a normal view at the plane's design origin, with local +V up when the axis
+  is available. Release **Hold view** to resume.
   Select a deferred plane to see its reference outline even without a result.
 - **Reading a receiver.** The score covers the run's declared targets. When every target is power, the
   neutral count says how many power targets were met. Image quality and stray light need separate evidence.
