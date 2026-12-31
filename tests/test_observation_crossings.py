@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from os_optics_kit.observation.paths import crossing_stats
+from os_optics_kit.observation.paths import crossing_stats, path_metrics
 
 
 def test_spectrum_reuses_launch_positions_and_includes_weights_once():
@@ -70,3 +70,27 @@ def test_refuse_double_counted_monitors_and_duplicate_native_records():
         crossing_stats([row, row.copy()])
     with pytest.raises(ValueError, match="too large"):
         crossing_stats([dict(power_W=1e308)] * 2)
+
+
+@pytest.mark.parametrize("field", ["engine_input_hash", "trace_hash"])
+@pytest.mark.parametrize("stats", [crossing_stats, path_metrics])
+def test_incompatible_snapshots_cannot_be_combined_even_on_disjoint_row_indices(stats, field):
+    rows = [dict(observation_id="screen", source_id="src", sample_index=i, spectral_index=0, row_index=i,
+                 power_W=1 / 16, engine_input_hash="same design", trace_hash="same trace") for i in range(16)]
+    # A legacy first row or gap in the middle cannot hide two distinct known identities.
+    del rows[0][field]
+    rows[6][field] = ""
+    rows[7][field] = None
+    combined = stats(rows)
+    assert combined.get("total", combined)["power_W"] == 1
+    for row in rows[8:]:
+        row[field] = "different snapshot"
+    with pytest.raises(ValueError, match=field):
+        stats(rows)
+
+
+def test_legacy_identities_are_optional_and_fields_remain_independent():
+    rows = [dict(power_W=0.1), dict(power_W=0.2, engine_input_hash="design"),
+            dict(power_W=0.3, trace_hash="trace"), dict(power_W=0.4, engine_input_hash=None)]
+    assert crossing_stats(rows)["power_W"] == 1
+    assert path_metrics(rows)["total"] == crossing_stats(rows)

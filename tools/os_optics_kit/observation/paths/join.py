@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 
 from ..._path_records import index, text
-from .statistics import source_key
+from .statistics import TRACE_FIELDS, source_key
 
 
 def _index(rows: Sequence[dict], *, group: bool) -> tuple[str | None, dict[tuple, list[int]], list[str | None]]:
@@ -42,9 +42,12 @@ def _branches(rows: Sequence[dict], indices: list[int]) -> dict[str | None, list
 
 
 def _conflict(left: dict, right: dict, assumed: bool) -> str | None:
-    for name in ("engine_input_hash", "trace_hash", "wavelength_nm", "origin_mm", "launch_direction", "launch_power_W"):
+    for name in TRACE_FIELDS:
+        if left.get(name) and right.get(name) and left[name] != right[name]:
+            return "different_trace"
+    for name in ("wavelength_nm", "origin_mm", "launch_direction", "launch_power_W"):
         if left.get(name) is not None and right.get(name) is not None and left[name] != right[name]:
-            return "different_trace" if name.endswith("_hash") else "inconsistent_launch"
+            return "inconsistent_launch"
     if assumed and any(r.get("parent_path_id") is not None and r.get("scatter_surface_id") is None
                        for r in (left, right)):
         return "branch_conflict"
@@ -174,6 +177,12 @@ def _linked(left: Sequence[dict], right: Sequence[dict], history: dict | Sequenc
             continue
         j, hops, ar[i] = _chain(key, table, targets)
         if j is not None:
+            # A raw crossing table may omit identities carried by both selected endpoints.
+            if reason := _conflict(left[i], right[j], False):
+                ar[i] = reason
+                if br[j] == "not_linked":
+                    br[j] = reason
+                continue
             br[j] = None
             matches.append(dict(left=i, right=j, basis="preceding", hops=hops))
 

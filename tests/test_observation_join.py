@@ -187,3 +187,37 @@ def test_sibling_and_nonchronological_same_plane_references_remain_unresolved():
     future = visit("gate", 1)
     bad = visit("gate", 0, ("gate", 1), crossing_index=1, previous_row_index=1)
     assert join_paths([bad], [future], history=[bad, future])["unmatched_left"][0]["reason"] == "inconsistent_order"
+
+
+@pytest.mark.parametrize("field", ["engine_input_hash", "trace_hash"])
+@pytest.mark.parametrize("shape", ["raw", "wrapped", "full"])
+def test_selected_endpoints_must_agree_even_if_history_rows_do_not_have_hashes(field, shape):
+    gate = [visit("gate", i, sample_index=i) for i in range(16)]
+    image = [visit("image", i, ("gate", i), sample_index=i) for i in range(16)]
+    raw = gate + image
+    identity = {"engine_input_hash": "design", "trace_hash": "trace"}
+    history = {"raw": raw, "wrapped": {"crossings": raw}, "full": {**identity, "crossings": raw}}[shape]
+    earlier = [r | identity for r in gate]
+    same = [r | identity for r in image]
+    mixed = [r | {field: "different"} for r in same]
+    assert len(join_paths(same, earlier, history=history)["matches"]) == 16
+    assert len(join_paths(image, earlier, history=history)["matches"]) == 16
+    rejected = join_paths(mixed, earlier, history=history)
+    assert not rejected["matches"]
+    assert rejected["unmatched_left"] == [
+        dict(index=i, reason="different_trace", status="unresolved") for i in range(16)]
+    assert len(rejected["unmatched_right"]) == 16
+
+
+@pytest.mark.parametrize("reversed_left", [False, True])
+def test_rejected_endpoint_does_not_disqualify_a_shared_ancestor_from_a_valid_match(reversed_left):
+    gate = visit("gate", 0)
+    a = visit("image", 0, ("gate", 0), path_id="a")
+    b = visit("image", 1, ("gate", 0), path_id="b")
+    left = [dict(a, trace_hash="t"), dict(b, trace_hash="different")]
+    if reversed_left:
+        left.reverse()
+    report = join_paths(left, [dict(gate, trace_hash="t")], history=[gate, a, b])
+    assert report["matches"] == [dict(left=int(reversed_left), right=0, basis="preceding", hops=1)]
+    assert not report["unmatched_right"]
+    assert report["unmatched_left"] == [dict(index=int(not reversed_left), status="unresolved", reason="different_trace")]

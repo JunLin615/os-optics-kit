@@ -8,6 +8,8 @@ import math
 
 from ..._path_records import index, number, text
 
+TRACE_FIELDS = ("engine_input_hash", "trace_hash")
+
 
 def source_key(row: dict) -> str | tuple | None:
     """Identify one sampled emission process, independent of downstream branches.
@@ -32,7 +34,8 @@ def crossing_stats(rows: Sequence[dict]) -> dict:
 
     Use the Engine's spectral and branch weights as recorded. Launch samples are shared between spectral
     lines, and one branch can cross a receiver more than once. Missing identities leave the corresponding
-    count unknown. The Kish effective sample count measures power concentration across launch identities.
+    count unknown. Each supplied snapshot identifier must agree across all rows that carry it.
+    The Kish effective sample count measures power concentration across launch identities.
     It is neither a convergence test nor evidence of independent random draws.
     """
     sample_watts: dict[tuple[str | tuple, int], float] = defaultdict(float)
@@ -41,6 +44,7 @@ def crossing_stats(rows: Sequence[dict]) -> dict:
     samples_known = branches_known = True
     watts = []
     plane = None
+    snapshot: dict[str, str] = {}
     for i, row in enumerate(rows):
         if not isinstance(row, dict):
             raise ValueError("expected one object per crossing")
@@ -48,6 +52,10 @@ def crossing_stats(rows: Sequence[dict]) -> dict:
             plane = row.get("observation_id")
         if row.get("observation_id") != plane:
             raise ValueError("select a single observation_id before adding crossing powers")
+        for field in TRACE_FIELDS:
+            value = row.get(field)
+            if value and snapshot.setdefault(field, value) != value:
+                raise ValueError(f"conflicting {field} values, select crossings from a single trace")
         try:
             power = number(row.get("power_W"))
         except (ValueError, OverflowError) as exc:
