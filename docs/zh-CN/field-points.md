@@ -114,8 +114,9 @@ os-optics-kit field-points objective.json --source SRC --plane sensor --out tabl
   没有沿轴上主光线经过的表面到达像面，求解会退向上一个能到达的值。所求像高超出视场时求解到此为止：
   `reason` 给出主光线丢失的原因（`NO_ARRIVAL`、`CHIEF_RAY_PATH_DIFFERS`），`message` 给出达到的最大
   像高及其角度或物高。轴上视场点总会被追迹（请求中的零值，或 `FP_AXIS`）。
-- **像面孔径**：瞄准时临时放大像面的有效区域，以读到每个落点；评估用 Project 保留声明的孔径，只有
-  当某个视场点落在其外时才放大（位姿不变，`plane.widened`）。`within_declared_aperture` 逐点说明
+- **像面孔径**。省略孔径或设为 `null` 时，瞄准和评估中的像面均无边界。报告中的两个孔径字段均为
+  `null`，所有落点都在有效区域内。对于有界像面，瞄准时临时放大有效区域。评估用 Project 仅在需要
+  容纳视场点时才放大孔径（位姿不变，`plane.widened`）。`within_declared_aperture` 逐点说明
   声明的像面是否容纳该点。
 - **追迹预算**：输入的计算预算是按它自己的光源设定的。当视场点的主光线路径需要更多时，评估用 Project
   把 `max_paths` 和 `max_trace_steps` 提高到所需的两倍（`derivation.compute_budget`），使 Engine 在追迹

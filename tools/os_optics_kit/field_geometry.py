@@ -437,8 +437,10 @@ def axial_focus(samples: Sequence[tuple[float, float, float, float, float]]) -> 
 
 # ------------------------------------------------------------------------------------------ apertures
 
-def inside_aperture(aperture: dict, uv: Sequence[float]) -> bool:
-    """Whether a point (u, v, mm) of an observation plane lies in its declared active area."""
+def inside_aperture(aperture: dict | None, uv: Sequence[float]) -> bool:
+    """Whether a hit lies in the active area. None or an empty helper mapping means an unbounded plane."""
+    if aperture is None or aperture == {}:
+        return True
     cu, cv = (aperture.get("center_offset_mm") or [0.0, 0.0])[:2]
     du, dv = float(uv[0]) - float(cu), float(uv[1]) - float(cv)
     if aperture.get("shape") == "rectangle":
@@ -452,10 +454,12 @@ WIDEN_PUPIL_RADII = 3.0
 WIDEN_MARGIN = 1.05
 
 
-def widened_aperture(aperture: dict, footprints: Sequence[tuple[Sequence[float], float]]) -> dict | None:
+def widened_aperture(aperture: dict | None, footprints: Sequence[tuple[Sequence[float], float]]) -> dict | None:
     """The declared aperture grown (same shape, centre and pose) to hold every ``(uv_mm, pupil_rms_radius_mm)``
     footprint with WIDEN_PUPIL_RADII pupil radii and a WIDEN_MARGIN margin, and without a central obstruction that a
     chief ray falls into; None when the declared aperture already holds every footprint."""
+    if aperture is None or aperture == {}:
+        return None
     cu, cv = (aperture.get("center_offset_mm") or [0.0, 0.0])[:2]
     reach = [(abs(float(uv[0]) - float(cu)), abs(float(uv[1]) - float(cv)), WIDEN_PUPIL_RADII * max(0.0, float(rms)))
              for uv, rms in footprints]

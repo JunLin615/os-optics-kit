@@ -169,6 +169,14 @@ class GeometryTests(unittest.TestCase):
         self.assertAlmostEqual(fg.paraxial_image_distance(beyond), -10.0, places=9)  # the image lies before the plane
         self.assertIsNone(fg.paraxial_image_distance(fg.object_to_plane(thin, 100.0, 200.0)))  # image at infinity
 
+    def test_an_unbounded_plane_never_needs_a_working_or_wider_aperture(self):
+        hit = [2 * fp.WORKING_APERTURE_MM, -3 * fp.WORKING_APERTURE_MM]
+        for aperture in (None, {}):
+            with self.subTest(aperture=aperture):
+                self.assertTrue(fg.inside_aperture(aperture, hit))
+                self.assertIsNone(fg.widened_aperture(aperture, [(hit, 1.0)]))
+                self.assertIsNone(fp._working_aperture(aperture))
+
     def test_the_plane_aperture_is_widened_only_when_a_field_point_falls_outside(self):
         circle = {"shape": "circle", "radius_mm": 10.0, "center_offset_mm": [0.0, 0.0], "obstruction_radius_mm": 0.0}
         self.assertTrue(fg.inside_aperture(circle, [6.0, 8.0]))
