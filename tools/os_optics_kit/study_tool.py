@@ -164,6 +164,7 @@ def compact_generic(summary, limit=TOP_ROWS):
     rows = [{k: row.get(k) for k in keep if row.get(k) is not None or k in ("run_dir", "execution_outcome")}
             for row in summary["rows"][:limit]]
     return {"status": summary["status"], "kind": summary["kind"], "counts": summary["counts"],
+            **opts.scope_brief(summary),
             **({"no_result": summary["no_result"]} if "no_result" in summary else {}),
             "states": summary["states"], **_sample_diagnostics(summary["rows"]),
             "samples_with_warnings": wc.warning_summary(summary["rows"]),
@@ -177,6 +178,7 @@ def plan_candidates(projects, study_dir, *, targets=None, overwrite=False, resum
                     evaluator="run_project", keep_runs=None):
     """Plan one sample per Project (``[(label, document, file)]`` or paths), in the given order; ``evaluator`` /
     ``keep_runs``: the evaluator mode and keep rule the study records (``sweep_parameters.plan_sweep``)."""
+    outputs = opts.session_outputs(outputs, evaluator, study_dir, resume and not overwrite)
     items = []
     for item in projects:
         if isinstance(item, (str, Path)):
@@ -221,7 +223,7 @@ def run_candidates(projects, study_dir, *, targets=None, overwrite=False, worker
     """Plan, execute and aggregate a candidate study; returns the summary (or the PLANNED / CANCELLED document).
     ``evaluator`` and ``keep_runs`` as in ``sweep_parameters.run_sweep`` (a candidate study has no best sample:
     ``keep_runs="best"`` is refused)."""
-    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume, outputs=outputs)
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume, best=False)
     study_dir = plan_candidates(projects, study_dir, targets=targets, overwrite=overwrite, resume=resume,
                                 outputs=outputs, evaluator=mode, keep_runs=keep_rule)
@@ -295,6 +297,7 @@ def status(study_dir, events=8):
     described = {"status": "DESCRIBED", "kind": study.get("kind"), "samples": len(entries),
                  "progress": reached.get("state"), "next": None if running else reached.get("next"),
                  **({"evaluator": recorded} if recorded is not None else {}),
+                 **({"session_scope": study["session_scope"]} if "session_scope" in study else {}),
                  "execution": execution, "owner": owner if running else None, "states": states, "outcomes": outcomes,
                  "by_execution": by_execution, **diagnostics,
                  "without_record": wc.bounded(missing, TOP_ROWS),

@@ -352,6 +352,8 @@ os-optics-kit sweep sweep.json --base project.json --out study --evaluator sessi
 os-optics project verify study/samples/s0002/run      # 最佳样本保留的运行
 ```
 
+下文先说明默认会话行为。若要控制额外计算量，可[限制自动扩算](#限制自动扩算)。
+
 - **计算什么。** 输出 `requirements` 和 `solid_check`（设计声明了功率额定值时再加 `surface_exposures`）：各目标的
   数值与评定、模型适用范围以及光学实体检查。引擎报告为 `CAPABILITY_NOT_COMPUTED` 的目标会让同一次评估先扩展
   `plane_bounds`，再扩展为全部计算（`complete`）；记录在 `evaluation.extended` 中列出这些扩展。其余能力都不计算：
@@ -388,6 +390,34 @@ os-optics project verify study/samples/s0002/run      # 最佳样本保留的运
 `disagree`、`failed`）。续跑时会重新检查保留的运行：不再通过校验或不是记录所指的运行会重新生成（日志中为
 `kept_run_replaced`），通过的保留（`kept_run_reused`），更窄的规则会删除不再选中的运行。`run_project` 自己
 写出每个运行：它只接受 `--keep-runs all`（否则为 `BAD_ARGUMENT`）。
+
+### 限制自动扩算
+
+在规划命令中指定 `--session-scope` 即可使用会话评估器，并限制目标出现 `CAPABILITY_NOT_COMPUTED` 时
+允许追加的计算。下面的 `study candidates` 示例只计算研究所需的项目。
+
+```bash
+os-optics-kit study candidates project.json --out quick-study --session-scope minimal
+```
+
+| 范围 | 目标尚无结论时允许追加的计算 |
+| --- | --- |
+| `minimal` | 保留当前结果和未决目标，不再扩算。 |
+| `plane_bounds` | 允许计算平面功率边界，包括功率账目和未追迹光探测。 |
+| `complete` | 允许先补算平面功率边界，仍有必要时才补成完整评估。 |
+
+Python 可向研究执行函数传入 `outputs={"session_scope": "minimal"}`，或将此参数传给 `make_request`
+再调用 `run_session`。各范围都保留研究的所有声明目标及其依赖，包括可能用于目标函数和约束的列，
+也保留实体检查和有额定功率时的表面暴露分析。目标指标本身可能已要求计算 `plane_bounds`。
+时间和内存限制依然有效。显式指定任一范围后，实体无效时直接返回此次评估的结构化错误。
+另行指定的 `--keep-runs` 仍可生成完整运行。
+
+样本的 `evaluation` 列出所选范围、涉及的能力、追加的计算和未计算的能力。
+每次完成评估或扩算后，`evaluation.steps` 会分别列出本次执行的计算和复用的结果。
+`unresolved_targets` 列出仍因缺少计算而未决的目标。执行完成的样本也可能得到 `UNKNOWN`，
+完整运行补齐证据后可能给出不同结论。摘要列出这些未决目标 ID 的并集。
+`study run` 直接使用保存的请求。带 `--resume` 的规划命令省略范围时沿用之前的选择。
+更改范围会更新相关请求的哈希并重新计算这些样本。
 
 在一台共享的 Linux 服务器上测量（16 个逻辑 CPU，同时运行着其他任务：给出 1 分钟平均负载），os-optics 0.15.0，
 目录发布版 2026-10-28.1。扩束器扫描（12 个样本，`cases/beam-expander/studies/beam_expander_l2_sweep.json`，

@@ -402,6 +402,9 @@ os-optics-kit sweep sweep.json --base project.json --out study --evaluator sessi
 os-optics project verify study/samples/s0002/run      # the kept run of the best sample
 ```
 
+The following describes the default session behavior. To limit the extra work, see
+[automatic extension limits](#automatic-extension-limits).
+
 - **What is computed.** The outputs `requirements` and `solid_check` (and `surface_exposures` for a design that
   states a power rating): the targets' values and assessments, the model scope and the optical-solid check. A
   target that the Engine reports `CAPABILITY_NOT_COMPUTED` extends the same evaluation with `plane_bounds`, then
@@ -446,6 +449,35 @@ the first `differences`, `seconds`; `state` `FAILED` with the `error` when the r
 no longer verifies or is not the one its record names is made again (`kept_run_replaced` in the journal), one that
 does is kept (`kept_run_reused`), and a narrower rule removes the runs it no longer chooses. `run_project` writes
 every run itself: it accepts only `--keep-runs all` (`BAD_ARGUMENT` otherwise).
+
+### Automatic extension limits
+
+To control how far a study goes when a target reports `CAPABILITY_NOT_COMPUTED`, set `--session-scope` on the
+planning command. This selects the session evaluator. For example, `study candidates` can compare designs with
+no optional extensions.
+
+```bash
+os-optics-kit study candidates project.json --out quick-study --session-scope minimal
+```
+
+| Scope | Allowed automatic work for an undecided target |
+| --- | --- |
+| `minimal` | Stop at the study's required outputs and retain the undecided target. |
+| `plane_bounds` | Allow bounds on plane power, including the power ledger and probes for untraced light. |
+| `complete` | Allow those bounds and, only if needed, complete evaluation. |
+
+In Python, pass `outputs={"session_scope": "minimal"}` to the study runner or to `make_request` for use with
+`run_session`. Each policy retains all declared targets (including potential objective and constraint columns),
+their dependencies, the solid check and any rated exposures. A target's own metric may already require
+`plane_bounds`. Time and memory limits still apply. With any explicit policy an invalid solid returns its
+structured findings directly from the evaluation. Separate `--keep-runs` requests can still generate full runs.
+
+A sample's `evaluation` lists the policy, capabilities, actual extensions and capabilities left out.
+For each completed evaluation or extension, `evaluation.steps` separates the work executed from products reused.
+`unresolved_targets` names targets still missing a computation. A completed sample can therefore have an
+`UNKNOWN` outcome and a complete run may settle it differently. The summary lists the union of those target IDs.
+`study run` uses the saved requests. Planning again with `--resume` inherits the scope when omitted. Changing
+the scope changes each affected request hash, so those samples run again.
 
 Measured on a shared Linux server (16 logical CPUs, other jobs running: the 1-minute load average is given) with
 os-optics 0.15.0 and catalog release 2026-10-28.1. The beam-expander sweep (12 samples,
