@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 from ...geometry3d import add, axis_angle, cross, dot, frame, norm, qmul, rotate, scale, sub, unit
+from ..imaging import mirror_point
 
 Record = dict[str, Any]
 Vec = Sequence[float]
@@ -90,12 +91,6 @@ def _describe(center: Vec, rotation: Vec, size: Vec | None) -> Record:
         w, h = plane["size_mm"] = pair(size, "size_mm")
         plane["corners_mm"] = [add(center, add(scale(u, i * w / 2), scale(v, j * h / 2))) for i, j in _CORNER_SIGNS]
     return plane
-
-
-def mirror_point(point_mm: Vec, board: Record) -> list[float]:
-    """Reflect one laboratory point about the infinite geometric reference plane of a board."""
-    p = vector(point_mm, "point_mm")
-    return add(board["center_mm"], _reflect(sub(p, board["center_mm"]), unit(board["normal"])))
 
 
 def _reflect(direction: Vec, normal: Vec) -> list[float]:
