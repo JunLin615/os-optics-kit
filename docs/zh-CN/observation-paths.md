@@ -172,8 +172,40 @@ assert report["matches"] == [{"left": 0, "right": 0, "basis": "path_id"}]
 assert not report["unmatched_left"] and not report["unmatched_right"]
 ```
 
-连接要求发射源、样本索引、谱线索引和分支 ID 相同。不同分支保持独立，包括父支和子支。
+默认连接要求发射源、样本索引、谱线索引和分支 ID 相同。不同分支保持独立，包括父支和子支。
 没有唯一对应关系的穿越会保留为未匹配。旧记录若缺少分支 ID，需要其他证据证明该发射样本在该谱线上
 只可能有一个分支。此时可显式指定 `assume_unbranched=True`。这种连接仍要求两边的记录均唯一，
 并会标注 `basis="assumed_unbranched"`。仅看到一行记录不足以证实不分支假设。连接本身不能推断
 缺失的物理交互、方向翻转或到达顺序。
+
+### 沿分光前的路径回查
+
+若要判断某次穿越前经过了哪里，通过 `history=` 传入引擎采样历史或其**未筛选**的 `crossings` 列表。
+以 `crossings` 或 `events` 级别记录至少两个面，确认历史中包含要查询的两个监视面。
+左侧传入下游交点，右侧传入有资格作为前驱的交点。是否要求落在有效区（`on_area`）、
+计入读数（`counted`）或位于某窗口，由调用方显式选择。
+
+```python
+from os_optics_kit.observation.paths import join_paths
+
+source = dict(source_id="lamp", spectral_index=0, sample_index=7, row_index=0)
+gate = dict(source, observation_id="gate", path_id="parent", parent_path_id=None, counted=True,
+            preceding_observation_id=None, preceding_row_index=None)
+monitor = dict(source, observation_id="watch", path_id="parent", parent_path_id=None, counted=False,
+               preceding_observation_id="gate", preceding_row_index=0)
+image = dict(source, observation_id="image", path_id="child", parent_path_id="parent", counted=True,
+             preceding_observation_id="watch", preceding_row_index=0)
+history = {"crossings": [gate, monitor, image]}
+accepted = [r for r in history["crossings"] if r["observation_id"] == "gate" and r["counted"]]
+result = join_paths([image], accepted, history=history)
+assert result["matches"] == [{"left": 0, "right": 0, "basis": "preceding", "hops": 2}]
+```
+
+每条左侧交点按同源、同谱线、同发射样本的 `preceding_observation_id` 与 `preceding_row_index`
+回查至最近的已选右侧祖先。完整表中需要保留未计入读数的交点和中间穿越。`hops` 是沿途经过的
+前驱链接数，包含重复穿越。同一父支可对应多个子支。合计上游功率时请先对右侧索引去重。
+
+前驱链完整但未找到已选祖先时，未配对记录标为 `status="unmatched"`。证据不足时标为
+`status="unresolved"`，例如行记录缺失、身份冲突、再入顺序有矛盾或存在循环引用。
+缺失的前驱不会自动用无分支假设补全。这两种状态均无法证明射线绕过了实体孔口。
+索引占用随所给交点数增加，每次回查沿该交点的已记录历史进行。

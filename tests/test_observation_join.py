@@ -74,3 +74,116 @@ def test_multiple_planes_and_non_boolean_assumption_refused_locally():
         join_paths([crossing("a"), crossing("b")], [])
     with pytest.raises(ValueError, match="boolean"):
         join_paths([], [], assume_unbranched=1)
+
+
+def visit(plane, at, previous=None, **values):
+    return crossing(plane, row_index=at, preceding_observation_id=previous[0] if previous else None,
+                    preceding_row_index=previous[1] if previous else None, counted=True) | values
+
+
+def test_selected_predecessor_can_be_shared_across_multiple_split_generations():
+    entrance = visit("gate", 9, parent_path_id=None)
+    probe = visit("probe", 5, ("gate", 9), parent_path_id=None, counted=False)
+    # Neither parent's intermediate branch crossed a selected monitor. Opaque IDs need no parsing.
+    a = visit("image", 3, ("probe", 5), path_id="leaf 1", parent_path_id="hidden branch")
+    b = visit("image", 1, ("probe", 5), path_id="leaf 2", parent_path_id="another branch")
+    history = {"crossings": [a, entrance, b, probe]}  # deliberately out of execution order
+    before = deepcopy(history)
+    linked = join_paths([b, a], [entrance], history=history)
+    assert linked["matches"] == [dict(left=i, right=0, basis="preceding", hops=2) for i in range(2)]
+    assert not linked["unmatched_left"] and not linked["unmatched_right"]
+    assert history == before
+    assert not join_paths([b, a], [entrance])["matches"]  # default still requires the same physical branch
+    reverse = join_paths([entrance], [b, a], history=history)
+    assert not reverse["matches"]
+    assert reverse["unmatched_left"] == [dict(index=0, status="unmatched", reason="no_selected_ancestor")]
+    assert len(reverse["unmatched_right"]) == 2
+
+
+def test_nearest_selected_ancestor_including_repeated_visits_and_same_plane_order():
+    first = visit("gate", 0, crossing_index=0, previous_row_index=None)
+    mid = visit("image", 1, ("gate", 0), crossing_index=0)
+    rejected = visit("gate", 4, ("image", 1), crossing_index=1, previous_row_index=0, counted=False, on_area=False)
+    last = visit("image", 9, ("gate", 4), crossing_index=1, previous_row_index=1)
+    records = [last, first, mid, rejected]
+    pairs = join_paths([last, mid], [first, rejected], history=records)["matches"]
+    assert pairs == [dict(left=0, right=1, basis="preceding", hops=1), dict(left=1, right=0, basis="preceding", hops=1)]
+    # Search through a later rejected visit, never drop that row from the full chain.
+    accepted = [r for r in (first, rejected) if r["counted"]]
+    assert join_paths([last], accepted, history=records)["matches"] == [
+        dict(left=0, right=0, basis="preceding", hops=3)]
+    assert join_paths([last], [mid, last], history=records)["matches"] == [
+        dict(left=0, right=0, basis="preceding", hops=2)]
+    assert not join_paths([mid], [rejected], history=records)["matches"]
+
+
+def test_no_selected_ancestor_is_distinct_from_missing_history_even_if_right_is_empty():
+    gate = visit("gate", 0, counted=False)
+    img = visit("image", 0, ("gate", 0))
+    none = join_paths([img], [], history=[img, gate])
+    assert none["unmatched_left"] == [dict(index=0, status="unmatched", reason="no_selected_ancestor")]
+    gap = join_paths([img], [], history=[img])
+    assert gap["unmatched_left"] == [dict(index=0, status="unresolved", reason="missing_predecessor")]
+    no_record = join_paths([img], [], history={"crossings": []})
+    assert no_record["unmatched_left"] == [dict(index=0, status="unresolved", reason="missing_record")]
+    assert "class" not in img and "board_bypass" not in img
+
+
+def test_missing_legacy_fields_do_not_fall_back_to_a_display_path_or_assumption():
+    a, b = crossing("a", row_index=1), crossing("b", row_index=0)
+    assert join_paths([a], [b])["matches"][0]["basis"] == "path_id"
+    linked = join_paths([a], [b], history=[a, b])
+    assert linked["unmatched_left"] == [dict(index=0, status="unresolved", reason="missing_link")]
+    assert linked["unmatched_right"] == [dict(index=0, status="unresolved", reason="unresolved_ancestry")]
+    with pytest.raises(ValueError, match="separately"):
+        join_paths([a], [b], history=[a, b], assume_unbranched=True)
+    with pytest.raises(ValueError, match="crossings"):
+        join_paths([a], [b], history={"representatives": [a, b]})
+
+
+@pytest.mark.parametrize(("broken", "reason"), [
+    (dict(preceding_observation_id="gate", preceding_row_index=0), "cyclic_predecessor"),
+    (dict(preceding_observation_id="image", preceding_row_index=0), "cyclic_predecessor"),
+    (dict(preceding_observation_id="gate", preceding_row_index=None), "invalid_link"),
+    (dict(preceding_observation_id=None, preceding_row_index=4), "invalid_link"),
+    (dict(preceding_observation_id="gate", preceding_row_index=-1), "invalid_link"),
+    (dict(preceding_observation_id="gate", preceding_row_index=True), "invalid_link"),
+    (dict(preceding_observation_id="lost", preceding_row_index=3), "missing_predecessor"),
+    (dict(sample_index=1), "inconsistent_launch"),
+    (dict(crossing_index=1), "inconsistent_order"),
+    (dict(previous_row_index=0), "inconsistent_order"),
+    (dict(crossing_index="first"), "inconsistent_order"),
+])
+def test_damaged_chain_beyond_an_apparent_match_does_not_create_a_false_positive(broken, reason):
+    gate = visit("gate", 0, **broken)
+    img = visit("image", 0, ("gate", 0))
+    report = join_paths([img], [gate], history=[gate, img])
+    assert not report["matches"]
+    assert report["unmatched_left"] == [dict(index=0, status="unresolved", reason=reason)]
+
+
+def test_ambiguous_records_or_changed_selection_do_not_contaminate_another_source_or_spectral_line():
+    gate, img = visit("gate", 0), visit("image", 0, ("gate", 0))
+    gs, im = [gate], [img]
+    for key in [dict(source_id="another"), dict(spectral_index=1, wavelength_nm=610)]:
+        gs.append(gate | key)
+        im.append(img | key)
+    report = join_paths(im, gs, history=gs + im + [gate])
+    assert report["matches"] == [dict(left=i, right=i, basis="preceding", hops=1) for i in (1, 2)]
+    assert report["unmatched_left"][0]["reason"] == "duplicate_record"
+    repeated = join_paths(im, [*gs, gate], history=gs + im)
+    assert repeated["unmatched_left"][0]["reason"] == "unresolved_selection"
+    assert [e["reason"] for e in repeated["unmatched_right"]] == ["ambiguous_crossing"] * 2
+    stale = join_paths([dict(img, trace_hash="other")], gs, history=dict(crossings=gs + im, trace_hash="reference"))
+    assert stale["unmatched_left"][0]["reason"] == "different_trace"
+    changed = join_paths(im, [dict(gate, counted=False)], history=gs + im)
+    assert changed["unmatched_right"][0]["reason"] == "inconsistent_record"
+
+
+def test_sibling_and_nonchronological_same_plane_references_remain_unresolved():
+    a = visit("gate", 0, path_id="daughter", parent_path_id="parent")
+    b = visit("img", 0, ("gate", 0), path_id="son", parent_path_id="parent")
+    assert join_paths([b], [a], history=[a, b])["unmatched_left"][0]["reason"] == "branch_conflict"
+    future = visit("gate", 1)
+    bad = visit("gate", 0, ("gate", 1), crossing_index=1, previous_row_index=1)
+    assert join_paths([bad], [future], history=[bad, future])["unmatched_left"][0]["reason"] == "inconsistent_order"

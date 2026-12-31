@@ -184,9 +184,43 @@ assert report["matches"] == [{"left": 0, "right": 0, "basis": "path_id"}]
 assert not report["unmatched_left"] and not report["unmatched_right"]
 ```
 
-Each match requires the same launch source, sample index, spectral index and branch ID. Separate branches
+By default each match requires the same launch source, sample index, spectral index and branch ID. Separate branches
 remain separate, including a parent and child. The operation leaves ambiguous visits unmatched. A legacy
 file lacking branch IDs needs independent evidence that a given launch and spectral line could have produced
 only one branch. In that case explicitly pass `assume_unbranched=True`. Such pairs still require one unique
 visit on each side and carry `basis="assumed_unbranched"`. A unique row alone cannot prove that assumption.
 The correspondence does not recover missing interactions, direction flips or order of arrival.
+
+### Look back through a split
+
+For a directional question, pass `history=` with the Engine sample history or its **unfiltered**
+`crossings` list. Record at least two selected monitors at `crossings` or `events` detail. Check that
+the history includes both requested monitors. Choose the downstream visits on the left. Supply the
+eligible earlier visits on the right, applying `on_area`, `counted` or a window explicitly.
+
+```python
+from os_optics_kit.observation.paths import join_paths
+
+source = dict(source_id="lamp", spectral_index=0, sample_index=7, row_index=0)
+gate = dict(source, observation_id="gate", path_id="parent", parent_path_id=None, counted=True,
+            preceding_observation_id=None, preceding_row_index=None)
+monitor = dict(source, observation_id="watch", path_id="parent", parent_path_id=None, counted=False,
+               preceding_observation_id="gate", preceding_row_index=0)
+image = dict(source, observation_id="image", path_id="child", parent_path_id="parent", counted=True,
+             preceding_observation_id="watch", preceding_row_index=0)
+history = {"crossings": [gate, monitor, image]}
+accepted = [r for r in history["crossings"] if r["observation_id"] == "gate" and r["counted"]]
+result = join_paths([image], accepted, history=history)
+assert result["matches"] == [{"left": 0, "right": 0, "basis": "preceding", "hops": 2}]
+```
+
+Each left crossing links to its nearest selected right ancestor via `preceding_observation_id` and
+`preceding_row_index` for the same source, line and launch sample. Keep uncounted and intermediate
+visits in the full table. `hops` counts recorded links, including repeated visits. Several children
+can refer to the same parent. Use distinct right indices to total power at the earlier monitor.
+
+The result distinguishes a complete chain with no selected ancestor (`status="unmatched"`) from
+insufficient evidence (`status="unresolved"`), such as a missing row, an ambiguous identity, an
+inconsistent return order or a cycle. Missing links never fall back to an unbranched assumption. Neither
+status proves the ray bypassed a physical aperture. The index takes space proportional to the supplied
+crossings and each search follows the recorded prefix of one visit.
