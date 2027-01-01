@@ -109,6 +109,8 @@ Pass `--workers N` or `workers=N` to use the [study schedulers](studies.md). Pyt
 need an `if __name__ == "__main__":` guard. Ctrl-C or a Python cancellation event passed as `cancel` stops new work.
 Running evaluations stop at checkpoints. `stop_reason`, `planned`, `unlisted`, individual states and `cost` describe
 what ran and what remains. The number of proposals in a local search is determined during optimization.
+Exit code 0 means the search command returned a report. Check `execution` and `stop_reason` before using
+the ranking. A budget stop or partial evaluation can leave planned candidates without measurements.
 
 In a serial search the last compatible set of ray evidence stays in memory by default. This lets one trace serve
 several observation windows. Set `memory_cache` to `false` to turn off implicit retention. To bound it in Python,

@@ -76,6 +76,9 @@ for row in result["rows"]:
 
 ## 控制工作量
 
+搜索命令退出码为 0 表示已返回报告。使用排名前请检查 `execution` 和 `stop_reason`。
+达到预算或部分评价未完成时，计划内的候选仍可能缺少测量。
+
 计划中的可选 `budget` 可以限制新增评价次数（`max_evaluations`）、追迹次数（`max_traces`）、独立发射样本数（`max_samples`）、经过的秒数（`time_limit_s`）以及证据与续跑记录写入字节数（`max_storage_bytes`，不含临时所有权信息和调用者保存的输出 JSON）。单个请求还可设置自己的 `budget`，包括每次评价的 `max_memory_mib` 和存储历史的 `max_crossings`。两者都有限额时取可用余量中较紧的一项。调度器在派发前预留共享配额，按实测用量返还余额。未知消耗保留预留量。限额紧时同时执行的数量可能降低。
 
 通过 `--workers N` 或 `workers=N` 使用[研究任务调度器](studies.md)。启动进程的 Python 脚本应使用 `if __name__ == "__main__":` 包裹入口。按 Ctrl-C 或通过 Python 的 `cancel` 传入取消事件可以停止派发。已启动的评价在检查点停止。查看 `stop_reason`、`planned`、`unlisted`、逐项状态及 `cost` 可了解已进行和未进行的工作。局部搜索的候选数在求解过程中确定。

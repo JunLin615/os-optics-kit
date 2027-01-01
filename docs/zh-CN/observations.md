@@ -41,6 +41,33 @@ os-optics-kit observe run evidence.json --read-only --plane IMG --checks flux pa
   可通过请求的 `groups` 和 `frames` 明示等价信息。需要正式的完整运行和三维查看时，可另行执行
   `os-optics project run project.json --out-dir RUN`。观察证据文件只含选定内容。
 
+## 查看实际穿过接收面的光
+
+原生三维预览可能只含发射序列开头的光线。即使预览全部错过接收面，保存的交点表中也可能有计入记录。
+在 Live 里按 ID 选面可看部分实际落点。也可以直接从已有文件导出离线交互页。
+
+```sh
+os-optics-kit observe scene RUN --plane IMG --out hits.html
+os-optics-kit observe scene evidence.json --plane IMG --limit 24 --out paths.html
+os-optics-kit observe scene evidence.json --layout RUN --plane IMG --out assembly.html
+```
+
+三条命令互相独立，均不追迹。只有完整运行目录 RUN 时，页面使用该次运行的几何和已记录交点。
+只有证据文件时，页面使用其中可用的矩形或圆形参考面和交点。缺少中间坐标时只标落点。
+两者一起使用会检查工程、引擎输入、构建和追迹标识，以及场景文件的完整性，路径仍只取自证据文件。
+可从接收面的法向两侧观察，按类别和样本切换，选中一条带事件的路径后可放大交互位置。
+
+若本来就要追迹，可在 `observe run request.json --save evidence.json` 上加
+`--representatives 8`，限量保留几条带坐标的计入样本。数量是上限，各类不保证都有。
+若需查看许多样本的交互细节，可选 `--record events`，数据量会明显增加。
+这些选项本身不触发追迹，也无法补回旧文件没有保存的事件。去掉选项即可沿用原有记录方式。
+
+将 `{"artifact":"evidence.json","plane":"IMG","select":{"classes":["one_each"]},"limit":12}`
+另存为请求文件交给 `scene`，可仅显示两组各反射一次的样本。也可使用测量时的 `view` 窗口。
+默认最多展示 32 次计入穿面，可设 1 至 512。页面在类别间轮流选取，优先保留完整路径和不同发射。
+同一几何可能只展示一次。匹配次数在抽样前统计，若只保存了代表样本，匹配范围仅限这些样本。
+线色、点径和显示数量没有光度含义，统计功率、杂光和亮度应使用相应测量。
+
 ## 同一次追迹，几种统计口径
 
 ```python

@@ -47,6 +47,35 @@ os-optics-kit observe run evidence.json --read-only --plane IMG --checks flux pa
   A complete run for the viewer can be produced separately with `os-optics project run project.json --out-dir RUN`.
   A saved observation contains selected evidence only.
 
+## Inspect light that reached a receiver
+
+The native preview can show early launches that all miss a receiver with counted crossings.
+Select the receiver by ID in Live to see sampled hits, or export a standalone interactive page.
+
+```sh
+os-optics-kit observe scene RUN --plane IMG --out hits.html
+os-optics-kit observe scene evidence.json --plane IMG --limit 24 --out paths.html
+os-optics-kit observe scene evidence.json --layout RUN --plane IMG --out assembly.html
+```
+
+Each command works independently and performs no tracing. A verified full RUN supplies geometry and
+recorded hits. Evidence alone shows available rectangular or circular reference planes and sampled hits. Where
+intermediate coordinates are missing, the view shows only the hit. Combining the files checks the
+Project, Engine input, build, trace and scene integrity. Paths come from the evidence file alone.
+Inspect either side along the receiver normal, filter by class and sample, or zoom to recorded events.
+
+When tracing, add `--representatives 8` to `observe run request.json --save evidence.json` for up to
+eight counted examples with coordinates. Some classes may be absent. Choose `--record events` for
+detailed paths across many samples at a higher storage cost. Neither option triggers a trace by
+itself or recovers omitted events from a saved file. Omitting both keeps the existing recording policy.
+
+For a selection, pass a JSON file such as
+`{"artifact":"evidence.json","plane":"IMG","select":{"classes":["one_each"]},"limit":12}` to `scene`.
+The same `view` windows as in measurements are available. The display limit is 1 to 512 counted crossings,
+default 32. Selection rotates among classes, preferring complete paths and distinct launches. Repeated
+geometry can be shown once. Matches are counted before display sampling. With examples alone, matches
+cover those examples only. Use measurement results for power, stray light and luminance.
+
 ## Several questions on one trace
 
 ```python
