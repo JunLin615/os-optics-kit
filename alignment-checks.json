@@ -115,7 +115,7 @@
       "description": "Catalog beam expander and saved-result summary comparison",
       "argv": ["{python}", "-m", "tests.check_beam_summary", "--project", "cases/beam-expander/project.json", "--out", "{runs}/beam"],
       "needs_catalog": true,
-      "expected_status": "UNKNOWN"
+      "expected_status": "PASS"
     },
     {
       "name": "catalog-tests",
@@ -143,7 +143,7 @@
       "description": "Summarize the saved beam-expander run without simulating",
       "argv": ["{python}", "-m", "os_optics_kit", "summary", "{runs}/beam"],
       "needs": ["beam-summary"],
-      "expected_status": "UNKNOWN"
+      "expected_status": "PASS"
     },
     {
       "name": "workflow-expansion",

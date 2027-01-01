@@ -139,6 +139,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Live: after a language switch the deck's "targets met" count speaks the new language in its tooltip and spoken
+  label too ("Engine status: undetermined", "Outside the model's scope"); it kept the earlier language until the count
+  itself changed.
 - Two writers making the first commit to the same solution can no longer mistake a newly created branch for a
   missing one when the other writer commits between the branch read and the journal read. (#353)
 - Live page, **Recompute in the app**: a request stays open across a new challenge or a passing end of the
@@ -371,9 +374,10 @@ that are not in a release yet come first, under "Unreleased".
 - **Live page.** A count of met targets that the Engine leaves undetermined, or puts outside the model's scope, no longer reads as a plain pass in the tabs, seats, rows, version tree and deck: it has a dotted line under it, and its tooltip gives the Engine's words. In short frames the toolbar keeps its controls, an open Diagnostics drawer keeps a row of instruments, and a long presentation result scrolls in its column. Before the first live run the page shows the `live run` command that brings a run to it. (#306)
 - `cad export` knows the Engine's component field `medium` (the medium a source's light starts in). Only a source
   can state it, so it is refused as `NOT_A_LENS`, like `source_model`, instead of failing the field check.
-- The lens starting-point example and its smoke follow os-optics-lens `main`: the reference record
-  `lens-713cf6863c44` is at revision 4 (its evaluation source now sits inside the admitted pupil). Its facts are
-  unchanged; the snapshot holds 2817 records, 5 of which state an image circle.
+- The lens starting-point example and its smoke follow os-optics-lens `main`: the chosen record `lens-42d6d39d6c43` is
+  at revision 2 (its native Project bytes changed) and the reference record `lens-713cf6863c44` at revision 6 (its
+  evaluation source now sits inside the admitted pupil). The computed facts are unchanged; the snapshot holds 2880
+  records, 22 of which state an image circle. (#442)
 
 ## 0.10.0
 

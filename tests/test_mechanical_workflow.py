@@ -13,6 +13,7 @@ from os_optics_kit.mechanical.workflow import read_object
 
 @pytest.fixture
 def demo(tmp_path):
+    pytest.importorskip("os_optics.local", reason="the example run needs the Engine")
     folder = tmp_path / "cell 机械"
     create_example(folder)
     return folder

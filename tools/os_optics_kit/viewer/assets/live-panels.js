@@ -2790,6 +2790,7 @@
     });
     this.feat.key = '';
     this.recentKey = '';
+    this.numsKey = '';   // the deck's count says what the Engine left open in words of the page's language
   };
   // a theme switch: the spot plots are drawn again (the lanes and the rate are drawn every few frames anyway)
   Panels.prototype.retheme = function () {

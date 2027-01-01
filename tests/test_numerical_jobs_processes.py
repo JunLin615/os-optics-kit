@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 
 import pytest
@@ -442,7 +443,7 @@ def test_a_result_that_is_no_file_fails_the_job_only(start):
 
 
 @linux
-def test_a_strict_job_sees_no_host_services_from_any_folder(start, tmp_path):
+def test_a_strict_job_sees_no_host_services_from_any_folder(start, request):
     look = """
 import json, socket
 print(json.dumps([os.getcwd(), os.listdir("/run"), os.path.exists("/sys/fs/cgroup/cgroup.procs"),
@@ -457,7 +458,10 @@ sys.exit(int(sys.argv[1]))
             if code == 0:
                 where, run, cgroup, processes = wc.read_json(runner.result(row["execution"]))
                 assert (where, run, cgroup) == (str(cwd), [], False) and len(processes) < 9
-        for hidden in ("/run", "/tmp", "/sys/fs/cgroup", tmp_path, runner.state, runner.state / "results"):
+        # A folder under /tmp is masked wherever pytest keeps its own temporary folders (--basetemp).
+        under_tmp = Path(tempfile.mkdtemp(dir="/tmp"))
+        request.addfinalizer(lambda: shutil.rmtree(under_tmp, ignore_errors=True))
+        for hidden in ("/run", "/tmp", "/sys/fs/cgroup", under_tmp, runner.state, runner.state / "results"):
             with pytest.raises(wc.WorkflowError) as error:
                 runner.submit(job("bad", look, cwd=hidden))
             assert error.value.code == "STRICT_PATH"

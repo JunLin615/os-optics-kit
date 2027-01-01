@@ -608,7 +608,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 requested = params.get("snapshot_id")
                 built, sid, _ = session.state.get_cached_snapshot()
                 case = hub.case_doc(case_key) or {}
-                attempt = next((a for a in case.get("attempts", []) if a["attempt"] == n), {})
+                attempt: dict = next((a for a in case.get("attempts", []) if a["attempt"] == n), {})
                 summary = attempt.get("snapshot") or {}
                 points = (built.counted_uv or {}).get(planes[0]) if built and len(planes) == 1 else None
                 if (not points or requested != [sid] or summary.get("snapshot_id") != sid

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
-from os_optics_kit.mechanical.geometry import registered_view
-from os_optics_kit.optical_paths import _digest
-
+np = pytest.importorskip("numpy")
 pytest.importorskip("os_optics.viewer.mechanical")
 from os_optics.viewer.model import OPTICAL_VIEW, ViewerScene, view_document  # noqa: E402
+
+from os_optics_kit.mechanical.geometry import registered_view  # noqa: E402
+from os_optics_kit.optical_paths import _digest  # noqa: E402
 
 
 def _seal(inputs):
