@@ -107,6 +107,7 @@ def _make_run(study_dir, sample_id, record, rule, limits):
     shutil.rmtree(run_dir, ignore_errors=True)
     started = time.perf_counter()
     outputs = {**request["outputs"], "run_directory": True}
+    outputs.pop("session_scope", None)  # This full run was requested separately by the keep rule.
     made = evaluators.run_project({**request, "outputs": outputs}, folder, limits)
     seconds = round(time.perf_counter() - started, 4)
     record = dict(record)

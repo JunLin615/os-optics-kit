@@ -27,7 +27,7 @@ from .._version import __version__ as KIT_VERSION
 from ..workflow_common import WorkflowError
 from . import embed as embedding
 from . import examples as bundled_examples
-from .snapshot import SnapshotError
+from .snapshot import SnapshotError, receiver_summary
 from .watcher import ViewerSession
 
 if TYPE_CHECKING:
@@ -460,7 +460,20 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 self._send_superseded(requested_snapshot_id=req_snap_id, requested_revision=req_rev,
                                       current_snapshot_id=cur_id, current_revision=cur_rev, head=head)
             return
-        self._send_json(HTTPStatus.OK, built.scene_document, head=head, extra_headers=(
+        doc = built.scene_document
+        # Keep the Engine document and the channel's repeated status messages unchanged. Only
+        # the requesting page gets these facts, bound to the same cached snapshot as its meshes.
+        if parse_qs(query).get("receivers") == ["1"]:
+            doc = {**doc, "receivers": receiver_summary(built.snapshot)}
+            if built.counted_uv:
+                for row in doc["receivers"]:
+                    if row["id"] in built.counted_uv:
+                        row["marker_count"] = len(built.counted_uv[row["id"]])
+            # Never take optical declarations from an arbitrary archived scene document.
+            doc.pop("mirror_sides", None)
+            if built.mirror_sides:
+                doc["mirror_sides"] = built.mirror_sides
+        self._send_json(HTTPStatus.OK, doc, head=head, extra_headers=(
             ("X-Viewer-Revision", str(built.snapshot["revision"])),
             ("X-Viewer-Snapshot-Id", str(built.snapshot["snapshot_id"])),
         ))
@@ -587,6 +600,25 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     "code": "STREAM_SESSION_PENDING", "message": "the attempt's view is being prepared"}}, head=head)
             return
         if leaf == "scene":
+            params = parse_qs(query, keep_blank_values=True)
+            if "counted_plane" in params:
+                # A separate, bounded read on this exact attempt. Never reopen a frozen run
+                # directory or substitute another result (even from the same Project).
+                planes = params["counted_plane"]
+                requested = params.get("snapshot_id")
+                built, sid, _ = session.state.get_cached_snapshot()
+                case = hub.case_doc(case_key) or {}
+                attempt = next((a for a in case.get("attempts", []) if a["attempt"] == n), {})
+                summary = attempt.get("snapshot") or {}
+                points = (built.counted_uv or {}).get(planes[0]) if built and len(planes) == 1 else None
+                if (not points or requested != [sid] or summary.get("snapshot_id") != sid
+                        or attempt.get("result_state") != "verified" or not summary.get("is_current_result")
+                        or session.state.event_payload()["status"] != "ok"):
+                    self._send_not_found("CROSSINGS_UNAVAILABLE", "no matching counted crossings", head=head)
+                    return
+                self._send_json(HTTPStatus.OK, {"snapshot_id": sid, "observation_id": planes[0],
+                                               "uv_mm": points}, head=head)
+                return
             self._send_scene(session, query, head=head)
         else:
             self._send_envelope(session, session_key, head=head)

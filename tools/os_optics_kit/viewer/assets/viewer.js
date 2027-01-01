@@ -114,6 +114,8 @@
       execTitle: "Result Status",
       powerTitle: "Power Ledger",
       targetsTitle: "Target Assessments",
+      powerScope: "The targets cover power only. Image quality and stray light are separate checks.",
+      powerMet: "{n} power targets met",
       quantitiesTitle: "Observation Planes",
       branchesTitle: "Traced Branches",
       detailsTitle: "Snapshot & Source Details",
@@ -491,6 +493,8 @@
       execTitle: "结果与执行状态",
       powerTitle: "功率账本",
       targetsTitle: "指标达成评估",
+      powerScope: "目标只包含功率。像质与杂散光需另行评估。",
+      powerMet: "已登记功率目标达标 {n}",
       quantitiesTitle: "观测面物理量",
       branchesTitle: "光线分支明细",
       detailsTitle: "快照绑定与来源详情",
@@ -1358,6 +1362,10 @@
     var reqSub = tsum.declared
       ? ((tsum.met ? tsum.met.length : 0) + "/" + (snap.targets ? snap.targets.length : 0) + " " + assessmentLabel("MET"))
       : t("noTargets");
+    if (tsum.declared && snap.is_computed_result && targetsPowerOnly(snap)) {
+      reqSub = t("powerMet", { n: (tsum.met || []).length + "/" + snap.targets.length });
+      if (reqTone === "ok") reqTone = "";
+    }
     if (!snap.is_computed_result && tsum.declared) {
       reqSub = t("targetsCountSub", { n: snap.targets ? snap.targets.length : 0 });
     }
@@ -1526,6 +1534,10 @@
     }
   }
 
+  function targetsPowerOnly(snap) {
+    return snap.targets && snap.targets.length && snap.targets.every(function (x) { return x.metric === "power_W"; });
+  }
+
   function renderTargets(snap) {
     var body = el("targets-body");
     var summaryPills = el("targets-summary-pills");
@@ -1533,6 +1545,7 @@
     clear(summaryPills);
 
     var targets = snap.targets || [];
+    if (targetsPowerOnly(snap)) body.appendChild(h("div", "muted", t("powerScope")));
     var tsum = snap.target_summary || {};
     if (snap.is_computed_result && tsum.declared) {
       var metN = (tsum.met || []).length;

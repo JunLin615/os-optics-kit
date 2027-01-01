@@ -503,6 +503,7 @@ def plan_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, 
                      resume=False, plots=True, report=True, outputs=None, evaluator="run_project", keep_runs=None):
     """Validate ``spec`` and write the planned study: s0000 nominal, then per parameter and step the -h and +h
     samples, every request written before any run. Returns the study directory."""
+    outputs = opts.session_outputs(outputs, evaluator, study_dir, resume and not overwrite)
     document, base_info = resolve_base(spec, spec_dir=spec_dir, base=base, base_path=base_path, build=build)
     normalized = normalize_spec(spec, build=build, base=document)
     parameters = normalized["parameters"]
@@ -549,7 +550,7 @@ def run_sensitivity(spec, study_dir, *, base=None, build=None, base_path=None, s
     (``values``: parameter name -> nominal + perturbation, in the parameter's unit; nominal = build of the
     nominals). Without either, the spec's ``design`` or ``base_project`` is used. Execution arguments (and
     ``keep_runs``: best is the nominal) as in ``sweep_parameters.run_sweep``."""
-    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume, outputs=outputs)
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir = plan_sensitivity(spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir,
                                  overwrite=overwrite, resume=resume, plots=plots, report=report, outputs=outputs,
@@ -877,6 +878,7 @@ def compact(summary, limit=TOP_UNUSABLE):
                          "engine_build_id": summary["identity"]["engine"]["engine_build_id"],
                          "catalog_version": summary["identity"]["catalog_version"]},
             "seconds": summary["seconds"],
+            **opts.scope_brief(summary),
             "execution": opts.execution_brief((summary.get("paths") or {}).get("study_dir")),
             "paths": summary["paths"]}
 

@@ -598,6 +598,8 @@ def _stage_record(record, stage, sample_id, folder_name):
                                        "out_of_model_issues", "targets", "selected_targets", "warnings", "error",
                                        "identity", "seconds")}
     kept["outcome"] = wc.record_outcome(record)
+    if (record.get("evaluation") or {}).get("session_scope") is not None:
+        kept["evaluation"] = record["evaluation"]
     kept["result_stage"] = stage
     relative = f"{store.SAMPLES_DIR}/{sample_id}/{folder_name}"
     kept["project_file"] = f"{relative}/project.json"
@@ -631,7 +633,7 @@ def compensate(request, record, sample_dir, plan, run=None, limits=None):
         return block
     block["objective"]["as_built"] = {"cost": start_cost, "values": start_values}
     trial_dir = sample_dir / "compensation" / "trial"
-    trial_outputs = {"run_directory": False, "ray_data": "summary"}
+    trial_outputs = {**request["outputs"], "run_directory": False, "ray_data": "summary"}
 
     def evaluate(offsets):
         try:

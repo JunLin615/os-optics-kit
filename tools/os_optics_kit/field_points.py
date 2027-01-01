@@ -1107,6 +1107,7 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
     if conj["kind"] == fg.INFINITE and request.kind == "OBJECT_HEIGHT":
         raise FieldPointsError("OBJECT_AT_INFINITY", "the reference source is collimated (object at infinity): an "
                                "object height has no meaning there; give field angles", conjugate=conj)
+    mtf_image_plane = None
     imaging_base: dict[str, Any] = dict(request.imaging_request or {})
     if request.launch_grid is not None:
         imaging_base["launch_grid"] = request.launch_grid
@@ -1116,7 +1117,8 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
         from os_optics.results.imaging import ImagingError, parse_request
 
         try:
-            parse_request({**imaging_base, "fields": ["FP0"], "frequencies_cyc_per_mm": request.mtf_frequencies})
+            parsed = parse_request({**imaging_base, "fields": ["FP0"], "frequencies_cyc_per_mm": request.mtf_frequencies})
+            mtf_image_plane = getattr(parsed, "image_plane", "BEAM_NORMAL")  # 0.19 supports only this plane
         except ImagingError as exc:
             raise FieldPointsError("IMAGING_INVALID", str(exc)) from None
     produced_files = produced(request)
@@ -1340,6 +1342,7 @@ def run(request: Request, out_dir: str | Path, *, overwrite: bool = False, sessi
             "chief_ray_wavelength_nm": chief_wavelength, "wavelengths_nm": [line["wavelength_nm"] for line in lines],
             "line_powers_w": [line["power_w"] for line in lines],
             "frequencies_cyc_per_mm": context["frequencies"] if request.mtf_frequencies is not None else None,
+            "mtf_image_plane": mtf_image_plane,
             "imaging_request": imaging_base if request.mtf_frequencies is not None else None,
             "imaging_request_file": request.imaging_request_file,
             "aim": {"tolerance_mm": request.aim_tolerance_mm, "aimed_at": "APERTURE_STOP_CENTRE" if aiming else "PIVOT",
@@ -1588,7 +1591,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the line whose chief ray is aimed and measured (default: the first line)")
     parser.add_argument("--expect-field-kind", choices=fg.FIELD_KINDS,
                         help="refuse a request of another kind (the field kind the Project's documentation states)")
-    parser.add_argument("--mtf-frequencies", help="optical MTF at these frequencies, cycles/mm, F[,..]")
+    parser.add_argument("--mtf-frequencies", help="optical MTF in cycles/mm, F[,..], on the BEAM_NORMAL plane by default. "
+                                                  "If supported by the Engine, set image_plane to OBSERVATION in --imaging-request for the detector plane")
     parser.add_argument("--imaging-request", help="imaging request JSON for the pupil sampling (launch_grid, psf_*, "
                                                   "reference, ...); fields, lines, frequencies and crossing are set here")
     parser.add_argument("--launch-grid", type=int, help="imaging launch grid (16..256; the Engine default 64)")

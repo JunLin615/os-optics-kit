@@ -27,6 +27,11 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   `--chief-ray-wavelength-nm` 指定它，默认取第一条谱线。
 - **配置**：声明了配置的 Project 需要 `--configuration ID`（`CONFIGURATION_REQUIRED` 会列出可选
   的配置，不在其中的 ID 以 `CONFIGURATION_UNKNOWN` 拒绝）；所选配置用 Engine 的配置展开 Project 处理。
+- **MTF 平面**。查看 `field-points.json` 的 `conditions.mtf_image_plane`。默认的
+  `BEAM_NORMAL` 平面垂直于各谱线的像方光束轴，离轴时子午频率的尺度可能与探测器平面不同。
+  先用 `os-optics schema imaging-request` 检查是否支持 `image_plane`。Engine 0.19 不支持该字段。
+  在支持该字段的版本中，要在固定探测器平面上计算，请将 `{"image_plane": "OBSERVATION"}` 保存为 `detector.json`，
+  并在计算 MTF 的命令中加入 `--imaging-request detector.json`。未请求 MTF 时该字段为 null。
 - **MTF**：`--mtf-frequencies F,..`（周/毫米）在评估用 Project 上运行一次成像分析（每次调用最多
   32 个视场点）。`--launch-grid`、`--no-convergence` 和 `--imaging-request FILE`（`os-optics schema
   imaging-request` 中的其他字段）设定光瞳采样；视场、谱线、频率和主光线的穿越序号由本命令自行设定。

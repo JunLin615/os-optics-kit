@@ -1082,13 +1082,15 @@ def sample_documents(document, samples):
     return documents
 
 
-def run_study(document, samples, study_dir, *, overwrite=False, workers=1, resume=False, limits=None, outputs=None):
+def run_study(document, samples, study_dir, *, overwrite=False, workers=1, resume=False, limits=None, outputs=None,
+              evaluator=None, keep_runs=None):
     """Every sample's configuration as one sample of a sweep study (parameter efl_mm), run by the Engine."""
     from .sweep_parameters import run_sweep
 
     spec = {"parameters": [{"name": "efl_mm", "unit": "mm", "values": [s["efl_requested_mm"] for s in samples]}]}
     summary = run_sweep(spec, study_dir, documents=sample_documents(document, samples), base=None,
-                        overwrite=overwrite, workers=workers, resume=resume, limits=limits, outputs=outputs)
+                        overwrite=overwrite, workers=workers, resume=resume, limits=limits, outputs=outputs,
+                        evaluator=evaluator, keep_runs=keep_runs)
     for sample, row in zip(samples, summary.get("rows") or []):
         sample["study_sample_id"] = row["sample_id"]
         sample["study_outcome"] = row["outcome"]
@@ -1267,7 +1269,7 @@ def _prepare_out(out, overwrite):
 # --------------------------------------------------------------------------------------------- workflow
 
 def run_zoom(spec, out, *, base, base_path=None, overwrite=False, study=False, workers=1, resume=False,
-             limits=None, outputs=None):
+             limits=None, outputs=None, evaluator=None, keep_runs=None):
     """Solve, write and evaluate the zoom study described by ``spec`` (module docstring); returns the trajectory."""
     from ._engine import require_engine
 
@@ -1372,8 +1374,9 @@ def run_zoom(spec, out, *, base, base_path=None, overwrite=False, study=False, w
     }
     if study:
         summary = run_study(document, samples, out / STUDY_DIR, overwrite=overwrite, workers=workers,
-                            resume=resume, limits=limits, outputs=outputs)
+                            resume=resume, limits=limits, outputs=outputs, evaluator=evaluator, keep_runs=keep_runs)
         trajectory["study"] = {"dir": STUDY_DIR, "status": summary["status"],
+                               **opts.scope_brief(summary),
                                "counts": summary.get("counts"), "execution": opts.execution_brief(out / STUDY_DIR)}
         if summary["status"] == "CANCELLED":
             trajectory["status"] = "CANCELLED"
@@ -1477,7 +1480,8 @@ def main(argv=None):
         execution = opts.execution_arguments(args)
         trajectory = run_zoom(spec, args.out, base=wc.read_json(base_path), base_path=base_path,
                               overwrite=args.overwrite, study=args.study, workers=execution["workers"],
-                              resume=execution["resume"], limits=execution["limits"], outputs=execution.get("outputs"))
+                              resume=execution["resume"], limits=execution["limits"], outputs=execution.get("outputs"),
+                              evaluator=execution.get("evaluator"), keep_runs=execution.get("keep_runs"))
         from .study import node as study_node
 
         # a finished study is one design-tree node: the Project it wrote, with its trajectory

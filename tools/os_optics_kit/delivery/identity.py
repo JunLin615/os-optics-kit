@@ -12,7 +12,6 @@ NOT_PHYSICAL = ("display_name", "description", "label", "custom_part_key", "file
 MEDIA = ("material_id", "cement_material_id", "media", "medium", "medium_front", "medium_back",
          "medium_positive_z", "medium_negative_z")
 PARTS = ("instance_id", "device_instance_id", "source_ids")
-# A surface names the coating of its face, and of its back or outside face where the Engine states one.
 COATINGS = ("coating_id", "back_coating_id", "outside_coating_id")
 
 
@@ -73,8 +72,8 @@ def _definitions(data: dict, ordered: bool) -> tuple[dict, dict, dict]:
     """Replace the declared libraries by content digests. Definitions nothing refers to disappear with them."""
     materials = _contents(data.pop("model_materials", None) or [], "material_id")
     coatings = _contents(data.pop("model_coatings", None) or [], "coating_id")
-    models = _rename(data.pop("optical_models", None) or [], {**dict.fromkeys(MEDIA, materials),
-                                                              **dict.fromkeys(COATINGS, coatings)})
+    references = {**dict.fromkeys(MEDIA, materials), **dict.fromkeys(COATINGS, coatings)}
+    models = _rename(data.pop("optical_models", None) or [], references)
     data.pop("materials", None)  # the Engine lists these as inputs it does not simulate
     for model in models:
         if "optic_axes" in model:

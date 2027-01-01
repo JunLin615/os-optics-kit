@@ -177,6 +177,20 @@ def test_unmarked_removed_nodes_ancestry_and_notices_survive_gc(tmp_path):
     refuse("TREE_OBJECT_CORRUPT", p.export, tmp_path / "corrupt")
 
 
+def test_export_keeps_issued_keys_when_the_reader_computes_a_different_key(tmp_path):
+    node = commit(tmp_path)
+    client = Portfolio(workspace=tmp_path)
+    with patch("os_optics_kit.delivery.native.physical_key", return_value="a" * 64):
+        client.init(node, capacity=1)
+    original = client.path.read_bytes()
+    out = tmp_path / "export"
+    with pytest.raises(wc.WorkflowError, match="physical key differs") as info:
+        client.export(out, projects=True)
+    assert info.value.code == "PROJECT_CHANGED"
+    assert not out.exists()
+    assert client.path.read_bytes() == original
+
+
 def test_metadata_aliases_and_physical_identity(tmp_path):
     ref = commit(tmp_path)
     p = Portfolio(workspace=tmp_path)
@@ -426,6 +440,23 @@ def test_key_without_the_engine_and_every_reference_the_engine_declares():
              "member_id", "configuration_id", "stop_surface_id"}
     outside = {"surface_id", "port_id", "option_id", "target_id", "source_id", "source_id_b", "configuration_ids"}
     assert fields <= known | outside, fields - known - outside
+
+
+@pytest.mark.parametrize(("kind", "collection", "side"), [
+    ("SURFACE_SET", "surfaces", "back_coating_id"), ("FACET_SOLID", "facet_groups", "outside_coating_id"),
+])
+def test_opposite_mirror_coating_identity_follows_its_definition(kind, collection, side):
+    def key(name="BACK", r="0.3", swap=False):
+        front, back = (name, "FRONT") if swap else ("FRONT", name)
+        face = {"coating_id": front, side: back, "reflective_side": "BOTH"}
+        data = {"optical_models": [{"model_id": "mirror", "model": {"model_kind": kind, collection: [face]}}],
+                "model_coatings": [{"coating_id": "FRONT", "bands": [{"reflectance": "0.9"}]},
+                                   {"coating_id": name, "bands": [{"reflectance": r}]}]}
+        return identity._definitions(data, ordered=False)[1]["mirror"]
+
+    assert key() == key(name="RENAMED")
+    assert key() != key(r="0.4")
+    assert key() != key(swap=True)
 
 
 def test_manual_overrun_closes_with_the_true_reading_and_cuts_at_the_allowance(tmp_path):

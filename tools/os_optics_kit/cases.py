@@ -1509,6 +1509,12 @@ def render_case_images(name, *, run=None, snapshots=None, section=None, size=Non
     if len(plan) + len(figures) > T.IMAGE_MAX_COUNT:
         raise CaseError("IMAGE_BUDGET", f"{len(plan)} system views and {len(figures)} figures; at most "
                                         f"{T.IMAGE_MAX_COUNT} images per case")
+    for figure in figures:
+        file = figure["file"]
+        if not (path / file).is_file() or sha256_file(path / file) != figure.get("sha256"):
+            raise CaseError("IMAGES_RECORD", f"{file} is missing or differs from {IMAGES_FILE}. Restore it or "
+                                             f"redraw and explicitly record it with --figure {file} --script "
+                                             f"{figure.get('script')}. No views were rendered.")
     engine_command()
     env = dict(os.environ)
     with _tempdir.TemporaryDirectory(prefix="os-optics-kit-images-") as tmp:
@@ -1538,11 +1544,7 @@ def render_case_images(name, *, run=None, snapshots=None, section=None, size=Non
             shutil.copyfile(png, path / file)
             records.append({"file": file, "kind": T.SYSTEM_VIEW_KIND, "options": options,
                             "sha256": sha256_file(path / file), "view": view})
-        kept = []
-        for figure in figures:
-            if (path / figure["file"]).is_file():
-                kept.append({**figure, "sha256": sha256_file(path / figure["file"])})
-        document = write_images_record(path, records + kept, run_identity(manifest))
+        document = write_images_record(path, records + figures, run_identity(manifest))
     recorded = {r["file"] for r in document["images"]}
     unrecorded = [f for f in case_files(path) if f.startswith("images/") and f not in recorded]
     warnings = []
@@ -1554,6 +1556,7 @@ def render_case_images(name, *, run=None, snapshots=None, section=None, size=Non
         warnings.append(f"{IMAGES_FILE} named files outside images/NAME.png, left untouched and dropped from the "
                         f"record: {skipped}")
     return {"status": "WRITTEN", "case": name, "images": document["images"], "run": document["run"],
+            "kept_figures": [figure["file"] for figure in figures],
             "removed": removed, "skipped": skipped, "unrecorded": unrecorded, "warnings": warnings}
 
 
@@ -1710,7 +1713,8 @@ def _parser():
                     "images.json are rendered again, each with its recorded size and frame, in recorded order; "
                     "with nothing recorded: --view iso, plus --section ALL --frame=scene for a lens case. With view "
                     "options, views are rendered in the order given, the section last (no view: --view iso, plus "
-                    "--section ALL for a lens case). Every previous system view is replaced; figures are kept. A PNG "
+                    "--section ALL for a lens case). Every previous system view is replaced. Kept figures are listed in kept_figures, "
+                    "not redrawn. Missing or changed figures stop rendering. A PNG "
                     "over 400 KiB is redrawn smaller. With --figure and --script: record or refresh one figure drawn "
                     "by a case script.")
     images.add_argument("name")
