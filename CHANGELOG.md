@@ -83,9 +83,6 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
-- The cases and checks run on catalog release 2026-12-03.1 (`baseline.json`; it was 2026-10-28.1). Only
-  `beam-expander` reads the catalog: its N-BK7 now states its bulk loss at 780 nm, so the case and its saved-run summary
-  are `PASS` where they were `UNKNOWN`. (#379)
 - A lens part ID counts each coating by its performance record (kind, R / T bands, spectrum or table, phase, angles of
   incidence) as well as its id: two coatings of one id with different data give different part IDs. Names, the basis and
   the status of a value do not count. Part IDs of coated parts written by a development version before this change
@@ -142,6 +139,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- Live: after a language switch the deck's "targets met" count speaks the new language in its tooltip and spoken
+  label too ("Engine status: undetermined", "Outside the model's scope"); it kept the earlier language until the count
+  itself changed.
 - Two writers making the first commit to the same solution can no longer mistake a newly created branch for a
   missing one when the other writer commits between the branch read and the journal read. (#353)
 - Live page, **Recompute in the app**: a request stays open across a new challenge or a passing end of the

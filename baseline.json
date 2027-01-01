@@ -8,9 +8,9 @@
     "verified_version": "0.19.0"
   },
   "catalog": {
-    "version": "2026-12-03.1",
-    "schema_version": "3.7",
-    "sha256": "9281f4f4e0658378690c8196d1a4857cc2e79dfd923604e329ce8ede534f1b48"
+    "version": "2026-10-28.1",
+    "schema_version": "3.2",
+    "sha256": "7d7f5f0a6fa1db7ce32503a6a1d86c5bdcd167035782b47b73c2ac00fc1acf30"
   },
   "python": [
     "3.11",
