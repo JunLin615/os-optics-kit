@@ -469,9 +469,11 @@ class CompactWarningFlagTests(unittest.TestCase):
             compact = sp.compact(summary)
             flagged = compact["samples_with_warnings"]
             self.assertEqual((flagged["samples"], flagged["pass_samples"]), (1, 1))
-            self.assertEqual(flagged["by_code"], {"GAUSSIAN_TRUNCATION": 1})
+            # (the Engine may add POWER_TAKEN_BEFORE_PLANE: the bound on what the rim takes from the tails)
+            self.assertEqual(flagged["by_code"]["GAUSSIAN_TRUNCATION"], 1)
+            self.assertEqual(set(flagged["by_code"].values()), {1})
             top = {r["sample_id"]: r for r in compact["top_rows"]}
-            self.assertEqual(top["s0002"]["warnings"], ["GAUSSIAN_TRUNCATION"])
+            self.assertIn("GAUSSIAN_TRUNCATION", top["s0002"]["warnings"])
             self.assertNotIn("warnings", top["s0001"])
             fake = {"rows": summary["rows"], "parameters": [], "status": "COMPLETED", "sampling": {},
                     "nominal": {"outcome": "PASS", "targets": []}, "counts": {}, "target_distributions": [],
