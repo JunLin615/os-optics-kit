@@ -139,9 +139,6 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
-- A delivery portfolio's physical key renames the coatings that a surface names for its back or outside face
-  (`back_coating_id`, `outside_coating_id`, new in the Engine) as it does its own `coating_id`, so renaming such a
-  coating no longer makes a second lens.
 - Live: after a language switch the deck's "targets met" count speaks the new language in its tooltip and spoken
   label too ("Engine status: undetermined", "Outside the model's scope"); it kept the earlier language until the count
   itself changed.
