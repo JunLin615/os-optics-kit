@@ -28,13 +28,13 @@
       "file": "images/spot.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "b737e1ccf90311c04cd17c66b3596c56aa623d8c31254f9f9943e7065bfcb126"
+      "sha256": "418821a78dcf1b3a4c1d731af7002670211e108874048ea1253150711b101210"
     },
     {
       "file": "images/mtf.png",
       "kind": "figure",
       "script": "figures.py",
-      "sha256": "88b909ca1026c31bac46a877b78e1c11ff4261905ca6fb9110fe0bf45d643ee4"
+      "sha256": "a95cdeafb6d593954d9394330c9a342d09d14d9aa1689d631427fe4e0c10c873"
     }
   ],
   "project_sha256": "36f23f512d5e0240327f3e299263df4a632c60ee33292052622b0f8bb0dcda85",
@@ -43,7 +43,7 @@
     "engine": "0.19.0",
     "engine_input_hash": "607e37492f711548f0e362024bc89b0c83f4844b46c9feed0aa7128f1f0ec233",
     "project_hash": "dd3de03b89c854fe693c71e41964dbf9717280e5b691b1730aaa54c5650d8ea2",
-    "scene_content_hash": "1850f2996258929fadd108537e65374832503fd7d9f6b2c8f488ef850ed5ff0f"
+    "scene_content_hash": "316387a5130902623de27e976fb3edf99b3400fd9375c540035c7f0de44ce393"
   },
   "schema": "os-optics-kit.case-images",
   "schema_version": 1
