@@ -3,7 +3,7 @@
 [Agent guide](../AGENT_GUIDE.md). English-only reference for the kit's tools
 (`os-optics-kit <command>`) and the case workflows; read only the section the task needs.
 Each command's `--help` holds its complete specification. os-optics-kit 0.10.x requires
-`os-optics>=0.19,<0.20` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
+`os-optics>=0.20,<0.21` ([installation](https://github.com/JunLin615/os-optics/blob/main/docs/en/installation.md));
 the beam-expander results use os-optics 0.19.0 and catalog release `2026-12-03.1`.
 Other results use os-optics 0.15.0 unless indicated. Human
 walkthrough: [English](en/workflows.md) · [简体中文](zh-CN/workflows.md).

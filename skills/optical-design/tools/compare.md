@@ -3,7 +3,7 @@ name: compare
 description: Compare saved runs, or the samples of a sweep study, by target and observation-plane ID without rerunning; lists differing inputs, deltas to a reference run and, with a current Project, each run's freshness. Use it to explain what an edit changed.
 version: 0.3.0
 command: os-optics-kit compare
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

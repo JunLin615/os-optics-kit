@@ -3,7 +3,7 @@ name: design-from-scratch
 description: Turn an imaging brief into a self-authored native Project, recover first-order goals and evaluate image quality across fields and wavelengths without a prescription or search. 从零开始设计镜头。
 version: 0.1.0
 command: os-optics-kit architecture
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: workflow
 ---
 

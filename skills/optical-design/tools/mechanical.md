@@ -3,7 +3,7 @@ name: mechanical
 description: Use OS Mech to locate clips and check posed assembly fit against CAD solids. Compare two bores in 3D. 光机装配、挡光、干涉与间隙。
 version: 0.1.0
 command: os-optics-kit mechanical
-requires: os-optics>=0.19,<0.20; os-mech
+requires: os-optics>=0.20,<0.21; os-mech
 kind: tool
 ---
 
@@ -61,4 +61,4 @@ Preserve plan status, unknowns and purchasing restrictions.
 
 ## Version
 
-0.1.0 (os-optics-kit unreleased) adds posed solid checks and comparison.
+0.1.0 (os-optics-kit 0.11.0) adds posed solid checks and comparison.

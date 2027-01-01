@@ -2,7 +2,7 @@
 name: optical-design
 description: Optical design, optical simulation, lens design from scratch, optical layout, optical path design, ray tracing, beam expander, Gaussian beam, imaging, MTF, tolerance, sensitivity, optimization, zoom, catalog parts, optomechanical assembly, receivers, breadboards, OS Mech, OS Render, lens starting points, prescriptions (.zmx, .seq), CAD (STEP, STL), spatial light modulators (SLM, LCOS, DMD), plots, reports. 中文：镜头设计、从零设计、光学设计、光路设计、光路仿真、光学仿真、初始结构、扩束、MTF、公差、优化、CAD 导入、光机装配、面包板、观察屏、挡光、装配干涉、三维渲染、空间光调制器、数字微镜。
 license: MIT
-compatibility: Python 3.11+, os-optics>=0.19,<0.20, os-optics-kit. Optional os-optics-lens, os-optics-lc, os-mech, os-render.
+compatibility: Python 3.11+, os-optics>=0.20,<0.21, os-optics-kit. Optional os-optics-lens, os-optics-lc, os-mech, os-render.
 ---
 
 # optical-design

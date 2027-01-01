@@ -94,7 +94,7 @@ agent, are in [Contributing with an agent](docs/contributing-with-an-agent.md).
 
    Add the published engine when a check you select runs it ([Choose the checks](#choose-the-checks)): `cases images`,
    `cases verify`, an engine example or the tests that skip without it.
-   `python -m pip install "os-optics[protected]>=0.19,<0.20" matplotlib` installs it.
+   `python -m pip install "os-optics[protected]>=0.20,<0.21" matplotlib` installs it.
 
    To work with an Engine that is not released, name its source to `scripts/dev_env.py`
    ([Develop against an Engine source](docs/engine-alignment.md#develop-against-an-engine-source)).

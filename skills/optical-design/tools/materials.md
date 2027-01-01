@@ -3,7 +3,7 @@ name: materials
 description: Discover standalone native optical materials offline, filter by wavelength and select a complete glass record by ID. 离线材料库。
 version: 0.1.0
 command: os-optics-kit materials
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

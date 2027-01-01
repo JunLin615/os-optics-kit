@@ -5,7 +5,17 @@ version and catalog release it was verified with (`baseline.json`). A release he
 the tag `vX.Y.Z`; `python scripts/check_repo.py` requires a section for the version in `baseline.json`. Changes
 that are not in a release yet come first, under "Unreleased".
 
-## Unreleased
+## 0.11.0
+
+Released 2027-01-01. Kit requires `os-optics>=0.20,<0.21`, verified with os-optics 0.20.0 and catalog release
+2026-12-03.1. A Kit release supports one Engine minor: use os-optics-kit 0.10.0 with os-optics 0.19. The Engine's
+request schema moves from 1.14.0 to 1.15.0, so every Engine input hash changes: a run saved with os-optics 0.19.0 reads
+`HISTORICAL` (`ENGINE_CHANGED`). Run the Project again before you compare it with new candidates. The catalog pin moves
+from 2026-10-28.1 to 2026-12-03.1 (`os-optics catalog sync --release 2026-12-03.1`). This release adds finite optical-path
+export, bench assembly guidance, AGF and PDF manufacturing exports, `export compare`, provisional lens barrels, design for
+manufacture checks of coatings, chamfers, ISO 10110 indications, mount openings and tool access, lens part IDs, the
+cooled MWIR and DFX review cases, and a Live page that keeps its view, recomputes in the app and tells results the
+Engine left open from plain passes. Exit codes of usage errors are now `BAD_ARGUMENT` (4) in every command.
 
 ### Added
 
@@ -83,6 +93,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- The cases and checks run on catalog release 2026-12-03.1 (`baseline.json`; it was 2026-10-28.1). Only
+  `beam-expander` reads the catalog: its N-BK7 now states its bulk loss at 780 nm, so the case and its saved-run summary
+  are `PASS` where they were `UNKNOWN`. (#379)
 - A lens part ID counts each coating by its performance record (kind, R / T bands, spectrum or table, phase, angles of
   incidence) as well as its id: two coatings of one id with different data give different part IDs. Names, the basis and
   the status of a value do not count. Part IDs of coated parts written by a development version before this change

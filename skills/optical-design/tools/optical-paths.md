@@ -3,7 +3,7 @@ name: optical-paths
 description: Export finite optical segments with parent branches, pupil samples, ordered hits, exclusions and evidence for an assembly probe.
 version: 0.1.0
 command: os-optics-kit optical-paths
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

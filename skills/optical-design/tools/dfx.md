@@ -3,7 +3,7 @@ name: dfx
 description: Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.
 version: 0.4.0
 command: os-optics-kit dfx
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

@@ -3,7 +3,7 @@ name: infrared
 description: Design or review an infrared lens or thermal imager (MWIR/LWIR) — 红外镜头设计、中波红外、长波红外、热成像、冷光阑、材料通光预算. Layout, cold stop, materials, throughput, thermal focus or a supplied prescription.
 version: 0.1.0
 command: none
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: guide
 ---
 

@@ -3,7 +3,7 @@ name: mtf
 description: Read tangential and sagittal optical MTF from an imaging analysis. Export individual spectral lines and optional polychromatic results, complex OTFs, grid differences and refusal reasons.
 version: 0.2.0
 command: os-optics-kit mtf
-requires: os-optics>=0.19,<0.20; os-optics-kit[plot] for figures
+requires: os-optics>=0.20,<0.21; os-optics-kit[plot] for figures
 kind: tool
 ---
 

@@ -122,7 +122,7 @@ class ResultSummaryTests(unittest.TestCase):
                                     ("0.20.0", "ENGINE_UNSUPPORTED")):
             # A released Kit's metadata: a development build also accepts the one Engine that it was built for.
             with self.subTest(installed=installed), patch("os_optics_kit._engine.engine_version", return_value=installed), \
-                    patch("importlib.metadata.requires", return_value=["os-optics>=0.19,<0.20"]), \
+                    patch("importlib.metadata.requires", return_value=["os-optics>=0.20,<0.21"]), \
                     patch.object(result_summary, "summarize_run", side_effect=AssertionError("read before version check")):
                 code, stdout, stderr = command(result_summary.main, ["run"])
                 self.assertEqual((code, stdout), (4, None))

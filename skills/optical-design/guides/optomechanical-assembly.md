@@ -3,7 +3,7 @@ name: optomechanical-assembly
 description: Turn a confirmed optical Project into a shared breadboard plan, choose mounts and physical receivers, replan conflicts and verify the reopened assembly.
 version: 0.1.0
 command: none
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: guide
 ---
 
@@ -71,4 +71,4 @@ A fixed support leaves any requested mirror tip/tilt, coaxial rotation or focus 
 
 ## Version
 
-0.1.0 (os-optics-kit unreleased) introduces board planning and verification.
+0.1.0 (os-optics-kit 0.11.0) introduces board planning and verification.
