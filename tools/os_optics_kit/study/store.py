@@ -464,6 +464,11 @@ def plan_study(study_dir, header, requests, *, resume=False, evaluator="run_proj
     study_dir = Path(study_dir)
     requests, patterns = _bind_patterns(requests, pattern_dir)
     entries = [plan_entry(validate_request(request)) for request in requests]
+    scopes = {(request.get("outputs") or {}).get("session_scope") for request in requests}
+    if scopes - {None} and evaluator != "session":
+        raise wc.WorkflowError("BAD_ARGUMENT", "session_scope requires the session evaluator")
+    if len(scopes) == 1 and None not in scopes:
+        header = {**header, "session_scope": next(iter(scopes))}
     identity = study_identity(entries, header.get("engine") or {}, header.get("installed_catalog") or {},
                               evaluator=evaluator)
     study_dir.mkdir(parents=True, exist_ok=True)

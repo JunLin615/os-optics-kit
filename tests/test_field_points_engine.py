@@ -102,6 +102,21 @@ class AngularFieldPoints(unittest.TestCase):
         self.assertEqual(self.report["status"], "INCOMPLETE")
         self.assertFalse(self.report["plane"]["widened"])  # the 80 deg chief ray is not a field of the plane
 
+    def test_mtf_plane_choice_is_recorded(self):
+        self.assertEqual(self.report["conditions"]["mtf_image_plane"], "BEAM_NORMAL")
+        from os_optics.results.imaging import parse_request
+
+        request = _request(values=[12.5], imaging_request={**IMAGING, "image_plane": "OBSERVATION"})
+        if not hasattr(parse_request({}), "image_plane"):
+            with self.assertRaises(fp.FieldPointsError) as caught:
+                fp.run(request, self.base / "detector", session=self.session)
+            self.assertEqual(caught.exception.code, "IMAGING_INVALID")
+            return
+        report = fp.run(request, self.base / "detector", session=self.session)
+        saved = json.loads((self.base / "detector" / "field-points.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["conditions"]["mtf_image_plane"], "OBSERVATION")
+        self.assertEqual(report["imaging"][0]["request"]["image_plane"], "OBSERVATION")
+
     def test_a_repeated_call_gives_the_same_numbers(self):
         again = fp.run(_request(), self.base / "b")
         self.assertEqual(_numbers(again), _numbers(self.report))

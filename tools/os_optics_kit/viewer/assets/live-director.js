@@ -124,6 +124,7 @@
     this.fitSnap = true;
     this.onCut = null;
     this.directed = true;       // false: fixed wide (no automatic motion)
+    this.explicitWide = false;  // a requested wide view fits even remote sampled misses
     this.held = false;          // true: the viewer's own framing stays, whatever the direction
     this.onHold = null;         // fn(held): the hold began or ended
     REG.camera = this;
@@ -140,7 +141,7 @@
   // Keep the same side of those planes, turning the horizontal view toward a three-quarter angle.
   // Mixed orientations have no single preferred side. Choose once so a moving front cannot flip it.
   function receiverTurn(model) {
-    var f = model.frame, sensors = model.sensors, n = null;
+    var f = model.frame, sensors = model.image ? [model.image] : model.sensors, n = null;
     if (!f || !f.folded || !sensors) return 0;
     for (var i = 0; i < sensors.length; i++) {
       var normal = sensors[i].normal;
@@ -235,7 +236,7 @@
   // HOME fit for the current model, viewport and safe rect: the distance that keeps the whole bench (through the
   // drift) inside the rect, and an aim that centres it there
   Camera.prototype.computeFit = function () {
-    var m = this.model, f = m.frame, pts = m.extentPoints();
+    var m = this.model, f = m.frame, pts = m.extentPoints(this.explicitWide);
     var vp = this.viewport(), r = vp.r, s = this.safe;
     var X0 = (s.x0 * vp.W - r.left) / r.width * 2 - 1, X1 = (s.x1 * vp.W - r.left) / r.width * 2 - 1;
     var Y0 = 1 - (s.y1 * vp.H - r.top) / r.height * 2, Y1 = 1 - (s.y0 * vp.H - r.top) / r.height * 2;
@@ -245,6 +246,7 @@
     var c = lo.clone().add(hi).multiplyScalar(0.5);
     var spanX = (X1 - X0) * HOME_MARGIN, spanY = (Y1 - Y0) * HOME_MARGIN;
     var dir0 = this.homeDir(), L = Math.max(f.length, f.radius * 2), self = this;
+    if (this.explicitWide && f.fullLength) L = Math.max(L, f.fullLength);
     var D = 0;
     [-TIMING.driftAmp, 0, TIMING.driftAmp].forEach(function (a) {
       var dir = self.orbit(c.clone().add(dir0), c, a).sub(c);
@@ -272,7 +274,8 @@
     if (!this.model) return;
     var vp = this.viewport(), s = this.safe, m = this.model;
     if (!m._fitId) m._fitId = ++Camera.fitIds;
-    var key = m._fitId + '|' + Math.round(vp.r.width) + 'x' + Math.round(vp.r.height) + '|' + vp.W + 'x' + vp.H + '|' +
+    var key = m._fitId + '|' + this.explicitWide + '|' + Math.round(vp.r.width) + 'x' + Math.round(vp.r.height) +
+      '|' + vp.W + 'x' + vp.H + '|' +
       [s.x0, s.x1, s.y0, s.y1].map(function (v) { return v.toFixed(3); }).join(',');
     if (key !== this.fitKey) { this.fitKey = key; this.fitGoal = this.computeFit(); }
     var g = this.fitGoal;
@@ -315,13 +318,17 @@
   };
   Camera.prototype.imagePoint = function () {
     var m = this.model;
-    if (m.spots && m.spots.length && this.revealHead !== null) {
-      var c = new T.Vector3();
-      m.spots.forEach(function (s) { c.add(s.center); });
-      return c.multiplyScalar(1 / m.spots.length);
-    }
-    if (m.frame.folded && m.followPaths && m.followPaths.length) return m.revealTarget(1.1);
-    return m.image ? m.image.center.clone() : m.onAxis(m.frame.axEnd);
+    return m.image ? (this.revealHead !== null && m.previewCenter || m.image.center).clone() : null;
+  };
+  Camera.prototype.framingPoint = function () {
+    // In a folded overview, frame the end of the reveal to keep split outputs in sight.
+    // This camera aim is not a receiver and never anchors an image label or a reading.
+    var m = this.model;
+    return this.imagePoint() || (m.frame.folded && m.followPaths && m.followPaths.length
+      ? m.revealTarget(1.1) : m.frame.center.clone());
+  };
+  Camera.prototype.receiverChanged = function () {
+    if (this.model) this.receiverTurn = receiverTurn(this.model);
   };
 
   // shot library -------------------------------------------------------------------------------
@@ -379,7 +386,7 @@
       };
     } else if (kind === 'rear') {
       shot.pose = function (tau) {
-        var img = self.imagePoint();
+        var img = self.framingPoint();
         var tgt = self.lensCenter();
         var eye = self.at(img, 0.10, -0.75, 0.26);   // beside the image plane: its housing stays at the frame edge
         return { eye: self.orbit(eye, img, -0.08 + tau * 0.008), target: tgt, fov: 30 };
@@ -401,7 +408,7 @@
       };
     } else if (kind === 'image') {
       shot.pose = function (tau) {
-        var img = self.imagePoint();
+        var img = self.framingPoint();
         var tgt = img.clone().lerp(self.lensCenter(), 0.18);
         var eye = f.folded ? self.at(img, -0.36, -0.72, 0.52) : self.at(img, -0.30 - 0.06 * dir, -0.62, 0.20 + 0.07 * dir);
         return { eye: self.orbit(eye, img, self.receiverTurn - 0.05 + tau * 0.010), target: tgt, fov: 28 - Math.min(tau, 10) * 0.2 };
@@ -427,7 +434,7 @@
           if (self.receiverTurn) eye = self.orbit(eye, focus, self.receiverTurn);
           return { eye: eye, target: focus, fov: 30 - 2 * u };
         }
-        var img = self.imagePoint();
+        var img = self.framingPoint();
         var tgt = m.onAxis(f.axStart + (img.dot(f.axis) - f.axStart) * (0.15 + 0.85 * u)).lerp(img, u * u);
         var eye = self.at(tgt, -0.30 - 0.12 * u, -0.66 + 0.12 * u, 0.20 - 0.04 * u);
         return { eye: eye, target: tgt, fov: 30 - 3 * u };
@@ -592,8 +599,9 @@
   // a result in flight to the image plane (or still queued) finishes in place and is handed over when its light is done;
   // one already held at the image plane is handed over on the way back; an edit keeps its glow (fixed) or gets its
   // ease (directed); a computing stream resumes close-ups after a short HOME.
-  Camera.prototype.setDirected = function (on) {
+  Camera.prototype.setDirected = function (on, opts) {
     on = !!on;
+    this.explicitWide = !on && !(opts && opts.automatic);
     if (on === this.directed) return;
     this.sync();
     this.directed = on;

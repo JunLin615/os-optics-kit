@@ -14,7 +14,8 @@ A request holds everything one evaluation needs, so any process can run it::
 
 ``labels`` are bookkeeping copied to the top level of the sample record (``role`` and ``parameters`` by the study
 tools; a record key such as ``targets`` cannot be a label). ``outputs`` selects what is kept (the run directory, the
-ray-data level ``full`` or ``summary``); numerical fidelity is the Project's own ``compute_budget``. ``seed`` is null
+ray-data level ``full`` or ``summary``) and optionally limits a session evaluator's automatic extensions
+(``session_scope``); numerical fidelity is the Project's own ``compute_budget``. ``seed`` is null
 unless the evaluator uses randomness; ``sample_seed`` derives one from the study seed and the sample id, independent
 of execution order. ``request_hash`` is the SHA-256 of the canonical JSON of ``project``, ``selected_targets``,
 ``outputs`` and ``seed`` (and of ``refusal`` for a refused request, and of the label ``evaluation_sha256`` when a
@@ -34,6 +35,8 @@ REQUEST_SCHEMA = "os-optics-kit.study-request"
 REQUEST_SCHEMA_VERSION = 1
 RAY_DATA_LEVELS = ("full", "summary")
 DEFAULT_OUTPUTS = {"run_directory": True, "ray_data": "full"}
+#: Optional ceiling on extensions for a target with CAPABILITY_NOT_COMPUTED. Omission keeps legacy behavior.
+SESSION_SCOPES = ("minimal", "plane_bounds", "complete")
 #: Label holding the SHA-256 of the evaluator settings carried in the labels that decide the result (module docstring).
 EVALUATION_LABEL = "evaluation_sha256"
 #: Sample ids are lower-case ASCII so they can name directories and presentation sources.
@@ -66,12 +69,23 @@ def sample_seed(study_seed, sample_id):
     return int.from_bytes(digest[:8], "big") >> 1
 
 
+def session_scope(outputs):
+    """The session extension policy. Absence is distinct from explicit permission to extend to complete."""
+    if not outputs or "session_scope" not in outputs:
+        return None
+    if outputs["session_scope"] not in SESSION_SCOPES:
+        raise wc.WorkflowError("REQUEST_INVALID", f"outputs.session_scope must be one of {list(SESSION_SCOPES)}")
+    return outputs["session_scope"]
+
+
 def normalize_outputs(outputs):
-    """``{"run_directory": bool, "ray_data": "full" | "summary"}`` with defaults; refuses anything else."""
+    """Run retention, ray-data level and optional session policy. Legacy requests keep their exact keys and hash."""
     merged = {**DEFAULT_OUTPUTS, **(outputs or {})}
-    unknown = sorted(set(merged) - set(DEFAULT_OUTPUTS))
+    known = {*DEFAULT_OUTPUTS, "session_scope"}
+    unknown = sorted(set(merged) - known)
     if unknown:
-        raise wc.WorkflowError("REQUEST_INVALID", f"outputs: unknown keys {unknown}; known: {sorted(DEFAULT_OUTPUTS)}")
+        raise wc.WorkflowError("REQUEST_INVALID", f"outputs: unknown keys {unknown}; known: {sorted(known)}")
+    session_scope(merged)
     if not isinstance(merged["run_directory"], bool):
         raise wc.WorkflowError("REQUEST_INVALID", "outputs.run_directory must be true or false")
     if merged["ray_data"] not in RAY_DATA_LEVELS:

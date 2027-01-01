@@ -215,6 +215,7 @@ os-optics-kit present bundle talk-zh --out talk-zh.zip
 | `tools/dfx.md` | `os-optics-kit dfx` | 按能力档案对 Project 的透镜元件、光学实体和装配计划做可制造性、可装配性和可测试性（DFM、DFA、DFT）筛查，需显式调用且只读：每条规则、每个对象一行，含实测值、限值、策略和出处；档案可导出为表格编辑。[使用指南](docs/zh-CN/dfx.md) |
 | `tools/measurements.md` | `os-optics-kit measurements` | 扣除背景、按参考通道归一化并拟合探测器 CSV 数据 |
 | `tools/sfr.md` | `os-optics-kit sfr` | 按 ISO 12233 e-SFR 测量图像的斜边 SFR，可与设计 MTF 并列比较 |
+| `tools/observe.md` | `os-optics-kit observe` | 搭建有限阵列，自选接收功率、路径、离轴像质、亮度和图卡对比度等测量。[使用指南](docs/zh-CN/observations.md) |
 | `tools/image.md` | `os-optics-kit image simulate` | 使用全瞳几何 PSF 对角域图像成像，核算探测器窗内外能量。[使用指南](docs/zh-CN/image-simulation.md) |
 | `tools/mtf.md` | `os-optics-kit mtf` | 把运行的成像分析中每条谱线的光学 MTF 写成 CSV、JSON 文档和每条谱线一张图，每个值附引擎状态 |
 | `tools/field-points.md` | `os-optics-kit field-points` | 按视场角、物高或实际像高在 Project 中建立视场点（转动并对准光阑的光源）：主光线落点、主光线角、一阶比较，以及逐谱线 MTF 和视场采样最小值 |

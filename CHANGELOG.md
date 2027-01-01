@@ -11,14 +11,21 @@ Released 2027-01-01. Kit requires `os-optics>=0.20,<0.21`, verified with os-opti
 2026-12-03.1. A Kit release supports one Engine minor: use os-optics-kit 0.10.0 with os-optics 0.19. The Engine's
 request schema moves from 1.14.0 to 1.15.0, so every Engine input hash changes: a run saved with os-optics 0.19.0 reads
 `HISTORICAL` (`ENGINE_CHANGED`). Run the Project again before you compare it with new candidates. The catalog pin moves
-from 2026-10-28.1 to 2026-12-03.1 (`os-optics catalog sync --release 2026-12-03.1`). This release adds finite optical-path
-export, bench assembly guidance, AGF and PDF manufacturing exports, `export compare`, provisional lens barrels, design for
-manufacture checks of coatings, chamfers, ISO 10110 indications, mount openings and tool access, lens part IDs, the
+from 2026-10-28.1 to 2026-12-03.1 (`os-optics catalog sync --release 2026-12-03.1`). This release adds finite-receiver
+observation (`observe`), finite optical-path export, bench assembly guidance, AGF and PDF manufacturing exports,
+`export compare`, provisional lens barrels, design for manufacture checks of coatings, chamfers, ISO 10110 indications,
+mount openings and tool access, lens part IDs, the
 cooled MWIR and DFX review cases, and a Live page that keeps its view, recomputes in the app and tells results the
 Engine left open from plain passes. Exit codes of usage errors are now `BAD_ARGUMENT` (4) in every command.
 
 ### Added
 
+- `os-optics-kit observe` measures finite emitters and receivers, off-axis images, reflection groups and viewing windows
+  on a verified run, builds mirror arrays and inspects recorded paths in 3D. It can check sampling and power limits per
+  observation window, project photometry over an angular interval, and compare saved flux and luminance with an
+  independent repeat's uncertainty. Skill page `tools/observe.md`; guides [finite imaging](docs/en/finite-imaging.md)
+  and the observation pages under `docs/en/`. Live shows a verified run's finite-receiver hits on demand, mirror
+  incidence sides and declared coating fractions, and frames folded systems around their finite receivers. (#446)
 - `image simulate` warns about unchecked scene sampling and reports projected sample spacing.
   Use `--source-subdivisions` to refine extended scenes at fixed angular extent and incident weight. (#429)
 - `os-optics-kit optical-paths` exports finite DESIGN-frame ray segments with the assembly transform,
@@ -93,6 +100,10 @@ Engine left open from plain passes. Exit codes of usage errors are now `BAD_ARGU
 
 ### Changed
 
+- `field-points` states the plane of its MTF in `field-points.json` (`mtf_image_plane`, `BEAM_NORMAL` by default) and
+  its help and guide say how to request the detector plane (`image_plane: OBSERVATION` in `--imaging-request`). (#431)
+- `cases images` checks every figure it keeps against its record before it renders the system views, and keeps the
+  recorded hash instead of recording a new one for a figure it did not redraw. (#440)
 - The cases and checks run on catalog release 2026-12-03.1 (`baseline.json`; it was 2026-10-28.1). Only
   `beam-expander` reads the catalog: its N-BK7 now states its bulk loss at 780 nm, so the case and its saved-run summary
   are `PASS` where they were `UNKNOWN`. (#379)
@@ -152,6 +163,9 @@ Engine left open from plain passes. Exit codes of usage errors are now `BAD_ARGU
 
 ### Fixed
 
+- A delivery portfolio's physical key follows the coatings that a surface names for its back or outside face
+  (`back_coating_id`, `outside_coating_id`) by their definitions, as it does `coating_id`. The delivery guide explains
+  how to export a portfolio whose issued key a development build computed differently. (#446, #437)
 - Two writers making the first commit to the same solution can no longer mistake a newly created branch for a
   missing one when the other writer commits between the branch read and the journal read. (#353)
 - Live page, **Recompute in the app**: a request stays open across a new challenge or a passing end of the

@@ -212,9 +212,15 @@ def evaluation_block(study_dir):
     if mode != "session" and kept is None:
         return None
     not_computed = set()
+    unresolved = set()
     for _entry, record in collect_records(study_dir):
-        not_computed.update((record.get("evaluation") or {}).get("not_computed") or ())
-    return {"evaluator": mode, "keep_runs": kept, "not_computed": sorted(not_computed),
+        evaluation = record.get("evaluation") or {}
+        not_computed.update(evaluation.get("not_computed") or ())
+        unresolved.update(evaluation.get("unresolved_targets") or ())
+    policy = {"session_scope": study["session_scope"]} if "session_scope" in study else {}
+    if policy or unresolved:
+        policy["unresolved_targets"] = sorted(unresolved)
+    return {"evaluator": mode, "keep_runs": kept, "not_computed": sorted(not_computed), **policy,
             "meaning": SESSION_MEANING if mode == "session" else None}
 
 
