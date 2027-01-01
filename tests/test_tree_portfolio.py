@@ -422,7 +422,7 @@ def test_key_without_the_engine_and_every_reference_the_engine_declares():
     # A new Engine field that names a local object needs a decision here, or renaming would change the key.
     fields = {k for d in ProjectDocumentV2.model_json_schema()["$defs"].values() for k in d.get("properties", {})
               if k.endswith(("_id", "_ids")) or k in ("media", "medium") or k.startswith("medium_")}
-    known = {*identity.MEDIA, *identity.PARTS, "observation_id", "optical_model_id", "model_id", "coating_id",
+    known = {*identity.MEDIA, *identity.PARTS, *identity.COATINGS, "observation_id", "optical_model_id", "model_id",
              "member_id", "configuration_id", "stop_surface_id"}
     outside = {"surface_id", "port_id", "option_id", "target_id", "source_id", "source_id_b", "configuration_ids"}
     assert fields <= known | outside, fields - known - outside
