@@ -40,6 +40,10 @@ def _parser():
                          help="replace the checks list with named measurements")
         cmd.add_argument("--read-only", action="store_true", help="never start a new trace, even on a cache miss")
         cmd.add_argument("--cache-dir", type=Path, help="reuse compatible observations by physical content")
+        cmd.add_argument("--record", choices=catalog()["record"],
+                         help="history detail for a requested trace. events can produce large files")
+        cmd.add_argument("--representatives", type=int, metavar="N",
+                         help="retain up to N counted paths with event positions during a requested trace")
         if action == "run":
             cmd.add_argument("--save", type=Path, help="save selected evidence for reanalysis, no full export")
     search = add("search", "compare saved rows or search candidates from an editable plan")
@@ -48,6 +52,11 @@ def _parser():
     search.add_argument("--workers", type=int, default=1)
     search.add_argument("--resume", action="store_true")
     add("repeats", "summarize supplied view measurements across randomized repeats")
+    scene = add("scene", "make an offline 3D view from saved sampled hits and any recorded paths, without tracing",
+                output=True)
+    scene.add_argument("--layout", type=Path, help="include geometry from the matching verified native run")
+    scene.add_argument("--plane", help="receiver ID")
+    scene.add_argument("--limit", type=int, help="maximum number of displayed crossings (1 to 512, default 32)")
     png = add("png", "render one layer of a saved chart report with maps enabled", output=True)
     png.add_argument("--check", default="chart")
     png.add_argument("--layer", default="composite")
@@ -98,6 +107,10 @@ def _guard_paths(args, document):
 def _run(args):
     action = args.action
     obj = _document(args.input) if hasattr(args, "input") else {}
+    if action == "scene" and args.layout is not None:
+        if "run" in obj and Path(obj["run"]).resolve() != args.layout.resolve():
+            raise ValueError("--layout conflicts with the input run")
+        obj["run"] = str(args.layout.resolve())
     _guard_paths(args, obj)
     if action == "catalog":
         return catalog()
@@ -127,6 +140,18 @@ def _run(args):
         from .views import compare_repeats
 
         return compare_repeats(**obj)
+    if action == "scene":
+        from .scene import scene_document, scene_html
+
+        for key in ("plane", "limit"):
+            if (value := getattr(args, key)) is not None:
+                obj[key] = value
+        doc = scene_document(obj)
+        content = scene_html(doc)
+        write_output(args.out, content, overwrite=args.overwrite)
+        summary = {k: v for k, v in doc["observation"].items()
+                   if k not in ("items", "class_colors", "normal", "up", "receiver_outline")}
+        return {**summary, "path": str(args.out), "bytes": len(content), "cost": {"traces": 0, "samples": 0}}
     if action == "png":
         from .charts import chart_png
 
@@ -140,6 +165,22 @@ def _run(args):
         obj["plane"] = args.plane
     if args.read_only:
         obj["mode"] = "read_only"
+    if args.representatives is not None or args.record is not None:
+        record = obj.get("record", {})
+        if isinstance(record, str):
+            record = {"detail": record}
+        if not isinstance(record, dict):
+            raise ValueError("expected a recording policy")
+        record = dict(record)
+        if args.record is not None:
+            record["detail"] = args.record
+        if args.representatives is not None:
+            if args.representatives < 0:
+                raise ValueError("expected a nonnegative --representatives count")
+            record["representatives"] = args.representatives
+        if record.get("detail") == "none" and record.get("representatives"):
+            raise ValueError("record detail none cannot keep representative paths")
+        obj["record"] = record
     if action == "plan":
         return plan(obj, cache_dir=args.cache_dir)
     return evaluate(obj, cache_dir=args.cache_dir, save=args.save, overwrite=args.overwrite)
@@ -151,7 +192,7 @@ def main(argv=None):
             args = _parser().parse_args(argv)
             data = _run(args)
             code = 2 if args.action == "run" and data["execution"] in ("partial", "incomplete") else 0
-            if args.out is not None and args.action != "png":
+            if args.out is not None and args.action not in ("png", "scene"):
                 write_output(args.out, wc.json_text(data).encode(), overwrite=args.overwrite)
                 brief = {key: data[key] for key in ("execution", "source", "cost", "best", "would_trace") if key in data}
                 if args.action == "run":

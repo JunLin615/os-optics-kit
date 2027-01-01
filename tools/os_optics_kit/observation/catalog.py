@@ -62,6 +62,9 @@ def catalog():
     return {"schema": "os-optics-kit.observations/1", "operations": deepcopy(_OPERATIONS),
             "modes": ["minimal", "read_only"], "record": ["auto", "none", "summary", "crossings", "events"],
             "examples": ["placement", "layers", "channels", "views", "photometry", "chart", "search"],
+            "scene": "Read-only interactive 3D from sampled hits. Use run --representatives N --save E.json "
+                     "for examples or --record events for detailed paths (large). Export with "
+                     "scene E.json [--layout RUN] --out view.html. No tracing on export.",
             "selection": "Choose checks independently. An empty list does no work. No implicit complete run."}
 
 
