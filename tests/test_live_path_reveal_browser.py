@@ -105,11 +105,145 @@ def test_secondary_only_planes_leave_the_fit_but_targets_and_unconfirmed_planes_
     }""")
     assert set(state["active"]) == set(state["planes"]) == {"A", "B", "target", "unknown", "miss"}
     assert set(state["preview"]) == set(state["active"]) | {"weak"}
-    assert state["image"] == "A"
+    assert state["image"] == "target"  # the declared target, even without a visible primary ray
     assert state["folded"] and state["schematic"] == 0
     assert state["extent"] < 200
     assert 270 < state["length"] < 400
     assert state["far"] > 10 * state["length"]
+
+
+def test_only_a_distant_sampled_miss_leaves_automatic_framing(scene):
+    result = scene.evaluate("""() => {
+      const {beam,plane,run,bounds}=sample;
+      const view=(variant)=>{
+        const parts=[plane('probe',20,0,false,[]),
+          {id:'mirror',class:'MIRROR',meshes:[],bounds:bounds([-2,-2,-2],[2,2,2])}];
+        if (variant==='detector') parts.push(plane('distant',20,500,false,[]));
+        if (variant==='hardware') parts.push({id:'glass',class:'LENS',meshes:[],
+          bounds:bounds([5,490,0],[15,510,10])});
+        const path=(id,...points)=>{
+          const b=beam(id,null,run([[0,0,0],...points]));
+          b.facts.termination='ESCAPED'; return b;
+        };
+        const remote=path('remote',[10,8,0],[variant==='off-plane'?21:20,500,0]);
+        if (variant==='turn') remote.runs[0].points.splice(1,0,[5,480,0]);
+        if (variant==='pupil') remote.runs.push(run([[0,1,0],[20,2,0]],'PUPIL'));
+        const beams=[path('near',[20,17,0]),path('hit',[20,1,0]),remote];
+        const receivers=[{id:'probe',normal:[1,0,0],origin_mm:[20,0,0],
+          sampled_exits:variant==='unknown'?[]:['near','hit','remote']}];
+        const m=new LiveScene.Model(stage,{parts,beams,receivers,bounds:bounds([-2,-4,-4],[21,510,4])});
+        m.setStyle('optical');
+        const d=new LiveDirector.Camera(); d.setModel(m); d.updateFit(0);
+        const home=d.fitGoal;
+        d.setDirected(false,{automatic:true}); d.updateFit(0);
+        const automatic=d.fitGoal;
+        d.setDirected(false); d.updateFit(0);
+        const wide=d.fitGoal;
+        d.setDirected(true); d.updateFit(0);
+        const out={home:home.center.y,wide:wide.center.y,again:d.fitGoal.center.y,still:automatic.center.y,
+          length:m.frame.length,
+          distance:home.D,wideDistance:wide.D,marks:m.previewCount,paths:m.tracedPaths.length,
+          end:m.tracedPaths.find(p=>p.beam==='remote').points.at(-1).y};
+        m.dispose(); return out;
+      };
+      return ['miss','unknown','off-plane','hardware','detector','turn','pupil'].map(view);
+    }""")
+    miss, *preserved = result
+    assert miss["home"] == miss["again"] == miss["still"] == (17 - 4) / 2
+    assert miss["length"] < 40 and miss["wide"] == (500 - 4) / 2
+    assert miss["distance"] < miss["wideDistance"] / 5
+    assert miss["marks"] == 1 and miss["paths"] == 3 and miss["end"] == 500
+    for case in preserved:
+        assert case["home"] == case["wide"] and case["length"] >= 500
+
+
+def test_receiver_follows_a_declared_or_explicit_id_even_without_a_preview_hit(scene):
+    selected = scene.evaluate("""() => {
+      const {beam,plane,run,bounds} = sample;
+      const parts = [plane('start',5,0,false,[]),plane('chosen',20,0,false,[]),
+        plane('intercept',50,0,false,[]),plane('empty',35,10,false,[])];
+      parts[1].facts.target_ids=['first','second'];
+      parts[2].facts.absorbing_extent='ACTIVE_AREA';
+      const beams = [beam('a',null,run([[0,0,0],[5,0,0],[20.00004,1,0],[50,0,0]])),
+        beam('b',null,run([[0,0,0],[5,0,0],[20,2,0],[50,0,0]]))];
+      const doc = {bounds:bounds([0,-5,-5],[50,14,5]),parts,beams,main_axis:[1,0,0]};
+      function check(order) {
+        const m = new LiveScene.Model(stage,{...doc,parts:order});
+        const d = new LiveDirector.Camera();
+        d.setModel(m); d.revealHead=1;
+        const state = () => [m.image?.part.id ?? null,m.anchors().image?.toArray() ?? null,
+          m.previewCount,d.imagePoint().toArray()];
+        const auto = state();
+        m.selectPlane('empty');
+        const miss = state();
+        const refused = [m.selectPlane('missing'),m.selectPreview('path','a'),m.image?.part.id];
+        m.selectPlane('start');
+        m.isolatePlane(true);
+        const other = state(), visible = m.receivers.filter(r=>r.drawables.some(o=>o.visible)).map(r=>r.part.id);
+        const follow = m.revealTarget(1.1).toArray();
+        m.selectPlane(null);
+        m.selectPreview('path','a');
+        Object.assign(m.state,{head:1,traced:1,spot:1});
+        m.update(1,0,stage.camera,stage);
+        const single = state(), paths = m.tracedGroups.filter(g=>g.on).map(g=>g.beam.id);
+        m.isolatePlane(false); m.selectPreview('all');
+        const restored = state(), n = m.spots.length;
+        m.dispose();
+        return {auto,miss,refused,other,visible,follow,single,paths,restored,n};
+      }
+      return [check(parts),check([...parts].reverse()),check(parts.filter(p=>p.id!=='intercept'))];
+    }""")
+    for case in selected:
+        assert case["auto"] == case["restored"] == ["chosen", [20, 1.5, 0], 2, [20, 1.5, 0]]
+        assert case["miss"] == ["empty", [35, 10, 0], 0, [35, 10, 0]]
+        assert case["refused"] == [False, False, "empty"]
+        assert case["other"] == ["start", [5, 0, 0], 2, [5, 0, 0]]
+        assert case["follow"] == pytest.approx([5, 0, 0])
+        assert case["visible"] == ["start"]
+        assert case["single"] == ["chosen", [20, 1, 0], 1, [20, 1, 0]]
+        assert case["paths"] == ["a"]
+    assert [x["n"] for x in selected] == [6, 6, 4]
+
+
+def test_multiple_candidates_do_not_infer_an_image_or_lose_an_unplaced_reference(scene):
+    cases = scene.evaluate("""() => {
+      const {plane,bounds} = sample;
+      return [false,true].map(targets => {
+        const parts = [plane('image',80,0,false,[]),plane('probe',20,10,false,[]),
+          {id:'fold',class:'MIRROR',facts:{},bounds:bounds([0,0,0],[2,2,2]),meshes:[]}];
+        if (targets) parts.slice(0,2).forEach(p=>p.facts.target_ids=['measure_'+p.id]);
+        const m = new LiveScene.Model(stage,{identity:{geometry_preview_only:true},
+          parts,beams:[],bounds:bounds([0,-4,-4],[80,14,4])});
+        const camera = new LiveDirector.Camera();
+        camera.setModel(m);
+        const before = [m.image,m.anchors().image,m.sensors.length,camera.imagePoint()];
+        m.selectPlane('probe');
+        const after = [m.anchors().image.toArray(),m.planeOutline.visible,m.previewCount,m.hasTraced()];
+        m.selectPlane(null);
+        const reset = [m.image,m.anchors().image,m.planeOutline.visible];
+        m.dispose();
+        return {before,after,reset};
+      });
+    }""")
+    assert [x["before"] for x in cases] == [[None, None, 0, None], [None, None, 2, None]]
+    for case in cases:
+        assert case["after"] == [[20, 10, 0], True, 0, False]
+        assert case["reset"] == [None, None, False]
+
+
+def test_preview_does_not_admit_a_coplanar_vertex_outside_a_rotated_rectangle(scene):
+    view = scene.evaluate("""() => {
+      const {plane,beam,run,bounds} = sample;
+      const p = plane('aperture',10,0,false,[]);
+      p.bounds = bounds([10,-5,-5],[10,5,5]);
+      p.meshes[0].positions = new Float32Array([10,0,-5, 10,5,0, 10,0,5, 10,-5,0]);
+      const beams = [beam('inside',null,run([[0,0,0],[10,1,-2],[10,1,-2],[18,0,0],[10,1,-2]])),
+        beam('outside',null,run([[0,0,0],[10,4,4]]))];
+      const m = new LiveScene.Model(stage,{bounds:bounds([0,-5,-5],[10,5,5]),parts:[p],beams});
+      const marks=[m.image.part.id,m.anchors().image.toArray(),[...m.previewBeams],m.previewCount];
+      m.dispose(); return marks;
+    }""")
+    assert view == ["aperture", [10, 1, -2], ["inside"], 2]
 
 
 def test_right_angle_prism_folds_even_when_both_legs_project_forward(scene):

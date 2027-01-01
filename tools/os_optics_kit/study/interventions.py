@@ -387,6 +387,8 @@ def run_interventions(spec, source, study_dir, *, spec_dir=None, overwrite=False
              "interventions require a development tolerance study with replayable edit operations")
     mode = store.identity_evaluator(study["identity"])
     _require(evaluator in (None, mode), "use the source study's evaluator", "EVALUATOR_MISMATCH")
+    outputs = opts.session_outputs(outputs, mode, study_dir, resume and not overwrite,
+                                   default=study.get("session_scope"))
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume, best=False)
     normalized = study["normalized"]
     plan = normalized.get("compensation")
@@ -619,6 +621,7 @@ def aggregate(study_dir, *, plots=None, report=None):
 def compact(summary):
     """Bound stdout by intervention and stage count. Keep every ID in summary.json."""
     return {k: summary[k] for k in ("kind", "status", "paths", "source")} | {
+        **opts.scope_brief(summary),
         "groups": {name: {key: {k: v for k, v in counts.items() if not k.endswith("_ids")}
                           for key, counts in result["contrasts"].items()}
                    for name, result in summary["groups"].items()}}

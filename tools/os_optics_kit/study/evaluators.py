@@ -23,10 +23,11 @@ products are reused across samples), asked for ``SESSION_OUTPUTS`` (the requirem
 optical-solid check; the plan adds the beam trace, the plane readings, the ray paths and the model scope). A design
 whose lowered Engine request states a power rating (a catalog product's, a declared model's or a ``COMPOUND``
 member's) is extended with ``RATED_OUTPUTS``, so its exposure notices are in the record as in a run. It writes
-``project.json`` and no run directory. A target the scope cannot decide (``CAPABILITY_NOT_COMPUTED``) escalates the
-evaluation (``plane_bounds``, then ``complete``); invalid optical solids fall back to the default evaluator's refusal
-record; a refusal, a stop or an Engine exception gives the record the default evaluator gives. The record's
-``evaluation`` block states what was not computed; its ``identity.result_hash`` is the hash of that selective result.
+``project.json`` and no run directory. By default a target the scope cannot decide (``CAPABILITY_NOT_COMPUTED``)
+escalates the evaluation (``plane_bounds``, then ``complete``). By default invalid optical solids fall back to the
+default evaluator's refusal record. An explicit ``outputs.session_scope`` caps automatic extensions and uses the
+solid report directly. The record's ``evaluation`` block states what was not computed. Its ``identity.result_hash``
+is the hash of that selective result.
 
 A caller may pass another evaluator to ``execute_study`` (a function, or ``"module:function"`` for worker
 processes), for example one that evaluates the request with a different tool. Its ``module:function`` name is its
@@ -44,6 +45,7 @@ import time
 
 from .. import pattern_files, workflow_common as wc
 from ..design_scope import guard_delivery
+from .requests import session_scope
 
 DEFAULT_EVALUATOR = "os_optics_kit.study.evaluators:run_project"
 SESSION_EVALUATOR = "os_optics_kit.study.evaluators:run_session"
@@ -63,6 +65,9 @@ SESSION_OUTPUTS = ("requirements", "solid_check")
 RATED_OUTPUTS = ("surface_exposures",)
 #: The escalation of a target the session scope cannot decide, in order.
 ESCALATION = (("plane_bounds",), ("complete",))
+#: Only the extra steps triggered by CAPABILITY_NOT_COMPUTED. Dependencies of declared targets and the exposure
+#: notices for rated designs remain part of the session evaluation, even under the minimal policy.
+SESSION_STEPS = {"minimal": (), "plane_bounds": ESCALATION[:1], "complete": ESCALATION}
 #: Seconds between two progress reports of a monitored run (the granularity of the time limit inside a phase).
 PROGRESS_INTERVAL_S = 0.1
 MIB = 1024 * 1024
@@ -174,6 +179,8 @@ def run_project(request, sample_dir, limits=None):
     guard_delivery("run_project")
     limits = normalize_limits(limits)
     outputs = request["outputs"]
+    if session_scope(outputs) is not None:
+        raise wc.WorkflowError("BAD_ARGUMENT", "session_scope requires the session evaluator")
     sample_dir = Path(sample_dir)
     _clear_run(sample_dir)
     started = time.monotonic()
@@ -226,6 +233,11 @@ def states_power_rating(evaluation):
     return any(part.power_ratings for part in evaluation.request.project.components)
 
 
+def _session_step(evaluation, requested):
+    """One completed call, including work done before a later step was stopped."""
+    return {"requested": list(requested), "executed": list(evaluation.executed), "reused": list(evaluation.reused)}
+
+
 def run_session(request, sample_dir, limits=None, *, session=None, read_results=None):
     """Evaluate the request's Project with this process's ``EvaluationSession`` (module docstring) and return the
     sample record; no run directory is written. Internal probes can omit sample_dir for an in-memory
@@ -235,6 +247,8 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
     from os_optics.run_control import RunStopped
 
     limits = normalize_limits(limits)
+    scope = session_scope(request.get("outputs"))
+    steps = ESCALATION if scope is None else SESSION_STEPS[scope]
     selected = request["selected_targets"]
     patterns = request.get("pattern_files") or {}
     if sample_dir is not None:
@@ -254,6 +268,9 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
                                        project_file=project_file, seconds=time.perf_counter() - clock,
                                        selected=selected), monitor, stop)
     record = wc._empty_record(sample_dir, project_file, selected)
+    work = [] if scope is not None else None
+    if scope is not None:
+        record["evaluation"] = {"evaluator": "session", "session_scope": scope, "steps": work}
     record["identity"]["project_hash"] = project.content_hash()
     outputs = SESSION_OUTPUTS
     extended = []
@@ -262,16 +279,25 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
         session.pattern_files = {name: Path(path).read_bytes() for name, path in patterns.items()}
     try:
         evaluation = session.evaluate(project, outputs=outputs, monitor=monitor)
+        if work is not None:
+            work.append(_session_step(evaluation, outputs))
         if evaluation.optical_solids is None or evaluation.optical_solids.valid:
-            if states_power_rating(evaluation):
+            if states_power_rating(evaluation) and (
+                    scope is None or any(c not in evaluation.scope.executed for c in RATED_OUTPUTS)):
                 # a rated design: its surface exposures (and their notices) are part of the record, as in a run;
                 # the ratings are known once the Project is lowered (equal to a fresh evaluation of this scope)
                 outputs = SESSION_OUTPUTS + RATED_OUTPUTS
                 evaluation = evaluation.extend(RATED_OUTPUTS, monitor=monitor)
-            for step in ESCALATION:
+                if work is not None:
+                    work.append(_session_step(evaluation, RATED_OUTPUTS))
+            for step in steps:
                 if not wc.capability_not_computed(evaluation):
                     break
+                if scope is not None and (evaluation.complete or all(c in evaluation.scope.executed for c in step)):
+                    continue  # A target's metric may already have requested this capability.
                 evaluation = evaluation.extend(step, monitor=monitor)
+                if work is not None:
+                    work.append(_session_step(evaluation, step))
                 extended.extend(step)
     except RunStopped as exc:
         if exc.cause == "MEMORY_LIMIT":
@@ -290,6 +316,20 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
                        "seconds": time.perf_counter() - clock})
         return _finish(record, monitor, stop)
     if evaluation.optical_solids is not None and not evaluation.optical_solids.valid:
+        if scope is not None:
+            # Use the same structured findings as a run refusal. Do not re-enter the full-run evaluator.
+            # In-memory focus probes use a distinct code to reject only the colliding pose.
+            problems = [p.as_dict() for p in evaluation.optical_solids.local_run_problems()]
+            code = "OPTICAL_SOLIDS_INVALID" if sample_dir is None else "RUN_REFUSED"
+            record.update({"error": {"stage": "run", "code": code, "problems": problems},
+                           "seconds": time.perf_counter() - clock,
+                           "evaluation": {"evaluator": "session", "session_scope": scope, "steps": work,
+                                          "outputs": list(outputs), "extended": extended,
+                                          "capabilities": list(evaluation.scope.executed),
+                                          "complete": bool(evaluation.complete),
+                                          "not_computed": [i["capability"] for i in evaluation.not_computed()],
+                                          "reason": "OPTICAL_SOLIDS_INVALID"}})
+            return _finish(record, monitor, stop)
         # the record, and so the complete run, is refused for invalid optical solids: give the default evaluator's
         # refusal record (it refuses while lowering, before any trace)
         if sample_dir is None:
@@ -303,6 +343,9 @@ def run_session(request, sample_dir, limits=None, *, session=None, read_results=
         record["seconds"] = time.perf_counter() - clock
         return _finish(record, monitor, stop)
     record.update(wc.sample_from_evaluation(evaluation, selected, outputs=outputs, extended=extended))
+    if scope is not None:
+        record["evaluation"].update(session_scope=scope, steps=work, capabilities=list(evaluation.scope.executed),
+                                    unresolved_targets=wc.capability_not_computed(evaluation))
     if read_results is not None:
         record["readings"] = read_results(evaluation.results())
     record["seconds"] = time.perf_counter() - clock
