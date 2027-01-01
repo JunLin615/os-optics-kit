@@ -258,12 +258,24 @@ def from_evaluation(evaluation, *, planes=None, frames=None, groups=None, cache_
     )
 
 
-def from_run(directory, *, planes=None):
-    """Read a saved Engine run, verifying the files. Never turn its display paths into sample histories."""
+def _verified_run(directory):
+    """Keep the result, project and manifest from one verified Engine load."""
     from os_optics.results import load_run
 
     loaded = load_run(directory, verify=True)
-    document = _read(Path(directory) / "project.json")
+    # Engine verification reports inconsistencies without necessarily refusing to load the run.
+    if loaded.integrity_problems is None:
+        raise ValueError("saved run integrity was not checked")
+    if loaded.integrity_problems:
+        raise ValueError("saved run integrity check failed (" + ", ".join(loaded.integrity_problems) + ")")
+    if loaded.project is None:
+        raise ValueError("saved run has no project document")
+    return loaded
+
+
+def _from_verified_run(loaded, *, planes=None):
+    """Project a verified snapshot without reopening files a producer could already have replaced."""
+    document = loaded.project
     try:
         normalized = _normalized(document)
     except (ImportError, ValueError, TypeError):
@@ -274,6 +286,11 @@ def from_run(directory, *, planes=None):
         scope={"complete": True, "source": "verified_run"}, planes=planes,
         model_issues=((loaded.manifest or {}).get("status") or {}).get("model_scope_issues", ()),
     )
+
+
+def from_run(directory, *, planes=None):
+    """Read a saved Engine run, verifying the files. Never turn its display paths into sample histories."""
+    return _from_verified_run(_verified_run(directory), planes=planes)
 
 
 def plane_info(plane):
