@@ -356,6 +356,7 @@ def plan_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, sp
     nominal and one request per drawn sample, all before any run. ``evaluator`` / ``keep_runs``: the evaluator
     mode and keep rule the study records (``sweep_parameters.plan_sweep``). Returns ``(study_dir, normalized,
     digest)``."""
+    outputs = opts.session_outputs(outputs, evaluator, study_dir, resume and not overwrite)
     _check_replay_dir(study_dir, replay_samples)
     normalized, document, header, targets, drawn, physical = _draw(
         spec, base=base, build=build, base_path=base_path, spec_dir=spec_dir, seed=seed, samples=samples,
@@ -451,7 +452,7 @@ def run_tolerance(spec, study_dir, *, base=None, build=None, base_path=None, spe
         return draw_tolerance(spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir,
                               overwrite=overwrite, seed=seed, samples=samples, zero_tolerance=zero_tolerance,
                               replay_samples=replay_samples, compensation=compensation)
-    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume, outputs=outputs)
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir, normalized, digest = plan_tolerance(
         spec, study_dir, base=base, build=build, base_path=base_path, spec_dir=spec_dir, overwrite=overwrite,
@@ -721,6 +722,7 @@ def compact(summary, limit=5):
                 for r in summary["rows"] if r["outcome"] in ("ERROR", "OUT_OF_MODEL", "UNKNOWN")]
     shown = wc.bounded(problems, limit)
     out = {"status": summary["status"], "sampling": summary["sampling"],
+           **opts.scope_brief(summary),
            "samples_with_warnings": wc.warning_summary(summary["rows"]),
            "parameters": [{"name": p["name"], "unit": p["unit"], "nominal": p["nominal"],
                            "distribution": p["description"]} for p in summary["parameters"]],

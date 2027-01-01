@@ -30,6 +30,7 @@ ZH_TRIGGERS = ("镜头设计", "从零设计", "光学设计", "光路设计", "
 #: Route rows keyed by a linked page. Match the visible task label only, so a path such as
 #: tools/plot.md cannot stand in for a missing keyword. "trac" covers "trace" and "tracing".
 ROW_KEYWORDS = {
+    "tools/observe.md": ("finite emitters", "mirror arrays", "off-axis images", "镜阵列", "负折射", "空中成像", "残像", "杂散光"),
     "workflows/run-case.md": ("worked case", "beam expander", "案例", "光学设计", "光路设计", "扩束"),
     "workflows/design-from-scratch.md": ("lens design", "from scratch", "imaging brief", "no match", "镜头设计", "从零设计"),
     "workflows/lens-starting-point.md": ("optional lens", "on or requested", "starting point", "prescription", "初始结构"),
@@ -55,6 +56,8 @@ ROW_KEYWORDS = {
 
 #: representative requests and the page the entry should route each to (half of them in Chinese)
 REQUESTS = (
+    ("check the off-axis images of two mirror arrays", "tools/observe.md"),
+    ("比较空中成像的残像和杂散光", "tools/observe.md"),
     ("design a 532 nm beam expander", "workflows/run-case.md"),
     ("build a lens from scratch for this imaging brief", "workflows/design-from-scratch.md"),
     ("there was no match for my lens design", "workflows/design-from-scratch.md"),

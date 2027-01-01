@@ -26,9 +26,8 @@ Without that no aperture clips the beam, the engine reports `PUPIL_NOT_BOUNDED`,
 paraxial core (NA 0.03) is analysable. Filled, the measured image-space NA is **0.2085** against
 0.208 for f/2.4.
 
-`results imaging` returns 38 of 42 quantities. The four outside their model are the geometric MTF of
-the 0° and 14° fields, refused because those wavefronts (0.33 and 0.46 wave) are already
-diffraction-limited (`GEOMETRIC_REGIME_NOT_MET`), a property of the design.
+`results imaging` reports 38 of 42 quantities. The 0° and 14° fields have less than one wave
+RMS error, so both geometric MTF directions are withheld (`GEOMETRIC_REGIME_NOT_MET`).
 
 ## Run
 
@@ -40,7 +39,7 @@ os-optics results imaging run --monitor image_plane --request imaging-request.js
 ```
 
 `imaging-request.json` holds `launch_grid 256`, `psf_half_width_um 250`, `launch_radius_beam_radii
-8.8542`.
+8.8542` and `psf_samples 256`. `work_limits.psf_samples 1024` lets the Engine resolve all nine radii.
 
 ## Targets
 
@@ -53,9 +52,9 @@ Both read the spot of the run's 2 mm waist beams (about f/21), not of the filled
 
 ## Baseline
 
-os-optics 0.19.0, vacuum, lossless glass: status `WARNING`, outcome `COMPLETED` (0.13.0: `PARTIAL`). The
-untraced-light probe stops on its trace-step budget, separate from the imaging quantities (all KNOWN);
-the power ledger balances (`conserved true`, residual 2.1e-16 W). `cases verify` repeats the run.
+os-optics e99b136, vacuum, lossless glass: status `WARNING`, outcome `COMPLETED` (0.13.0: `PARTIAL`). The
+untraced-light probe stops on its trace-step budget, separate from the imaging quantities;
+the power ledger balances (`conserved true`, residual 2.37e-16 W). `cases verify` repeats the run.
 
 ## Files
 

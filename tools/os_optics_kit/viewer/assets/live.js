@@ -818,6 +818,7 @@
   // everything the page showed for the previous scope key goes (the case strip itself stays: its tabs are relabelled)
   function resetScoped() {
     scopeGen++;
+    planeChoices.clear();
     show.pinned = null;
     show.wantAtt = Object.create(null);
     show.autoAtt = Object.create(null);
@@ -1260,6 +1261,8 @@
   controls.addEventListener('end', function () { camDir.userActive(false); });
 
   var models = Object.create(null);          // key -> {model, used}
+  var planeChoices = new Map();             // explicit observation IDs by case in this page's current scope
+  var initialPlane = new URLSearchParams(location.search).get('observation_id');
   var loading = Object.create(null);         // key -> true
   var failed = Object.create(null);          // key -> time of the last failure
   var show = {
@@ -1279,7 +1282,7 @@
   function modelKey(a, snap) { return (a ? a.id : HOME) + ':' + snap.snapshot_id; }
   function attemptPath(a) { return '/api/live/cases/' + encodeURIComponent(a.caseKey) + '/attempts/' + a.n; }
   function sceneUrl(a, snap) {
-    var q = '?snapshot_id=' + encodeURIComponent(snap.snapshot_id);
+    var q = '?snapshot_id=' + encodeURIComponent(snap.snapshot_id) + '&receivers=1';
     return a ? attemptPath(a) + '/scene' + q : '/api/live/home/scene' + q;
   }
   function ensureModel(a, snap) {
@@ -1687,6 +1690,16 @@
         m.owner !== EXAMPLE && show.model.owner !== EXAMPLE;
       show.modelCase = show.caseKey;
       show.model = m;
+      var receiver = planeChoices.has(m.owner) ? planeChoices.get(m.owner) : initialPlane;
+      // A later result can arrive in a different order. Reuse only a choice present in that
+      // scene. A ray selection belongs to one snapshot and never carries to another.
+      m.unavailablePlane = null;
+      if (m.planeId !== (receiver || null)) {
+        if (!m.selectPlane(receiver)) {
+          m.unavailablePlane = receiver;
+          m.selectPlane(null);
+        }
+      }
       stage.setModel(m);
       camDir.setModel(m, { keepShot: keep });
       rememberBench(m);
@@ -2350,7 +2363,8 @@
   if (camChoice) camExplicit = true;
   // the workspace layout (prefs.js) keeps the camera where the engineer puts it unless the directed camera is chosen;
   // the presentation is directed
-  if (camChoice === 'wide' || (!camChoice && (reducedMotion || isWorkspace()))) camDir.setDirected(false);
+  if (camChoice === 'wide') camDir.setDirected(false);
+  else if (!camChoice && (reducedMotion || isWorkspace())) camDir.setDirected(false, { automatic: true });
   renderCamdir();
   // hold this view (the button or `H`): the camera stays as the viewer has it, still open to orbit, pan and zoom,
   // until the viewer releases it or goes to another design. Not stored: a framing belongs to the bench on screen.
@@ -2468,7 +2482,81 @@
     Object.keys(first).forEach(function (k) { out.push(first[k]); });
     return out;
   }
+  function receiverModel(a) {
+    var m = show.model;
+    if (!m || !a || !a.snapshot || m.attemptKey !== a.id || m.snapshotId !== a.snapshot.snapshot_id) return null;
+    // Never borrow an old result's geometry or preview while this attempt is being loaded.
+    return isCurrent(a) || a.snapshot.result_mode === 'geometry_preview' || a.snapshot.result_mode === 'stale_run' ? m : null;
+  }
+  // Declarations also belong to a standalone home layout. Never show a borrowed bench's sides.
+  function homeSides() {
+    var m = show.model;
+    return !scoped() && !show.attemptKey && example.state === 'off' && m && m === stage.model &&
+      m.owner === HOME && live.home && m.snapshotId === live.home.snapshot_id ? m : null;
+  }
+  function choosePlane(m, id) {
+    if (m !== receiverModel(featured()) || !m.selectPlane(id)) return false;
+    m.unavailablePlane = null;
+    planeChoices.set(m.owner, id);
+    camDir.receiverChanged();
+    return true;
+  }
+  function syncCounted(m, a) {
+    var r = m.image, q = r && r.reading;
+    var active = m.showCounted && q && q.marker_count && !stage.noGL && !m.unavailablePlane &&
+      m === stage.model && m === receiverModel(a) && isCurrent(a) && a.landed;
+    if (!active) m.counted = null;
+    if (m.countedLayer) m.countedLayer.visible = !!(m.counted && m.counted.ready);
+    if (!active || m.counted) return;
+    var request = m.counted = {}, gen = scopeGen;
+    var url = attemptPath(a) + '/scene?snapshot_id=' + encodeURIComponent(m.snapshotId) +
+      '&counted_plane=' + encodeURIComponent(r.part.id);
+    fetchJSON(url).then(function (reply) {
+      if (m.counted !== request) return;
+      if (gen !== scopeGen || m !== stage.model || m !== receiverModel(featured()) || !isCurrent(featured()) ||
+          m.image !== r || !m.showCounted) { m.counted = null; return; }
+      var uv = reply.uv_mm;
+      if (reply.snapshot_id !== m.snapshotId || reply.observation_id !== r.part.id ||
+          !Array.isArray(uv) || uv.length !== q.marker_count || uv.length > 128 ||
+          !uv.every(function (p) { return Array.isArray(p) && p.length === 2 && p.every(Number.isFinite); })) {
+        request.failed = true; return;
+      }
+      m.plotCounted(uv);
+      request.ready = true;
+    }).catch(function () { request.failed = true; });
+  }
+  function facePlane(m, back) {
+    if (m !== receiverModel(featured()) || !m.image || !m.image.normal || stage.noGL) return;
+    // Use the design normal regardless of the previous shot or the position of a spot cue.
+    var r = m.image, cam = stage.camera, n = r.normal.clone();
+    if (back) n.negate();
+    // Keep +V at the top even when the normal is parallel to the bench's lifting
+    // direction. An offset aperture can extend farther from the origin than its span.
+    if (r.reading.v_axis) cam.up.fromArray(r.reading.v_axis).normalize();
+    var offset = r.min.clone().lerp(r.max, 0.5).distanceTo(r.center);
+    var span = Math.max(r.size.length() + 2 * offset, 1e-3);
+    var tan = Math.tan(cam.fov * Math.PI / 360);
+    var distance = Math.max(2 * cam.near, 0.62 * span / (tan * Math.min(1, cam.aspect)));
+    // Only these two commands fit the lower edge above the presentation's history
+    // strip. Leave an unobstructed view and subsequent manual zoom alone.
+    var hist = $('hist');
+    if (!workspaceOn && r.reading.v_axis && hist && !hist.hidden) {
+      var bar = hist.getBoundingClientRect(), style = getComputedStyle(hist);
+      if (bar.height && bar.width && style.visibility === 'visible' && +style.opacity > 0) {
+        var view = stage.measure(), room = bar.top - view.top - view.height / 2;
+        var down = m.planeExtent(cam.up.clone().negate()) * view.height / (2 * distance * tan);
+        if (room > 8 && down > room) distance *= down / (room - 8);
+      }
+    }
+    camDir.setHeld(true);
+    controls.target.copy(r.center);
+    cam.position.copy(r.center).addScaledVector(n, distance);
+    controls.update();
+    camDir.observe(cam.position, controls.target, cam.fov);
+  }
   var panels = new LP.Panels({
+    homeSides: homeSides,
+    receiverModel: receiverModel, choosePlane: choosePlane, facePlane: stage.noGL ? null : facePlane, now: now,
     live: live, seats: function () { return visibleGroups().filter(groupListed).map(function (G) { return G.seat; }); },
     // a seat's cases (the files of its solution the page lists), and an attempt's name on it (with its file's, where
     // the seat holds several)
@@ -2557,12 +2645,7 @@
     if (typeof m.anchors === 'function') return m.anchors();
     var ms = m.members || [];
     var lens = ms.length ? m.onAxis((ms[0].axial + ms[ms.length - 1].axial) / 2) : m.frame.center.clone();
-    var image = m.image ? m.image.center.clone() : m.onAxis(m.frame.axEnd);
-    if (m.spots && m.spots.length) {
-      image = new T.Vector3();
-      m.spots.forEach(function (sp) { image.add(sp.center); });
-      image.multiplyScalar(1 / m.spots.length);
-    }
+    var image = m.image ? m.image.center.clone() : null;
     return { lens: lens, image: image, source: null, focus: show.focusPoint ? show.focusPoint.point : null };
   }
   // the featured attempt's work point on screen: the edited element while it computes, else the lens
@@ -2575,8 +2658,7 @@
     return p && p.visible !== false ? p : null;
   }
   function imagePoint(a) {
-    var m = show.model;
-    if (!m || m.owner !== a.caseKey) return null;
+    if (!receiverModel(a)) return null;
     var an = anchors();
     var p = an && toScreen(an.image);
     return p && p.visible !== false ? p : null;
@@ -3168,7 +3250,7 @@
     flows.quiet = on && !ws.diag;
     if (on !== was) {
       // the camera follows the layout unless the viewer chose: fixed in the workspace, directed in the presentation
-      if (!camExplicit) { camDir.setDirected(!on && !reducedMotion); renderCamdir(); }
+      if (!camExplicit) { camDir.setDirected(!on && !reducedMotion, { automatic: true }); renderCamdir(); }
       if (on) { show.k = 0; appEl.style.setProperty('--k', '0'); brandSlim(false); }
       show.feat = null;
     }
@@ -3255,6 +3337,7 @@
       var exOn = m.owner === EXAMPLE;
       m.setLight(exOn ? example.rgbs : a ? a.rgbs : null);
       var st = m.state, res = resultVisible();
+      syncCounted(m, a);
       var head = res ? (camDir.revealHead === null ? 0 : camDir.revealHead) : 0;
       st.head = head;
       st.traced = res ? approach(st.traced, 1, 4, dt) : 0;           // never fades out slowly: off at once

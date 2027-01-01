@@ -35,6 +35,18 @@ Without a host or a team arm there is one designer, whichever session does the w
 set, and the ledger records which one did. The set restricts no other command. Separate actors and
 reviewer isolation start with `--host`, `--arm B1` or `--arm Full`.
 
+### Recover a historical development export
+
+If `list` and ledger replay succeed but `export` reports `PROJECT_CHANGED` with a physical key mismatch,
+check the builds that issued the set. Some development builds before [#436](https://github.com/JunLin615/os-optics-kit/pull/436)
+counted import loss notes in the physical key. A new reader can therefore reject even a single unchanged
+imported prescription. Replay verifies the recorded history. Export also checks the recovered Projects.
+
+Keep the original workspace intact. In a copy, restore the issuing Kit and Engine revisions with the same
+catalog, then export to a fresh directory. Keep the original membership, ledger, notices and measurement
+references together. Never edit keys or merge historical entries. If the issuing environment is unavailable
+or verification still fails, retain the refusal and investigate the differing inputs.
+
 ## Start from one removable seed
 
 In a source checkout with Kit and Engine available, use a new workspace. This example has two slots and

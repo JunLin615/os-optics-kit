@@ -257,7 +257,7 @@ def _measure(request, project, components, imaging, run, folder, limits, session
     """Read the declared components only. Additional Project targets never become operands."""
     selected = [c["target"] for c in components if "mtf" not in c]
     sub = {"sample_id": request["sample_id"], "project": project, "selected_targets": selected or None,
-           "outputs": {"run_directory": False, "ray_data": "summary"},
+           "outputs": {**request.get("outputs", {}), "run_directory": False, "ray_data": "summary"},
            "pattern_files": request.get("pattern_files")}
     if run is None or run is evaluators.run_session or run is evaluators.run_project:
         def read(results):
@@ -268,6 +268,8 @@ def _measure(request, project, components, imaging, run, folder, limits, session
         result = run(sub, folder, limits)
     evidence = {"identity": result.get("identity"), "execution": result.get("execution"),
                 "error": result.get("error"), "readings": []}
+    if (result.get("evaluation") or {}).get("session_scope") is not None:
+        evidence["evaluation"] = result["evaluation"]
     execution = (evidence["execution"] or {}).get("outcome")
     if execution == "CANCELLED" and (evidence["error"] or {}).get("code") != "RUN_STOPPED":
         evidence["error"] = {"code": "RUN_STOPPED", "execution": execution, "cause": evidence["error"]}

@@ -434,6 +434,39 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   before placing them. Named measurement targets and catalogued devices remain visible. A non-absorbing
   measurement followed by another screen on the same path appears as a transparent grid. In the bench style, mounts
   and holders provide visual context. The project, analysis and ray records are unchanged.
+- **Choosing a receiver.** In **Results → Observation plane**, choose an observation ID. The page follows a
+  unique target plane or a sole observation automatically. Multiple targets or multiple observations without
+  a target open in **Overview**. There is no implied image plane in that view. A Live link can request an
+  initial ID with `?observation_id=out` or `&observation_id=out` after other query parameters. A single
+  observation without sampled-light data shows these controls only when requested by ID. Manual choices
+  stay with that case in the page while the ID exists. **Hide other planes** changes the drawing alone.
+  **Face plane** looks from +N toward the plane's design origin. **View back** looks from −N.
+  Both views keep local +V up when available. Release **Hold view** to resume.
+  Select a deferred plane to see its reference outline even without a result.
+- **Reading a receiver.** The score covers the run's declared targets. When every target is power, the
+  neutral count says how many power targets were met. Image quality and stray light need separate evidence.
+  The selected receiver shows its power when known. For sampled light, the counts refer to crossings on
+  that plane across the recorded spectrum. Several wavelengths, branches or passes can share one emission
+  sample. Never add through-plane readings to infer total energy.
+  Expand the preview count for the plane origin, axes and any preview centre. The latter is the arithmetic
+  mean of the selected display markers projected onto that plane, a camera cue only. With no markers the cue
+  returns to the design origin. A preview can miss light recorded by the monitor. **Preview paths** can
+  isolate the displayed paths reaching that plane or one such path and its incident branches. These controls
+  read the existing scene without tracing or changing reported measurements.
+  Select a finite plane by ID to plot up to 128 counted crossings as pink dots. Use the checkbox to
+  hide them or turn them on for an automatically selected plane. Live takes actual positions at even
+  intervals in saved record order across all sampled lines of that verified run. Positions can overlap.
+  The dots carry no power scale and can appear without a preview path. Path filters affect only the
+  preview. The control requires a saved crossing table for that plane.
+- **Mirror sides and coatings.** In the layout or a verified run, choose a component, its member or array
+  cell if present, then a surface or facet group. Only entries with `traced: REFLECTED` are listed. On a
+  `SURFACE_SET`, front and back follow the positive and negative normal. A `FACET_SOLID` has inside and outside
+  faces. **Default** marks an omitted side, front for a surface and inside for a facet group. A double-sided
+  mirror uses the same coating on both sides unless the back or outside has its own coating.
+  The panel shows the coating’s incidence range and reference, wavelength bands and declared power fractions
+  R (reflectance) and T (transmittance), with separate s and p values when supplied. A mirror can have R = 0.
+  For a spectrum or angle table, the panel gives the range and dependence only. With no matching Project the
+  scene can show only its explicit side and coating facts. Inspection leaves the run and its readings unchanged.
 - **Focus and reflections.** The visible beam follows the sampled pupil rays, including a waist between
   two optical surfaces. Where those samples stop, the chief ray continues on its own. At a mirror or prism
   the two strokes join on the projected footprint. Screen brightness is a display setting. Use the results
@@ -491,6 +524,9 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   wide never moves on its own: results light the bench in place and still fly to the results. It reframes only when
   the bench or the window changes. It is independent of holding a run; `?camera=wide` opens the page with it. The
   choice is kept for the browser tab, including a trip to the audit page.
+  On a folded path, an escaping sample can cross an observation plane far outside its finite aperture.
+  Automatic framing keeps the optical system in view even if that crossing falls off screen. Choose fixed
+  wide explicitly to include the distant endpoint. The path and the recorded crossing counts stay intact.
 - **Hold this view:** turn, pan or zoom to the framing you want, then press `H` or **HOLD VIEW** (a pin in a narrow
   window). The camera stays there, still open to your own orbit, pan and zoom, until you press it again. Light,
   results and panels go on, and newer versions of the same design appear under the same view. AUTO stays on that

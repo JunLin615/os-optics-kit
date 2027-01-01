@@ -711,6 +711,26 @@ class ImagesCommandTests(unittest.TestCase):
         result, _document, error = self.images()
         self.assertEqual((result, error["code"]), (4, "NOT_A_CHECKOUT"))
 
+    def test_refresh_refuses_changed_or_missing_figures_before_rendering(self):
+        file = "images/plot.png"
+        self.tree.add_png(file)
+        args = ("--figure", file, "--script", "ideal_lens_focus.py")
+        self.assertEqual(self.images(*args)[0], 0)
+        original = self.tree.images()
+        (self.tree.case / file).unlink()
+        for missing in (True, False):
+            if not missing:
+                self.tree.add_png(file, PNG + b"changed")
+            code, _, error = self.images()
+            self.assertNotEqual(code, 0)
+            self.assertEqual(error["code"], "IMAGES_RECORD")
+            self.assertIn(file, error["message"])
+            self.assertEqual(self.tree.images(), original)
+            self.assertEqual(self.engine.views(), [])
+        self.assertIn("IMAGES_RECORD", self.tree.codes())
+        self.assertEqual(self.images(*args)[0], 0)
+        self.assertEqual(self.images()[1]["kept_figures"], [file])
+
     def test_figures_are_recorded_kept_and_budgeted(self):
         sha = self.tree.add_png("images/plot.png")
         code, document, _ = self.images("--figure", "images/plot.png", "--script", "ideal_lens_focus.py")

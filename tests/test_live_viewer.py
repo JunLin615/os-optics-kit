@@ -428,6 +428,12 @@ class LiveViewerTests(unittest.TestCase):
             status, scene, headers = _http_get_status_json(scene_url)
             self.assertEqual((status, headers["x-viewer-snapshot-id"]), (200, snap_id))
             self.assertTrue(scene["parts"])
+            self.assertNotIn("receivers", scene)
+            status, enriched, headers = _http_get_status_json(scene_url + "&receivers=1")
+            self.assertEqual((status, headers["x-viewer-snapshot-id"]), (200, snap_id))
+            self.assertTrue(enriched.pop("receivers"))
+            self.assertEqual(scene, enriched)  # same cached scene, with the requested design frames alongside it
+            self.assertNotIn("receivers", _http_get_status_json(scene_url)[1])
             status, _scene, _ = _http_get_status_json(f"{server.url}api/live/streams/s1/scene?snapshot_id={snap_id}")
             self.assertEqual(status, 200)
             status, err, _ = _http_get_status_json(f"{server.url}api/live/cases/s1/attempts/1/scene?snapshot_id=x")
