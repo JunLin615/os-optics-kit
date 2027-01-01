@@ -32,8 +32,7 @@ def test_verified_optics_only(demo, monkeypatch):
 
     run = demo / "run"
     scene, source = load(run, None, allow_export=True)
-    # the Engine may add a WARNING that bounds the light the lens rim takes from the Gaussian tails
-    assert source["optical_status"] in ("PASS", "WARNING") and source["mechanical"] is None
+    assert source["optical_status"] == "PASS" and source["mechanical"] is None
     assert source["scene_content_hash"] == scene.identity["scene_content_hash"]
     assert source["run"]["trace_hash"]
     with pytest.raises(ValueError, match="run directory"):

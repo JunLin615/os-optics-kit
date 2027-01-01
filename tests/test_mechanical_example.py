@@ -16,8 +16,7 @@ def test_example_optics_and_station_inputs(tmp_path):
     def read(name):
         return json.loads((out / name).read_text(encoding="utf-8"))
 
-    # The Engine may add a WARNING that bounds the light the lens rim takes from the Gaussian tails.
-    assert read("run/local_validation.json")["validation_status"] in ("PASS", "WARNING")
+    assert read("run/local_validation.json")["validation_status"] == "PASS"
     rays = read("run/ray_data.json")["paths"]
     assert len(rays) == 1 and rays[0]["termination"] == "DETECTED"
     scene = read("scene.json")

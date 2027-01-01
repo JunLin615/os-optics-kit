@@ -147,8 +147,7 @@ class BeamExpansionFocusTests(unittest.TestCase):
         self.assertIn("GAUSSIAN_TRUNCATION", truncated["codes"])
         severe = notable(waist, 4.0)
         self.assertEqual(severe["outcome"], "OUT_OF_MODEL")
-        # the Engine names the withheld Gaussian state, or the out-of-scope power bound that replaces it
-        self.assertTrue({"GAUSSIAN_SEVERE_TRUNCATION", "OUT_OF_MODEL_SCOPE"} & set(severe["codes"]), severe["codes"])
+        self.assertIn("GAUSSIAN_SEVERE_TRUNCATION", severe["codes"])
         with open(self.dir / "wf" / "studies" / "waist_radius_mm" / "table.csv", encoding="utf-8") as handle:
             table = list(csv.DictReader(handle))
         self.assertEqual([row["outcome"] for row in table], ["PASS", "OUT_OF_MODEL"])

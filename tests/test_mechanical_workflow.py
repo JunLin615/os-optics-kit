@@ -58,8 +58,7 @@ def test_unknown_and_comparison_integrity(demo, tmp_path, monkeypatch):
     args = demo / "run", assembly, scene
     before, after = tmp_path / "first", tmp_path / "second"
     report = check(*args, out=before, ray_indices=[0])
-    optics = read_object(demo / "run/local_validation.json")["validation_status"]
-    assert report["status"] == "UNKNOWN" and report["optical_status"] == optics and optics in ("PASS", "WARNING")
+    assert report["status"] == "UNKNOWN" and report["optical_status"] == "PASS"
     assert report["fit_status"] == "not_run" and not (before / "observation.json").exists()
     assert report["events"][0]["ray_index"] == 0
     with pytest.raises(ValueError, match="same optical sample"):
