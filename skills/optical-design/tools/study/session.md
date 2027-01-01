@@ -7,8 +7,13 @@ Read this page before choosing `--evaluator session` for `sweep`, `sensitivity`,
 
 One Engine `EvaluationSession` per worker process evaluates every sample, asking only for
 `requirements` and `solid_check` (and `surface_exposures` when a part states a power rating). A target
-reported `CAPABILITY_NOT_COMPUTED` extends that evaluation with `plane_bounds`, then `complete`
+reported `CAPABILITY_NOT_COMPUTED` can extend that evaluation with `plane_bounds`, then `complete`
 (`evaluation.extended`). No `samples/<id>/run` is written.
+
+To bound optional extensions, set `--session-scope minimal` when planning. It keeps undecided values.
+Choose `plane_bounds` to permit power probes, or `complete` to also allow the full evaluation if needed.
+An explicit scope selects the session evaluator. Omit the option for the existing behavior. In Python,
+use `outputs={"session_scope":"minimal"}`. For individual receiver measurements see `tools/observe.md`.
 
 - Same outcomes, statuses, target values, assessments, warnings and hashes of project, input and Engine
   build as `run_project`; the record's `result_hash` is its own. `evaluation.not_computed` lists what was

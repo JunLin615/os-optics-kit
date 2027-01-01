@@ -91,6 +91,10 @@ COMMANDS: dict[str, tuple[str, str]] = {
         "optimize",
         "bounded optimization of a Project from a JSON spec, with history and the best feasible Project",
     ),
+    "observe": (
+        "observation.command",
+        "finite emitters, mirror arrays and off-axis receivers: placement, paths, image quality, views and searches",
+    ),
     "architecture": ("architecture", "build and recover lens starting points under a first-order budget"),
     "materials": ("materials", "discover local native materials and check wavelength coverage"),
     "zos": ("zos", "audit saved OpticStudio illumination and MTF reports or run a local bridge"),

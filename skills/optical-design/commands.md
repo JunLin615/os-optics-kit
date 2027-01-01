@@ -19,6 +19,7 @@ Prefix commands with `os-optics-kit`.
 ## Edit and run
 
 - `tools/edit.md` — `edit P.json --describe|--edits OPS.json` — by ID.
+- `tools/observe.md` — `observe` — mirror arrays, finite sources.
 - `tools/summary.md` — `summary RUN` — targets, power, integrity.
 - `tools/compare.md` — `compare A B` — an edit's effect.
 - `workflows/design-tree.md` — `node` — requirements and solutions.
@@ -53,16 +54,16 @@ Prefix commands with `os-optics-kit`.
 
 ## Results and presentation
 
-- `tools/plot.md` — `plot sweep|power|bars|histogram PATH` — saved results.
+- `tools/plot.md` — `plot` — saved results.
 - `tools/report.md` — `report RUN|STUDY` — Markdown, JSON.
 - `tools/figure.md` — `figure SOURCE` — editable optical sections.
 - `tools/render.md` — `render RUN` — 3D figures (Chrome).
-- `tools/present.md` — `present init|build|list|bundle` — slides, gallery.
+- `tools/present.md` — `present` — slides, gallery.
 
 ## Measurements and devices
 
 - `tools/measurements.md` — `measurements DATA.csv` — detector data.
-- `tools/modulator.md` — `modulator profiles|pattern|place|analyze` — SLM, LCOS, DMD. See `tools/modulator/lcos-dmd.md`.
+- `tools/modulator.md` — `modulator` — SLM, LCOS, DMD. `tools/modulator/lcos-dmd.md`.
 
 ## Domain guides
 

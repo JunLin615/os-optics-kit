@@ -379,6 +379,7 @@ def plan_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_p
     errors do not depend on the value and refuse the spec before anything runs. ``evaluator``: the evaluator mode
     the study records (``run_project``, ``session``: ``study.options.study_mode``); ``keep_runs``: the keep rule a
     session study records. Returns ``(study_dir, normalized spec)``."""
+    outputs = opts.session_outputs(outputs, evaluator, study_dir, resume and not overwrite)
     normalized = normalize_spec(spec, build=build if build is not None else documents)
     if build is None and documents is None and base is None:
         raise wc.WorkflowError("SPEC_INVALID", "a base Project is required unless a build function is given")
@@ -498,7 +499,7 @@ def run_sweep(spec, study_dir, *, base=None, build=None, documents=None, base_pa
     (``evaluator`` also takes ``"run_project"`` or ``"session"``, ``study.options``); ``keep_runs``: ``none``,
     ``failed``, ``best`` or ``all`` (``study.keep``; a session study only); ``plan_only``: stop after planning
     (status ``PLANNED``); a cancelled execution returns status ``CANCELLED``."""
-    mode, evaluator = opts.study_mode(evaluator, study_dir, resume)
+    mode, evaluator = opts.study_mode(evaluator, study_dir, resume, outputs=outputs)
     keep_rule = opts.keep_rule(keep_runs, mode, study_dir, resume)
     study_dir, normalized = plan_sweep(spec, study_dir, base=base, build=build, documents=documents,
                                        base_path=base_path, overwrite=overwrite, resume=resume, outputs=outputs,
@@ -550,6 +551,7 @@ def compact(summary, limit=TOP_ROWS):
     top = [{key: row.get(key) for key in keep if row.get(key) is not None and row.get(key) != []}
            for row in ordered[:limit]]
     return {"status": summary["status"], "counts": summary["counts"], "feasible": summary["feasible"],
+            **opts.scope_brief(summary),
             "samples_with_warnings": wc.warning_summary(rows),
             "best": summary["best"], "no_feasible": summary["no_feasible"], "stopped_by": summary["stopped_by"],
             "units": {"parameters": {p["name"]: p["unit"] for p in summary["parameters"]},

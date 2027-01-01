@@ -37,6 +37,7 @@ from __future__ import annotations
 import base64
 import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -193,13 +194,16 @@ def _viewer(channel: Path, *, tree: Path | None = None, home: Path | None = None
             yield server, instance_id
 
 
-def _cases_channel(tmp_path: Path) -> tuple[Path, Path]:
-    """A design-tree workspace with a lens, a beam expander and a second lens run into its Live channel (real Engine
+def _cases_channel(tmp_path: Path, *, beam_project: Path | None = None) -> tuple[Path, Path]:
+    """A design-tree workspace with a lens, a beam project and a second lens run into its Live channel (real Engine
     results), drawn on the bench."""
     ws = vb._tree_workspace(tmp_path)
     channel = ws / "channel"
     for key, title, agent, case in _STATES + _EXTRA:
-        vb._live_run(channel, ROOT / "cases" / case / "project.json", tmp_path / f"run-{key}", case=key,
+        project = ROOT / "cases" / case / "project.json"
+        if key == "beam" and beam_project is not None:
+            project, title = beam_project, "Cylindrical light sheet"
+        vb._live_run(channel, project, tmp_path / f"run-{key}", case=key,
                      case_title=title, agent=agent)
         vb._on_bench(channel, key)
     return ws, channel
@@ -1643,17 +1647,53 @@ _STRIP_JS = """() => {
 }"""
 
 
+def test_workbench_keeps_a_chosen_receiver_across_locale_and_layout_changes(tmp_path):
+    """No targets. A narrow host can still select a receiver and see counts for that plane alone."""
+    browser_path = vb._live_browser_path()
+    from playwright.sync_api import sync_playwright
+    from tests.test_live_receivers import _test_project
+
+    doc = _test_project()
+    doc["targets"] = []
+    project, channel = tmp_path / "input.json", tmp_path / "channel"
+    project.write_text(json.dumps(doc), encoding="utf-8")
+    vb._live_run(channel, project, tmp_path / "run", case="probes", case_title="Receivers")
+    with _viewer(channel) as (server, identity), _workbench(server.url) as port, sync_playwright() as playwright:
+        with playwright.chromium.launch(executable_path=browser_path, headless=True) as browser:
+            s = _Session(browser, port, server, identity, size=_SHORT[0], theme="light", locale="en", shots=_shots(tmp_path))
+            frame = s.frame
+            frame.evaluate("() => window.__live.hold('probes')")
+            frame.wait_for_selector("#receiver-id", timeout=30000)
+            assert frame.input_value("#receiver-id") == ""
+            assert not frame.query_selector(".receiver-records")
+            assert frame.evaluate("() => window.__live.stage.model.anchors().image") is None
+            frame.select_option("#receiver-id", "first")
+            frame.check("#receiver-only")
+            frame.locator(".receivers:not(.sides) summary").click()
+            frame.select_option("#receiver-path", "plane")
+            assert "sampled crossings" in frame.inner_text(".receiver-records")
+            s.resize(_TALL[0])
+            s.host("dark", "zh-CN")
+            frame.wait_for_function("() => document.querySelector('.receiver-records').innerText.includes('采样交点')")
+            assert frame.input_value("#receiver-id") == "first" and frame.is_checked("#receiver-only")
+            assert frame.input_value("#receiver-path") == "plane"
+            assert frame.is_visible("#receiver-path")
+            assert not s.errors
+            s.close()
+
+
 def test_a_short_frame_keeps_the_results_readings_in_reach(tmp_path):
-    """The result strip in frames too short for it (``_SHORT``), with the lens (5/5) and the beam expander (1/1, and an
+    """The result strip in frames too short for it (``_SHORT``), with the lens (5/5) and the light sheet (1/1, and an
     Engine status that is undetermined), the design tree closed and open: every reading can be scrolled into view whole
     (by wheel, touch and keyboard), the strip's header says that there is more and which way, the count is never in view
     without the Engine's status, another case's result starts from its top, and the toolbar's controls stay on it.
     Where the result fits there is no sign, and nothing to focus."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
+    from tests.test_live_result_card_browser import _unknown_loss_sheet
 
     shots = _shots(tmp_path)
-    ws, channel = _cases_channel(tmp_path)
+    ws, channel = _cases_channel(tmp_path, beam_project=_unknown_loss_sheet(tmp_path / "sheet.json"))
     with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)
