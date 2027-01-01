@@ -2756,6 +2756,9 @@
   // observation; even then an explicit choice can show its finite reference outline without a trace.
   Model.prototype.selectPlane = function (id) {
     if (id != null && !this.planeData.has(id)) return false;
+    this.showCounted = !!id;
+    this.counted = null;
+    if (this.countedLayer) this.countedLayer.visible = false;
     this.planeId = id == null ? null : id;
     this.image = id == null ? this.autoPlane : this.planeData.get(id);
     if (!this.image) this.onlyPlane = false;
@@ -2764,6 +2767,32 @@
     this.updateReceiver();
     this.markReceiver();
     return true;
+  };
+
+  // Reuse the spot vertex shader's plane depth and fixed pixel scale. Equal dots are
+  // independent of the preview paths, their animation, brightness and camera cues.
+  Model.prototype.plotCounted = function (uv) {
+    var r = this.image, u = v3(r.reading.u_axis), v = v3(r.reading.v_axis);
+    if (!this.countedLayer) {
+      var frag = [
+        'uniform float uPaper; varying vec2 vC;',
+        'void main() {',
+        '  float d = length(vC);',
+        '  vec3 ink = mix(vec3(1.0, 0.41, 0.76), vec3(0.75, 0.0, 0.37), uPaper);',
+        '  gl_FragColor = vec4(ink, 1.0 - smoothstep(0.36, 0.62, d));',
+        '}'].join('\n');
+      var mat = shader(merge(this.stage.U, { uMode: { value: 5 }, uSize: { value: 0 } }),
+        BILL_V, frag, { transparent: true });
+      this.countedLayer = this.add(new T.Mesh(billboardGeometry(128), mat), 33);
+      this.countedLayer.frustumCulled = false;
+      this.countedLayer.visible = false;
+    }
+    var g = this.countedLayer.geometry;
+    uv.forEach(function (xy, i) {
+      setBillboard(g, i, r.center.clone().addScaledVector(u, xy[0]).addScaledVector(v, xy[1]), r.normal);
+    });
+    g.attributes.position.needsUpdate = g.attributes.aStretch.needsUpdate = true;
+    g.setDrawRange(0, 6 * uv.length);
   };
 
   Model.prototype.isolatePlane = function (on) {

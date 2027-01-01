@@ -2501,6 +2501,30 @@
     camDir.receiverChanged();
     return true;
   }
+  function syncCounted(m, a) {
+    var r = m.image, q = r && r.reading;
+    var active = m.showCounted && q && q.marker_count && !stage.noGL && !m.unavailablePlane &&
+      m === stage.model && m === receiverModel(a) && isCurrent(a) && a.landed;
+    if (!active) m.counted = null;
+    if (m.countedLayer) m.countedLayer.visible = !!(m.counted && m.counted.ready);
+    if (!active || m.counted) return;
+    var request = m.counted = {}, gen = scopeGen;
+    var url = attemptPath(a) + '/scene?snapshot_id=' + encodeURIComponent(m.snapshotId) +
+      '&counted_plane=' + encodeURIComponent(r.part.id);
+    fetchJSON(url).then(function (reply) {
+      if (m.counted !== request) return;
+      if (gen !== scopeGen || m !== stage.model || m !== receiverModel(featured()) || !isCurrent(featured()) ||
+          m.image !== r || !m.showCounted) { m.counted = null; return; }
+      var uv = reply.uv_mm;
+      if (reply.snapshot_id !== m.snapshotId || reply.observation_id !== r.part.id ||
+          !Array.isArray(uv) || uv.length !== q.marker_count || uv.length > 128 ||
+          !uv.every(function (p) { return Array.isArray(p) && p.length === 2 && p.every(Number.isFinite); })) {
+        request.failed = true; return;
+      }
+      m.plotCounted(uv);
+      request.ready = true;
+    }).catch(function () { request.failed = true; });
+  }
   function facePlane(m, back) {
     if (m !== receiverModel(featured()) || !m.image || !m.image.normal || stage.noGL) return;
     // Use the design normal regardless of the previous shot or the position of a spot cue.
@@ -3313,6 +3337,7 @@
       var exOn = m.owner === EXAMPLE;
       m.setLight(exOn ? example.rgbs : a ? a.rgbs : null);
       var st = m.state, res = resultVisible();
+      syncCounted(m, a);
       var head = res ? (camDir.revealHead === null ? 0 : camDir.revealHead) : 0;
       st.head = head;
       st.traced = res ? approach(st.traced, 1, 4, dt) : 0;           // never fades out slowly: off at once

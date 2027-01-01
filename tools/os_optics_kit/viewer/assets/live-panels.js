@@ -988,7 +988,8 @@
 
   Panels.prototype.renderReceivers = function (m, result) {
     var root = this.receiverEl, ctx = this.ctx, self = this;
-    var key = m && JSON.stringify([m.key, result, m.planeId, m.unavailablePlane, m.onlyPlane, m.previewMode, m.previewPath, LT.lang()]);
+    var key = m && JSON.stringify([m.key, result, m.planeId, m.unavailablePlane, m.onlyPlane,
+      m.showCounted, !!(m.counted && m.counted.failed), m.previewMode, m.previewPath, LT.lang()]);
     if (this.receiverKey === key) return;
     this.receiverKey = key;
     var old = root.querySelector('details'), opened = m && old && old.open && this.receiverScene === m.key;
@@ -1078,6 +1079,24 @@
           counted: q.counted_crossing_count.toLocaleString(), all: q.crossing_count.toLocaleString()
         }), 'receiver-records');
       } else if (q.sampled) line(LT('Sampled crossing counts unavailable'));
+      if (q.marker_count && !m.unavailablePlane && ctx.facePlane) {
+        var dots = el('label', 'receiver-isolate');
+        var toggle = el('input');
+        toggle.type = 'checkbox';
+        toggle.id = 'receiver-counted';
+        toggle.checked = !!m.showCounted;
+        toggle.addEventListener('change', function () {
+          if (ctx.receiverModel(ctx.live.atts[ctx.featuredId()]) !== m || m.image !== r) return;
+          m.showCounted = toggle.checked;
+          m.counted = null;
+          refresh();
+        });
+        dots.appendChild(toggle);
+        dots.appendChild(el('span', null, LT('Plot {n} counted crossings', { n: q.marker_count })));
+        root.appendChild(dots);
+        if (m.showCounted) line(m.counted && m.counted.failed ? LT('Crossing positions unavailable') :
+          LT('Pink dots show positions. Records can overlap.'));
+      }
     }
     var detail = el('details');
     detail.open = !!opened;

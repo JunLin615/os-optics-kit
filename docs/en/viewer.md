@@ -453,6 +453,11 @@ design is refused with `CASE_NOT_FOUND`, an unknown style with `SCENE_STYLE_INVA
   returns to the design origin. A preview can miss light recorded by the monitor. **Preview paths** can
   isolate the displayed paths reaching that plane or one such path and its incident branches. These controls
   read the existing scene without tracing or changing reported measurements.
+  Select a finite plane by ID to plot up to 128 counted crossings as pink dots. Use the checkbox to
+  hide them or turn them on for an automatically selected plane. Live takes actual positions at even
+  intervals in saved record order across all sampled lines of that verified run. Positions can overlap.
+  The dots carry no power scale and can appear without a preview path. Path filters affect only the
+  preview. The control requires a saved crossing table for that plane.
 - **Mirror sides and coatings.** In the layout or a verified run, choose a component, its member or array
   cell if present, then a surface or facet group. Only entries with `traced: REFLECTED` are listed. On a
   `SURFACE_SET`, front and back follow the positive and negative normal. A `FACET_SOLID` has inside and outside

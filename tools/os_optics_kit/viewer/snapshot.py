@@ -98,6 +98,7 @@ class BuiltSnapshot:
     scene_document: dict[str, Any] | None
     fingerprint: str
     mirror_sides: dict[str, Any] | None = None
+    counted_uv: dict[str, list[tuple[float, float]]] | None = None
 
 
 def _utc_now() -> str:
@@ -1389,6 +1390,42 @@ def _unavailable_power_ledger(reason: str) -> dict[str, Any]:
     }
 
 
+def _counted_uv(observations: Any) -> dict[str, list[tuple[float, float]]]:
+    """Keep at most 128 actual counted coordinates per finite plane, outside the public snapshot.
+
+    Select the middle record of each equal interval across all lines in saved order.
+    No sort, full crossing table copy, averaging, or assumption of independent samples.
+    """
+    out = {}
+    for obs in observations:
+        if not obs.plane or not obs.plane.aperture:
+            continue
+        total = sum(line.counted_crossing_count for line in obs.sampled_light)
+        n = min(total, 128)
+        if n <= 0:
+            continue
+        points = []
+        rank = 0
+        next_rank = total // (2 * n)
+        for line in obs.sampled_light:
+            c = line.crossings
+            if not (len(c.u_mm) == len(c.v_mm) == len(c.counted) == line.crossing_count):
+                break
+            start = rank
+            for i, counted in enumerate(c.counted):
+                if counted:
+                    if rank == next_rank and len(points) < n:
+                        points.append((c.u_mm[i], c.v_mm[i]))
+                        next_rank = (2 * len(points) + 1) * total // (2 * n)
+                    rank += 1
+            if rank - start != line.counted_crossing_count:
+                break
+        else:
+            if len(points) == n and all(math.isfinite(x) for uv in points for x in uv):
+                out[obs.observation_id] = points
+    return out
+
+
 def receiver_summary(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Small, per-observation facts for a requested Live scene, from that exact snapshot.
 
@@ -1979,7 +2016,10 @@ def _build_computed_run_snapshot(
         "notices": notices,
     })
     return BuiltSnapshot(snapshot=snapshot, scene_document=json_safe(scene_doc), fingerprint=fingerprint,
-                         mirror_sides=mirror_sides(getattr(results, "project", None), scene_doc))
+                         mirror_sides=mirror_sides(getattr(results, "project", None), scene_doc),
+                         counted_uv=_counted_uv(getattr(getattr(results, "result", None), "observations", ()))
+                         if integrity.get("checked") and integrity.get("consistent") and freshness_info.get("state") == "CURRENT"
+                         else None)
 
 
 def _build_preview_or_stale_snapshot(

@@ -465,6 +465,10 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         # the requesting page gets these facts, bound to the same cached snapshot as its meshes.
         if parse_qs(query).get("receivers") == ["1"]:
             doc = {**doc, "receivers": receiver_summary(built.snapshot)}
+            if built.counted_uv:
+                for row in doc["receivers"]:
+                    if row["id"] in built.counted_uv:
+                        row["marker_count"] = len(built.counted_uv[row["id"]])
             # Never take optical declarations from an arbitrary archived scene document.
             doc.pop("mirror_sides", None)
             if built.mirror_sides:
@@ -596,6 +600,25 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                     "code": "STREAM_SESSION_PENDING", "message": "the attempt's view is being prepared"}}, head=head)
             return
         if leaf == "scene":
+            params = parse_qs(query, keep_blank_values=True)
+            if "counted_plane" in params:
+                # A separate, bounded read on this exact attempt. Never reopen a frozen run
+                # directory or substitute another result (even from the same Project).
+                planes = params["counted_plane"]
+                requested = params.get("snapshot_id")
+                built, sid, _ = session.state.get_cached_snapshot()
+                case = hub.case_doc(case_key) or {}
+                attempt = next((a for a in case.get("attempts", []) if a["attempt"] == n), {})
+                summary = attempt.get("snapshot") or {}
+                points = (built.counted_uv or {}).get(planes[0]) if built and len(planes) == 1 else None
+                if (not points or requested != [sid] or summary.get("snapshot_id") != sid
+                        or attempt.get("result_state") != "verified" or not summary.get("is_current_result")
+                        or session.state.event_payload()["status"] != "ok"):
+                    self._send_not_found("CROSSINGS_UNAVAILABLE", "no matching counted crossings", head=head)
+                    return
+                self._send_json(HTTPStatus.OK, {"snapshot_id": sid, "observation_id": planes[0],
+                                               "uv_mm": points}, head=head)
+                return
             self._send_scene(session, query, head=head)
         else:
             self._send_envelope(session, session_key, head=head)

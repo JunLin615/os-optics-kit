@@ -5,11 +5,12 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from os_optics_kit.interop import pose
-from os_optics_kit.viewer.snapshot import _glb_surface_facts, _mirror_facets, receiver_summary
+from os_optics_kit.viewer.snapshot import _counted_uv, _glb_surface_facts, _mirror_facets, receiver_summary
 from tests import test_viewer_browser as vb
 
 
@@ -52,6 +53,30 @@ def test_only_sampled_paths_escaping_after_the_named_finite_plane_are_framing_ca
     assert receiver_summary(doc)[0]["sampled_exits"] == ["representative"]
     monitor["plane"]["aperture"] = None
     assert "sampled_exits" not in receiver_summary(doc)[0]
+
+
+def test_counted_positions_span_all_lines_after_the_preview_and_preserve_overlaps():
+    # Seven spectral lines. The first 32 rays on each miss the finite area.
+    lines = []
+    for k in range(7):
+        c = SimpleNamespace(counted=[False] * 32 + [True] * 120,
+                            u_mm=[900.] * 32 + [i / 120 for i in range(120)], v_mm=[k] * 152)
+        lines.append(SimpleNamespace(crossing_count=152, counted_crossing_count=120, crossings=c))
+    obs = SimpleNamespace(observation_id="screen", plane=SimpleNamespace(aperture=True), sampled_light=lines)
+    pts = _counted_uv([obs])["screen"]
+    assert len(pts) == 128 and {v for _, v in pts} == set(range(7))
+    assert all((u, v) == (i % 120 / 120, i // 120) for (u, v), i in
+               zip(pts, ((2 * j + 1) * 840 // 256 for j in range(128)), strict=True))
+    obs.plane.aperture = None
+    assert not _counted_uv([obs])
+    obs.plane.aperture = True
+    c = SimpleNamespace(counted=[True, False, True], u_mm=[0.2, 8., 0.2], v_mm=[1., 0., 1.])
+    obs.sampled_light = [SimpleNamespace(crossing_count=3, counted_crossing_count=2, crossings=c)]
+    assert _counted_uv([obs]) == {"screen": [(0.2, 1.), (0.2, 1.)]}
+    c.counted[1] = True
+    assert not _counted_uv([obs])
+    c.counted.pop()
+    assert not _counted_uv([obs])
 
 
 def test_explicit_incidence_sides_follow_their_surface_or_member_group():
@@ -140,7 +165,10 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
             assert "power targets" in page.inner_text(".f-unit").lower()
             assert "stray light" in page.inner_text(".f-scope")
             assert page.locator(".f-score b.neutral").count() == 1
+            page.wait_for_function("() => window.__live.stage.model.countedLayer?.visible")
             page.select_option("#receiver-id", "")
+            assert not page.is_checked("#receiver-counted")
+            assert not page.evaluate("() => window.__live.stage.model.countedLayer.visible")
             observed = page.evaluate("""() => {
               const L = window.__live, m = L.stage.model, p = m.image, q = p.reading;
               return {id:p.part.id, origin:p.center.toArray(), anchor:m.anchors().image.toArray(),
@@ -204,7 +232,36 @@ def test_live_page_separates_counted_crossings_the_camera_and_preview_paths(tmp_
             assert "功率目标" in page.inner_text(".f-unit")
             assert "采样交点" in page.inner_text(".receiver-records")
             assert page.inner_text("#receiver-back") == "看背面"
-            page.select_option("#receiver-id", "last")
+            # A response from a previous receiver must not repaint the selected one.
+            pending = []
+            page.route("**/*counted_plane=pick", lambda route: pending.append(route))
+            with page.expect_request("**/*counted_plane=pick"):
+                page.select_option("#receiver-id", "pick")
+            with page.expect_response("**/*counted_plane=last") as response:
+                page.select_option("#receiver-id", "last")
+            page.wait_for_function("() => window.__live.stage.model.countedLayer?.visible")
+            with page.expect_response("**/*counted_plane=pick"):
+                pending[0].continue_()
+            assert page.request.get(response.value.url.split("?")[0] + "?counted_plane=last").status == 404
+            reply = response.value.json()
+            assert page.request.get(response.value.url.replace(reply["snapshot_id"], "invalid")).status == 404
+            recorded = json.loads((run / "simulation_result.json").read_bytes())["observations"]
+            last = next(o for o in recorded if o["observation_id"] == "last")
+            c = last["sampled_light"][0]["crossings"]
+            uv = [[u, v] for u, v, yes in zip(c["u_mm"], c["v_mm"], c["counted"], strict=True) if yes]
+            assert len(uv) == 2 and reply["uv_mm"] == uv and reply["observation_id"] == "last"
+            xyz = page.evaluate("""() => {
+              const g = window.__live.stage.model.countedLayer.geometry;
+              return Array.from({length:g.drawRange.count/6}, (_,i) =>
+                new OPENSCI_THREE.Vector3().fromBufferAttribute(g.attributes.position, 4*i).toArray());
+            }""")
+            plane = last["plane"]
+            for pos, (u, v) in zip(xyz, uv, strict=True):
+                expected = [o + u * du + v * dv for o, du, dv in
+                            zip(plane["origin_mm"], plane["u_axis"], plane["v_axis"], strict=True)]
+                assert pos == pytest.approx(expected, abs=1e-5)
+            page.uncheck("#receiver-counted")
+            page.wait_for_function("() => !window.__live.stage.model.countedLayer.visible")
             assert "吸收面" == page.inner_text(".receiver-kind")
             assert page.evaluate("() => window.__live.stage.model.previewMode") == "all"
             assert page.evaluate("() => window.__live.stage.model.image.part.id") == "last"
