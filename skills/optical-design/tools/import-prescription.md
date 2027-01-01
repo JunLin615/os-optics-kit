@@ -3,7 +3,7 @@ name: import-prescription
 description: Import .zmx, .seq, .len, generative_optical_design or five-line camera JSON as native Projects. Audit optical identity, materials and rims.
 version: 0.4.0
 command: os-optics-kit import-prescription
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

@@ -3,7 +3,7 @@ name: barrel
 description: Put a provisional opaque barrel (straight or stepped, lips, baffles) around a coaxial lens or lens group as a derived Project, and measure per field and wavelength which light it takes.
 version: 0.1.0
 command: os-optics-kit barrel
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

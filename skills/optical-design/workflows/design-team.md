@@ -76,6 +76,6 @@ os-optics-kit team brief tactical-commander --task gal-opt
 
 ## Version
 
-Unreleased — size parallel work by value and capacity.
+os-optics-kit 0.11.0: size parallel work by value and capacity.
 
 0.6.0: review coverage.

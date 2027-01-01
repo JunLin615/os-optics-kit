@@ -3,7 +3,7 @@ name: project-schema
 description: Common Project fields and how to inspect the Engine schema.
 version: 0.1.0
 command: none
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: guide
 ---
 

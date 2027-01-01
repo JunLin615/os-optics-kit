@@ -3,7 +3,7 @@ name: observe
 description: Measure finite emitters, receivers, off-axis images, reflection groups and viewing windows. Build arrays or inspect recorded paths in 3D. 阵列镜、等效负折射、空中实像、清晰度、残像、杂散光、视点、光路。
 version: 0.1.0
 command: os-optics-kit observe
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

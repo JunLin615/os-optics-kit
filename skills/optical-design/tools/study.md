@@ -3,7 +3,7 @@ name: study
 description: Plan, run, resume and aggregate independent evaluations for sweeps, tolerance studies, candidate Projects or an optimiser's batch.
 version: 0.5.0
 command: os-optics-kit study
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

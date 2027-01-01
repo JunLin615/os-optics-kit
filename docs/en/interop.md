@@ -46,7 +46,7 @@ python -m venv .venv
 ```
 
 On Windows use `.venv\Scripts\python`. The requirements files request
-`os-optics>=0.19,<0.20` and `os-optics-kit>=0.10,<0.11` and pin the tested versions of the
+`os-optics>=0.20,<0.21` and `os-optics-kit>=0.10,<0.11` and pin the tested versions of the
 third-party packages, which are never dependencies of `os-optics` or `os-optics-kit`.
 
 Every script prints one JSON summary on stdout. Its `outcome` compares OpenSci with an

@@ -3,7 +3,7 @@ name: tolerance
 description: Draw or replay tolerance samples and count designs meeting selected targets. Supports independent parameters, physical error groups and compensation.
 version: 0.8.0
 command: os-optics-kit tolerance
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

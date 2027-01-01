@@ -1,7 +1,7 @@
 {
   "schema": "os-optics-kit.skills",
   "schema_version": 2,
-  "kit_version": "0.10.0",
+  "kit_version": "0.11.0",
   "token_estimate": "ceil(characters/4)",
   "budgets": {
     "SKILL.md": 900,
@@ -14,7 +14,7 @@
     "dir": "skills/optical-design",
     "path": "SKILL.md",
     "tokens": 897,
-    "sha256": "a0d37712fa435593492d536ab3caed8799b0dae3560d4168a884ba81bf8a294f"
+    "sha256": "b48b439cfd12df642aea7ed0c77eee6eb6d8f64d4520b0dbdd98341e093560d8"
   },
   "references": [
     {
@@ -23,11 +23,11 @@
       "description": "Build native lens groups from signed powers, adapt a donor or split and bend a singlet. Spend a protected first-order recovery budget, check a direct pupil path and optionally retain the trial and evidence on a design-tree solution.",
       "version": "0.1.0",
       "command": "os-optics-kit architecture",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/architecture.md",
       "pages": [],
       "tokens": 780,
-      "sha256": "a0816dc193e4bbc55bd261f08a56b7628177f582cfbb680f779e4c04e0834b43"
+      "sha256": "932472e6357a3cbddab9108e61dfde042d76d12e869ce8c90dc5f5f3546cf427"
     },
     {
       "name": "barrel",
@@ -35,11 +35,11 @@
       "description": "Put a provisional opaque barrel (straight or stepped, lips, baffles) around a coaxial lens or lens group as a derived Project, and measure per field and wavelength which light it takes.",
       "version": "0.1.0",
       "command": "os-optics-kit barrel",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/barrel.md",
       "pages": [],
       "tokens": 779,
-      "sha256": "a1c054758c7587216740b9ae985dc4f6177a523122cbdaba888878f7aa280aec"
+      "sha256": "dee8d137809b708907849c0ce159d0059fad96fb1708e5e1bc0a45449a6392df"
     },
     {
       "name": "cad",
@@ -47,13 +47,13 @@
       "description": "Import STEP, IGES or STL parts into a native Project or a bench (optics as exact surfaces with a named glass, mechanics as opaque facets); export a Project's lenses as STEP solids with toleranced ISO 10110 drawings (PDF, DXF).",
       "version": "0.2.0",
       "command": "os-optics-kit cad",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/cad.md",
       "pages": [
         "tools/cad/export.md"
       ],
       "tokens": 899,
-      "sha256": "509c24dbe1f98d21d6065a7142a0b04b461a01a03d1d7314379b485d8238fc73"
+      "sha256": "60d74311d0d26c36651d27719a81a12ce758330f283524e266b1bada1b5e5b9b"
     },
     {
       "name": "candidates",
@@ -61,11 +61,11 @@
       "description": "Bounded table of public catalog products that pass explicit filters (category, form, wavelength, readiness, numeric ranges with units), sorted by closeness to a value or by a field. Use it to pick catalog parts for a requirement.",
       "version": "0.2.0",
       "command": "os-optics-kit candidates",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/candidates.md",
       "pages": [],
       "tokens": 552,
-      "sha256": "7ed8b9dc395830ba8c78584e329c6291508570dc5139dca275e45c6b18685630"
+      "sha256": "10215367b4b1679fa525d4675ae8ceb0b09516e3d6bd0d653dcd2f06be386c4c"
     },
     {
       "name": "compare",
@@ -73,13 +73,13 @@
       "description": "Compare saved runs, or the samples of a sweep study, by target and observation-plane ID without rerunning; lists differing inputs, deltas to a reference run and, with a current Project, each run's freshness. Use it to explain what an edit changed.",
       "version": "0.3.0",
       "command": "os-optics-kit compare",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/compare.md",
       "pages": [
         "tools/compare/paired.md"
       ],
       "tokens": 795,
-      "sha256": "227d25a6e07b2ae1340e6217847e6eddcbf15ae76926ad7fc8e1c774508333ce"
+      "sha256": "7474b3733c0804b002601dd460540e097d99a92dab171aac81585b673ac68cb4"
     },
     {
       "name": "context-budget",
@@ -99,11 +99,11 @@
       "description": "Turn a finished os-optics design into a PR-ready kit case: verified project.json, classified CASE.md, English and Chinese READMEs with engine system views, expected outcome and a git patch. Use to share a design as a case.",
       "version": "0.3.0",
       "command": "os-optics-kit contrib case",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "contrib/contrib-case.md",
       "pages": [],
       "tokens": 895,
-      "sha256": "361c4539fd65579b6fb1a055100dd4f176cfc7ffd91fbd930e69807afca018ae"
+      "sha256": "dea02a53ec8c67309a0a6ab8b529500bfec97e2e57c66e512e0cad1f37139db4"
     },
     {
       "name": "contrib-tool",
@@ -123,13 +123,13 @@
       "description": "Maintain a separate set of complete native designs on one requirement and replay membership, role decisions and measured spend. Use paired assembly measurements to check one physical focus across all fields.",
       "version": "0.1.0",
       "command": "os-optics-kit node portfolio",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "guides/delivery.md",
       "pages": [
         "guides/delivery/imaging.md"
       ],
       "tokens": 765,
-      "sha256": "a09280a6333cd95759c9d08d371537db0b8916419ce44c884ca5da1ab67ee8bf"
+      "sha256": "e15bc898f06746f1164c2390c5ecc64ee6b6b524d0a70724caa56e0f1a02e76d"
     },
     {
       "name": "delivery-depth",
@@ -151,13 +151,13 @@
       "description": "Turn an imaging brief into a self-authored native Project, recover first-order goals and evaluate image quality across fields and wavelengths without a prescription or search. 从零开始设计镜头。",
       "version": "0.1.0",
       "command": "os-optics-kit architecture",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "workflows/design-from-scratch.md",
       "pages": [
         "workflows/design-from-scratch/measure.md"
       ],
       "tokens": 815,
-      "sha256": "ecc626a7afd1d10d6920b3f6930eac8797e9ab72faeb65d3ef26cb86117731a3"
+      "sha256": "7b1790c64806d461049e44c301cf3305e12d6476e347f82017f4b129f338caf6"
     },
     {
       "name": "design-team",
@@ -170,8 +170,8 @@
       "pages": [
         "workflows/design-team/hosts.md"
       ],
-      "tokens": 886,
-      "sha256": "6bfda6c69b69fd7299007c977957980d659cb07a76674d86b0c702f67c024d21"
+      "tokens": 888,
+      "sha256": "67264d588bc7dd08fab025cc333d6242c53634d3c4529db3810eb980cc51bdd3"
     },
     {
       "name": "design-tree",
@@ -179,14 +179,14 @@
       "description": "Work on a requirement through its design tree - read its state first, finished runs become nodes, mark milestones, start a solution before an alternative, close solutions, deliver when the request is supported.",
       "version": "0.3.0",
       "command": "os-optics-kit node",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "workflows/design-tree.md",
       "pages": [
         "workflows/design-tree/parallel.md",
         "workflows/design-tree/refusals.md"
       ],
       "tokens": 900,
-      "sha256": "71ffe00381ea685f8b269882c11f2610dbdeec295c0065d8e3dd6ff1815183d3"
+      "sha256": "d2fee3234d8e5c13bc00a478fecb4c8a246d25ceae4de1bb088bbc0e5791fdae"
     },
     {
       "name": "dfx",
@@ -194,14 +194,14 @@
       "description": "Screen a Project for manufacture (DFM), assembly (DFA) and test (DFT). Check finite rims, seats and clearances at a signed focus command.",
       "version": "0.4.0",
       "command": "os-optics-kit dfx",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/dfx.md",
       "pages": [
         "tools/dfx/pose.md",
         "tools/dfx/profile.md"
       ],
       "tokens": 900,
-      "sha256": "75bf264969a7bf2cb770f340aec76a1d5e09068c733940448f690b9f78141d8a"
+      "sha256": "ac18d24cc95fc244be64bd467e07cf11ea1cc81699c4e730998a70ea35f0c502"
     },
     {
       "name": "edit",
@@ -209,11 +209,11 @@
       "description": "List a Project's objects with editable values, units and frames, then apply edit operations by object ID with explicit units, checked by the engine and written atomically to a new file (optionally run). Use it to change a design.",
       "version": "0.4.0",
       "command": "os-optics-kit edit",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/edit.md",
       "pages": [],
       "tokens": 898,
-      "sha256": "40f29e778d4feb2c4207f793724042a59d02237349384b73de193580ebca3038"
+      "sha256": "5130c3cfaab673d2f32f4564ce707617b32aec2acf520058e1dceac815a52c4a"
     },
     {
       "name": "export",
@@ -221,7 +221,7 @@
       "description": "Export a coaxial Project's optics as a sequential .zmx subset or a lens manufacturing table, its glasses as an AGF catalog, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.",
       "version": "0.5.0",
       "command": "os-optics-kit export",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/export.md",
       "pages": [
         "tools/export/agf.md",
@@ -231,7 +231,7 @@
         "tools/export/tolerance-report.md"
       ],
       "tokens": 900,
-      "sha256": "84e644c62ddebe3d1695e170e59ed4123b0d45993f5853d2e4b765c821bed181"
+      "sha256": "5fdd854ec426490db4bf358c03a82c9c1670b14e550c948b3ac4de61a27fbf39"
     },
     {
       "name": "fans",
@@ -239,11 +239,11 @@
       "description": "Ray fans of a saved os-optics run: transverse and longitudinal aberration and per-ray OPD across the pupil, per field point and wavelength, from the engine's published ray data, with the engine's spot and OPD numbers beside them.",
       "version": "0.1.0",
       "command": "os-optics-kit fans",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/fans.md",
       "pages": [],
       "tokens": 894,
-      "sha256": "2620c1c8a92aa9193f88a796e1ef3a8b5a910c39a9e41af0f4451ca6959a31d3"
+      "sha256": "f2d2e9fdc089769212dad30a67b2eb5125c0f944507e28f7ac212249848d8fa8"
     },
     {
       "name": "field",
@@ -251,13 +251,13 @@
       "description": "Field curvature and distortion of a saved os-optics run per field point and wavelength, from the engine's published ray data, source poses and aperture stop: image height, distortion against EFL tan(theta) on one plane, tangential and sagittal focus, astigmatism, and each field without a row.",
       "version": "0.1.0",
       "command": "os-optics-kit field",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/field.md",
       "pages": [
         "tools/field/stop.md"
       ],
       "tokens": 898,
-      "sha256": "1fea9b7092c48404aa2ead6a978a0fe34d9edd37b158f661c7918886dfa4021d"
+      "sha256": "d90cfbd9ce129341f8017e81f1cdf5ad51087e2b60a617770b1adaf68d20365a"
     },
     {
       "name": "field-points",
@@ -265,7 +265,7 @@
       "description": "Stop-aimed fields by angle, object or image height. Chief rays, optical MTF, nominal rigid focus and working f-number at a fixed plane.",
       "version": "0.2.0",
       "command": "os-optics-kit field-points",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/field-points.md",
       "pages": [
         "tools/field-points/focus.md",
@@ -273,7 +273,7 @@
         "tools/field-points/traps.md"
       ],
       "tokens": 898,
-      "sha256": "3d040a848b330ac1c210e3f51792a071943b2b27caf892ed61656c04080ed037"
+      "sha256": "9f359ffedfc691d7df52f115324f018d7819199cdefbd905cbc19a9b5efdd564"
     },
     {
       "name": "figure",
@@ -281,11 +281,11 @@
       "description": "Draw editable optical sections from recorded rays, reuse labels after recalculating a design, or export registered transparent layers for a video. 论文光路图、镜头截面、局部放大、分层出图。",
       "version": "0.1.0",
       "command": "os-optics-kit figure",
-      "requires": "os-optics>=0.19,<0.20; os-optics-kit[render] for SVG and PNG",
+      "requires": "os-optics>=0.20,<0.21; os-optics-kit[render] for SVG and PNG",
       "path": "tools/figure.md",
       "pages": [],
       "tokens": 900,
-      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24"
+      "sha256": "844f6cb94b1992fbfa0bfcde7d5c7816058a77a171bb244277f9d39af56790c1"
     },
     {
       "name": "image",
@@ -293,11 +293,11 @@
       "description": "Render an angular PNG through field-dependent geometric PSFs with floating-point detector weights and per-wavelength energy accounting.",
       "version": "0.2.0",
       "command": "os-optics-kit image",
-      "requires": "os-optics>=0.19,<0.20; os-optics-kit[image]",
+      "requires": "os-optics>=0.20,<0.21; os-optics-kit[image]",
       "path": "tools/image.md",
       "pages": [],
       "tokens": 609,
-      "sha256": "fd7442e93b8b3636e3ffe71976af7570fb32a1319e90ffa0c21f5c4c846f9f7c"
+      "sha256": "0de3063b079ddf9949e569fbe4c654e3f2c73795528d9c0ef4ca388e52c73467"
     },
     {
       "name": "import-prescription",
@@ -305,11 +305,11 @@
       "description": "Import .zmx, .seq, .len, generative_optical_design or five-line camera JSON as native Projects. Audit optical identity, materials and rims.",
       "version": "0.4.0",
       "command": "os-optics-kit import-prescription",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/import-prescription.md",
       "pages": [],
       "tokens": 878,
-      "sha256": "c7ef968edbcc76a61ab3d5ebafadf6d913ef819008bd94599a823fe08465caa0"
+      "sha256": "bb91bccc9198e9b01ca393436d8ec3d967a4655e804e8204ddea7128f325a30c"
     },
     {
       "name": "infrared",
@@ -317,7 +317,7 @@
       "description": "Design or review an infrared lens or thermal imager (MWIR/LWIR) — 红外镜头设计、中波红外、长波红外、热成像、冷光阑、材料通光预算. Layout, cold stop, materials, throughput, thermal focus or a supplied prescription.",
       "version": "0.1.0",
       "command": "none",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "guides/infrared.md",
       "pages": [
         "guides/infrared/budget.md",
@@ -327,7 +327,7 @@
         "guides/infrared/thermal-focus.md"
       ],
       "tokens": 690,
-      "sha256": "3e832263b2e29f67e29b850b971f72759fe0524adbdcd0bf01c21c816e9a0dbb"
+      "sha256": "e7d25b6ae1b638bb0893c6739dbb08b50c826ce17bc3cc74799a3261d80ad48b"
     },
     {
       "name": "jobs",
@@ -359,7 +359,7 @@
       "description": "Optionally retrieve and check a published lens Project or study a reference layout.",
       "version": "0.1.1",
       "command": "none",
-      "requires": "os-optics-lens; os-optics>=0.19,<0.20",
+      "requires": "os-optics-lens; os-optics>=0.20,<0.21",
       "path": "workflows/lens-starting-point.md",
       "pages": [
         "workflows/lens-starting-point/brief.md",
@@ -368,7 +368,7 @@
         "workflows/lens-starting-point/start-design.md"
       ],
       "tokens": 860,
-      "sha256": "4b399bf627c323dca4644e0516e244b14b4016d73526eee7dde5940a667f3059"
+      "sha256": "54a9a17b0414efcae9af72ae60e79aa934394b90b594b3fa7187a994f6cc0458"
     },
     {
       "name": "live",
@@ -376,11 +376,11 @@
       "description": "Run a Project as a version of a design case with a live feed for a person watching `view --live`, or start a demo broadcast of real lens runs.",
       "version": "0.6.0",
       "command": "os-optics-kit live",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/live.md",
       "pages": [],
       "tokens": 897,
-      "sha256": "e21c0c489f3ed736f58ee2bdb64dd4d4a6446fc647f2eb404af2ab06760f8884"
+      "sha256": "91ec8253a37f051db0f20777f0cef8c42ddab61f1f855fc28d8cabbd33c4acca"
     },
     {
       "name": "materials",
@@ -388,11 +388,11 @@
       "description": "Discover standalone native optical materials offline, filter by wavelength and select a complete glass record by ID. 离线材料库。",
       "version": "0.1.0",
       "command": "os-optics-kit materials",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/materials.md",
       "pages": [],
       "tokens": 774,
-      "sha256": "da9c3d9e959b94b3255ea74256e261e8fa80b638e1a500fa8f9ce2d18d3fb18e"
+      "sha256": "d2c8c624b7d3f6782026e1bcac80e4f073b7d37d2daa1d1b191a6eadfd4325f2"
     },
     {
       "name": "measurements",
@@ -412,11 +412,11 @@
       "description": "Use OS Mech to locate clips and check posed assembly fit against CAD solids. Compare two bores in 3D. 光机装配、挡光、干涉与间隙。",
       "version": "0.1.0",
       "command": "os-optics-kit mechanical",
-      "requires": "os-optics>=0.19,<0.20; os-mech",
+      "requires": "os-optics>=0.20,<0.21; os-mech",
       "path": "tools/mechanical.md",
       "pages": [],
-      "tokens": 798,
-      "sha256": "356732d25c5417561e340e4c44fd03eba6fc2ae4120fc7ff99377c80ac36cae3"
+      "tokens": 797,
+      "sha256": "e664b55c303f007137c5f49c877194623e341a198b7f08db458418dd449fe66e"
     },
     {
       "name": "mission-review",
@@ -448,14 +448,14 @@
       "description": "Generic LCOS phase and DMD profiles as os-optics ModulatorModelV1 JSON, generated drive patterns (blaze, gratings, vortex, lens, checkerboard) quantized to levels as .npy with SHA-256, placing a device into a Project with its pattern bound, and a summary of the engine's modulator field analysis.",
       "version": "0.2.0",
       "command": "os-optics-kit modulator",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/modulator.md",
       "pages": [
         "tools/modulator/lcos-dmd.md",
         "tools/modulator/measured-table.md"
       ],
       "tokens": 900,
-      "sha256": "cefa95e54760018aa31209faa66fa02ee1cc6dea5f56e26c7fddc32da7eef1a3"
+      "sha256": "ac9b2bf6b02def30f3df0cf567c7ca2ac652d55f9a5e1ae7fdaa5fd09ab227b4"
     },
     {
       "name": "mtf",
@@ -463,11 +463,11 @@
       "description": "Read tangential and sagittal optical MTF from an imaging analysis. Export individual spectral lines and optional polychromatic results, complex OTFs, grid differences and refusal reasons.",
       "version": "0.2.0",
       "command": "os-optics-kit mtf",
-      "requires": "os-optics>=0.19,<0.20; os-optics-kit[plot] for figures",
+      "requires": "os-optics>=0.20,<0.21; os-optics-kit[plot] for figures",
       "path": "tools/mtf.md",
       "pages": [],
       "tokens": 854,
-      "sha256": "c704fe6e4224c62c4096d3fff46340639f2ac06f3c224a830ca9a64d3b158fcb"
+      "sha256": "2f6cc68dcd581fb5c101d1fea8d91d7c8f249c68f90f6334a4443a2ad0b4d60b"
     },
     {
       "name": "node",
@@ -475,7 +475,7 @@
       "description": "The design tree of a requirement - record a Project with its run's metrics and evidence as a node of a solution, mark milestones and the delivery, read the requirement's state in one document, verify, reproduce, compare and check out nodes.",
       "version": "0.3.0",
       "command": "os-optics-kit node",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/node.md",
       "pages": [
         "tools/node/check.md",
@@ -484,7 +484,7 @@
         "tools/node/solutions.md"
       ],
       "tokens": 900,
-      "sha256": "d05a7b3752291741d68dbfba4cb46f10b7f4e56afe165706fb51d7c368a8e346"
+      "sha256": "81890b6c54b56f4c441b478b90b845f512d5d0507bc9c57cb3a8fc4288342628"
     },
     {
       "name": "observe",
@@ -492,7 +492,7 @@
       "description": "Measure finite emitters, receivers, off-axis images, reflection groups and viewing windows. Build arrays or inspect recorded paths in 3D. 阵列镜、等效负折射、空中实像、清晰度、残像、杂散光、视点、光路。",
       "version": "0.1.0",
       "command": "os-optics-kit observe",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/observe.md",
       "pages": [
         "tools/observe/layout.md",
@@ -501,7 +501,7 @@
         "tools/observe/scope.md"
       ],
       "tokens": 859,
-      "sha256": "bbb8f22c6867a64bb480478bf37c01745b9b35b8c9ef412a63c90c38d184d573"
+      "sha256": "29138830c0eb0c551b790fffeffe4a122c5cd58b599d5017d299f74d746b456b"
     },
     {
       "name": "optical-paths",
@@ -509,11 +509,11 @@
       "description": "Export finite optical segments with parent branches, pupil samples, ordered hits, exclusions and evidence for an assembly probe.",
       "version": "0.1.0",
       "command": "os-optics-kit optical-paths",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/optical-paths.md",
       "pages": [],
       "tokens": 819,
-      "sha256": "c3e3057cb797c3e3e8ea3bf3b3989903bb676d8fe891952a79a6ece5737df4b5"
+      "sha256": "4e5d5ab0df66231e5b2cd6cef838d4f726cbbccdb0fdce73ff9f6dfb83040d3f"
     },
     {
       "name": "optical-review",
@@ -535,14 +535,14 @@
       "description": "Bounded local optimization of a Project from a JSON spec (trf least squares or SLSQP): named variables, objectives and constraints with margins, a hard evaluation budget, a full history and the best feasible Project, re-checked in a fresh session. Use it to refine a fixed layout.",
       "version": "0.4.0",
       "command": "os-optics-kit optimize",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/optimize.md",
       "pages": [
         "tools/optimize/interpret.md",
         "tools/optimize/spec.md"
       ],
       "tokens": 894,
-      "sha256": "539cd5cd0c6e7cfe5846f0e70e9133ced8f54242e48b0b316a60a6e98edd0eb3"
+      "sha256": "e179b2818a18d4e0e3904576ccf13f813630f1b674e153a96e8f0b9a2a6cdabf"
     },
     {
       "name": "optomechanical-assembly",
@@ -550,7 +550,7 @@
       "description": "Turn a confirmed optical Project into a shared breadboard plan, choose mounts and physical receivers, replan conflicts and verify the reopened assembly.",
       "version": "0.1.0",
       "command": "none",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "guides/optomechanical-assembly.md",
       "pages": [
         "guides/optomechanical-assembly/board.md",
@@ -558,8 +558,8 @@
         "guides/optomechanical-assembly/replan.md",
         "guides/optomechanical-assembly/verification.md"
       ],
-      "tokens": 887,
-      "sha256": "b3ec7971a145b650f229a8f3456e6a0eb26952e24fa3c81956514f2b832eb7ba"
+      "tokens": 886,
+      "sha256": "4d2074149f6a916fe6296531cb21ce41ca7671731dcbb3d33039b5cb6bda1b09"
     },
     {
       "name": "plot",
@@ -567,11 +567,11 @@
       "description": "Draw standard PNG and SVG plots from saved results without simulating - sweep curves or two-parameter heatmaps with target bounds, the power distribution of a run, signed bar charts and histograms. Use it to show study or run results.",
       "version": "0.4.0",
       "command": "os-optics-kit plot",
-      "requires": "os-optics>=0.19,<0.20; os-optics-kit[plot]",
+      "requires": "os-optics>=0.20,<0.21; os-optics-kit[plot]",
       "path": "tools/plot.md",
       "pages": [],
       "tokens": 725,
-      "sha256": "9f2516b20e72ec15e6ac886e1790ce7a00db7195e14e6f5bbc517754d6e167fc"
+      "sha256": "1971c834b20c2eb68241fd5dbcd3314470ec99bbc439df2458cbd2f6f3d5bbb6"
     },
     {
       "name": "present",
@@ -579,7 +579,7 @@
       "description": "Prepare slide-ready material from saved runs and studies - system views, plots, comparisons, animations, an offline gallery and a bundle - and restyle it (language, background, sizes) from a saved configuration without simulating.",
       "version": "0.2.1",
       "command": "os-optics-kit present",
-      "requires": "os-optics>=0.19,<0.20; os-optics-kit[plot]; os-optics-kit[render] for views and animations; os-optics-kit[media] for MP4",
+      "requires": "os-optics>=0.20,<0.21; os-optics-kit[plot]; os-optics-kit[render] for views and animations; os-optics-kit[media] for MP4",
       "path": "tools/present.md",
       "pages": [
         "tools/present/animate.md",
@@ -587,7 +587,7 @@
         "tools/present/handoff.md"
       ],
       "tokens": 896,
-      "sha256": "68f69d75eb72252958612b581c96b53cf2ecafa4cda50ce3641989d8bc07e07d"
+      "sha256": "5db3279e8fc0b8c01d0ce7f7b35f5cfbbabf1a63779d31cb6359de1ce01879f6"
     },
     {
       "name": "project-schema",
@@ -595,11 +595,11 @@
       "description": "Common Project fields and how to inspect the Engine schema.",
       "version": "0.1.0",
       "command": "none",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "guides/project-schema.md",
       "pages": [],
       "tokens": 893,
-      "sha256": "e736afa16878c51d86695bbf9da18ab413a796c8c36b1fb39535b53dddfab524"
+      "sha256": "82b493ad3a27d773bf0f45c74bd6abd6b30026e3cf4e65c41f6df0745ac9a085"
     },
     {
       "name": "render",
@@ -607,11 +607,11 @@
       "description": "Render presentation-grade 3D figures with camera angles, roll, element framing and a manifest. Needs Chrome or Chromium; case images and plain system views come from the engine without a browser.",
       "version": "0.2.0",
       "command": "os-optics-kit render",
-      "requires": "os-optics>=0.19,<0.20; os-optics-kit[render]",
+      "requires": "os-optics>=0.20,<0.21; os-optics-kit[render]",
       "path": "tools/render.md",
       "pages": [],
       "tokens": 899,
-      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e"
+      "sha256": "9485fd071a7017a3af43493aa6e608d3623574cdb29c55fb54067be35b2fc8d7"
     },
     {
       "name": "render3d",
@@ -619,11 +619,11 @@
       "description": "Use local OS Render for engineering sections, ray and surface picks, matched assembly views or Studio product stills. 三维渲染、剖视图、光线选取、配准对比、产品图。",
       "version": "0.1.0",
       "command": "os-optics-kit render3d",
-      "requires": "os-optics>=0.19,<0.20; os-render",
+      "requires": "os-optics>=0.20,<0.21; os-render",
       "path": "tools/render3d.md",
       "pages": [],
-      "tokens": 824,
-      "sha256": "f56a868fc81944aa8a168cf93e3945036acd6a5f99cf1e69c22f5505fc1b0f4a"
+      "tokens": 823,
+      "sha256": "5e2b904170e6cbf503f2c965be0482128aba5d66f2eee9564e29c39a262436c7"
     },
     {
       "name": "report",
@@ -631,14 +631,14 @@
       "description": "Assemble a factual Markdown and JSON report from a sweep study or saved runs without rerunning - identity, inputs, edits, target outcomes, counts with denominators, diagnostics, freshness, plots and an artifact list with sha256. Use it to hand results to a person.",
       "version": "0.3.0",
       "command": "os-optics-kit report",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/report.md",
       "pages": [
         "tools/report/evidence.md",
         "tools/report/radiometry.md"
       ],
       "tokens": 801,
-      "sha256": "4a42ef00902afc6144731a34ccd36b6b7bf68714a511670da481cd2f257698e0"
+      "sha256": "f93535d0c1731ec45e27d51d40fe8c678e0bb5d6e687c2e8511fce3823285202"
     },
     {
       "name": "requirement",
@@ -658,13 +658,13 @@
       "description": "Find an engine-reproducible OS Optics case, copy it, run it, check it against its recorded outcome and adapt it. Use when a worked design close to the user's question exists or a known-good starting Project is needed.",
       "version": "0.6.0",
       "command": "os-optics-kit cases",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "workflows/run-case.md",
       "pages": [
         "workflows/run-case/local.md"
       ],
       "tokens": 891,
-      "sha256": "45d0b110e3e45f56f90e64f0203e9b2adcb23cdb292b4c0a0b53044d48894aa2"
+      "sha256": "c5140c75fe79d95f232fbb6f2c2180804b0f4ea69b5d1e1d615187b318e7aff2"
     },
     {
       "name": "sensitivity",
@@ -672,13 +672,13 @@
       "description": "Finite-difference sensitivity of selected targets to explicit design parameters, with two step sizes checked against each other and every sample saved; ranks parameters per target. Use it to find which positions, angles or values a target depends on most.",
       "version": "0.5.0",
       "command": "os-optics-kit sensitivity",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/sensitivity.md",
       "pages": [
         "tools/sensitivity/interventions.md"
       ],
       "tokens": 899,
-      "sha256": "0c10a9c27c0e688acd05f5acc9e554d5081adf47f7a3176d0683023444ca734b"
+      "sha256": "f51b7769b8e70ca9341eea5fcb84c441ff6b4b45f39319f33f15057afcb108b7"
     },
     {
       "name": "sfr",
@@ -698,7 +698,7 @@
       "description": "Plan, run, resume and aggregate independent evaluations for sweeps, tolerance studies, candidate Projects or an optimiser's batch.",
       "version": "0.5.0",
       "command": "os-optics-kit study",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/study.md",
       "pages": [
         "tools/study/budget.md",
@@ -706,7 +706,7 @@
         "tools/study/session.md"
       ],
       "tokens": 895,
-      "sha256": "3595873d0111a33d0f0c925a58e225309bf2505394beae0109748a3c9ceb420f"
+      "sha256": "da0b34bf5604cb5a64fd3b2ab58de866beadfde09e54440f35644d58f2594856"
     },
     {
       "name": "summary",
@@ -714,11 +714,11 @@
       "description": "Read a saved os-optics run directory into one compact JSON document (targets, assessments, power budget, issues, identity) with an exit code per requirement outcome. It returns the execution, every target's assessment and the integrity record of the run.",
       "version": "0.2.0",
       "command": "os-optics-kit summary",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/summary.md",
       "pages": [],
       "tokens": 657,
-      "sha256": "eae793297400151e330647e9c1ae4679c45a38282de57c245752673dd5ac2248"
+      "sha256": "d3206844aa93fc8bb97d293925830329cbb78f70f6c1462000770538a069b0f7"
     },
     {
       "name": "sweep",
@@ -726,11 +726,11 @@
       "description": "Run a bounded one- or two-parameter sweep of a Project from a JSON spec; every sample's Project and run are saved, counted by outcome, and ranked by an optional objective under constraints. Use it to explore a design parameter.",
       "version": "0.5.0",
       "command": "os-optics-kit sweep",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/sweep.md",
       "pages": [],
       "tokens": 851,
-      "sha256": "50ff6b5617635dbcc3bc3daa1e6f39e5b5608d05ef9588fc91a1595fc7233ab2"
+      "sha256": "a4f1e41bd70491857980bc6829310509fd1b5b20327d957b22eeb4e528d73cd8"
     },
     {
       "name": "team",
@@ -752,14 +752,14 @@
       "description": "Draw or replay tolerance samples and count designs meeting selected targets. Supports independent parameters, physical error groups and compensation.",
       "version": "0.8.0",
       "command": "os-optics-kit tolerance",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/tolerance.md",
       "pages": [
         "tools/tolerance/compensation.md",
         "tools/tolerance/physical-groups.md"
       ],
       "tokens": 900,
-      "sha256": "97b65a394f9ece818525690940046630d006c3143666995990e749c7e845aebf"
+      "sha256": "c09e5cd908196f71398c5f7067cf4c8659337a75432a12b817404becff4a1d7c"
     },
     {
       "name": "view",
@@ -767,11 +767,11 @@
       "description": "Open a read-only local browser viewer for a native Project JSON or saved run directory and follow live updates.",
       "version": "0.3.0",
       "command": "os-optics-kit view",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/view.md",
       "pages": [],
       "tokens": 897,
-      "sha256": "544b41f8e63c6ef0f2c01b441d18f6e004e0202de5b06c967c94726d4b16bdab"
+      "sha256": "429074b785d0e792e42b6e8b5636d0105fee682a0a895d45c2d88f6d7577d96d"
     },
     {
       "name": "zoom",
@@ -779,11 +779,11 @@
       "description": "Zoom study of a fixed prescription: solve two moving groups' positions per requested focal length with the focus held on a fixed image plane (engine paraxial analysis), write them as named configurations of one Project, report achieved EFL, focus error, travel and clearance per sample.",
       "version": "0.2.0",
       "command": "os-optics-kit zoom",
-      "requires": "os-optics>=0.19,<0.20",
+      "requires": "os-optics>=0.20,<0.21",
       "path": "tools/zoom.md",
       "pages": [],
       "tokens": 899,
-      "sha256": "e5cd5ddbd6fb94f03d626a739b086d5f4bf5d937e90fa8f116005b2a5e2983d1"
+      "sha256": "dd88cd65968de7a53dbb185ae6e38b05248fc0289dfce27890c2bab096800f53"
     },
     {
       "name": "zos",
@@ -801,7 +801,7 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "a0d37712fa435593492d536ab3caed8799b0dae3560d4168a884ba81bf8a294f",
+      "sha256": "b48b439cfd12df642aea7ed0c77eee6eb6d8f64d4520b0dbdd98341e093560d8",
       "tokens": 897
     },
     {
@@ -811,7 +811,7 @@
     },
     {
       "path": "contrib/contrib-case.md",
-      "sha256": "361c4539fd65579b6fb1a055100dd4f176cfc7ffd91fbd930e69807afca018ae",
+      "sha256": "dea02a53ec8c67309a0a6ab8b529500bfec97e2e57c66e512e0cad1f37139db4",
       "tokens": 895
     },
     {
@@ -831,7 +831,7 @@
     },
     {
       "path": "guides/delivery.md",
-      "sha256": "a09280a6333cd95759c9d08d371537db0b8916419ce44c884ca5da1ab67ee8bf",
+      "sha256": "e15bc898f06746f1164c2390c5ecc64ee6b6b524d0a70724caa56e0f1a02e76d",
       "tokens": 765
     },
     {
@@ -841,7 +841,7 @@
     },
     {
       "path": "guides/infrared.md",
-      "sha256": "3e832263b2e29f67e29b850b971f72759fe0524adbdcd0bf01c21c816e9a0dbb",
+      "sha256": "e7d25b6ae1b638bb0893c6739dbb08b50c826ce17bc3cc74799a3261d80ad48b",
       "tokens": 690
     },
     {
@@ -876,8 +876,8 @@
     },
     {
       "path": "guides/optomechanical-assembly.md",
-      "sha256": "b3ec7971a145b650f229a8f3456e6a0eb26952e24fa3c81956514f2b832eb7ba",
-      "tokens": 887
+      "sha256": "4d2074149f6a916fe6296531cb21ce41ca7671731dcbb3d33039b5cb6bda1b09",
+      "tokens": 886
     },
     {
       "path": "guides/optomechanical-assembly/board.md",
@@ -901,22 +901,22 @@
     },
     {
       "path": "guides/project-schema.md",
-      "sha256": "e736afa16878c51d86695bbf9da18ab413a796c8c36b1fb39535b53dddfab524",
+      "sha256": "82b493ad3a27d773bf0f45c74bd6abd6b30026e3cf4e65c41f6df0745ac9a085",
       "tokens": 893
     },
     {
       "path": "tools/architecture.md",
-      "sha256": "a0816dc193e4bbc55bd261f08a56b7628177f582cfbb680f779e4c04e0834b43",
+      "sha256": "932472e6357a3cbddab9108e61dfde042d76d12e869ce8c90dc5f5f3546cf427",
       "tokens": 780
     },
     {
       "path": "tools/barrel.md",
-      "sha256": "a1c054758c7587216740b9ae985dc4f6177a523122cbdaba888878f7aa280aec",
+      "sha256": "dee8d137809b708907849c0ce159d0059fad96fb1708e5e1bc0a45449a6392df",
       "tokens": 779
     },
     {
       "path": "tools/cad.md",
-      "sha256": "509c24dbe1f98d21d6065a7142a0b04b461a01a03d1d7314379b485d8238fc73",
+      "sha256": "60d74311d0d26c36651d27719a81a12ce758330f283524e266b1bada1b5e5b9b",
       "tokens": 899
     },
     {
@@ -926,12 +926,12 @@
     },
     {
       "path": "tools/candidates.md",
-      "sha256": "7ed8b9dc395830ba8c78584e329c6291508570dc5139dca275e45c6b18685630",
+      "sha256": "10215367b4b1679fa525d4675ae8ceb0b09516e3d6bd0d653dcd2f06be386c4c",
       "tokens": 552
     },
     {
       "path": "tools/compare.md",
-      "sha256": "227d25a6e07b2ae1340e6217847e6eddcbf15ae76926ad7fc8e1c774508333ce",
+      "sha256": "7474b3733c0804b002601dd460540e097d99a92dab171aac81585b673ac68cb4",
       "tokens": 795
     },
     {
@@ -941,7 +941,7 @@
     },
     {
       "path": "tools/dfx.md",
-      "sha256": "75bf264969a7bf2cb770f340aec76a1d5e09068c733940448f690b9f78141d8a",
+      "sha256": "ac18d24cc95fc244be64bd467e07cf11ea1cc81699c4e730998a70ea35f0c502",
       "tokens": 900
     },
     {
@@ -956,12 +956,12 @@
     },
     {
       "path": "tools/edit.md",
-      "sha256": "40f29e778d4feb2c4207f793724042a59d02237349384b73de193580ebca3038",
+      "sha256": "5130c3cfaab673d2f32f4564ce707617b32aec2acf520058e1dceac815a52c4a",
       "tokens": 898
     },
     {
       "path": "tools/export.md",
-      "sha256": "84e644c62ddebe3d1695e170e59ed4123b0d45993f5853d2e4b765c821bed181",
+      "sha256": "5fdd854ec426490db4bf358c03a82c9c1670b14e550c948b3ac4de61a27fbf39",
       "tokens": 900
     },
     {
@@ -991,12 +991,12 @@
     },
     {
       "path": "tools/fans.md",
-      "sha256": "2620c1c8a92aa9193f88a796e1ef3a8b5a910c39a9e41af0f4451ca6959a31d3",
+      "sha256": "f2d2e9fdc089769212dad30a67b2eb5125c0f944507e28f7ac212249848d8fa8",
       "tokens": 894
     },
     {
       "path": "tools/field-points.md",
-      "sha256": "3d040a848b330ac1c210e3f51792a071943b2b27caf892ed61656c04080ed037",
+      "sha256": "9f359ffedfc691d7df52f115324f018d7819199cdefbd905cbc19a9b5efdd564",
       "tokens": 898
     },
     {
@@ -1016,7 +1016,7 @@
     },
     {
       "path": "tools/field.md",
-      "sha256": "1fea9b7092c48404aa2ead6a978a0fe34d9edd37b158f661c7918886dfa4021d",
+      "sha256": "d90cfbd9ce129341f8017e81f1cdf5ad51087e2b60a617770b1adaf68d20365a",
       "tokens": 898
     },
     {
@@ -1026,17 +1026,17 @@
     },
     {
       "path": "tools/figure.md",
-      "sha256": "4c014557d78155cc073e71cf6b21a17ee6de081879efbed2a075671ed2808d24",
+      "sha256": "844f6cb94b1992fbfa0bfcde7d5c7816058a77a171bb244277f9d39af56790c1",
       "tokens": 900
     },
     {
       "path": "tools/image.md",
-      "sha256": "fd7442e93b8b3636e3ffe71976af7570fb32a1319e90ffa0c21f5c4c846f9f7c",
+      "sha256": "0de3063b079ddf9949e569fbe4c654e3f2c73795528d9c0ef4ca388e52c73467",
       "tokens": 609
     },
     {
       "path": "tools/import-prescription.md",
-      "sha256": "c7ef968edbcc76a61ab3d5ebafadf6d913ef819008bd94599a823fe08465caa0",
+      "sha256": "bb91bccc9198e9b01ca393436d8ec3d967a4655e804e8204ddea7128f325a30c",
       "tokens": 878
     },
     {
@@ -1046,12 +1046,12 @@
     },
     {
       "path": "tools/live.md",
-      "sha256": "e21c0c489f3ed736f58ee2bdb64dd4d4a6446fc647f2eb404af2ab06760f8884",
+      "sha256": "91ec8253a37f051db0f20777f0cef8c42ddab61f1f855fc28d8cabbd33c4acca",
       "tokens": 897
     },
     {
       "path": "tools/materials.md",
-      "sha256": "da9c3d9e959b94b3255ea74256e261e8fa80b638e1a500fa8f9ce2d18d3fb18e",
+      "sha256": "d2c8c624b7d3f6782026e1bcac80e4f073b7d37d2daa1d1b191a6eadfd4325f2",
       "tokens": 774
     },
     {
@@ -1061,8 +1061,8 @@
     },
     {
       "path": "tools/mechanical.md",
-      "sha256": "356732d25c5417561e340e4c44fd03eba6fc2ae4120fc7ff99377c80ac36cae3",
-      "tokens": 798
+      "sha256": "e664b55c303f007137c5f49c877194623e341a198b7f08db458418dd449fe66e",
+      "tokens": 797
     },
     {
       "path": "tools/mode.md",
@@ -1071,7 +1071,7 @@
     },
     {
       "path": "tools/modulator.md",
-      "sha256": "cefa95e54760018aa31209faa66fa02ee1cc6dea5f56e26c7fddc32da7eef1a3",
+      "sha256": "ac9b2bf6b02def30f3df0cf567c7ca2ac652d55f9a5e1ae7fdaa5fd09ab227b4",
       "tokens": 900
     },
     {
@@ -1086,12 +1086,12 @@
     },
     {
       "path": "tools/mtf.md",
-      "sha256": "c704fe6e4224c62c4096d3fff46340639f2ac06f3c224a830ca9a64d3b158fcb",
+      "sha256": "2f6cc68dcd581fb5c101d1fea8d91d7c8f249c68f90f6334a4443a2ad0b4d60b",
       "tokens": 854
     },
     {
       "path": "tools/node.md",
-      "sha256": "d05a7b3752291741d68dbfba4cb46f10b7f4e56afe165706fb51d7c368a8e346",
+      "sha256": "81890b6c54b56f4c441b478b90b845f512d5d0507bc9c57cb3a8fc4288342628",
       "tokens": 900
     },
     {
@@ -1116,7 +1116,7 @@
     },
     {
       "path": "tools/observe.md",
-      "sha256": "bbb8f22c6867a64bb480478bf37c01745b9b35b8c9ef412a63c90c38d184d573",
+      "sha256": "29138830c0eb0c551b790fffeffe4a122c5cd58b599d5017d299f74d746b456b",
       "tokens": 859
     },
     {
@@ -1141,12 +1141,12 @@
     },
     {
       "path": "tools/optical-paths.md",
-      "sha256": "c3e3057cb797c3e3e8ea3bf3b3989903bb676d8fe891952a79a6ece5737df4b5",
+      "sha256": "4e5d5ab0df66231e5b2cd6cef838d4f726cbbccdb0fdce73ff9f6dfb83040d3f",
       "tokens": 819
     },
     {
       "path": "tools/optimize.md",
-      "sha256": "539cd5cd0c6e7cfe5846f0e70e9133ced8f54242e48b0b316a60a6e98edd0eb3",
+      "sha256": "e179b2818a18d4e0e3904576ccf13f813630f1b674e153a96e8f0b9a2a6cdabf",
       "tokens": 894
     },
     {
@@ -1161,12 +1161,12 @@
     },
     {
       "path": "tools/plot.md",
-      "sha256": "9f2516b20e72ec15e6ac886e1790ce7a00db7195e14e6f5bbc517754d6e167fc",
+      "sha256": "1971c834b20c2eb68241fd5dbcd3314470ec99bbc439df2458cbd2f6f3d5bbb6",
       "tokens": 725
     },
     {
       "path": "tools/present.md",
-      "sha256": "68f69d75eb72252958612b581c96b53cf2ecafa4cda50ce3641989d8bc07e07d",
+      "sha256": "5db3279e8fc0b8c01d0ce7f7b35f5cfbbabf1a63779d31cb6359de1ce01879f6",
       "tokens": 896
     },
     {
@@ -1186,17 +1186,17 @@
     },
     {
       "path": "tools/render.md",
-      "sha256": "e629a6640552646b521de4290db6cbf79649db4817e44483cd6f0b5be455633e",
+      "sha256": "9485fd071a7017a3af43493aa6e608d3623574cdb29c55fb54067be35b2fc8d7",
       "tokens": 899
     },
     {
       "path": "tools/render3d.md",
-      "sha256": "f56a868fc81944aa8a168cf93e3945036acd6a5f99cf1e69c22f5505fc1b0f4a",
-      "tokens": 824
+      "sha256": "5e2b904170e6cbf503f2c965be0482128aba5d66f2eee9564e29c39a262436c7",
+      "tokens": 823
     },
     {
       "path": "tools/report.md",
-      "sha256": "4a42ef00902afc6144731a34ccd36b6b7bf68714a511670da481cd2f257698e0",
+      "sha256": "f93535d0c1731ec45e27d51d40fe8c678e0bb5d6e687c2e8511fce3823285202",
       "tokens": 801
     },
     {
@@ -1216,7 +1216,7 @@
     },
     {
       "path": "tools/sensitivity.md",
-      "sha256": "0c10a9c27c0e688acd05f5acc9e554d5081adf47f7a3176d0683023444ca734b",
+      "sha256": "f51b7769b8e70ca9341eea5fcb84c441ff6b4b45f39319f33f15057afcb108b7",
       "tokens": 899
     },
     {
@@ -1231,7 +1231,7 @@
     },
     {
       "path": "tools/study.md",
-      "sha256": "3595873d0111a33d0f0c925a58e225309bf2505394beae0109748a3c9ceb420f",
+      "sha256": "da0b34bf5604cb5a64fd3b2ab58de866beadfde09e54440f35644d58f2594856",
       "tokens": 895
     },
     {
@@ -1251,12 +1251,12 @@
     },
     {
       "path": "tools/summary.md",
-      "sha256": "eae793297400151e330647e9c1ae4679c45a38282de57c245752673dd5ac2248",
+      "sha256": "d3206844aa93fc8bb97d293925830329cbb78f70f6c1462000770538a069b0f7",
       "tokens": 657
     },
     {
       "path": "tools/sweep.md",
-      "sha256": "50ff6b5617635dbcc3bc3daa1e6f39e5b5608d05ef9588fc91a1595fc7233ab2",
+      "sha256": "a4f1e41bd70491857980bc6829310509fd1b5b20327d957b22eeb4e528d73cd8",
       "tokens": 851
     },
     {
@@ -1271,7 +1271,7 @@
     },
     {
       "path": "tools/tolerance.md",
-      "sha256": "97b65a394f9ece818525690940046630d006c3143666995990e749c7e845aebf",
+      "sha256": "c09e5cd908196f71398c5f7067cf4c8659337a75432a12b817404becff4a1d7c",
       "tokens": 900
     },
     {
@@ -1286,12 +1286,12 @@
     },
     {
       "path": "tools/view.md",
-      "sha256": "544b41f8e63c6ef0f2c01b441d18f6e004e0202de5b06c967c94726d4b16bdab",
+      "sha256": "429074b785d0e792e42b6e8b5636d0105fee682a0a895d45c2d88f6d7577d96d",
       "tokens": 897
     },
     {
       "path": "tools/zoom.md",
-      "sha256": "e5cd5ddbd6fb94f03d626a739b086d5f4bf5d937e90fa8f116005b2a5e2983d1",
+      "sha256": "dd88cd65968de7a53dbb185ae6e38b05248fc0289dfce27890c2bab096800f53",
       "tokens": 899
     },
     {
@@ -1311,7 +1311,7 @@
     },
     {
       "path": "workflows/design-from-scratch.md",
-      "sha256": "ecc626a7afd1d10d6920b3f6930eac8797e9ab72faeb65d3ef26cb86117731a3",
+      "sha256": "7b1790c64806d461049e44c301cf3305e12d6476e347f82017f4b129f338caf6",
       "tokens": 815
     },
     {
@@ -1321,8 +1321,8 @@
     },
     {
       "path": "workflows/design-team.md",
-      "sha256": "6bfda6c69b69fd7299007c977957980d659cb07a76674d86b0c702f67c024d21",
-      "tokens": 886
+      "sha256": "67264d588bc7dd08fab025cc333d6242c53634d3c4529db3810eb980cc51bdd3",
+      "tokens": 888
     },
     {
       "path": "workflows/design-team/hosts.md",
@@ -1331,7 +1331,7 @@
     },
     {
       "path": "workflows/design-tree.md",
-      "sha256": "71ffe00381ea685f8b269882c11f2610dbdeec295c0065d8e3dd6ff1815183d3",
+      "sha256": "d2fee3234d8e5c13bc00a478fecb4c8a246d25ceae4de1bb088bbc0e5791fdae",
       "tokens": 900
     },
     {
@@ -1346,7 +1346,7 @@
     },
     {
       "path": "workflows/lens-starting-point.md",
-      "sha256": "4b399bf627c323dca4644e0516e244b14b4016d73526eee7dde5940a667f3059",
+      "sha256": "54a9a17b0414efcae9af72ae60e79aa934394b90b594b3fa7187a994f6cc0458",
       "tokens": 860
     },
     {
@@ -1386,7 +1386,7 @@
     },
     {
       "path": "workflows/run-case.md",
-      "sha256": "45d0b110e3e45f56f90e64f0203e9b2adcb23cdb292b4c0a0b53044d48894aa2",
+      "sha256": "c5140c75fe79d95f232fbb6f2c2180804b0f4ea69b5d1e1d615187b318e7aff2",
       "tokens": 891
     },
     {

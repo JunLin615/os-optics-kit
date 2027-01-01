@@ -3,7 +3,7 @@ name: render3d
 description: Use local OS Render for engineering sections, ray and surface picks, matched assembly views or Studio product stills. 三维渲染、剖视图、光线选取、配准对比、产品图。
 version: 0.1.0
 command: os-optics-kit render3d
-requires: os-optics>=0.19,<0.20; os-render
+requires: os-optics>=0.20,<0.21; os-render
 kind: tool
 ---
 
@@ -62,4 +62,4 @@ and fit. Display finishes, opacity, projected crossings and Studio refraction ca
 
 ## Version
 
-0.1.0 (os-optics-kit unreleased) adds local rendering, comparison and picks.
+0.1.0 (os-optics-kit 0.11.0) adds local rendering, comparison and picks.

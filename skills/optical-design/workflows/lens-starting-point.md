@@ -3,7 +3,7 @@ name: lens-starting-point
 description: Optionally retrieve and check a published lens Project or study a reference layout.
 version: 0.1.1
 command: none
-requires: os-optics-lens; os-optics>=0.19,<0.20
+requires: os-optics-lens; os-optics>=0.20,<0.21
 kind: workflow
 ---
 

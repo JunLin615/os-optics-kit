@@ -3,7 +3,7 @@ name: export
 description: Export a coaxial Project's optics as a sequential .zmx subset or a lens manufacturing table, its glasses as an AGF catalog, or a tolerance budget and yield from saved tolerance and sensitivity studies, each with a loss log. Compare an exported and re-imported file with its source Project.
 version: 0.5.0
 command: os-optics-kit export
-requires: os-optics>=0.19,<0.20
+requires: os-optics>=0.20,<0.21
 kind: tool
 ---
 

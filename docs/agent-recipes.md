@@ -4,7 +4,7 @@
 getting-started walkthrough is available in
 [English](https://github.com/JunLin615/os-optics/blob/main/docs/en/getting-started.md) and
 [Simplified Chinese](https://github.com/JunLin615/os-optics/blob/main/docs/zh-CN/getting-started.md).
-These recipes use os-optics-kit 0.10, which requires `os-optics>=0.19,<0.20`; the beam-expander results
+These recipes use os-optics-kit 0.10, which requires `os-optics>=0.20,<0.21`; the beam-expander results
 come from os-optics 0.19.0 and catalog release `2026-12-03.1`.
 The same edits by ID, with unit conversion, a change record and retry safety, are
 available without writing Python through `os-optics-kit edit`
