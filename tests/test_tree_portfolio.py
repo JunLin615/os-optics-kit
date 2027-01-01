@@ -177,6 +177,20 @@ def test_unmarked_removed_nodes_ancestry_and_notices_survive_gc(tmp_path):
     refuse("TREE_OBJECT_CORRUPT", p.export, tmp_path / "corrupt")
 
 
+def test_export_keeps_issued_keys_when_the_reader_computes_a_different_key(tmp_path):
+    node = commit(tmp_path)
+    client = Portfolio(workspace=tmp_path)
+    with patch("os_optics_kit.delivery.native.physical_key", return_value="a" * 64):
+        client.init(node, capacity=1)
+    original = client.path.read_bytes()
+    out = tmp_path / "export"
+    with pytest.raises(wc.WorkflowError, match="physical key differs") as info:
+        client.export(out, projects=True)
+    assert info.value.code == "PROJECT_CHANGED"
+    assert not out.exists()
+    assert client.path.read_bytes() == original
+
+
 def test_metadata_aliases_and_physical_identity(tmp_path):
     ref = commit(tmp_path)
     p = Portfolio(workspace=tmp_path)

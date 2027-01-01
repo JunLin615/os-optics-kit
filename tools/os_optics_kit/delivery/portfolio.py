@@ -181,8 +181,12 @@ class Portfolio:
         notices = {}
         for node_id, expected in nodes.items():
             member, doc, attribution = native.read_node(self._tree, node_id)
-            for name in ("key", "project_hash", "catalog", "notices"):
+            for name in ("project_hash", "catalog", "notices"):
                 require(member[name] == expected[name], "PROJECT_CHANGED", "cannot recover the issued prescription")
+            require(member["key"] == expected["key"], "PROJECT_CHANGED",
+                    "cannot recover the issued prescription: physical key differs despite matching Project, catalog "
+                    "and notices. Check the issuing Kit and Engine versions. For a historical export, use the original "
+                    "builds on a workspace copy and a new output directory. Do not edit the ledger or reassign keys.")
             if node_id == archived["node_id"]:
                 project = doc
             notices.update(attribution)
