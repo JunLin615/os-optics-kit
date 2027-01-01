@@ -34,6 +34,8 @@ _MARKS_JS = """() => { const all = (s, m) => Array.from(document.querySelectorAl
 
 
 def _project(path: Path, case: str, targets) -> Path:
+    if case == "undetermined":   # every target met, the Engine's status undetermined
+        return vb._undetermined_project(path)
     doc = json.loads((vb.ROOT / "cases" / case / "project.json").read_text(encoding="utf-8"))
     doc["targets"] = targets(doc["targets"])
     path.parent.mkdir(parents=True)
@@ -69,7 +71,7 @@ def results(tmp_path_factory):
     channel = root / "channel"
     for case, title, source, targets in (
             ("wide", "Wide angle", "aspheric-lens", _none), ("asked", "Wide angle, asked", "aspheric-lens", list),
-            ("expander", "Expander", "beam-expander", list), ("lens", "Lens", "detector-measurements", _none),
+            ("expander", "Expander", "undetermined", list), ("lens", "Lens", "detector-measurements", _none),
             ("lens", "Lens", "detector-measurements", _partly), ("lens", "Lens", "detector-measurements", list)):
         n = len(list(root.glob("w*")))
         vb._live_run(channel, _project(root / f"w{n}" / "project.json", source, targets), root / f"run{n}",

@@ -1314,12 +1314,12 @@
     },
     {
       "path": "workflows/lens-starting-point/example.md",
-      "sha256": "1cf19580999d1b41599364a833807aeb25aec542c007d9c3d9bef6379700f9bb",
+      "sha256": "2a7b8df39b60d793a87f5730296e9a85d91f96976af082dd431ac628bf9bbefa",
       "tokens": 898
     },
     {
       "path": "workflows/lens-starting-point/reference-layout.md",
-      "sha256": "dbe830f9b6bf2fd20de8d5b9d103053a3e040727710d754ee2e9a05b7dcb5e79",
+      "sha256": "149af648b216710aa63f32acbe5b705640a0babd97505beba9f123ebf927c7ea",
       "tokens": 899
     },
     {

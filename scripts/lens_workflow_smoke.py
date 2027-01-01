@@ -14,8 +14,8 @@ Every command's output is kept in OUT_DIR/steps/ and listed in OUT_DIR/transcrip
 
 Two kinds of quoted facts:
 
-- STABLE: facts of fixed record revisions (the chosen record's revision 1 and its native Project bytes, the
-  reference's revision 5) and what the engine and kit compute from those bytes. A different value fails the run.
+- STABLE: facts of fixed record revisions (the chosen record's revision 2 and its native Project bytes, the
+  reference's revision 6) and what the engine and kit compute from those bytes. A different value fails the run.
 - VOLATILE: facts that depend on the whole collection (snapshot, search totals, the chosen record's rank and outcome,
   the listed candidates, the compared rows). A different value is reported in `drift`; it does not fail the run.
 
@@ -39,7 +39,7 @@ import time
 
 #: neutral record ids of os-optics-lens main (its records carry no source-encoded ids or aliases)
 CHOSEN = "lens-42d6d39d6c43"  # 35 mm f/1 full-frame retrofocus lens
-CHOSEN_SHA256 = "f8aac8295255fba6a150247ef5260e8b8372631fda1c5cb3c9fbc77efda4150c"
+CHOSEN_SHA256 = "c25ee5200431701b0552be3480f50fd83b4e0c6f3d131e09ef577460444b595d"
 REFERENCE = "lens-713cf6863c44"  # 35.06 mm f/1.24 full-frame wide angle (US20250258361A1, Numerical Example 3)
 REFERENCE_SHA256 = "9a2c1413d6c7db24b0b3f82cabf3798b7535406f682909a4f228a3cc5e7116e1"
 COMPARED = (CHOSEN, "lens-a121a83626ae", "lens-6748f12b47ea", "lens-fe4a8c8dea8c")
@@ -110,7 +110,7 @@ class AtMost:
 #: facts of fixed record revisions and of what the engine and kit compute from their bytes: a change fails the run
 STABLE = {
     "starting_point.chosen_listed": True,
-    "chosen.revision": 1,
+    "chosen.revision": 2,
     "chosen.native_project_sha256": CHOSEN_SHA256,
     "chosen.written_sha256": CHOSEN_SHA256,
     "chosen.file_sha256": CHOSEN_SHA256,
@@ -127,7 +127,7 @@ STABLE = {
     "edit.describe_ids": ["Objective", "AxialSource", "Sensor"],
     "targets.focus_d": "MET",
     "targets.focus_d_value_mm": AtMost(0.05),
-    "reference.revision": 5,
+    "reference.revision": 6,
     "reference.publication": "US20250258361A1",
     "reference.original_reference": {"type": "patent", "reference": "US20250258361A1",
                                      "locator": "Numerical Example 3"},
@@ -140,14 +140,14 @@ STABLE = {
     "reference.total_track_mm": Near(125.7864, 1e-3),
     "reference.sampling_wavelengths_nm": [587.72],
 }
-#: facts that depend on the whole collection (snapshot 85b5c8e42dea04b6): a change is reported as drift only
+#: facts that depend on the whole collection (snapshot 4f58a3f9a3974a53): a change is reported as drift only
 VOLATILE = {
-    "lens_snapshot.id": "85b5c8e42dea04b6",
-    "lens_snapshot.records": 2817,
-    "image_circle_records": 5,
-    "specification.total": {"evaluated": 944, "MATCH": 0, "UNCONFIRMED": 29, "DOES_NOT_MATCH": 915},
-    "starting_point.total": {"evaluated": 944, "MATCH": 5, "UNCONFIRMED": 3, "DOES_NOT_MATCH": 0,
-                             "hard_shortfall": 936},
+    "lens_snapshot.id": "4f58a3f9a3974a53",
+    "lens_snapshot.records": 2880,
+    "image_circle_records": 22,
+    "specification.total": {"evaluated": 947, "MATCH": 0, "UNCONFIRMED": 29, "DOES_NOT_MATCH": 918},
+    "starting_point.total": {"evaluated": 947, "MATCH": 5, "UNCONFIRMED": 3, "DOES_NOT_MATCH": 0,
+                             "hard_shortfall": 939},
     "starting_point.listed": [CHOSEN, "lens-6748f12b47ea", "lens-0b7386b81511", "lens-fe4a8c8dea8c",
                               "lens-2e4e1d1cfd18", "lens-a121a83626ae"],
     "starting_point.chosen_position": 1,
@@ -155,7 +155,7 @@ VOLATILE = {
     "compare.first_order.effective_focal_length_mm": {
         "comparable": False, "missing": [], "values": [35.0, 35.0, 35.0, 35.41]},
     "compare.aperture.entrance_pupil_f_number": {
-        "comparable": False, "missing": [], "values": [0.96, 1.95, 1.4, 1.85]},
+        "comparable": True, "missing": [], "values": [0.96, 1.95, 1.4, 1.85]},
     "compare.first_order.final_powered_vertex_to_sensor_mm": {
         "comparable": False, "missing": [1], "values": [18.77, None, 37.27, 19.57]},
     "compare.first_order.total_track_mm": {

@@ -83,6 +83,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Changed
 
+- The cases and checks run on catalog release 2026-12-03.1 (`baseline.json`; it was 2026-10-28.1). Only
+  `beam-expander` reads the catalog: its N-BK7 now states its bulk loss at 780 nm, so the case and its saved-run summary
+  are `PASS` where they were `UNKNOWN`. (#379)
 - A lens part ID counts each coating by its performance record (kind, R / T bands, spectrum or table, phase, angles of
   incidence) as well as its id: two coatings of one id with different data give different part IDs. Names, the basis and
   the status of a value do not count. Part IDs of coated parts written by a development version before this change
@@ -371,9 +374,10 @@ that are not in a release yet come first, under "Unreleased".
 - **Live page.** A count of met targets that the Engine leaves undetermined, or puts outside the model's scope, no longer reads as a plain pass in the tabs, seats, rows, version tree and deck: it has a dotted line under it, and its tooltip gives the Engine's words. In short frames the toolbar keeps its controls, an open Diagnostics drawer keeps a row of instruments, and a long presentation result scrolls in its column. Before the first live run the page shows the `live run` command that brings a run to it. (#306)
 - `cad export` knows the Engine's component field `medium` (the medium a source's light starts in). Only a source
   can state it, so it is refused as `NOT_A_LENS`, like `source_model`, instead of failing the field check.
-- The lens starting-point example and its smoke follow os-optics-lens `main`: the reference record
-  `lens-713cf6863c44` is at revision 4 (its evaluation source now sits inside the admitted pupil). Its facts are
-  unchanged; the snapshot holds 2817 records, 5 of which state an image circle.
+- The lens starting-point example and its smoke follow os-optics-lens `main`: the chosen record `lens-42d6d39d6c43` is
+  at revision 2 (its native Project bytes changed) and the reference record `lens-713cf6863c44` at revision 6 (its
+  evaluation source now sits inside the admitted pupil). The computed facts are unchanged; the snapshot holds 2880
+  records, 22 of which state an image circle. (#442)
 
 ## 0.10.0
 

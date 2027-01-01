@@ -193,14 +193,14 @@ def _viewer(channel: Path, *, tree: Path | None = None, home: Path | None = None
             yield server, instance_id
 
 
-def _cases_channel(tmp_path: Path) -> tuple[Path, Path]:
+def _cases_channel(tmp_path: Path, projects: dict[str, Path] | None = None) -> tuple[Path, Path]:
     """A design-tree workspace with a lens, a beam expander and a second lens run into its Live channel (real Engine
-    results), drawn on the bench."""
+    results), drawn on the bench; ``projects`` runs another Project under a case's key."""
     ws = vb._tree_workspace(tmp_path)
     channel = ws / "channel"
     for key, title, agent, case in _STATES + _EXTRA:
-        vb._live_run(channel, ROOT / "cases" / case / "project.json", tmp_path / f"run-{key}", case=key,
-                     case_title=title, agent=agent)
+        project = (projects or {}).get(key, ROOT / "cases" / case / "project.json")
+        vb._live_run(channel, project, tmp_path / f"run-{key}", case=key, case_title=title, agent=agent)
         vb._on_bench(channel, key)
     return ws, channel
 
@@ -1644,16 +1644,17 @@ _STRIP_JS = """() => {
 
 
 def test_a_short_frame_keeps_the_results_readings_in_reach(tmp_path):
-    """The result strip in frames too short for it (``_SHORT``), with the lens (5/5) and the beam expander (1/1, and an
-    Engine status that is undetermined), the design tree closed and open: every reading can be scrolled into view whole
-    (by wheel, touch and keyboard), the strip's header says that there is more and which way, the count is never in view
-    without the Engine's status, another case's result starts from its top, and the toolbar's controls stay on it.
-    Where the result fits there is no sign, and nothing to focus."""
+    """The result strip in frames too short for it (``_SHORT``), with the lens (5/5) and, in the beam's place, a light
+    sheet (2/2, and an Engine status that is undetermined), the design tree closed and open: every reading can be
+    scrolled into view whole (by wheel, touch and keyboard), the strip's header says that there is more and which way,
+    the count is never in view without the Engine's status, another case's result starts from its top, and the
+    toolbar's controls stay on it. Where the result fits there is no sign, and nothing to focus."""
     browser_path = vb._live_browser_path()
     from playwright.sync_api import sync_playwright
 
     shots = _shots(tmp_path)
-    ws, channel = _cases_channel(tmp_path)
+    sheet = vb._undetermined_project(tmp_path / "undetermined" / "project.json", targets=None)
+    ws, channel = _cases_channel(tmp_path, {"beam": sheet})
     with _viewer(channel, tree=ws) as (server, instance_id), _workbench(server.url) as port, \
             sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=browser_path, headless=True)

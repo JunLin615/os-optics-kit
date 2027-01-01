@@ -1524,6 +1524,19 @@ def _live_run(channel: Path, project: Path, out_dir: Path, **options) -> dict:
     return found[0]
 
 
+def _undetermined_project(path: Path, *, targets: int | None = 1) -> Path:
+    """A catalog-free Project that the Engine completes with every target met and its status undetermined (``UNKNOWN``):
+    the cylindrical light sheet, whose glass states no bulk loss here (``BULK_LOSS_NOT_ESTABLISHED``), with its first
+    ``targets`` targets (all of them for None)."""
+    doc = json.loads((ROOT / "cases" / "cylindrical-light-sheet" / "project.json").read_text(encoding="utf-8"))
+    for material in doc["model_materials"]:
+        material.pop("absorption_coefficient_per_mm", None)
+    doc["targets"] = doc["targets"][:targets]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return path
+
+
 def _on_bench(channel: Path, *cases: str) -> None:
     """Draws these designs on a laboratory bench whatever ``auto`` makes of them (``live case style CASE bench``)."""
     from os_optics_kit.live import scene_style

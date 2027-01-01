@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
-from os_optics.assembly_plan import build_revision, derive_plan
 
-from os_optics_kit.mechanical.bindings import bind_occurrences, plan_frames
-from tests import dfx_fixtures_dfa as fx
+pytest.importorskip("os_optics.assembly_plan")
+from os_optics.assembly_plan import build_revision, derive_plan  # noqa: E402
+
+from os_optics_kit.mechanical.bindings import bind_occurrences, plan_frames  # noqa: E402
+from tests import dfx_fixtures_dfa as fx  # noqa: E402
 
 
 @pytest.fixture(scope="module")

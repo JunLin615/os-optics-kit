@@ -164,7 +164,7 @@ class LensWorkflowSmokeExpectations(unittest.TestCase):
     def test_a_moved_stable_fact_fails_by_name(self):
         moves = {"chosen.native_project_sha256": "0" * 64, "chosen.file_sha256": None,
                  "baseline.paraxial_efl_mm": 35.0045, "targets.focus_d": "UNMET", "targets.focus_d_value_mm": -0.06,
-                 "starting_point.chosen_listed": False, "chosen.revision": 2, "reference.revision": 2,
+                 "starting_point.chosen_listed": False, "chosen.revision": 3, "reference.revision": 2,
                  "reference.entrance_pupil_f_number": 1.3034, "reference.native_project_sha256": "0" * 64,
                  "reference.publication": "US0000000A1", "reference.final_powered_vertex_to_sensor_mm": 18.77,
                  "chosen.provenance_type": "patent", "chosen.license_notices": ["LICENSE", "licenses/notice-01.txt"],

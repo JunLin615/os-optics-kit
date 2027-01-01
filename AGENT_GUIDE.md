@@ -5,9 +5,9 @@ See the [os-optics AGENT_GUIDE](https://github.com/JunLin615/os-optics/blob/main
 
 ## Load the skill
 
-`os-optics-kit skills install --dest SKILLS_DIR [--only a,b] [--dry-run]` installs one skill,
+`os-optics-kit skills install --dest SKILLS_DIR [--only a,b] [--dry-run]` installs
 `SKILLS_DIR/optical-design/`: `SKILL.md` routes to references (`tools/NAME.md`, ...);
-read one before its command. `skills show [NAME [PAGE]]` prints any of them;
+read one before its command. `skills show [NAME [PAGE]]` prints one;
 `skills list` the index.
 
 Run `os-optics-kit mode` and `os-optics-kit materials`. Pass guidance to helpers.
@@ -18,13 +18,13 @@ With Lens off, skip suggestions, search and use of Lens data unless requested.
 | Task | Reference / command |
 | --- | --- |
 | Start from a worked design | `run-case`: `cases list --class lens`, `cases copy NAME --dest .`, `cases verify NAME` |
-| Case images / system view (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens: `--section ALL`; kit checkout: `cases images NAME` |
+| System views (no browser) | `os-optics view RUN --no-browser --snapshot DIR --views iso`; lens: `--section ALL`; checkout: `cases images NAME` |
 | Brief or no match | `workflows/design-from-scratch.md` |
 | Optional Lens (on or requested) | `workflows/lens-starting-point.md`: `os-optics-lens search`, `compare`/`inspect`, `project ID --out P.json` |
-| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (FILE or a directory: `import-index.csv`, report) |
+| Import .zmx, .seq or .len | `import-prescription FILE [--out P.json]` (or a directory: `import-index.csv`) |
 | CAD: STEP, IGES, STL; lens parts | `cad import FILE`; `cad export P.json --lens ID --out D` |
-| Trace to assembly | `tools/optical-paths.md` for finite ray segments, branches and sampling coverage |
-| CAD obstruction or fit | `tools/mechanical.md` for OS Mech solids, posed checks and [before/after views](docs/en/mechanical.md) |
+| Trace to assembly | `tools/optical-paths.md` (finite ray segments) |
+| CAD obstruction or fit | `tools/mechanical.md` ([guide](docs/en/mechanical.md)) |
 | DFM, DFA, DFT | `dfx check P.json` |
 | Read a run's outcome | `summary RUN` |
 | Live read-only viewer | `view PATH` (`--run DIR`, `--evaluate`); follows edits |
@@ -33,9 +33,9 @@ With Lens off, skip suggestions, search and use of Lens data unless requested.
 | What an edit changed | `compare RUN_A RUN_B --project P.json --out CMP` |
 | Design tree; team work | `node status`; `node commit P.json --run RUN`; `workflows/design-team.md` |
 | Plots and a report | `plot sweep STUDY --y target:ID`; `report STUDY --project CURRENT.json` |
-| Presentation 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22 --background transparent` |
-| Local OS Render stills and picks | `tools/render3d.md` for [section, product and matched views](docs/en/render3d.md) with explicit export consent |
-| Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json [--set theme.language=zh-CN]`; `present list`/`bundle`/`settings` |
+| Presentation 3D figures (Chrome) | `render RUN --out FIGURES --camera 55,22` |
+| Local OS Render stills | `tools/render3d.md` ([guide](docs/en/render3d.md)); export needs consent |
+| Presentation material | `present init RUN STUDY --out DIR` (`RUN_A RUN_B --labels A,B`, `--animate`); `present build DIR/presentation.json` |
 | Sensitivity, tolerance, optimization | `sensitivity`, `tolerance` or `optimize` `SPEC.json --out DIR` |
 | Zoom positions, fixed image plane | `zoom SPEC.json --out DIR [--study]` |
 | Parallel, resumable runs | `sweep SPEC.json --out S --workers 4`; `study run S --resume`; `study candidates P1.json P2.json --out C` |
@@ -69,8 +69,7 @@ samples, `pass_fraction_among_evaluable` by PASS + FAIL; tolerance fractions cou
 
 Exit codes: 0 completed or PASS; 1 FAIL, `NO_FEASIBLE`, `NO_MATCH` or a case mismatch; 2 UNKNOWN or
 `INCOMPLETE`; 3 OUT_OF_MODEL, or any `PARTIAL` run; 4 refused input (JSON error on stderr) or a
-sweep or candidate study without any evaluated sample (`NO_RESULT`); 130
-cancelled (`study run DIR --resume` continues). Stdout is compact JSON; details stay in files.
+study with no evaluated sample (`NO_RESULT`); 130 cancelled (`study run DIR --resume` continues). Stdout is compact JSON; details stay in files.
 
 ## Inputs and recovery
 
@@ -78,7 +77,7 @@ Establish wavelength (nm), power (W), Gaussian 1/e² intensity radius and positi
 and target bounds. Coordinates are right-handed; quaternions are
 `[w, x, y, z]`. Read `local_axes` before moving along a local axis.
 
-Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) unless `--overwrite`. Invalid edits fail
+Inputs are never modified; an existing output is refused (`OUTPUT_EXISTS`) without `--overwrite`. Invalid edits fail
 atomically; identical `edit` returns `already_applied`; `--expect-base-hash` guards the base. `max_evaluations` caps
 runs; Project budget caps each run. Size `--workers N` from a pilot (`skills show study recipe.md`) with
 `--time-limit-s`/`--max-memory-mib`; workers x threads <= CPUs.
