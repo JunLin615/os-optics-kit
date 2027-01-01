@@ -36,6 +36,12 @@ os-optics-kit field-points project.json --plane image_plane --out fp \
   `--configuration ID` (`CONFIGURATION_REQUIRED` lists them, `CONFIGURATION_UNKNOWN`
   refuses an id that is not one of them); that configuration
   is flattened with the Engine's configured Project.
+- **MTF plane**. Read `conditions.mtf_image_plane` in `field-points.json`. The default
+  `BEAM_NORMAL` plane is perpendicular to each line’s image-space beam axis. Off axis,
+  its tangential frequency scale can differ from the detector’s. Check `os-optics schema imaging-request` first.
+  Engine 0.19 lacks `image_plane`. When the schema supports it, for the fixed detector
+  plane save `{"image_plane": "OBSERVATION"}` as `detector.json` and add
+  `--imaging-request detector.json` to the MTF command. Without MTF the field is null.
 - **MTF**: `--mtf-frequencies F,..` (cycles/mm) runs one imaging analysis on the
   evaluated Project (32 field points per call). `--launch-grid`, `--no-convergence`
   and `--imaging-request FILE` (any other key of `os-optics schema imaging-request`)
