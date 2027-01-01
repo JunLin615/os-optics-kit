@@ -464,6 +464,8 @@ def _system(log: _Log, source: _Side, reopened: _Side, pairs: list[tuple[int, in
     log.optional("system", "primary_wavelength", *(t["wavelengths"]["primary_index"] for t in (a, b)))
     log.optional("system", "field_type", a["fields"]["type"], b["fields"]["type"])
     _list(log, "field_point", *([c for point in t["fields"]["points"] for c in point] for t in (a, b)))
+    # merit weights per field: the receiving program's merit function reads them (unstated on both sides: not_stated)
+    _list(log, "field_weight", *(t["fields"].get("weights") or [] for t in (a, b)))
     for name in ("temperature_c", "pressure_pa", "air_model"):
         log.optional("system", name, a["environment"][name], b["environment"][name])
 

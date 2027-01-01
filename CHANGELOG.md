@@ -139,6 +139,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- `export compare` compares the field merit weights (`field_weight`, one value per field). Two files that differed
+  only in their weights read `MATCH`; now a changed weight is `DIFFERENT`, weights that one side alone states are
+  `NOT_COMPARED`, and weights neither side states are listed in `not_stated`. (#430)
 - Two writers making the first commit to the same solution can no longer mistake a newly created branch for a
   missing one when the other writer commits between the branch read and the journal read. (#353)
 - Live page, **Recompute in the app**: a request stays open across a new challenge or a passing end of the

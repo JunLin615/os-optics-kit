@@ -156,6 +156,25 @@ class ExportCompareTests(unittest.TestCase):
         code, _, report, _ = self.compare(project, self.temp / "edited.seq", "--tolerance-mm", "0")
         self.assertEqual(code, 1)
 
+    def test_field_weights_are_compared(self):
+        """Two fields with merit weights: another weight differs, a file without weights is not compared (#430)."""
+        text = FLAT_RIM.replace("FTYP 0 0 1 1 0 0 0\nXFLN 0\nYFLN 0\n", "FTYP 0 0 2 1 0 0 0\nXFLN 0 0\nYFLN 0 5\nFWGN 1 1\n")
+        self.assertNotEqual(text, FLAT_RIM)
+        project = self.imported(self.file(text, "weighted.zmx"), "weighted.json")
+        code, reply, report, _ = self.compare(project, self.file(text, "same.zmx"))
+        self.assertEqual((code, reply["status"]), (0, "MATCH"))
+        self.assertNotIn("field_weight", report["not_stated"])
+        code, reply, report, _ = self.compare(project, self.file(text.replace("FWGN 1 1", "FWGN 1 9"), "other.zmx"))
+        self.assertEqual((code, reply["status"]), (1, "DIFFERENT"))
+        self.assertEqual({k for k in self.differences(report)}, {("value 2", "field_weight")})
+        code, reply, report, _ = self.compare(project, self.file(text.replace("FWGN 1 1\n", ""), "unweighted.zmx"))
+        self.assertEqual(reply["status"], "INCOMPLETE")
+        self.assertIn("field_weight", {f["field"] for f in report["findings"] if f["status"] == "NOT_COMPARED"})
+        code, _, report, _ = self.compare(self.imported(self.file(FLAT_RIM, "plain.zmx"), "plain.json"),
+                                          self.file(FLAT_RIM, "plain-again.zmx"))
+        self.assertEqual(code, 0)
+        self.assertIn("field_weight", report["not_stated"])
+
     def test_an_exported_zmx_matches_its_project(self):
         catalogs = {"5000548a": GLASSES, "US04384765-1": GLASSES}
         for name, catalog in catalogs.items():
