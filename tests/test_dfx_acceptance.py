@@ -170,6 +170,10 @@ class WorkflowIntegrity(unittest.TestCase):
             "os_optics_kit.dfx", "os_optics_kit.dfx.air_gaps", "os_optics_kit.dfx.surface_metrics",
             "os_optics_kit.dfx.thickness",
         })
+        # A tolerance spec with 'dfx_assumptions' checks each row with the DFX row validator, only when it has them.
+        self.assertEqual(set(offenders.pop("tools/os_optics_kit/study/tolerance_inputs.py", [])), {
+            "os_optics_kit.dfx.tolerance", "os_optics_kit.dfx.tolerance.validate_row",
+        })
         # The optimizer measures the walls and air gaps of the candidates it promotes, never at a search step.
         self.assertEqual(set(offenders.pop("tools/os_optics_kit/optimize.py", [])), {
             "os_optics_kit.dfx", "os_optics_kit.dfx.clearance", "os_optics_kit.dfx.evaluate",

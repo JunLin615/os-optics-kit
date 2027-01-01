@@ -1404,7 +1404,7 @@ def _counted_uv(observations: Any) -> dict[str, list[tuple[float, float]]]:
         n = min(total, 128)
         if n <= 0:
             continue
-        points = []
+        points: list[Any] = []
         rank = 0
         next_rank = total // (2 * n)
         for line in obs.sampled_light:

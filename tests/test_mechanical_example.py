@@ -9,6 +9,7 @@ from os_optics_kit.mechanical.example import create_example
 
 
 def test_example_optics_and_station_inputs(tmp_path):
+    pytest.importorskip("os_optics.local", reason="the example run needs the Engine")
     out = tmp_path / "示例 cell"
     create_example(out)
 
