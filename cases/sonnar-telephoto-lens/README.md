@@ -51,22 +51,22 @@ genuinely open in the analysis, not nominal.
 
 ## How finely the PSF has to be sampled
 
-`psf_samples` is not a cosmetic setting here. At **160** the engine's own
-`diffraction_limited_encircled_radius_80` comes out at **12.85 µm** — 7.5 times the Airy radius
-(1.72 µm at f/2.4, 588 nm), which cannot be right — and `window_light_share` integrates to **1.13**,
-above the physical maximum. Both are undersampling artefacts. At **256** the same quantity reads
-**1.33 µm** (0.77 × Airy) and the share settles at 0.9993; 512 changes neither. This case ships 256,
-and 38 of 42 imaging quantities are KNOWN against 37 at 160.
+The request starts at `psf_samples: 256` across a 500 µm window. Even at the default work limit of
+512 samples, the pitch is 0.977 µm, giving a Nyquist frequency of 512 cycles/mm. The on-axis
+optical cutoff is about 710 cycles/mm. The Engine therefore withholds all nine encircled radii
+(`PSF_UNDERSAMPLED`). Setting `work_limits.psf_samples` to **1024** lets the Engine refine the map
+to a pitch of 0.488 µm and report all nine radii. This checks sampling against the cutoff.
+Convergence with further refinement has not been tested.
 
 ## Results
 
-`results imaging`, 588 nm, `launch_grid 256`, `psf_half_width_um 250`, `psf_samples 256`:
+`results imaging`, 588 nm, `launch_grid 256`, `psf_half_width_um 250`, `psf_samples 256`, `work_limits.psf_samples 1024`:
 
 | Field | RMS spot (µm) | Strehl | OPD rms (λ) | EE80 (µm) | Diffraction-limit EE80 (µm) | RMS / limit | Image NA |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0° | 4.05 | 0.0603 | 0.328 | 6.61 | 1.33 | **3.06×** | 0.209 |
-| 7° | 13.94 | 0.0175 | 1.195 | 28.10 | 1.34 | **10.37×** | 0.207 |
-| 14° | 9.29 | 0.1228 | 0.461 | 11.81 | 1.97 | **4.73×** | 0.208 |
+| 0° | 4.05 | 0.0603 | 0.328 | 5.76 | 1.28 | **3.17×** | 0.209 |
+| 7° | 13.94 | 0.0175 | 1.195 | 28.55 | 1.30 | **10.75×** | 0.207 |
+| 14° | 9.29 | 0.1228 | 0.461 | 12.44 | 2.02 | **4.61×** | 0.208 |
 
 ![RMS spot radius per field against the diffraction-limited EE80 radius](images/spot.png)
 
@@ -74,9 +74,9 @@ and 38 of 42 imaging quantities are KNOWN against 37 at 160.
 
 Read plainly: this is a **usable f/2.4 lens, not a diffraction-limited one**. On axis it reaches
 4 µm RMS, about three times the diffraction-limited encircled-energy radius; the 7° field carries a
-1.2-wave wavefront and is the weakest of the three; the 14° field recovers to 4.7× because the rear
+1.2-wave wavefront and is the weakest of the three; the 14° field recovers to 4.6× because the rear
 group is oriented to balance the off-axis aberrations at the edge of the field. The image-space NA
-is 0.2085 on every field, so all three numbers describe the whole stop.
+ranges from 0.207 to 0.209, so all three numbers describe the whole stop.
 
 ## What the engine declines, and why
 
@@ -101,16 +101,14 @@ untraced-light enumeration — a recursive probe that follows ghost reflections 
 budget (`max_trace_steps` from os-optics 0.16, `max_paths` before); os-optics 0.14 records that budget as exhausted without making the run PARTIAL. That
 probe is a **different model** from the imaging quantities: it asks whether light could reach a
 plane that no traced beam reaches, and it is unbounded for any transmissive prescription because the
-probe can keep re-entering the glass. The imaging quantities are all KNOWN and independent of it.
+probe can keep re-entering the glass. The probe does not determine the imaging results.
 
-The power ledger balances: `conserved true`, residual 2.1e-16 W. Each uncoated glass-to-air
+The power ledger balances: `conserved true`, residual 2.37e-16 W. Each uncoated glass-to-air
 interface reflects its Fresnel share, which the engine records as a sink rather than following, and
 the imaging quantities are weighted by the amplitude those interfaces transmit.
 
-Verified with os-optics 0.19.0, in vacuum (`environment.pressure_pa` 0) with lossless glass
-(`absorption_coefficient_per_mm` 0),
-the medium and glass of the first record: every target, imaging quantity and ledger entry equals its os-optics 0.13.0
-value.
+The table and figures use [Engine e99b136](https://github.com/JunLin615/os-optics/commit/e99b13637f56086d88da819219428180e8ba1789)
+in vacuum (`environment.pressure_pa` 0) with lossless glass (`absorption_coefficient_per_mm` 0).
 
 ## Reproduce
 
@@ -118,16 +116,16 @@ value.
 os-optics project check project.json
 os-optics project run project.json --out-dir run
 os-optics results targets run
-os-optics results imaging run --monitor image_plane --request imaging-request.json
+os-optics results imaging run --monitor image_plane --request imaging-request.json > imaging.json
 os-optics view run --no-browser --snapshot views --views iso --size 1280x560
 os-optics view run --no-browser --snapshot views --section ALL --size 1600x700
-python figures.py run --out images
+python figures.py run --imaging imaging.json --out images
 ```
 
 The 3D view and the section are the engine's snapshots of a run of `project.json` (the two `os-optics view`
 lines above, with the recorded options; in a kit checkout `os-optics-kit cases images sonnar-telephoto-lens`
 re-renders them exactly as recorded in `images.json`). `figures.py` draws the spot and MTF figures from that
-run with the same `results imaging` call (matplotlib comes with `pip install "os-optics-kit[plot]"`).
+run using the saved `results imaging` output (matplotlib comes with `pip install "os-optics-kit[plot]"`).
 The same curves as a table with their status, one figure per field and wavelength:
 `os-optics-kit mtf run --monitor image_plane --request imaging-request.json --out mtf`.
 
