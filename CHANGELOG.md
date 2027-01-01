@@ -139,6 +139,9 @@ that are not in a release yet come first, under "Unreleased".
 
 ### Fixed
 
+- `export compare` compares the field merit weights (`field_weight`, one value per field). Two files that differed
+  only in their weights read `MATCH`; now a changed weight is `DIFFERENT`, weights that one side alone states are
+  `NOT_COMPARED`, and weights neither side states are listed in `not_stated`. (#430)
 - Live: after a language switch the deck's "targets met" count speaks the new language in its tooltip and spoken
   label too ("Engine status: undetermined", "Outside the model's scope"); it kept the earlier language until the count
   itself changed.
